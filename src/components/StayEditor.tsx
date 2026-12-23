@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { City, Stay } from "@/lib/contract";
+import { googleMapsSearchUrl } from "@/lib/places/links";
 import { apiJson } from "./api";
+import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
 import { ModalSheet } from "./StationBadge";
 import { useTrip } from "./TripProvider";
@@ -20,6 +22,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
   const [checkIn, setCheckIn] = useState("");
   const [checkOut, setCheckOut] = useState("");
   const [url, setUrl] = useState("");
+  const [mapUrl, setMapUrl] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -38,12 +41,14 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
       setCheckIn(stay.checkIn ?? "");
       setCheckOut(stay.checkOut ?? "");
       setUrl(stay.url ?? "");
+      setMapUrl(stay.mapUrl ?? "");
       setNotes(stay.notes);
     } else {
       setName("");
       setCheckIn(city?.startDate ?? "");
       setCheckOut(city?.endDate ?? "");
       setUrl("");
+      setMapUrl("");
       setNotes("");
     }
     setErr(null);
@@ -67,6 +72,12 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
         return;
       }
     }
+    const filledMap = mapUrl.trim() || googleMapsSearchUrl(trimmed, state.city.name);
+    const safeMap = safeHttpUrl(filledMap);
+    if (!safeMap) {
+      setErr("Map link must start with http:// or https://");
+      return;
+    }
     setSaving(true);
     setErr(null);
     try {
@@ -76,6 +87,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
         checkIn: checkIn || null,
         checkOut: checkOut || null,
         url: safeUrl,
+        mapUrl: safeMap,
         notes: notes.trim(),
       };
       if (state.mode === "edit") {
@@ -138,7 +150,16 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
             required
             value={name}
             onChange={(e) => setName(e.target.value)}
+            autoComplete="off"
             className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
+          />
+          <PlaceSuggest
+            query={name}
+            city={state.city.name}
+            onPick={(hit) => {
+              setName(hit.name);
+              setMapUrl(hit.mapsUrl);
+            }}
           />
         </div>
         <div className="grid grid-cols-2 gap-2.5">
@@ -176,6 +197,18 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
             type="url"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
+            className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
+          />
+        </div>
+        <div>
+          <label htmlFor="stay-map" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+            Map link
+          </label>
+          <input
+            id="stay-map"
+            type="url"
+            value={mapUrl}
+            onChange={(e) => setMapUrl(e.target.value)}
             className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
           />
         </div>

@@ -3,6 +3,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { City, Idea, IdeaCategory, Stay } from "@/lib/contract";
+import { googleMapsSearchUrl } from "@/lib/places/links";
 import { apiJson } from "./api";
 import {
   IDEA_CATEGORIES,
@@ -348,7 +349,7 @@ export function TripView() {
           category: quickCategory,
           title,
           area: picked?.area ?? "",
-          mapUrl: picked?.mapUrl ?? null,
+          mapUrl: picked?.mapUrl ?? googleMapsSearchUrl(title, selectedCity?.name ?? ""),
         }),
       });
       upsertIdeaLocal(res.idea);

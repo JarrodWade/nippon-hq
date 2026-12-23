@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { City, Idea, IdeaCategory } from "@/lib/contract";
+import { googleMapsSearchUrl } from "@/lib/places/links";
 import { apiJson } from "./api";
 import { IDEA_CATEGORIES, formatDayHeading } from "./city-theme";
+import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
 import { ModalSheet } from "./StationBadge";
 import { useTrip } from "./TripProvider";
@@ -87,7 +89,10 @@ export function IdeaEditor({
     let safeTicket: string | null;
     try {
       safeLink = optionalUrl("Link", url);
-      safeMap = optionalUrl("Map link", mapUrl);
+      safeMap = optionalUrl(
+        "Map link",
+        mapUrl.trim() || googleMapsSearchUrl(trimmed, [area, city?.name ?? ""].filter(Boolean).join(" ")),
+      );
       safeRes = optionalUrl("Reservation link", reservationUrl);
       safeTicket = optionalUrl("Ticket link", ticketUrl);
     } catch (urlErr) {
@@ -169,7 +174,17 @@ export function IdeaEditor({
             required
             value={title}
             onChange={(e) => setTitle(e.target.value)}
+            autoComplete="off"
             className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
+          />
+          <PlaceSuggest
+            query={title}
+            city={city?.name}
+            onPick={(hit) => {
+              setTitle(hit.name);
+              if (hit.area) setArea(hit.area);
+              setMapUrl(hit.mapsUrl);
+            }}
           />
         </div>
 
