@@ -49,6 +49,11 @@ export function requestIsHttps(request: Request): boolean {
   return forwarded === "https";
 }
 
+export function cookieSecure(request: Request): boolean {
+  if ((process.env.CURSOR_APP_ID ?? "").trim() !== "") return true;
+  return requestIsHttps(request);
+}
+
 export function sessionCookie(token: string, request: Request): string {
   const parts = [
     `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
@@ -57,13 +62,13 @@ export function sessionCookie(token: string, request: Request): string {
     "SameSite=Lax",
     `Max-Age=${SESSION_DAYS * 24 * 60 * 60}`,
   ];
-  if (requestIsHttps(request)) parts.push("Secure");
+  if (cookieSecure(request)) parts.push("Secure");
   return parts.join("; ");
 }
 
 export function clearSessionCookie(request: Request): string {
   const parts = [`${SESSION_COOKIE}=`, "Path=/", "HttpOnly", "SameSite=Lax", "Max-Age=0"];
-  if (requestIsHttps(request)) parts.push("Secure");
+  if (cookieSecure(request)) parts.push("Secure");
   return parts.join("; ");
 }
 

@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { POST as unlock } from "../src/app/api/unlock/route";
 import { GET as bootstrap } from "../src/app/api/bootstrap/route";
 import { GET as expenses } from "../src/app/api/expenses/route";
+import { clearSessionCookie, sessionCookie } from "../src/lib/auth";
 import { cookieFrom, mutateHeaders, TEST_PASSWORD } from "./helpers";
 
 describe("password gate", () => {
@@ -51,6 +52,7 @@ describe("password gate", () => {
     );
     expect(https.headers.get("set-cookie") ?? "").toContain("Secure");
 
+
     const open = await bootstrap(
       new Request("http://local/api/bootstrap", { headers: { cookie } }),
     );
@@ -60,6 +62,16 @@ describe("password gate", () => {
     expect(list.status).toBe(200);
     const listed = await list.json();
     expect(Array.isArray(listed.expenses)).toBe(true);
+  });
+
+  it("sets Secure on the published app even when the host omits x-forwarded-proto", () => {
+    const previousAppId = process.env.CURSOR_APP_ID;
+    process.env.CURSOR_APP_ID = "published-app";
+    const request = new Request("http://local/api/unlock");
+    expect(sessionCookie("token", request)).toContain("Secure");
+    expect(clearSessionCookie(request)).toContain("Secure");
+    if (previousAppId === undefined) delete process.env.CURSOR_APP_ID;
+    else process.env.CURSOR_APP_ID = previousAppId;
   });
 
   it("refuses unlock when setup is unfinished", async () => {
