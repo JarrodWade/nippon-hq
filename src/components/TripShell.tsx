@@ -565,6 +565,10 @@ export function TripShell({ children }: { children: ReactNode }) {
         </div>
       ) : null}
 
+      <div className="mx-auto w-full max-w-lg shrink-0 safe-x">
+        <div id="date-strip-dock" />
+      </div>
+
       <div id="app-scroll" className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex min-h-full w-full max-w-lg flex-col">
           {children}

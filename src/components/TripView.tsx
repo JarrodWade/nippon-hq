@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { City, Flight, Idea, IdeaCategory, Member, Stay } from "@/lib/contract";
 import { assignedNames, groupFlightsByPerson } from "@/lib/flight-people";
 import { googleMapsSearchUrl } from "@/lib/places/links";
@@ -49,138 +49,25 @@ function CollapsePanel({ open, children }: { open: boolean; children: ReactNode 
   );
 }
 
-function appScroller(): HTMLElement | null {
-  return document.getElementById("app-scroll");
-}
-
-function stickScrollTop(scroller: HTMLElement, strip: HTMLElement): number {
-  return scroller.scrollTop + (strip.getBoundingClientRect().top - scroller.getBoundingClientRect().top);
-}
-
 function scrollDayIntoPlace(day: number) {
   const el = document.getElementById(`day-${day}`);
-  const scroller = appScroller();
-  const strip = document.getElementById("date-strip");
-  const pane = document.getElementById("city-itinerary");
+  const scroller = document.getElementById("app-scroll");
+  const anchor = document.getElementById("date-strip-anchor");
   if (!el) return;
-  if (!scroller || !strip || !pane) {
+  if (!scroller) {
     el.scrollIntoView({ behavior: "smooth", block: "start" });
     return;
   }
-  const stickAt = Math.max(0, stickScrollTop(scroller, strip));
-  scroller.scrollTo({ top: stickAt, behavior: "smooth" });
-  const started = performance.now();
-  const settle = () => {
-    const locked = pane.dataset.locked === "true";
-    const stuck = Math.abs(scroller.scrollTop - stickAt) < 2;
-    if ((!locked || !stuck) && performance.now() - started < 700) {
-      requestAnimationFrame(settle);
-      return;
-    }
-    scroller.scrollTop = stickAt;
-    const top = el.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop;
-    pane.scrollTo({ top: Math.max(0, top - 8), behavior: "smooth" });
-  };
-  requestAnimationFrame(settle);
-}
-
-function CityItinerary({ children }: { children: ReactNode }) {
-  const paneRef = useRef<HTMLDivElement | null>(null);
-  const stickAtRef = useRef(0);
-  const [locked, setLocked] = useState(false);
-  const [paneHeight, setPaneHeight] = useState<number | null>(null);
-
-  useLayoutEffect(() => {
-    const scroller = appScroller();
-    const strip = document.getElementById("date-strip");
-    if (!scroller || !strip) return;
-
-    const measure = () => {
-      setPaneHeight(Math.max(180, scroller.clientHeight - strip.offsetHeight));
-      if (strip.getBoundingClientRect().top > scroller.getBoundingClientRect().top + 1) {
-        stickAtRef.current = Math.max(0, stickScrollTop(scroller, strip));
-      }
-    };
-    const onScroll = () => {
-      if (strip.getBoundingClientRect().top <= scroller.getBoundingClientRect().top + 1) {
-        setLocked(true);
-      }
-    };
-    measure();
-    onScroll();
-    scroller.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", measure);
-    const observer = new ResizeObserver(measure);
-    observer.observe(scroller);
-    observer.observe(strip);
-    return () => {
-      scroller.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", measure);
-      observer.disconnect();
-    };
-  }, []);
-
-  useLayoutEffect(() => {
-    const scroller = appScroller();
-    const pane = paneRef.current;
-    if (!scroller || !pane) return;
-    if (!locked) {
-      scroller.style.overflowY = "";
-      pane.dataset.locked = "false";
-      return;
-    }
-
-    const strip = document.getElementById("date-strip");
-    if (strip && stickAtRef.current <= 0) {
-      stickAtRef.current = Math.max(0, stickScrollTop(scroller, strip));
-    }
-    scroller.scrollTop = stickAtRef.current;
-    scroller.style.overflowY = "hidden";
-    pane.dataset.locked = "true";
-    let lastY = 0;
-
-    const unlockAndScroll = (dy: number) => {
-      scroller.style.overflowY = "";
-      pane.dataset.locked = "false";
-      setLocked(false);
-      scroller.scrollTop = Math.max(0, scroller.scrollTop - dy);
-    };
-    const onWheel = (event: WheelEvent) => {
-      if (pane.scrollTop <= 0 && event.deltaY < 0) unlockAndScroll(-event.deltaY);
-    };
-    const onTouchStart = (event: TouchEvent) => {
-      lastY = event.touches[0]?.clientY ?? 0;
-    };
-    const onTouchMove = (event: TouchEvent) => {
-      const y = event.touches[0]?.clientY ?? lastY;
-      const dy = y - lastY;
-      lastY = y;
-      if (pane.scrollTop <= 0 && dy > 0) unlockAndScroll(dy);
-    };
-
-    pane.addEventListener("wheel", onWheel, { passive: true });
-    pane.addEventListener("touchstart", onTouchStart, { passive: true });
-    pane.addEventListener("touchmove", onTouchMove, { passive: true });
-    return () => {
-      scroller.style.overflowY = "";
-      pane.dataset.locked = "false";
-      pane.removeEventListener("wheel", onWheel);
-      pane.removeEventListener("touchstart", onTouchStart);
-      pane.removeEventListener("touchmove", onTouchMove);
-    };
-  }, [locked]);
-
-  return (
-    <div
-      id="city-itinerary"
-      ref={paneRef}
-      data-locked={locked ? "true" : "false"}
-      className={locked ? "overscroll-contain pt-2" : undefined}
-      style={locked && paneHeight ? { height: paneHeight, overflowY: "auto" } : undefined}
-    >
-      {children}
-    </div>
-  );
+  if (anchor) {
+    const stickAt = scroller.scrollTop + (anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top);
+    if (stickAt > scroller.scrollTop) scroller.scrollTop = stickAt;
+  }
+  requestAnimationFrame(() => {
+    const dayEl = document.getElementById(`day-${day}`);
+    if (!dayEl) return;
+    const top = dayEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    scroller.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+  });
 }
 
 function Chevron({ open }: { open: boolean }) {
@@ -1038,8 +925,7 @@ export function TripView() {
                 }}
               />
 
-              <CityItinerary key={selectedCity.id}>
-              <div className="mt-4">
+              <div className="mt-4" data-snap-start="">
                 <div className="flex items-center justify-between gap-2">
                   <h2>
                     <SectionLabel icon={<BedIcon />}>Hotel</SectionLabel>
@@ -1100,7 +986,8 @@ export function TripView() {
                         <div
                           key={n}
                           id={`day-${n}`}
-                          className={`scroll-mt-2 rounded-2xl border bg-[var(--surface)] p-3 ${
+                          data-snap-start=""
+                          className={`scroll-mt-3 rounded-2xl border bg-[var(--surface)] p-3 ${
                             activeDay === n || date === today ? "border-[var(--tokyo)]" : "border-[var(--border)]"
                           }`}
                         >
@@ -1185,7 +1072,6 @@ export function TripView() {
                 )}
               </div>
               {backlogSection}
-              </CityItinerary>
             </section>
           ) : null}
 

@@ -3,6 +3,7 @@
 :root {
   --app-header-h: 6.6rem;
   --app-toast-h: 0px;
+  --app-strip-h: 0px;
   --bg: #ffffff;
   --surface: #f5f6f8;
   --surface-elevated: #ffffff;
@@ -65,8 +66,18 @@ body {
 }
 
 #app-scroll {
-  scroll-padding-top: 5rem;
+  scroll-padding-top: 0;
   overscroll-behavior-y: contain;
+  scroll-snap-type: y proximity;
+}
+
+#app-scroll [data-snap-start] {
+  scroll-snap-align: start;
+  scroll-margin-top: 0;
+}
+
+#date-strip-dock:empty {
+  display: none;
 }
 
 button,
