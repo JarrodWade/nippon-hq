@@ -24,18 +24,22 @@ export function ImportSheet({
 }) {
   const { bootstrap, requireMember, toastUndo, refresh } = useTrip();
   const fileRef = useRef<HTMLInputElement>(null);
+  const exportRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [exportFile, setExportFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [items, setItems] = useState<ImportItem[] | null>(null);
   const [picked, setPicked] = useState<boolean[]>([]);
   const [busy, setBusy] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
 
   const reset = () => {
     setText("");
     setFile(null);
+    setExportFile(null);
     setPreviewUrl((current) => {
       if (current) URL.revokeObjectURL(current);
       return null;
@@ -45,7 +49,9 @@ export function ImportSheet({
     setBusy(false);
     setPreparing(false);
     setErr(null);
+    setNote(null);
     if (fileRef.current) fileRef.current.value = "";
+    if (exportRef.current) exportRef.current.value = "";
   };
 
   useEffect(() => {
@@ -87,11 +93,33 @@ export function ImportSheet({
     void attach(image);
   };
 
+  const attachExport = async (next: File | null) => {
+    if (!next) return;
+    setErr(null);
+    setNote(null);
+    const name = next.name.toLowerCase();
+    const zip = name.endsWith(".zip") || next.type === "application/zip" || next.type === "application/x-zip-compressed";
+    if (zip) {
+      setExportFile(next);
+      setText("");
+      setNote("iPhone WhatsApp exports are zip files. Review will read the chat text inside.");
+      return;
+    }
+    try {
+      const contents = await next.text();
+      setExportFile(null);
+      setText(contents);
+      setNote("Loaded the WhatsApp export. Review strips names and timestamps, then you pick what to save.");
+    } catch {
+      setErr("Could not read that WhatsApp export.");
+    }
+  };
+
   const preview = async (e: FormEvent) => {
     e.preventDefault();
     if (!requireMember()) return;
-    if (!text.trim() && !file) {
-      setErr("Paste a confirmation or add a screenshot.");
+    if (!text.trim() && !file && !exportFile) {
+      setErr("Paste a confirmation, add a WhatsApp export, or add a screenshot.");
       return;
     }
     setBusy(true);
@@ -100,9 +128,18 @@ export function ImportSheet({
       const form = new FormData();
       form.set("text", text);
       if (file) form.set("image", file, file.name);
-      const res = await apiJson<{ items: ImportItem[] }>("/api/import", { method: "POST", body: form });
+      if (exportFile) form.set("export", exportFile, exportFile.name);
+      const res = await apiJson<{ items: ImportItem[]; whatsapp?: boolean; truncated?: boolean }>("/api/import", {
+        method: "POST",
+        body: form,
+      });
       setItems(res.items);
       setPicked(res.items.map(() => true));
+      if (res.whatsapp && res.truncated) {
+        setNote("This chat was long, so import read the latest messages.");
+      } else if (res.whatsapp) {
+        setNote("Read as a WhatsApp chat. Uncheck anything that is not a trip detail.");
+      }
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Could not read that.");
     } finally {
@@ -210,14 +247,22 @@ export function ImportSheet({
   };
 
   return (
-    <ModalSheet open title="Import" subtitle="Paste a confirmation or add a screenshot, then review before saving." onClose={onClose}>
+    <ModalSheet
+      open
+      title="Import"
+      subtitle="Paste a confirmation or WhatsApp chat, or add an export or screenshot, then review before saving."
+      onClose={onClose}
+    >
       {!items ? (
         <form onSubmit={(e) => void preview(e)} onPaste={onPaste} className="space-y-3">
           <textarea
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              if (exportFile) setExportFile(null);
+            }}
             rows={6}
-            placeholder="Hotel confirmation, flight, or a list of places"
+            placeholder="Hotel confirmation, flight, places, or a WhatsApp export"
             className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base"
           />
           <input
@@ -227,6 +272,21 @@ export function ImportSheet({
             className="hidden"
             onChange={(e) => void attach(e.target.files?.[0] ?? null)}
           />
+          <input
+            ref={exportRef}
+            type="file"
+            accept=".txt,.zip,text/plain,application/zip,application/x-zip-compressed"
+            className="hidden"
+            onChange={(e) => void attachExport(e.target.files?.[0] ?? null)}
+          />
+          <button
+            type="button"
+            disabled={preparing || busy}
+            onClick={() => exportRef.current?.click()}
+            className="flex min-h-[48px] w-full items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-bold text-[var(--ink)] disabled:opacity-50"
+          >
+            {exportFile ? "Replace WhatsApp export" : "Add a WhatsApp export"}
+          </button>
           <button
             type="button"
             disabled={preparing || busy}
@@ -235,12 +295,20 @@ export function ImportSheet({
           >
             {preparing ? "Preparing screenshot..." : file ? "Replace screenshot" : "Add a screenshot"}
           </button>
+          {exportFile ? (
+            <p className="text-xs text-[var(--ink-muted)]">Using {exportFile.name}. In WhatsApp: group name, Export chat, Without media.</p>
+          ) : (
+            <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
+              From the group: Export chat, Without media. Android shares a .txt file. iPhone shares a zip. You can also paste messages here.
+            </p>
+          )}
           {previewUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={previewUrl} alt="Selected screenshot" className="max-h-48 w-full rounded-xl object-contain" />
           ) : (
             <p className="text-xs text-[var(--ink-muted)]">You can also paste a screenshot into this sheet.</p>
           )}
+          {note ? <p className="text-xs text-[var(--ink-muted)]">{note}</p> : null}
           {bootstrap?.status.llm === "demo" ? (
             <p className="text-xs text-[var(--ink-muted)]">Paste the confirmation text. Screenshot reading needs the trip assistant.</p>
           ) : null}
@@ -278,6 +346,7 @@ export function ImportSheet({
               </span>
             </label>
           ))}
+          {note ? <p className="text-xs text-[var(--ink-muted)]">{note}</p> : null}
           {err ? <p className="text-sm text-[var(--danger)]">{err}</p> : null}
           {items.length > 0 ? (
             <button type="button" disabled={busy} onClick={() => void save()} className="min-h-[44px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-white disabled:opacity-50">
@@ -291,10 +360,11 @@ export function ImportSheet({
               setItems(null);
               setPicked([]);
               setErr(null);
+              setNote(null);
             }}
             className="min-h-[44px] w-full rounded-xl border border-[var(--border)] text-sm font-bold text-[var(--ink)]"
           >
-            Try another confirmation
+            Back to the text
           </button>
         </div>
       )}

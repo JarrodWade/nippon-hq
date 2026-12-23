@@ -6,6 +6,7 @@ import { normalizeImportDate, parseNoteDate } from "./dates";
 import { LLM_LIMIT_MESSAGE, reserveLlmCall } from "./llm-budget";
 import { listCities } from "./plan";
 import { listMembers, llmConfigured } from "./store";
+import { prepareImportText } from "./whatsapp-export";
 import { xaiRespond } from "./xai";
 
 const itemSchema = z.object({
@@ -98,14 +99,21 @@ export async function previewImport(input: {
   text: string;
   imageDataUrl: string | null;
   sessionHash: string;
-}): Promise<{ items: ImportItem[]; demo: boolean }> {
+  filename?: string;
+}): Promise<{ items: ImportItem[]; demo: boolean; whatsapp: boolean; truncated: boolean }> {
   const cities = await listCities();
   const members = await listMembers();
+  const prepared = input.text.trim() || input.filename ? prepareImportText(input.text, input.filename ?? "") : { text: "", whatsapp: false, truncated: false };
   if (!llmConfigured()) {
-    if (!input.text.trim() && input.imageDataUrl) {
+    if (!prepared.text && input.imageDataUrl) {
       throw Object.assign(new Error("Paste the confirmation text for now. Screenshot reading needs the trip assistant."), { status: 400 });
     }
-    return { items: demoImport(input.text, cities).map((item) => placeItem(item, cities, members)), demo: true };
+    return {
+      items: demoImport(prepared.text, cities).map((item) => placeItem(item, cities, members)),
+      demo: true,
+      whatsapp: prepared.whatsapp,
+      truncated: prepared.truncated,
+    };
   }
   if (!(await reserveLlmCall(input.sessionHash))) {
     throw Object.assign(new Error(LLM_LIMIT_MESSAGE), { status: 429 });
@@ -116,13 +124,14 @@ export async function previewImport(input: {
     {
       type: "input_text",
       text: [
-        "Extract trip items from this booking text or screenshot.",
+        "Extract trip items from this booking text, screenshot, or group chat notes.",
         "Return hotels, flights, and places or activities.",
         `Cities already on the trip: ${cityNames}. Use one of those names when it fits.`,
         `People on the trip: ${memberNames}. For flight travelers, use those first names.`,
         "Airline tickets often write one passenger as LAST/FIRST, such as WADE/JARROD. That is one person, not a separate traveler named Wade.",
+        "Chat lines may start with a sender name. Ignore greetings and jokes. Keep hotels, flights, reservations, and places the group wants to visit.",
         "Use null for unknown fields. Do not invent confirmation numbers or prices.",
-        input.text ? `Text:\n${input.text.slice(0, 4000)}` : "No pasted text.",
+        prepared.text ? `Text:\n${prepared.text}` : "No pasted text.",
       ].join(" "),
     },
   ];
@@ -188,7 +197,12 @@ export async function previewImport(input: {
   });
   const parsed = resultSchema.safeParse(JSON.parse(result.text || "{\"items\":[]}"));
   if (!parsed.success) throw Object.assign(new Error("Could not read that import"), { status: 502 });
-  return { items: parsed.data.items.map((item) => placeItem(item, cities, members)), demo: false };
+  return {
+    items: parsed.data.items.map((item) => placeItem(item, cities, members)),
+    demo: false,
+    whatsapp: prepared.whatsapp,
+    truncated: prepared.truncated,
+  };
 }
 
 function placeItem(item: ImportItem, cities: City[], members: Member[]): ImportItem {
