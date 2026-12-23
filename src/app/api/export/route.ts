@@ -2,7 +2,7 @@ import { sql } from "@/lib/db";
 import { withTrip } from "@/lib/http";
 import { currentTripId } from "@/lib/trip-context";
 
-/** A copy of the open trip. Sessions, unlock attempts, chat and photos stay out of it. */
+/** A copy of the open trip. Sessions, unlock attempts, chat, photos, and sign-in secrets stay out of it. */
 export async function GET(request: Request) {
   return withTrip(request, {}, async () => {
     const tripId = currentTripId();
@@ -12,7 +12,8 @@ export async function GET(request: Request) {
     );
     copy.members = (
       await sql<{ row: unknown }>(
-        `select to_jsonb(u) as row from users u
+        `select jsonb_build_object('id', u.id, 'name', u.name, 'created_at', u.created_at) as row
+         from users u
          join trip_members m on m.user_id = u.id
          where m.trip_id = $1 order by u.id`,
         [tripId],

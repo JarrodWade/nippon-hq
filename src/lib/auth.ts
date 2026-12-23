@@ -134,6 +134,10 @@ export async function destroySession(request: Request): Promise<void> {
   await sql("delete from sessions where token_hash = $1", [sha256(token)]);
 }
 
+export async function destroyUserSessions(userId: string): Promise<void> {
+  await sql("delete from sessions where user_id = $1 or member_id = $1", [userId]);
+}
+
 async function sessionFromToken(token: string | null): Promise<Session | null> {
   if (!token) return null;
   const rows = await sql<{

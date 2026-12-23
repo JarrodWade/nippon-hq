@@ -90,6 +90,11 @@ describe("trips, invites, and isolation", () => {
       }),
     );
     expect(changed.status).toBe(200);
+    const stale = await bootstrap(
+      new Request("http://local/api/bootstrap", { headers: { cookie: mika, "x-nippon-trip": solo.id } }),
+    );
+    expect(stale.status).toBe(401);
+    const mikaAfterReset = cookieFrom(changed);
 
     const removed = await removeMember(
       new Request(`http://local/api/trips/${solo.id}`, {
@@ -101,7 +106,7 @@ describe("trips, invites, and isolation", () => {
     );
     expect(removed.status).toBe(200);
     const gone = await bootstrap(
-      new Request("http://local/api/bootstrap", { headers: { cookie: mika, "x-nippon-trip": solo.id } }),
+      new Request("http://local/api/bootstrap", { headers: { cookie: mikaAfterReset, "x-nippon-trip": solo.id } }),
     );
     expect(gone.status).toBe(404);
   });
