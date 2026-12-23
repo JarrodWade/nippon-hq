@@ -1,91 +1,72 @@
-import type { WeatherCity, WeatherResponse } from "@/lib/contract";
-import { weatherResponseSchema } from "@/lib/contract";
-import { WEATHER_CITIES } from "./cities";
-import { fetchOpenMeteoForCity, type FetchedCityWeather } from "./fetch-open-meteo";
-import { TYPICAL_BY_CITY } from "./typical";
-
-const CACHE_MS = 30 * 60 * 1000;
-
-type CitySnapshot = FetchedCityWeather;
-
-const freshCache = new Map<string, { at: number; data: CitySnapshot }>();
-const lastGood = new Map<string, CitySnapshot>();
+import type { City, Coordinates, WeatherCity, WeatherResponse } from "@/lib/contract";
+import { getTrip, listCities } from "@/lib/plan";
+import { expireFreshForecastsForTests, loadForecast, resetForecastsForTests, type Forecast } from "./forecast";
+import { roundCoordinate, type Fetch } from "./open-meteo";
+import { loadTypical, resetTypicalForTests } from "./typical";
 
 export function resetWeatherCachesForTests(): void {
-  freshCache.clear();
-  lastGood.clear();
+  resetForecastsForTests();
+  resetTypicalForTests();
 }
 
-/** Drop fresh TTL entries but keep last-good snapshots (failure-path tests). */
 export function expireFreshCacheForTests(): void {
-  freshCache.clear();
+  expireFreshForecastsForTests();
 }
 
-function emptyCity(name: WeatherCity["city"]): WeatherCity {
+function reading(forecast: Forecast | null, timeZone: string): Omit<WeatherCity, "cityId" | "city" | "typical"> {
+  return forecast ?? { timeZone, current: null, days: [], fetchedAt: null, isStale: false };
+}
+
+/** Time zones are free text on a city, and Open-Meteo rejects the whole request for a bad one. */
+function askableZone(timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone }).resolvedOptions().timeZone;
+  } catch {
+    return "auto";
+  }
+}
+
+function cityMonth(city: City, fallback: number | null): number | null {
+  if (!city.startDate) return fallback;
+  const month = Number(city.startDate.slice(5, 7));
+  return Number.isInteger(month) && month >= 1 && month <= 12 ? month : fallback;
+}
+
+async function cityWeather(
+  city: City,
+  at: Coordinates,
+  fallbackMonth: number | null,
+  fetchImpl: Fetch,
+): Promise<WeatherCity> {
+  const timeZone = askableZone(city.timeZone);
+  const month = cityMonth(city, fallbackMonth);
+  const typicalPromise = month ? loadTypical(at, timeZone, month, fetchImpl) : Promise.resolve(null);
+  const [forecast, typical] = await Promise.all([loadForecast(at, timeZone, fetchImpl), typicalPromise]);
   return {
-    city: name,
-    current: null,
-    days: [],
-    fetchedAt: null,
-    isStale: false,
-    typical: TYPICAL_BY_CITY[name],
+    cityId: city.id,
+    city: city.name,
+    ...reading(forecast, city.timeZone),
+    typical,
   };
 }
 
-async function loadCity(
-  latitude: number,
-  longitude: number,
-  name: WeatherCity["city"],
-  fetchImpl: typeof fetch,
-): Promise<WeatherCity> {
-  const key = name;
-  const now = Date.now();
-  const cached = freshCache.get(key);
-  if (cached && now - cached.at < CACHE_MS) {
-    const d = cached.data;
-    return {
-      city: name,
-      current: d.current,
-      days: d.days,
-      fetchedAt: d.fetchedAt,
-      isStale: false,
-      typical: TYPICAL_BY_CITY[name],
-    };
-  }
-
-  try {
-    const data = await fetchOpenMeteoForCity(latitude, longitude, fetchImpl);
-    freshCache.set(key, { at: now, data });
-    lastGood.set(key, data);
-    return {
-      city: name,
-      current: data.current,
-      days: data.days,
-      fetchedAt: data.fetchedAt,
-      isStale: false,
-      typical: TYPICAL_BY_CITY[name],
-    };
-  } catch {
-    const stale = lastGood.get(key);
-    if (stale) {
-      return {
-        city: name,
-        current: stale.current,
-        days: stale.days,
-        fetchedAt: stale.fetchedAt,
-        isStale: true,
-        typical: TYPICAL_BY_CITY[name],
-      };
-    }
-    return emptyCity(name);
-  }
+/** Weather for every stop that has coordinates, in trip order. A city that fails comes back empty. */
+export async function getTripWeather(fetchImpl: Fetch = fetch): Promise<WeatherResponse> {
+  const [cities, trip] = await Promise.all([listCities(), getTrip()]);
+  const fallbackMonth = trip.month;
+  return {
+    cities: await Promise.all(
+      cities.flatMap((city) =>
+        city.latitude === null || city.longitude === null
+          ? []
+          : [cityWeather(city, { latitude: city.latitude, longitude: city.longitude }, fallbackMonth, fetchImpl)],
+      ),
+    ),
+  };
 }
 
-export async function getWeather(fetchImpl: typeof fetch = fetch): Promise<WeatherResponse> {
-  const cities: WeatherCity[] = [];
-  for (const config of WEATHER_CITIES) {
-    cities.push(await loadCity(config.latitude, config.longitude, config.name, fetchImpl));
-  }
-  const response = { cities };
-  return weatherResponseSchema.parse(response);
+export async function getWeatherHere(at: Coordinates, fetchImpl: Fetch = fetch): Promise<WeatherCity> {
+  const rounded = { latitude: roundCoordinate(at.latitude), longitude: roundCoordinate(at.longitude) };
+  const forecast = await loadForecast(rounded, "auto", fetchImpl);
+  return { cityId: null, city: "Where you are", ...reading(forecast, "UTC"), typical: null };
 }
