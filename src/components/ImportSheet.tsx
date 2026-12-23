@@ -24,12 +24,11 @@ export function ImportSheet({
   onClose: () => void;
 }) {
   const { bootstrap, requireMember, toastUndo, refresh } = useTrip();
-  const fileRef = useRef<HTMLInputElement>(null);
   const exportRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [exportFile, setExportFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewUrls, setPreviewUrls] = useState<string[]>([]);
   const [items, setItems] = useState<ImportItem[] | null>(null);
   const [picked, setPicked] = useState<boolean[]>([]);
   const [busy, setBusy] = useState(false);
@@ -39,11 +38,11 @@ export function ImportSheet({
 
   const reset = () => {
     setText("");
-    setFile(null);
+    setFiles([]);
     setExportFile(null);
-    setPreviewUrl((current) => {
-      if (current) URL.revokeObjectURL(current);
-      return null;
+    setPreviewUrls((current) => {
+      for (const url of current) URL.revokeObjectURL(url);
+      return [];
     });
     setItems(null);
     setPicked([]);
@@ -51,7 +50,6 @@ export function ImportSheet({
     setPreparing(false);
     setErr(null);
     setNote(null);
-    if (fileRef.current) fileRef.current.value = "";
     if (exportRef.current) exportRef.current.value = "";
   };
 
@@ -63,23 +61,24 @@ export function ImportSheet({
 
   useEffect(() => {
     return () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      for (const url of previewUrls) URL.revokeObjectURL(url);
     };
-  }, [previewUrl]);
+  }, [previewUrls]);
 
   if (!open) return null;
 
-  const attach = async (next: File | null) => {
-    if (!next) return;
+  const attach = async (next: FileList | File[] | null) => {
+    const incoming = next ? Array.from(next) : [];
+    if (incoming.length === 0) return;
     setPreparing(true);
     setErr(null);
     try {
-      const prepared = await prepareReceiptPhoto(next);
-      setFile(prepared);
-      setPreviewUrl((current) => {
-        if (current) URL.revokeObjectURL(current);
-        return URL.createObjectURL(prepared);
-      });
+      const prepared: File[] = [];
+      for (const file of incoming) {
+        prepared.push(await prepareReceiptPhoto(file));
+      }
+      setFiles((current) => [...current, ...prepared]);
+      setPreviewUrls((current) => [...current, ...prepared.map((file) => URL.createObjectURL(file))]);
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Could not read that screenshot.");
     } finally {
@@ -88,10 +87,10 @@ export function ImportSheet({
   };
 
   const onPaste = (event: ClipboardEvent) => {
-    const image = Array.from(event.clipboardData.files).find((entry) => entry.type.startsWith("image/"));
-    if (!image) return;
+    const images = Array.from(event.clipboardData.files).filter((entry) => entry.type.startsWith("image/"));
+    if (images.length === 0) return;
     event.preventDefault();
-    void attach(image);
+    void attach(images);
   };
 
   const attachExport = async (next: File | null) => {
@@ -119,8 +118,8 @@ export function ImportSheet({
   const preview = async (e: FormEvent) => {
     e.preventDefault();
     if (!requireMember()) return;
-    if (!text.trim() && !file && !exportFile) {
-      setErr("Paste a confirmation, add a WhatsApp export, or add a screenshot.");
+    if (!text.trim() && files.length === 0 && !exportFile) {
+      setErr("Paste a confirmation, add a WhatsApp export, or add photos.");
       return;
     }
     setBusy(true);
@@ -128,7 +127,7 @@ export function ImportSheet({
     try {
       const form = new FormData();
       form.set("text", text);
-      if (file) form.set("image", file, file.name);
+      for (const file of files) form.append("image", file, file.name);
       if (exportFile) form.set("export", exportFile, exportFile.name);
       const res = await apiJson<{ items: ImportItem[]; whatsapp?: boolean; truncated?: boolean }>("/api/import", {
         method: "POST",
@@ -252,7 +251,7 @@ export function ImportSheet({
     <ModalSheet
       open
       title="Import"
-      subtitle="Paste a confirmation or WhatsApp chat, or add an export or screenshot, then review before saving."
+      subtitle="Paste a confirmation or WhatsApp chat, or add an export or photos, then review before saving."
       onClose={onClose}
     >
       {!items ? (
@@ -266,13 +265,6 @@ export function ImportSheet({
             rows={6}
             placeholder="Hotel confirmation, flight, places, or a WhatsApp export"
             className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base"
-          />
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => void attach(e.target.files?.[0] ?? null)}
           />
           <input
             ref={exportRef}
@@ -289,14 +281,39 @@ export function ImportSheet({
           >
             {exportFile ? "Replace WhatsApp export" : "Add a WhatsApp export"}
           </button>
-          <button
-            type="button"
-            disabled={preparing || busy}
-            onClick={() => fileRef.current?.click()}
-            className="flex min-h-[48px] w-full items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-bold text-[var(--ink)] disabled:opacity-50"
-          >
-            {preparing ? "Preparing screenshot..." : file ? "Replace screenshot" : "Add a screenshot"}
-          </button>
+          <label className="relative flex min-h-[48px] w-full cursor-pointer items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-bold text-[var(--ink)]">
+            {preparing ? "Preparing photos..." : "Import Document"}
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              disabled={preparing || busy}
+              aria-label="Import Document"
+              className="absolute inset-0 cursor-pointer opacity-0"
+              onChange={(e) => {
+                const selected = e.target.files;
+                void attach(selected);
+                e.target.value = "";
+              }}
+            />
+          </label>
+          <label className="relative flex min-h-[48px] w-full cursor-pointer items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-bold text-[var(--ink)]">
+            Choose Photo from Library
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              disabled={preparing || busy}
+              aria-label="Choose Photo from Library"
+              className="absolute inset-0 cursor-pointer opacity-0"
+              onChange={(e) => {
+                const selected = e.target.files;
+                void attach(selected);
+                e.target.value = "";
+              }}
+            />
+          </label>
+          <p className="text-xs text-[var(--ink-muted)]">Select several photos or documents at once.</p>
           {exportFile ? (
             <p className="text-xs text-[var(--ink-muted)]">Using {exportFile.name}. In WhatsApp: group name, Export chat, Without media.</p>
           ) : (
@@ -304,11 +321,28 @@ export function ImportSheet({
               From the group: Export chat, Without media. Android shares a .txt file. iPhone shares a zip. You can also paste messages here.
             </p>
           )}
-          {previewUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={previewUrl} alt="Selected screenshot" className="max-h-48 w-full rounded-xl object-contain" />
+          {previewUrls.length > 0 ? (
+            <div className="grid grid-cols-2 gap-2">
+              {previewUrls.map((url, index) => (
+                <div key={url} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={url} alt={files[index]?.name ?? "Selected photo"} className="max-h-32 w-full rounded-xl object-contain" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      URL.revokeObjectURL(url);
+                      setPreviewUrls((current) => current.filter((_, i) => i !== index));
+                      setFiles((current) => current.filter((_, i) => i !== index));
+                    }}
+                    className="mt-1 inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--danger)]"
+                  >
+                    Remove Document
+                  </button>
+                </div>
+              ))}
+            </div>
           ) : (
-            <p className="text-xs text-[var(--ink-muted)]">You can also paste a screenshot into this sheet.</p>
+            <p className="text-xs text-[var(--ink-muted)]">You can also paste photos into this sheet.</p>
           )}
           {note ? <p className="text-xs text-[var(--ink-muted)]">{note}</p> : null}
           {bootstrap?.status.llm === "demo" ? (

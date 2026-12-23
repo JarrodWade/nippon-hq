@@ -102,15 +102,17 @@ function demoImport(text: string, cities: City[]): ImportItem[] {
 
 export async function previewImport(input: {
   text: string;
-  imageDataUrl: string | null;
+  imageDataUrl?: string | null;
+  imageDataUrls?: string[];
   sessionHash: string;
   filename?: string;
 }): Promise<{ items: ImportItem[]; demo: boolean; whatsapp: boolean; truncated: boolean }> {
   const cities = await listCities();
   const members = await listMembers();
+  const imageDataUrls = [...(input.imageDataUrls ?? []), ...(input.imageDataUrl ? [input.imageDataUrl] : [])];
   const prepared = input.text.trim() || input.filename ? prepareImportText(input.text, input.filename ?? "") : { text: "", whatsapp: false, truncated: false };
   if (!llmConfigured()) {
-    if (!prepared.text && input.imageDataUrl) {
+    if (!prepared.text && imageDataUrls.length > 0) {
       throw Object.assign(new Error("Paste the confirmation text for now. Screenshot reading needs the trip assistant."), { status: 400 });
     }
     return {
@@ -137,10 +139,13 @@ export async function previewImport(input: {
         "Chat lines may start with a sender name. Ignore greetings and jokes. Keep hotels, flights, reservations, and places the group wants to visit.",
         "Use null for unknown fields. Do not invent confirmation numbers or prices.",
         prepared.text ? `Text:\n${prepared.text}` : "No pasted text.",
+        imageDataUrls.length > 1 ? `There are ${imageDataUrls.length} photos. Read every photo.` : "",
       ].join(" "),
     },
   ];
-  if (input.imageDataUrl) content.push({ type: "input_image", image_url: input.imageDataUrl, detail: "high" });
+  for (const imageDataUrl of imageDataUrls) {
+    content.push({ type: "input_image", image_url: imageDataUrl, detail: "high" });
+  }
   const result = await xaiRespond({
     input: [{ role: "user", content }],
     tools: [],

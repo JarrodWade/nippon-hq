@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import type { TripDocument } from "@/lib/contract";
 import { isImageDocument } from "@/lib/documents";
 import { apiJson } from "./api";
@@ -71,9 +71,6 @@ export function DocumentAttach({
   onError: (message: string) => void;
   linkFieldId?: string;
 }) {
-  const documentRef = useRef<HTMLInputElement>(null);
-  const libraryRef = useRef<HTMLInputElement>(null);
-  const cameraRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
 
   const addFiles = async (list: FileList | null) => {
@@ -101,30 +98,54 @@ export function DocumentAttach({
         Import Document, Choose Photo from Library, or Take a Photo. Select several photos or documents at once.
       </p>
       <div className="mt-1.5 grid gap-1.5">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => documentRef.current?.click()}
-          className="flex min-h-[46px] items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-semibold text-[var(--ink)] disabled:opacity-50"
-        >
+        <label className="relative flex min-h-[46px] cursor-pointer items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-semibold text-[var(--ink)]">
           {busy ? "Uploading..." : "Import Document"}
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => libraryRef.current?.click()}
-          className="flex min-h-[46px] items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-semibold text-[var(--ink)] disabled:opacity-50"
-        >
+          <input
+            type="file"
+            accept={DOCUMENT_ACCEPT}
+            multiple
+            disabled={busy}
+            aria-label="Import Document"
+            className="absolute inset-0 cursor-pointer opacity-0"
+            onChange={(e) => {
+              const files = e.target.files;
+              void addFiles(files);
+              e.target.value = "";
+            }}
+          />
+        </label>
+        <label className="relative flex min-h-[46px] cursor-pointer items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-semibold text-[var(--ink)]">
           Choose Photo from Library
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => cameraRef.current?.click()}
-          className="flex min-h-[46px] items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-semibold text-[var(--ink)] disabled:opacity-50"
-        >
+          <input
+            type="file"
+            accept={PHOTO_ACCEPT}
+            multiple
+            disabled={busy}
+            aria-label="Choose Photo from Library"
+            className="absolute inset-0 cursor-pointer opacity-0"
+            onChange={(e) => {
+              const files = e.target.files;
+              void addFiles(files);
+              e.target.value = "";
+            }}
+          />
+        </label>
+        <label className="relative flex min-h-[46px] cursor-pointer items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-semibold text-[var(--ink)]">
           Take a Photo
-        </button>
+          <input
+            type="file"
+            accept={PHOTO_ACCEPT}
+            capture="environment"
+            disabled={busy}
+            aria-label="Take a Photo"
+            className="absolute inset-0 cursor-pointer opacity-0"
+            onChange={(e) => {
+              const files = e.target.files;
+              void addFiles(files);
+              e.target.value = "";
+            }}
+          />
+        </label>
         {linkFieldId ? (
           <button
             type="button"
@@ -135,42 +156,6 @@ export function DocumentAttach({
           </button>
         ) : null}
       </div>
-      <input
-        ref={documentRef}
-        type="file"
-        accept={DOCUMENT_ACCEPT}
-        multiple
-        className="sr-only"
-        aria-label="Import Document"
-        onChange={(e) => {
-          void addFiles(e.target.files);
-          e.target.value = "";
-        }}
-      />
-      <input
-        ref={libraryRef}
-        type="file"
-        accept={PHOTO_ACCEPT}
-        multiple
-        className="sr-only"
-        aria-label="Choose Photo from Library"
-        onChange={(e) => {
-          void addFiles(e.target.files);
-          e.target.value = "";
-        }}
-      />
-      <input
-        ref={cameraRef}
-        type="file"
-        accept={PHOTO_ACCEPT}
-        capture="environment"
-        className="sr-only"
-        aria-label="Take a Photo"
-        onChange={(e) => {
-          void addFiles(e.target.files);
-          e.target.value = "";
-        }}
-      />
       {documents.length > 0 ? (
         <ul className="mt-2 space-y-2">
           {documents.map((doc) => (
