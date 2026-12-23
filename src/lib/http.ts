@@ -38,9 +38,13 @@ export async function withSession(
   }
 }
 
-export async function readJson(request: Request): Promise<unknown> {
+export async function readJson(request: Request, maxBytes = 1_000_000): Promise<unknown> {
+  const text = await request.text();
+  if (text.length > maxBytes) {
+    throw Object.assign(new Error("Request is too large"), { status: 413 });
+  }
   try {
-    return await request.json();
+    return JSON.parse(text) as unknown;
   } catch {
     throw Object.assign(new Error("Invalid JSON"), { status: 400 });
   }

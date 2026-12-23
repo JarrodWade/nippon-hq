@@ -6,6 +6,7 @@ import {
   reserveUnlockAttempt,
   sessionCookie,
   assertSameSite,
+  unlockClientKey,
   unlockIsPin,
 } from "@/lib/auth";
 import { error, handleError, json, readJson } from "@/lib/http";
@@ -17,11 +18,11 @@ export async function POST(request: Request) {
     if (!passwordConfigured()) {
       return error("Setup isn't finished", 503);
     }
-    const reserved = await reserveUnlockAttempt();
+    const body = unlockBodySchema.safeParse(await readJson(request, 2048));
+    const reserved = await reserveUnlockAttempt(unlockClientKey(request));
     if (!reserved) {
       return error("Too many attempts. Try again later.", 429);
     }
-    const body = unlockBodySchema.safeParse(await readJson(request));
     const given = body.success ? body.data.password : "";
     const expected = process.env.ADMIN_PASSWORD ?? "";
     const ok = passwordsMatch(given, expected);

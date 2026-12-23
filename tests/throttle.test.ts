@@ -36,9 +36,9 @@ describe("unlock throttle", () => {
     expect(cookieFrom(good).startsWith("nhq_session=")).toBe(true);
   });
 
-  it("holds the global limit under parallel requests and stores no client address", async () => {
+  it("holds the global limit under parallel requests and stores no raw client address", async () => {
     await sql("delete from unlock_attempts");
-    const fillers = Array.from({ length: 990 }, () => "('global', false)").join(",");
+    const fillers = Array.from({ length: 990 }, () => "('other-visitor', false)").join(",");
     await sql(`insert into unlock_attempts (client_key, success) values ${fillers}`);
 
     const responses = await Promise.all(Array.from({ length: 20 }, () => wrongUnlock()));
@@ -52,6 +52,30 @@ describe("unlock throttle", () => {
     expect(Number(failed[0]?.n ?? 0)).toBe(1000);
 
     const keys = await sql<{ client_key: string }>("select distinct client_key from unlock_attempts");
-    expect(keys.map((row) => row.client_key)).toEqual(["global"]);
+    expect(keys.some((row) => row.client_key.includes("."))).toBe(false);
+  });
+
+  it("stops one visitor without locking everyone else", async () => {
+    await sql("delete from unlock_attempts");
+    const noisy = () =>
+      unlock(
+        new Request("http://local/api/unlock", {
+          method: "POST",
+          headers: { ...mutateHeaders(), "x-forwarded-for": "203.0.113.9" },
+          body: JSON.stringify({ password: "wrong-password" }),
+        }),
+      );
+    for (let i = 0; i < 80; i += 1) {
+      expect((await noisy()).status).toBe(401);
+    }
+    expect((await noisy()).status).toBe(429);
+    const other = await unlock(
+      new Request("http://local/api/unlock", {
+        method: "POST",
+        headers: { ...mutateHeaders(), "x-forwarded-for": "203.0.113.10" },
+        body: JSON.stringify({ password: TEST_PASSWORD }),
+      }),
+    );
+    expect(other.status).toBe(200);
   });
 });
