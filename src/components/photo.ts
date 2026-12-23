@@ -1,0 +1,78 @@
+const MAX_EDGE = 1600;
+const MAX_BYTES = 2_800_000;
+
+async function decodeToCanvas(file: File): Promise<HTMLCanvasElement> {
+  if (typeof createImageBitmap === "function") {
+    try {
+      const bitmap = await createImageBitmap(file);
+      try {
+        return drawScaled(bitmap, bitmap.width, bitmap.height);
+      } finally {
+        bitmap.close();
+      }
+    } catch {
+      // Fall through to HTMLImageElement for formats Safari decodes via <img>
+    }
+  }
+
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Could not read that photo."));
+      el.src = url;
+    });
+    return drawScaled(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function drawScaled(
+  source: CanvasImageSource,
+  width: number,
+  height: number,
+): HTMLCanvasElement {
+  const longest = Math.max(width, height, 1);
+  const scale = longest > MAX_EDGE ? MAX_EDGE / longest : 1;
+  const targetW = Math.max(1, Math.round(width * scale));
+  const targetH = Math.max(1, Math.round(height * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas is unavailable in this browser.");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, targetW, targetH);
+  ctx.drawImage(source, 0, 0, targetW, targetH);
+  return canvas;
+}
+
+function canvasToJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) reject(new Error("Could not encode photo as JPEG."));
+        else resolve(blob);
+      },
+      "image/jpeg",
+      quality,
+    );
+  });
+}
+
+export async function prepareReceiptPhoto(file: File): Promise<File> {
+  const canvas = await decodeToCanvas(file);
+  let quality = 0.85;
+  let blob = await canvasToJpeg(canvas, quality);
+  while (blob.size > MAX_BYTES && quality > 0.45) {
+    quality = Math.max(0.45, quality - 0.12);
+    blob = await canvasToJpeg(canvas, quality);
+  }
+  if (blob.size > 3_000_000) {
+    throw new Error("Photo is still larger than 3 MB after scaling.");
+  }
+  const baseName = file.name.replace(/\.[^.]+$/, "") || "receipt";
+  return new File([blob], `${baseName}.jpg`, { type: "image/jpeg" });
+}
