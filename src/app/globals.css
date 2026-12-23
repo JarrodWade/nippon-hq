@@ -1,6 +1,8 @@
 @import "tailwindcss";
 
 :root {
+  --app-header-h: 6.6rem;
+  --app-toast-h: 0px;
   --bg: #ffffff;
   --surface: #f5f6f8;
   --surface-elevated: #ffffff;
@@ -60,7 +62,11 @@ body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overscroll-behavior-y: none;
-  scroll-padding-top: calc(env(safe-area-inset-top, 0px) + 7.25rem);
+}
+
+#app-scroll {
+  scroll-padding-top: 5rem;
+  overscroll-behavior-y: contain;
 }
 
 button,

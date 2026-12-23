@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { City, Flight, Idea, IdeaCategory, Member, Stay } from "@/lib/contract";
 import { assignedNames, groupFlightsByPerson } from "@/lib/flight-people";
 import { googleMapsSearchUrl } from "@/lib/places/links";
@@ -45,6 +45,140 @@ function CollapsePanel({ open, children }: { open: boolean; children: ReactNode 
   return (
     <div className="collapse-panel" data-open={open ? "true" : "false"}>
       <div>{children}</div>
+    </div>
+  );
+}
+
+function appScroller(): HTMLElement | null {
+  return document.getElementById("app-scroll");
+}
+
+function stickScrollTop(scroller: HTMLElement, strip: HTMLElement): number {
+  return scroller.scrollTop + (strip.getBoundingClientRect().top - scroller.getBoundingClientRect().top);
+}
+
+function scrollDayIntoPlace(day: number) {
+  const el = document.getElementById(`day-${day}`);
+  const scroller = appScroller();
+  const strip = document.getElementById("date-strip");
+  const pane = document.getElementById("city-itinerary");
+  if (!el) return;
+  if (!scroller || !strip || !pane) {
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
+  const stickAt = Math.max(0, stickScrollTop(scroller, strip));
+  scroller.scrollTo({ top: stickAt, behavior: "smooth" });
+  const started = performance.now();
+  const settle = () => {
+    const locked = pane.dataset.locked === "true";
+    const stuck = Math.abs(scroller.scrollTop - stickAt) < 2;
+    if ((!locked || !stuck) && performance.now() - started < 700) {
+      requestAnimationFrame(settle);
+      return;
+    }
+    scroller.scrollTop = stickAt;
+    const top = el.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop;
+    pane.scrollTo({ top: Math.max(0, top - 8), behavior: "smooth" });
+  };
+  requestAnimationFrame(settle);
+}
+
+function CityItinerary({ children }: { children: ReactNode }) {
+  const paneRef = useRef<HTMLDivElement | null>(null);
+  const stickAtRef = useRef(0);
+  const [locked, setLocked] = useState(false);
+  const [paneHeight, setPaneHeight] = useState<number | null>(null);
+
+  useLayoutEffect(() => {
+    const scroller = appScroller();
+    const strip = document.getElementById("date-strip");
+    if (!scroller || !strip) return;
+
+    const measure = () => {
+      setPaneHeight(Math.max(180, scroller.clientHeight - strip.offsetHeight));
+      if (strip.getBoundingClientRect().top > scroller.getBoundingClientRect().top + 1) {
+        stickAtRef.current = Math.max(0, stickScrollTop(scroller, strip));
+      }
+    };
+    const onScroll = () => {
+      if (strip.getBoundingClientRect().top <= scroller.getBoundingClientRect().top + 1) {
+        setLocked(true);
+      }
+    };
+    measure();
+    onScroll();
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", measure);
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    observer.observe(strip);
+    return () => {
+      scroller.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", measure);
+      observer.disconnect();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const scroller = appScroller();
+    const pane = paneRef.current;
+    if (!scroller || !pane) return;
+    if (!locked) {
+      scroller.style.overflowY = "";
+      pane.dataset.locked = "false";
+      return;
+    }
+
+    const strip = document.getElementById("date-strip");
+    if (strip && stickAtRef.current <= 0) {
+      stickAtRef.current = Math.max(0, stickScrollTop(scroller, strip));
+    }
+    scroller.scrollTop = stickAtRef.current;
+    scroller.style.overflowY = "hidden";
+    pane.dataset.locked = "true";
+    let lastY = 0;
+
+    const unlockAndScroll = (dy: number) => {
+      scroller.style.overflowY = "";
+      pane.dataset.locked = "false";
+      setLocked(false);
+      scroller.scrollTop = Math.max(0, scroller.scrollTop - dy);
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (pane.scrollTop <= 0 && event.deltaY < 0) unlockAndScroll(-event.deltaY);
+    };
+    const onTouchStart = (event: TouchEvent) => {
+      lastY = event.touches[0]?.clientY ?? 0;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      const y = event.touches[0]?.clientY ?? lastY;
+      const dy = y - lastY;
+      lastY = y;
+      if (pane.scrollTop <= 0 && dy > 0) unlockAndScroll(dy);
+    };
+
+    pane.addEventListener("wheel", onWheel, { passive: true });
+    pane.addEventListener("touchstart", onTouchStart, { passive: true });
+    pane.addEventListener("touchmove", onTouchMove, { passive: true });
+    return () => {
+      scroller.style.overflowY = "";
+      pane.dataset.locked = "false";
+      pane.removeEventListener("wheel", onWheel);
+      pane.removeEventListener("touchstart", onTouchStart);
+      pane.removeEventListener("touchmove", onTouchMove);
+    };
+  }, [locked]);
+
+  return (
+    <div
+      id="city-itinerary"
+      ref={paneRef}
+      data-locked={locked ? "true" : "false"}
+      className={locked ? "overscroll-contain pt-2" : undefined}
+      style={locked && paneHeight ? { height: paneHeight, overflowY: "auto" } : undefined}
+    >
+      {children}
     </div>
   );
 }
@@ -576,9 +710,115 @@ export function TripView() {
   const theme = selectedCity ? getCityTheme(selectedCity.name) : null;
   const tripRange = deriveTripDateRange(cities);
   const nextFlight = flights.find((flight) => flight.departAt) ?? flights[0] ?? null;
+  const backlogSection =
+    selectedCity || wholeTrip ? (
+      <section className="mt-5">
+        <div className="flex items-center justify-between gap-2">
+          <h2>
+            <SectionLabel icon={<PinIcon />}>Backlog</SectionLabel>
+          </h2>
+        </div>
+
+        <form onSubmit={(e) => void quickAdd(e)} className="mt-2">
+          <label htmlFor="quick-idea" className="block text-sm font-semibold text-[var(--ink)]">
+            Add an idea
+          </label>
+          <p className="mt-0.5 text-xs text-[var(--ink-muted)]">Search a place or type a title, then save it.</p>
+          <div className="mt-1.5 flex gap-2">
+            <input
+              id="quick-idea"
+              type="text"
+              value={quickTitle}
+              onChange={(e) => setQuickTitle(e.target.value)}
+              placeholder="Search a place or add an idea"
+              autoComplete="off"
+              className="min-h-[46px] min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
+            />
+            <button
+              type="submit"
+              disabled={adding || !quickTitle.trim()}
+              className="min-h-[46px] shrink-0 rounded-xl bg-[var(--ink)] px-3.5 text-sm font-semibold text-[var(--bg)] disabled:opacity-40"
+            >
+              Add
+            </button>
+          </div>
+          <PlaceSuggest
+            query={quickTitle}
+            city={wholeTrip ? null : selectedCity?.name}
+            onPick={(hit) => {
+              setQuickTitle(hit.name);
+              void quickAdd({ preventDefault() {} } as FormEvent, {
+                title: hit.name,
+                area: hit.area,
+                mapUrl: hit.mapsUrl,
+              });
+            }}
+          />
+          <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Category for the new idea">
+            {IDEA_CATEGORIES.map((cat) => (
+              <button
+                key={cat.value}
+                type="button"
+                aria-pressed={quickCategory === cat.value}
+                onClick={() => setQuickCategory(cat.value)}
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold ${
+                  quickCategory === cat.value
+                    ? "border-transparent bg-[var(--ink)] text-[var(--bg)]"
+                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
+                }`}
+              >
+                <CategoryIcon category={cat.value} className="h-3.5 w-3.5" />
+                {cat.label}
+              </button>
+            ))}
+          </div>
+        </form>
+
+        {backlog.length > 0 ? (
+          <div className="mt-3 flex items-center gap-2">
+            <label htmlFor="backlog-filter" className="text-sm text-[var(--ink-muted)]">
+              Show
+            </label>
+            <select
+              id="backlog-filter"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value as "all" | IdeaCategory)}
+              className="min-h-[44px] w-full max-w-[12rem] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)]"
+            >
+              <option value="all">All</option>
+              {IDEA_CATEGORIES.map((cat) => (
+                <option key={cat.value} value={cat.value}>
+                  {cat.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
+
+        {filteredBacklog.length === 0 ? (
+          <p className="mt-3 text-sm text-[var(--ink-muted)]">
+            {backlog.length === 0 ? "Nothing in the backlog yet." : "No ideas in this category."}
+          </p>
+        ) : (
+          <div className="mt-3 space-y-2">
+            {filteredBacklog.map((idea) => (
+              <IdeaRow
+                key={idea.id}
+                idea={idea}
+                city={selectedCity}
+                onOpen={() => {
+                  if (!requireMember()) return;
+                  setIdeaEditor({ open: true, idea });
+                }}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+    ) : null;
 
   return (
-    <main className="flex-1 safe-x pt-4 pb-28">
+    <main className="flex-1 safe-x pt-4 pb-10">
       <SafariHomeScreenHint />
 
       {loading && !bootstrap ? (
@@ -793,12 +1033,13 @@ export function TripView() {
                   });
                   setActiveDay(day);
                   requestAnimationFrame(() => {
-                    document.getElementById(`day-${day}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    scrollDayIntoPlace(day);
                   });
                 }}
               />
 
-              <div className="mt-4 scroll-mt-32">
+              <CityItinerary key={selectedCity.id}>
+              <div className="mt-4">
                 <div className="flex items-center justify-between gap-2">
                   <h2>
                     <SectionLabel icon={<BedIcon />}>Hotel</SectionLabel>
@@ -859,7 +1100,7 @@ export function TripView() {
                         <div
                           key={n}
                           id={`day-${n}`}
-                          className={`scroll-mt-44 rounded-2xl border bg-[var(--surface)] p-3 ${
+                          className={`scroll-mt-2 rounded-2xl border bg-[var(--surface)] p-3 ${
                             activeDay === n || date === today ? "border-[var(--tokyo)]" : "border-[var(--border)]"
                           }`}
                         >
@@ -943,6 +1184,8 @@ export function TripView() {
                   </div>
                 )}
               </div>
+              {backlogSection}
+              </CityItinerary>
             </section>
           ) : null}
 
@@ -971,111 +1214,7 @@ export function TripView() {
             </section>
           ) : null}
 
-          {selectedCity || wholeTrip ? (
-            <section className="mt-5">
-              <div className="flex items-center justify-between gap-2">
-                <h2>
-                  <SectionLabel icon={<PinIcon />}>Backlog</SectionLabel>
-                </h2>
-              </div>
-
-              <form onSubmit={(e) => void quickAdd(e)} className="mt-2">
-                <label htmlFor="quick-idea" className="block text-sm font-semibold text-[var(--ink)]">
-                  Add an idea
-                </label>
-                <p className="mt-0.5 text-xs text-[var(--ink-muted)]">Search a place or type a title, then save it.</p>
-                <div className="mt-1.5 flex gap-2">
-                  <input
-                    id="quick-idea"
-                    type="text"
-                    value={quickTitle}
-                    onChange={(e) => setQuickTitle(e.target.value)}
-                    placeholder="Search a place or add an idea"
-                    autoComplete="off"
-                    className="min-h-[46px] min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={adding || !quickTitle.trim()}
-                    className="min-h-[46px] shrink-0 rounded-xl bg-[var(--ink)] px-3.5 text-sm font-semibold text-[var(--bg)] disabled:opacity-40"
-                  >
-                    Add
-                  </button>
-                </div>
-                <PlaceSuggest
-                  query={quickTitle}
-                  city={wholeTrip ? null : selectedCity?.name}
-                  onPick={(hit) => {
-                    setQuickTitle(hit.name);
-                    void quickAdd({ preventDefault() {} } as FormEvent, {
-                      title: hit.name,
-                      area: hit.area,
-                      mapUrl: hit.mapsUrl,
-                    });
-                  }}
-                />
-                <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Category for the new idea">
-                  {IDEA_CATEGORIES.map((cat) => (
-                    <button
-                      key={cat.value}
-                      type="button"
-                      aria-pressed={quickCategory === cat.value}
-                      onClick={() => setQuickCategory(cat.value)}
-                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold ${
-                        quickCategory === cat.value
-                          ? "border-transparent bg-[var(--ink)] text-[var(--bg)]"
-                          : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
-                      }`}
-                    >
-                      <CategoryIcon category={cat.value} className="h-3.5 w-3.5" />
-                      {cat.label}
-                    </button>
-                  ))}
-                </div>
-              </form>
-
-              {backlog.length > 0 ? (
-                <div className="mt-3 flex items-center gap-2">
-                  <label htmlFor="backlog-filter" className="text-sm text-[var(--ink-muted)]">
-                    Show
-                  </label>
-                  <select
-                    id="backlog-filter"
-                    value={categoryFilter}
-                    onChange={(e) => setCategoryFilter(e.target.value as "all" | IdeaCategory)}
-                    className="min-h-[44px] w-full max-w-[12rem] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)]"
-                  >
-                    <option value="all">All</option>
-                    {IDEA_CATEGORIES.map((cat) => (
-                      <option key={cat.value} value={cat.value}>
-                        {cat.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ) : null}
-
-              {filteredBacklog.length === 0 ? (
-                <p className="mt-3 text-sm text-[var(--ink-muted)]">
-                  {backlog.length === 0 ? "Nothing in the backlog yet." : "No ideas in this category."}
-                </p>
-              ) : (
-                <div className="mt-3 space-y-2">
-                  {filteredBacklog.map((idea) => (
-                    <IdeaRow
-                      key={idea.id}
-                      idea={idea}
-                      city={selectedCity}
-                      onOpen={() => {
-                        if (!requireMember()) return;
-                        setIdeaEditor({ open: true, idea });
-                      }}
-                    />
-                  ))}
-                </div>
-              )}
-            </section>
-          ) : null}
+          {wholeTrip ? backlogSection : null}
         </>
       )}
 

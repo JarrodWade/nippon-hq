@@ -63,7 +63,7 @@ function ExpenseEntry() {
       if (draftId) {
         showToast("Draft ready");
         window.setTimeout(() => {
-          document.getElementById(`expense-${draftId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+          document.getElementById(`expense-${draftId}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
         }, 80);
       } else {
         showToast("Sent");
@@ -176,7 +176,7 @@ export function ExpensesView() {
   }, [expenses]);
 
   return (
-    <main className="flex-1 safe-x pt-4 pb-28">
+    <main className="flex-1 safe-x pt-4 pb-10">
       <div>
         <h1 className="text-xl font-extrabold tracking-tight text-[var(--ink)]">Expenses</h1>
       </div>
@@ -274,7 +274,7 @@ export function ExpensesView() {
       ) : (
         <div className="mt-4 space-y-3">
           {filtered.map((expense) => (
-            <div key={expense.id} id={`expense-${expense.id}`}>
+            <div key={expense.id} id={`expense-${expense.id}`} className="scroll-mt-2">
               <ExpenseCard expense={expense} />
             </div>
           ))}

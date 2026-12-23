@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Member, Trip } from "@/lib/contract";
 import { apiJson } from "./api";
 import { monthLabel } from "./city-theme";
@@ -432,10 +432,33 @@ export function TripShell({ children }: { children: ReactNode }) {
   const pendingDrafts = expenses.filter((e) => e.status === "draft" || e.status === "failed").length;
   const month = monthLabel(trip?.month ?? null);
   const subtitle = [trip?.windowNote, month].filter(Boolean).join(" · ") || "Japan trip";
+  const headerRef = useRef<HTMLElement | null>(null);
+  const toastRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const apply = () => {
+      const headerH = headerRef.current?.getBoundingClientRect().height ?? 0;
+      const toastH = toast ? (toastRef.current?.getBoundingClientRect().height ?? 0) : 0;
+      root.style.setProperty("--app-header-h", `${headerH}px`);
+      root.style.setProperty("--app-toast-h", `${toastH}px`);
+    };
+    apply();
+    const observer = new ResizeObserver(apply);
+    if (headerRef.current) observer.observe(headerRef.current);
+    if (toastRef.current) observer.observe(toastRef.current);
+    return () => {
+      observer.disconnect();
+      root.style.setProperty("--app-toast-h", "0px");
+    };
+  }, [toast]);
 
   return (
-    <div className="min-h-dvh bg-[var(--bg)] text-[var(--ink)] flex flex-col">
-      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)]/92 backdrop-blur-md safe-top">
+    <div className="flex h-dvh flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
+      <header
+        ref={headerRef}
+        className="z-30 shrink-0 border-b border-[var(--border)] bg-[var(--bg)] safe-top"
+      >
         <div className="mx-auto max-w-lg safe-x">
           <div className="flex h-14 items-center justify-between gap-2">
             <button
@@ -500,50 +523,53 @@ export function TripShell({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      <div className="mx-auto flex w-full max-w-lg flex-1 flex-col">
-        {children}
-      </div>
-
       {toast ? (
         <div
+          ref={toastRef}
           role="status"
           aria-live="polite"
-          className={`fixed right-4 left-4 z-40 mx-auto max-w-md ${
-            pathname.startsWith("/chat") ? "bottom-24" : "bottom-6"
-          }`}
+          className="z-40 shrink-0 border-b border-[var(--border)] bg-[var(--bg)]"
         >
-          <div
-            className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm font-medium shadow-lg ${
-              toast.tone === "error"
-                ? "border-[var(--danger)]/40 bg-[var(--danger-bg)] text-[var(--danger)]"
-                : "border-[var(--border)] bg-[var(--ink)] text-[var(--bg)]"
-            }`}
-          >
-            <span className="min-w-0 flex-1 break-words">{toast.message}</span>
-            {toast.action ? (
+          <div className="mx-auto max-w-lg safe-x py-2">
+            <div
+              className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-2 text-sm font-medium ${
+                toast.tone === "error"
+                  ? "border-[var(--danger)]/40 bg-[var(--danger-bg)] text-[var(--danger)]"
+                  : "border-[var(--border)] bg-[var(--ink)] text-[var(--bg)]"
+              }`}
+            >
+              <span className="min-w-0 flex-1 break-words">{toast.message}</span>
+              {toast.action ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fn = toast.action?.onAction;
+                    dismissToast();
+                    if (fn) void fn();
+                  }}
+                  className="min-h-[44px] shrink-0 rounded-lg bg-[var(--tokyo)] px-3 text-xs font-bold text-white"
+                >
+                  {toast.action.label}
+                </button>
+              ) : null}
               <button
                 type="button"
-                onClick={() => {
-                  const fn = toast.action?.onAction;
-                  dismissToast();
-                  if (fn) void fn();
-                }}
-                className="min-h-[44px] shrink-0 rounded-lg bg-[var(--tokyo)] px-3 text-xs font-bold text-white"
+                onClick={dismissToast}
+                aria-label="Dismiss notification"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full opacity-75 hover:opacity-100"
               >
-                {toast.action.label}
+                ×
               </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={dismissToast}
-              aria-label="Dismiss notification"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full opacity-75 hover:opacity-100"
-            >
-              ×
-            </button>
+            </div>
           </div>
         </div>
       ) : null}
+
+      <div id="app-scroll" className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex min-h-full w-full max-w-lg flex-col">
+          {children}
+        </div>
+      </div>
 
       <NamePickerModal />
       <TripMenuSheet />

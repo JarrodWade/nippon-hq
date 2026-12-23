@@ -25,8 +25,8 @@ export function DateStrip({
 
   return (
     <div
-      className="sticky z-20 -mx-4 mt-3 flex gap-1.5 overflow-x-auto bg-[var(--bg)]/95 px-4 py-1.5 no-scrollbar backdrop-blur-md"
-      style={{ top: "calc(env(safe-area-inset-top, 0px) + 6.6rem)" }}
+      id="date-strip"
+      className="sticky top-0 z-20 -mx-4 mt-3 flex gap-1.5 overflow-x-auto border-b border-[var(--border)] bg-[var(--bg)] px-4 py-1.5 no-scrollbar"
       role="tablist"
       aria-label="Trip days"
     >
