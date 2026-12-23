@@ -33,12 +33,178 @@ export function parseNoteDate(text: string): string | null {
   return null;
 }
 
-/** Keep a booking date only when it is already a calendar day, or starts with one. */
-export function normalizeImportDate(value: string | null | undefined): string | null {
-  if (!value) return null;
-  const iso = value.trim().match(/(20\d{2}-\d{2}-\d{2})/);
-  if (iso && isCalendarDate(iso[1]!)) return iso[1]!;
+export type ImportDateContext = {
+  tripYear?: number | null;
+  tripMonth?: number | null;
+  windowStart?: string | null;
+  windowEnd?: string | null;
+  now?: Date;
+};
+
+const MONTH_INDEX: Record<string, number> = {
+  jan: 1,
+  january: 1,
+  feb: 2,
+  february: 2,
+  mar: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  jun: 6,
+  june: 6,
+  jul: 7,
+  july: 7,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  dec: 12,
+  december: 12,
+};
+
+const MONTH_NAME =
+  "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+const WEEKDAY = "(?:sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?|fri(?:day)?|sat(?:urday)?)";
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function calendarOrNull(year: number, month: number, day: number): string | null {
+  const value = `${year}-${pad2(month)}-${pad2(day)}`;
+  return isCalendarDate(value) ? value : null;
+}
+
+function monthNumber(name: string): number | null {
+  return MONTH_INDEX[name.toLowerCase()] ?? null;
+}
+
+/** Year to use when a booking screenshot shows a month and day with no year. */
+export function tripDateContext(input: {
+  cities: { startDate: string | null; endDate: string | null }[];
+  tripMonth: number | null;
+  now?: Date;
+}): ImportDateContext {
+  const starts = input.cities.map((city) => city.startDate).filter((value): value is string => Boolean(value)).sort();
+  const ends = input.cities
+    .map((city) => city.endDate ?? city.startDate)
+    .filter((value): value is string => Boolean(value))
+    .sort();
+  const windowStart = starts[0] ?? null;
+  const windowEnd = ends[ends.length - 1] ?? null;
+  const now = input.now ?? new Date();
+  let tripYear = windowStart ? Number(windowStart.slice(0, 4)) : null;
+  if (tripYear == null && input.tripMonth) {
+    const year = now.getUTCFullYear();
+    const month = now.getUTCMonth() + 1;
+    tripYear = input.tripMonth < month ? year + 1 : year;
+  }
+  return {
+    tripYear,
+    tripMonth: input.tripMonth,
+    windowStart,
+    windowEnd,
+    now,
+  };
+}
+
+function inferYear(month: number, day: number, context?: ImportDateContext): number | null {
+  const now = context?.now ?? new Date();
+  const years = new Set<number>();
+  if (context?.tripYear) {
+    years.add(context.tripYear - 1);
+    years.add(context.tripYear);
+    years.add(context.tripYear + 1);
+  } else {
+    years.add(now.getUTCFullYear());
+    years.add(now.getUTCFullYear() + 1);
+  }
+  const target =
+    context?.windowStart ??
+    (context?.tripYear && context.tripMonth
+      ? `${context.tripYear}-${pad2(context.tripMonth)}-01`
+      : calendarDateInZone("UTC", now));
+  let best: { year: number; distance: number } | null = null;
+  for (const year of years) {
+    const candidate = calendarOrNull(year, month, day);
+    if (!candidate) continue;
+    const distance = Math.abs(daysBetween(target, candidate));
+    if (!best || distance < best.distance) best = { year, distance };
+  }
+  return best?.year ?? null;
+}
+
+function parseNamedDate(text: string, context?: ImportDateContext): string | null {
+  const named = text.match(
+    new RegExp(
+      `\\b(?:${WEEKDAY},?\\s+)?(${MONTH_NAME})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(20\\d{2}))?\\b`,
+      "i",
+    ),
+  );
+  if (named) {
+    const month = monthNumber(named[1]!);
+    const day = Number(named[2]);
+    const year = named[3] ? Number(named[3]) : month ? inferYear(month, day, context) : null;
+    if (month && year) return calendarOrNull(year, month, day);
+  }
+  const dayFirst = text.match(
+    new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${MONTH_NAME})\\.?(?:,?\\s+(20\\d{2}))?\\b`, "i"),
+  );
+  if (dayFirst) {
+    const day = Number(dayFirst[1]);
+    const month = monthNumber(dayFirst[2]!);
+    const year = dayFirst[3] ? Number(dayFirst[3]) : month ? inferYear(month, day, context) : null;
+    if (month && year) return calendarOrNull(year, month, day);
+  }
   return null;
+}
+
+/** Turn a booking date into YYYY-MM-DD, including values such as "Sun, Feb 21". */
+export function normalizeImportDate(value: string | null | undefined, context?: ImportDateContext): string | null {
+  if (!value) return null;
+  const text = value.trim();
+  if (!text) return null;
+  const iso = text.match(/(20\d{2}-\d{2}-\d{2})/);
+  if (iso && isCalendarDate(iso[1]!)) return iso[1]!;
+  return parseNamedDate(text, context);
+}
+
+const CHECK_IN_LABEL = /^check[\s-]*in\b[:\s]*(.*)$/i;
+const CHECK_OUT_LABEL = /^check[\s-]*out\b[:\s]*(.*)$/i;
+
+function dateFromLabel(lines: string[], index: number, rest: string, context?: ImportDateContext): string | null {
+  const sameLine = normalizeImportDate(rest, context);
+  if (sameLine) return sameLine;
+  for (let next = index + 1; next < lines.length && next <= index + 2; next += 1) {
+    const line = lines[next]!;
+    if (!line || CHECK_IN_LABEL.test(line) || CHECK_OUT_LABEL.test(line)) break;
+    const parsed = normalizeImportDate(line, context);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
+/** Read Check-in / Checkout labels when the date is on the same line or the next line. */
+export function parseLabeledStayDates(
+  text: string,
+  context?: ImportDateContext,
+): { checkIn: string | null; checkOut: string | null } {
+  const lines = text.split(/\r?\n/).map((line) => line.trim());
+  let checkIn: string | null = null;
+  let checkOut: string | null = null;
+  for (const [index, line] of lines.entries()) {
+    const inbound = line.match(CHECK_IN_LABEL);
+    if (inbound && !checkIn) checkIn = dateFromLabel(lines, index, inbound[1] ?? "", context);
+    const outbound = line.match(CHECK_OUT_LABEL);
+    if (outbound && !checkOut) checkOut = dateFromLabel(lines, index, outbound[1] ?? "", context);
+  }
+  return { checkIn, checkOut };
 }
 
 function utcDay(value: string): number {

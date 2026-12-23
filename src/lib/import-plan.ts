@@ -2,9 +2,15 @@ import { z } from "zod";
 import { findCity, mentionedCity } from "./city-match";
 import { ideaCategorySchema, type City, type ImportItem, type Member } from "./contract";
 import { assignedNames, formatTravelers } from "./flight-people";
-import { normalizeImportDate, parseNoteDate } from "./dates";
+import {
+  normalizeImportDate,
+  parseLabeledStayDates,
+  parseNoteDate,
+  tripDateContext,
+  type ImportDateContext,
+} from "./dates";
 import { LLM_LIMIT_MESSAGE, reserveLlmCall } from "./llm-budget";
-import { listCities } from "./plan";
+import { getTrip, listCities } from "./plan";
 import { listMembers, llmConfigured } from "./store";
 import { prepareImportText } from "./whatsapp-export";
 import { xaiRespond } from "./xai";
@@ -52,24 +58,51 @@ function blankItem(partial: Partial<ImportItem> & Pick<ImportItem, "kind" | "tit
   };
 }
 
-function demoImport(text: string, cities: City[]): ImportItem[] {
-  const items: ImportItem[] = [];
-  const hotel = text.match(/(?:hotel|stay|inn)\s*[:\-]?\s*([^\n]+)/i);
-  if (hotel?.[1]) {
-    const title = hotel[1]
+const GENERIC_STAY_TITLE = /^(details|reservation|upcoming stay details|your reservation)$/i;
+const SKIP_STAY_LINE =
+  /^(upcoming stay details|your reservation|manage|dining options|view all|confirmation\s*#?.*|check[\s-]*in\b.*|check[\s-]*out\b.*|\d+\s+nights?\b.*|world of hyatt.*|\d+\s+king bed)$/i;
+
+function hotelTitleFromText(text: string): string | null {
+  const labeled = text.match(/(?:hotel|stay|inn)\s*[:\-]?\s*([^\n]+)/i);
+  if (labeled?.[1]) {
+    const title = labeled[1]
       .trim()
       .replace(/,?\s*check-?in\b.*$/i, "")
       .replace(/,?\s*check-?out\b.*$/i, "")
       .replace(/[,\s]+$/, "")
-      .slice(0, 160) || hotel[1].trim().slice(0, 160);
-    const dates = [...text.matchAll(/\b(20\d{2}-\d{2}-\d{2})\b/g)].map((match) => match[1]!);
+      .slice(0, 160);
+    if (title && !GENERIC_STAY_TITLE.test(title)) return title;
+  }
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const nameLines: string[] = [];
+  for (const line of lines) {
+    if (/^check[\s-]*in\b/i.test(line) || /^check[\s-]*out\b/i.test(line)) break;
+    if (SKIP_STAY_LINE.test(line) || GENERIC_STAY_TITLE.test(line)) continue;
+    if (/confirmation/i.test(line) || /^\+?\d[\d\s().-]{6,}$/.test(line)) continue;
+    if (nameLines.length > 0 && (/,/.test(line) || /\d{3,}/.test(line) || /minato-ku|tokyo \d/i.test(line))) break;
+    if (line.length < 3 || line.length > 80) continue;
+    if (nameLines.length === 0 && (/,/.test(line) || /\d{5,}/.test(line))) continue;
+    nameLines.push(line);
+    if (nameLines.join(" ").length >= 80) break;
+  }
+  const title = nameLines.join(" ").slice(0, 160);
+  return title || null;
+}
+
+function demoImport(text: string, cities: City[], dates: ImportDateContext): ImportItem[] {
+  const items: ImportItem[] = [];
+  const labeledStay = parseLabeledStayDates(text, dates);
+  const hotelWord = /(?:hotel|stay|inn)\b/i.test(text);
+  const title = hotelTitleFromText(text);
+  if (title && (hotelWord || labeledStay.checkIn || labeledStay.checkOut)) {
+    const isoDates = [...text.matchAll(/\b(20\d{2}-\d{2}-\d{2})\b/g)].map((match) => match[1]!);
     items.push(
       blankItem({
         kind: "hotel",
         title,
         city: mentionedCity(cities, `${title} ${text}`)?.name ?? cities[0]?.name ?? null,
-        checkIn: dates[0] ?? parseNoteDate(text),
-        checkOut: dates[1] ?? null,
+        checkIn: labeledStay.checkIn ?? isoDates[0] ?? parseNoteDate(text),
+        checkOut: labeledStay.checkOut ?? isoDates[1] ?? null,
       }),
     );
   }
@@ -109,6 +142,8 @@ export async function previewImport(input: {
 }): Promise<{ items: ImportItem[]; demo: boolean; whatsapp: boolean; truncated: boolean }> {
   const cities = await listCities();
   const members = await listMembers();
+  const trip = await getTrip();
+  const dates = tripDateContext({ cities, tripMonth: trip.month });
   const imageDataUrls = [...(input.imageDataUrls ?? []), ...(input.imageDataUrl ? [input.imageDataUrl] : [])];
   const prepared = input.text.trim() || input.filename ? prepareImportText(input.text, input.filename ?? "") : { text: "", whatsapp: false, truncated: false };
   if (!llmConfigured()) {
@@ -116,7 +151,7 @@ export async function previewImport(input: {
       throw Object.assign(new Error("Paste the confirmation text for now. Screenshot reading needs the trip assistant."), { status: 400 });
     }
     return {
-      items: demoImport(prepared.text, cities).map((item) => placeItem(item, cities, members)),
+      items: demoImport(prepared.text, cities, dates).map((item) => placeItem(item, cities, members, dates, prepared.text)),
       demo: true,
       whatsapp: prepared.whatsapp,
       truncated: prepared.truncated,
@@ -125,18 +160,32 @@ export async function previewImport(input: {
   if (!(await reserveLlmCall(input.sessionHash))) {
     throw Object.assign(new Error(LLM_LIMIT_MESSAGE), { status: 429 });
   }
-  const cityNames = cities.map((city) => city.name).join(", ") || "none yet";
   const memberNames = members.map((member) => member.name).join(", ") || "none yet";
+  const cityDates =
+    cities
+      .map((city) => {
+        const span = [city.startDate, city.endDate].filter(Boolean).join(" to ");
+        return span ? `${city.name} ${span}` : city.name;
+      })
+      .join(", ") || "none yet";
+  const tripYearHint = dates.tripYear
+    ? `Trip year: ${dates.tripYear}${dates.tripMonth ? `, trip month: ${dates.tripMonth}` : ""}.`
+    : dates.tripMonth
+      ? `Trip month: ${dates.tripMonth}.`
+      : "";
   const content: ({ type: "input_text"; text: string } | { type: "input_image"; image_url: string; detail: "high" })[] = [
     {
       type: "input_text",
       text: [
         "Extract trip items from this booking text, screenshot, or group chat notes.",
         "Return hotels, flights, and places or activities.",
-        `Cities already on the trip: ${cityNames}. Use one of those names when it fits.`,
+        `Cities already on the trip: ${cityDates}. Use one of those names when it fits.`,
+        tripYearHint,
         `People on the trip: ${memberNames}. For flight travelers, use those first names.`,
         "Airline tickets often write one passenger as LAST/FIRST, such as WADE/JARROD. That is one person, not a separate traveler named Wade.",
         "Chat lines may start with a sender name. Ignore greetings and jokes. Keep hotels, flights, reservations, and places the group wants to visit.",
+        "Hotel screenshots often put Check-in and Checkout on the left and the dates on the right, or put the date on the next line. Read both dates.",
+        "Return checkIn and checkOut as YYYY-MM-DD. If a stay date has no year, use the trip year.",
         "Use null for unknown fields. Do not invent confirmation numbers or prices.",
         prepared.text ? `Text:\n${prepared.text}` : "No pasted text.",
         imageDataUrls.length > 1 ? `There are ${imageDataUrls.length} photos. Read every photo.` : "",
@@ -208,18 +257,25 @@ export async function previewImport(input: {
   const parsed = resultSchema.safeParse(JSON.parse(result.text || "{\"items\":[]}"));
   if (!parsed.success) throw Object.assign(new Error("Could not read that import"), { status: 502 });
   return {
-    items: parsed.data.items.map((item) => placeItem(item, cities, members)),
+    items: parsed.data.items.map((item) => placeItem(item, cities, members, dates, prepared.text)),
     demo: false,
     whatsapp: prepared.whatsapp,
     truncated: prepared.truncated,
   };
 }
 
-function placeItem(item: ImportItem, cities: City[], members: Member[]): ImportItem {
+function placeItem(
+  item: ImportItem,
+  cities: City[],
+  members: Member[],
+  dates: ImportDateContext,
+  sourceText: string,
+): ImportItem {
+  const labeled = item.kind === "hotel" ? parseLabeledStayDates(sourceText, dates) : { checkIn: null, checkOut: null };
   const dated = {
     ...item,
-    checkIn: normalizeImportDate(item.checkIn),
-    checkOut: normalizeImportDate(item.checkOut),
+    checkIn: normalizeImportDate(item.checkIn, dates) ?? labeled.checkIn,
+    checkOut: normalizeImportDate(item.checkOut, dates) ?? labeled.checkOut,
   };
   if (dated.kind === "flight") {
     const matched = assignedNames(dated.travelers ?? "", members);
