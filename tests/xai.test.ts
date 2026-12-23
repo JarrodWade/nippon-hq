@@ -1,38 +1,73 @@
-import { createServer } from "node:http";
 import { describe, expect, it } from "vitest";
-import { xaiChat } from "../src/lib/xai";
+import { xaiRespond } from "../src/lib/xai";
+import { closeServer, completed, json, listen, messageOutput } from "./stub";
 
 describe("xAI client", () => {
-  it("calls the OpenAI-compatible chat completions endpoint", async () => {
-    const server = createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on("data", (c) => chunks.push(c as Buffer));
-      req.on("end", () => {
-        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { model: string; tools: unknown[] };
-        expect(req.url).toBe("/chat/completions");
-        expect(req.headers.authorization).toBe("Bearer test-xai-key");
-        expect(body.model).toBe("grok-4.7");
-        expect(body.tools.length).toBeGreaterThan(0);
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ choices: [{ message: { content: "Konbanwa", tool_calls: [] } }] }));
-      });
+  it("posts a Responses request with store false and reads annotation citations", async () => {
+    const stub = await listen((_req, res) => {
+      json(
+        res,
+        200,
+        completed(
+          [messageOutput("Konbanwa", [{ url: "https://example.com/sapporo" }])],
+          ["https://example.com/sapporo"],
+        ),
+      );
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("no port");
     process.env.XAI_API_KEY = "test-xai-key";
-    process.env.XAI_BASE_URL = `http://127.0.0.1:${address.port}`;
-    const result = await xaiChat({
-      messages: [{ role: "user", content: "hello" }],
+    process.env.XAI_BASE_URL = stub.url;
+    process.env.XAI_MODEL = "grok-4.7";
+    const result = await xaiRespond({
+      input: [{ role: "user", content: "hello" }],
       tools: [
         {
           type: "function",
-          function: { name: "read_itinerary", description: "Read", parameters: { type: "object", properties: {} } },
+          name: "read_trip",
+          description: "Read",
+          parameters: { type: "object", properties: {} },
         },
+        { type: "web_search", filters: { excluded_domains: ["tabelog.com"] } },
       ],
     });
-    expect(result.content).toBe("Konbanwa");
-    await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+    expect(stub.requests[0]?.url).toBe("/responses");
+    expect(stub.requests[0]?.headers.authorization).toBe("Bearer test-xai-key");
+    const body = JSON.parse(stub.requests[0]!.body) as {
+      store: boolean;
+      model: string;
+      include: string[];
+      max_turns: number;
+      tools: { type: string; filters?: { excluded_domains: string[] } }[];
+    };
+    expect(body.store).toBe(false);
+    expect(body.model).toBe("grok-4.7");
+    expect(body.include).toContain("reasoning.encrypted_content");
+    expect(body.max_turns).toBe(4);
+    expect(body.tools.some((tool) => tool.filters?.excluded_domains.includes("tabelog.com"))).toBe(true);
+    expect(result.text).toBe("Konbanwa");
+    expect(result.citations).toContain("https://example.com/sapporo");
+    await closeServer(stub.server);
+    delete process.env.XAI_API_KEY;
+    delete process.env.XAI_BASE_URL;
+    delete process.env.XAI_MODEL;
+  });
+
+  it("never puts the key or the response body in an error", async () => {
+    const stub = await listen((_req, res) => {
+      json(res, 500, { error: "secret-body-xyz", key: "test-xai-key" });
+    });
+    process.env.XAI_API_KEY = "test-xai-key";
+    process.env.XAI_BASE_URL = stub.url;
+    await expect(
+      xaiRespond({ input: [{ role: "user", content: "hello" }], tools: [] }),
+    ).rejects.toThrow("xAI returned 500");
+    try {
+      await xaiRespond({ input: [{ role: "user", content: "hello" }], tools: [] });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "";
+      expect(message).not.toContain("secret-body-xyz");
+      expect(message).not.toContain("test-xai-key");
+    }
+    await closeServer(stub.server);
     delete process.env.XAI_API_KEY;
     delete process.env.XAI_BASE_URL;
   });
