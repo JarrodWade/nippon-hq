@@ -30,7 +30,13 @@ export async function addMember(name: string): Promise<Member> {
   return member;
 }
 
+const IMAGE_CAP = 250;
+
 export async function saveImage(mime: string, bytes: Buffer): Promise<string> {
+  const rows = await sql<{ n: string }>("select count(*)::text as n from images");
+  if (Number(rows[0]?.n ?? 0) >= IMAGE_CAP) {
+    throw Object.assign(new Error("Photo storage is full"), { status: 429 });
+  }
   const id = newId();
   await sql("insert into images (id, mime, bytes) values ($1, $2, $3)", [id, mime, bytes]);
   return id;

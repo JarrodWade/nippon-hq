@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { xaiRespond } from "../src/lib/xai";
+import { xaiBaseUrl, xaiRespond } from "../src/lib/xai";
 import { closeServer, completed, json, listen, messageOutput } from "./stub";
 
 describe("xAI client", () => {
+  it("defaults to the Grok API host and rejects any other host", () => {
+    delete process.env.XAI_BASE_URL;
+    expect(xaiBaseUrl()).toBe("https://api.x.ai/v1");
+    process.env.XAI_BASE_URL = "https://api.grok.com/v1";
+    expect(xaiBaseUrl()).toBe("https://api.grok.com/v1");
+    process.env.XAI_BASE_URL = "https://example.com/v1";
+    expect(() => xaiBaseUrl()).toThrow(/Grok API host/);
+    delete process.env.XAI_BASE_URL;
+  });
+
   it("posts a Responses request with store false and reads annotation citations", async () => {
     const stub = await listen((_req, res) => {
       json(

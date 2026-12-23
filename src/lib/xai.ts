@@ -1,5 +1,7 @@
 const DEFAULT_MODEL = "grok-4.7";
-const DEFAULT_BASE = "https://api.grok.com/v1";
+/** Documented xAI API host: https://api.x.ai/v1 */
+const DEFAULT_BASE = "https://api.x.ai/v1";
+const ALLOWED_HOSTS = new Set(["api.grok.com", "us.api.grok.com", "api.x.ai"]);
 const TIMEOUT_MS = 60_000;
 
 /** Tabelog's terms bar reusing its content, so Grok never searches or opens it. */
@@ -58,7 +60,17 @@ export function xaiModel(): string {
 }
 
 export function xaiBaseUrl(): string {
-  return (process.env.XAI_BASE_URL?.trim() || DEFAULT_BASE).replace(/\/+$/, "");
+  const raw = (process.env.XAI_BASE_URL?.trim() || DEFAULT_BASE).replace(/\/+$/, "");
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error("XAI_BASE_URL is not a valid URL");
+  }
+  const loopback = url.hostname === "127.0.0.1" || url.hostname === "localhost";
+  if (loopback && (url.protocol === "http:" || url.protocol === "https:")) return raw;
+  if (url.protocol === "https:" && ALLOWED_HOSTS.has(url.hostname)) return raw;
+  throw new Error("XAI_BASE_URL must be the Grok API host");
 }
 
 export function webSearchTool(place?: { city?: string; region?: string; timeZone?: string } | null): XaiWebSearchTool {
