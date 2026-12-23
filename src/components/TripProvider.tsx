@@ -41,10 +41,6 @@ type TripContextValue = {
   setTripMenuOpen: (open: boolean) => void;
   historyOpen: boolean;
   setHistoryOpen: (open: boolean) => void;
-  findPlacesOpen: boolean;
-  findPlacesCityId: string | null;
-  openFindPlaces: (cityId: string | null) => void;
-  closeFindPlaces: () => void;
   requireMember: () => boolean;
   setMe: (member: Member) => void;
   addMemberLocal: (member: Member) => void;
@@ -117,8 +113,6 @@ export function TripProvider({ children }: { children: ReactNode }) {
   const [tripEditorOpen, setTripEditorOpen] = useState(false);
   const [tripMenuOpen, setTripMenuOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [findPlacesOpen, setFindPlacesOpen] = useState(false);
-  const [findPlacesCityId, setFindPlacesCityId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastItem | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastIdRef = useRef(0);
@@ -344,15 +338,6 @@ export function TripProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const openFindPlaces = useCallback((cityId: string | null) => {
-    setFindPlacesCityId(cityId);
-    setFindPlacesOpen(true);
-  }, []);
-
-  const closeFindPlaces = useCallback(() => {
-    setFindPlacesOpen(false);
-  }, []);
-
   const value = useMemo<TripContextValue>(
     () => ({
       bootstrap,
@@ -370,10 +355,6 @@ export function TripProvider({ children }: { children: ReactNode }) {
       setTripMenuOpen,
       historyOpen,
       setHistoryOpen,
-      findPlacesOpen,
-      findPlacesCityId,
-      openFindPlaces,
-      closeFindPlaces,
       requireMember,
       setMe,
       addMemberLocal,
@@ -403,10 +384,6 @@ export function TripProvider({ children }: { children: ReactNode }) {
       tripEditorOpen,
       tripMenuOpen,
       historyOpen,
-      findPlacesOpen,
-      findPlacesCityId,
-      openFindPlaces,
-      closeFindPlaces,
       requireMember,
       setMe,
       addMemberLocal,

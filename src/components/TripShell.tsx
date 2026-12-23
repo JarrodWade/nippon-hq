@@ -6,7 +6,6 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import type { Member, Trip } from "@/lib/contract";
 import { apiJson } from "./api";
 import { monthLabel } from "./city-theme";
-import { FindPlacesSheet } from "./FindPlacesSheet";
 import { HistorySheet } from "./HistorySheet";
 import { MemberAvatar } from "./MemberAvatar";
 import { ModalSheet, NipponLogoBadge } from "./StationBadge";
@@ -550,7 +549,6 @@ export function TripShell({ children }: { children: ReactNode }) {
       <TripMenuSheet />
       <TripEditorModal />
       <HistorySheet />
-      <FindPlacesSheet />
     </div>
   );
 }
