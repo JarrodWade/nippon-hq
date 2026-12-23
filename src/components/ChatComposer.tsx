@@ -7,6 +7,7 @@ import { isTransientChatFailure, waitForChatReply, type ChatApiResult } from "./
 import { requestRoundedLocation } from "./location";
 import { prepareReceiptPhoto } from "./photo";
 import { useTrip } from "./TripProvider";
+import { WorkingSpinner } from "./WorkingSpinner";
 
 type PhotoDraft = {
   file: File;
@@ -251,7 +252,7 @@ export function ChatComposer({
             className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] active:scale-95 disabled:opacity-50"
           >
             {preparingPhoto ? (
-              <span className="h-4 w-4 animate-spin rounded-full border-2 border-[var(--ink-muted)] border-t-transparent" />
+              <WorkingSpinner className="h-4 w-4 rounded-full border-2 border-[var(--ink-muted)] border-t-transparent" />
             ) : (
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
@@ -286,7 +287,7 @@ export function ChatComposer({
             className="inline-flex h-11 min-w-[44px] shrink-0 items-center justify-center rounded-full bg-[var(--tokyo)] px-3.5 text-sm font-bold text-white transition active:scale-95 disabled:opacity-40"
           >
             {busy ? (
-              <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+              <WorkingSpinner className="h-4 w-4 rounded-full border-2 border-white border-t-transparent" />
             ) : (
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M12 19V5M5 12l7-7 7 7" />

@@ -129,6 +129,11 @@ select:focus-visible,
   display: none;
 }
 
+.working-spinner {
+  display: inline-block;
+  transform-origin: center;
+}
+
 .sheet-backdrop {
   animation: sheet-fade 180ms ease-out;
 }

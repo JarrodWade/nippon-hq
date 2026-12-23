@@ -9,6 +9,7 @@ import { ExpenseCard } from "./ExpenseCard";
 import { MemberAvatar } from "./MemberAvatar";
 import { SafeLinkedText } from "./StationBadge";
 import { useTrip } from "./TripProvider";
+import { WorkingSpinner } from "./WorkingSpinner";
 
 const CHAT_POLL_MS = 4000;
 const CHAT_PENDING_POLL_MS = 1000;
@@ -351,7 +352,7 @@ export function ChatView() {
                   <span>Nippon HQ</span>
                 </div>
                 <div className="flex max-w-[92%] items-center gap-2.5 rounded-2xl rounded-tl-md border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-[15px] text-[var(--ink)] shadow-xs">
-                  <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-[var(--tokyo)] border-t-transparent" />
+                  <WorkingSpinner className="h-4 w-4 shrink-0 rounded-full border-2 border-[var(--tokyo)] border-t-transparent" />
                   <span>Thinking…</span>
                 </div>
               </div>
@@ -361,7 +362,7 @@ export function ChatView() {
         )}
         {!archiveOpen && awaitingReply && (loading || messages.length === 0 || error) ? (
           <div className="mt-3 flex items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm text-[var(--ink)]" aria-live="polite" aria-busy="true">
-            <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-[var(--tokyo)] border-t-transparent" />
+            <WorkingSpinner className="h-4 w-4 shrink-0 rounded-full border-2 border-[var(--tokyo)] border-t-transparent" />
             <span>Thinking…</span>
           </div>
         ) : null}
