@@ -5,6 +5,7 @@ import type { ChatAction, ChatMessage } from "@/lib/contract";
 import { apiJson } from "./api";
 import { ChatComposer } from "./ChatComposer";
 import { ExpenseCard } from "./ExpenseCard";
+import { MemberAvatar } from "./MemberAvatar";
 import { SafeLinkedText } from "./StationBadge";
 import { useTrip } from "./TripProvider";
 
@@ -206,6 +207,7 @@ export function ChatView() {
                   className={`flex flex-col ${isMine ? "items-end" : "items-start"}`}
                 >
                   <div className="mb-1 flex items-center gap-1.5 px-1 text-[11px] font-semibold text-[var(--ink-muted)]">
+                    {isUser ? <MemberAvatar name={msg.author?.name} size={18} /> : null}
                     <span>
                       {isUser ? msg.author?.name ?? "Group member" : "Nippon HQ"}
                     </span>
