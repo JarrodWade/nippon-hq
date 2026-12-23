@@ -19,7 +19,7 @@ import {
 import { CityEditor, type CityEditorState } from "./CityEditor";
 import { CityWeather, dayForecastLabel, useCityForecast } from "./CityWeather";
 import { DateStrip } from "./DateStrip";
-import { locationAlreadyAllowed, requestRoundedLocation } from "./location";
+import { requestRoundedLocationWhenPossible } from "./location";
 import { IdeaEditor, type IdeaEditorState } from "./IdeaEditor";
 import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
@@ -435,16 +435,14 @@ export function TripView() {
   useEffect(() => {
     if (!bootstrap || cityParam || locatedRef.current || cities.length === 0) return;
     locatedRef.current = true;
-    void locationAlreadyAllowed().then(async (allowed) => {
-      if (!allowed) return;
-      try {
-        const coords = await requestRoundedLocation();
+    void requestRoundedLocationWhenPossible()
+      .then((coords) => {
         const near = nearestCity(cities, coords);
         if (near) router.replace(`/trips/${tripId}/?city=${encodeURIComponent(near.id)}`);
-      } catch {
+      })
+      .catch(() => {
         // Keep the city already chosen from today's dates.
-      }
-    });
+      });
   }, [bootstrap, cities, cityParam, router]);
 
   const selectCity = (key: string) => {

@@ -233,9 +233,6 @@ export function ChatComposer({
           </div>
         ) : null}
 
-        <p className="mb-1.5 truncate px-1 text-[11px] text-[var(--ink-muted)]">
-          Sends a rounded location. It isn&apos;t saved.
-        </p>
         <form onSubmit={(e) => void handleSubmit(e)} className="flex items-end gap-2">
           <input
             ref={fileInputRef}
