@@ -1,6 +1,6 @@
 const DEFAULT_MODEL = "grok-4.7";
-/** Grok inference host from the API reference: https://docs.grok.com/developers/rest-api-reference/inference */
-const DEFAULT_BASE = "https://api.grok.com/v1";
+/** Documented xAI API host: https://api.x.ai/v1 */
+const DEFAULT_BASE = "https://api.x.ai/v1";
 const ALLOWED_HOSTS = new Set(["api.grok.com", "us.api.grok.com", "api.x.ai"]);
 const TIMEOUT_MS = 60_000;
 
