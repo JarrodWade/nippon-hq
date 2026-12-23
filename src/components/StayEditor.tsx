@@ -5,6 +5,7 @@ import type { City, Stay, TripDocument } from "@/lib/contract";
 import { googleMapsSearchUrl } from "@/lib/places/links";
 import { apiJson } from "./api";
 import { DocumentAttach, firstImageId } from "./DocumentAttach";
+import { FormActions, FormGroup, FormInput, FormRow, FormSelect, FormStack, FormTextarea, iosField } from "./FormBits";
 import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
 import { ModalSheet } from "./StationBadge";
@@ -12,13 +13,15 @@ import { useTrip } from "./TripProvider";
 
 export type StayEditorState =
   | { open: false }
-  | { open: true; mode: "create"; city: City }
+  | { open: true; mode: "create"; city?: City | null }
   | { open: true; mode: "edit"; city: City; stay: Stay };
 
 export function StayEditor({ state, onClose }: { state: StayEditorState; onClose: () => void }) {
-  const { requireMember, upsertStayLocal, removeStayLocal, toastUndo, refresh } = useTrip();
+  const { bootstrap, requireMember, upsertStayLocal, removeStayLocal, toastUndo, refresh } = useTrip();
+  const cities = bootstrap?.cities ?? [];
   const stay = state.open && state.mode === "edit" ? state.stay : null;
-  const city = state.open ? state.city : null;
+  const initialCity = state.open ? (state.mode === "edit" ? state.city : state.city ?? cities[0] ?? null) : null;
+  const [cityId, setCityId] = useState("");
   const [name, setName] = useState("");
   const [nameEdited, setNameEdited] = useState(false);
   const [checkIn, setCheckIn] = useState("");
@@ -43,6 +46,8 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
     setSaving(false);
     setDeleting(false);
     setNameEdited(false);
+    const city = state.mode === "edit" ? state.city : state.city ?? cities[0] ?? null;
+    setCityId(city?.id ?? "");
     if (stay) {
       setName(stay.name);
       setCheckIn(stay.checkIn ?? "");
@@ -63,9 +68,11 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
       setNotes("");
     }
     setErr(null);
-  }, [state.open, stay, city]);
+  }, [state.open, stay, state, cities]);
 
   if (!state.open) return null;
+
+  const city = cities.find((row) => row.id === cityId) ?? initialCity;
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
@@ -73,6 +80,10 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
     const trimmed = name.trim();
     if (!trimmed) {
       setErr("Name is required.");
+      return;
+    }
+    if (!city) {
+      setErr("Pick a city for this hotel.");
       return;
     }
     let safeUrl: string | null = null;
@@ -83,7 +94,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
         return;
       }
     }
-    const filledMap = mapUrl.trim() || googleMapsSearchUrl(trimmed, state.city.name);
+    const filledMap = mapUrl.trim() || googleMapsSearchUrl(trimmed, city.name);
     const safeMap = safeHttpUrl(filledMap);
     if (!safeMap) {
       setErr("Map link must start with http:// or https://");
@@ -97,7 +108,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
     setErr(null);
     try {
       const body = {
-        cityId: state.city.id,
+        cityId: city.id,
         name: trimmed,
         checkIn: checkIn || null,
         checkOut: checkOut || null,
@@ -159,125 +170,88 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
             {err}
           </div>
         ) : null}
-        <div>
-          <label htmlFor="stay-name" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Name
-          </label>
-          <input
-            id="stay-name"
-            type="text"
-            required
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              setNameEdited(true);
-            }}
-            autoComplete="off"
-            className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
-          />
-          <PlaceSuggest
-            query={nameEdited ? name : ""}
-            city={state.city.name}
-            onPick={(hit) => {
-              setName(hit.name);
-              setMapUrl(hit.mapsUrl);
-            }}
-          />
-        </div>
-        <div className="grid grid-cols-2 gap-2.5">
+        <FormGroup title="Hotel">
           <div>
-            <label htmlFor="stay-in" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-              Check-in
-            </label>
-            <input
-              id="stay-in"
-              type="date"
-              value={checkIn}
-              onChange={(e) => setCheckIn(e.target.value)}
-              className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-base text-[var(--ink)]"
-            />
+            <FormRow label="Name" htmlFor="stay-name">
+              <FormInput
+                id="stay-name"
+                {...iosField.words}
+                required
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setNameEdited(true);
+                }}
+              />
+            </FormRow>
+            <div className="px-3.5 pb-2">
+              <PlaceSuggest
+                query={nameEdited ? name : ""}
+                city={city?.name}
+                onPick={(hit) => {
+                  setName(hit.name);
+                  setMapUrl(hit.mapsUrl);
+                }}
+              />
+            </div>
           </div>
-          <div>
-            <label htmlFor="stay-out" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-              Check-out
-            </label>
-            <input
-              id="stay-out"
-              type="date"
-              value={checkOut}
-              onChange={(e) => setCheckOut(e.target.value)}
-              className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-base text-[var(--ink)]"
-            />
-          </div>
-        </div>
-        <div>
-          <label htmlFor="stay-url" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Link
-          </label>
-          <input
-            id="stay-url"
-            type="url"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
-          />
-        </div>
-        <div>
-          <label htmlFor="stay-confirm" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Confirmation link
-          </label>
-          <input
-            id="stay-confirm"
-            type="url"
-            value={confirmationUrl}
-            onChange={(e) => setConfirmationUrl(e.target.value)}
-            className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
-          />
-        </div>
-        <DocumentAttach documents={documents} onChange={setDocuments} onError={setErr} linkFieldId="stay-confirm" />
-        <div>
-          <label htmlFor="stay-map" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Map link
-          </label>
-          <input
-            id="stay-map"
-            type="url"
-            value={mapUrl}
-            onChange={(e) => setMapUrl(e.target.value)}
-            className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
-          />
-        </div>
-        <div>
-          <label htmlFor="stay-notes" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Notes
-          </label>
-          <textarea
-            id="stay-notes"
-            rows={3}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            className="mt-1.5 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-base text-[var(--ink)]"
-          />
-        </div>
-        <div className="flex gap-2.5 pt-1">
-          {state.mode === "edit" ? (
-            <button
-              type="button"
-              disabled={saving || deleting}
-              onClick={() => void handleDelete()}
-              className="min-h-[48px] rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-4 text-sm font-semibold text-[var(--danger)] disabled:opacity-50"
+          <FormRow label="City" htmlFor="stay-city">
+            <FormSelect
+              id="stay-city"
+              value={cityId}
+              onChange={(e) => {
+                const next = e.target.value;
+                setCityId(next);
+                const picked = cities.find((row) => row.id === next);
+                if (state.mode === "create" && picked) {
+                  if (!checkIn) setCheckIn(picked.startDate ?? "");
+                  if (!checkOut) setCheckOut(picked.endDate ?? "");
+                }
+              }}
             >
-              {deleting ? "..." : "Delete"}
-            </button>
-          ) : null}
-          <button
-            type="submit"
-            disabled={saving || deleting}
-            className="min-h-[48px] flex-1 rounded-xl bg-[var(--tokyo)] text-sm font-semibold text-white disabled:opacity-50"
-          >
-            {saving ? "Saving..." : "Save"}
-          </button>
-        </div>
+              {cities.length === 0 ? <option value="">No cities yet</option> : null}
+              {cities.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {row.name}
+                </option>
+              ))}
+            </FormSelect>
+          </FormRow>
+        </FormGroup>
+        <FormGroup title="Dates">
+          <FormRow label="Check-in" htmlFor="stay-in">
+            <FormInput id="stay-in" {...iosField.date} value={checkIn} onChange={(e) => setCheckIn(e.target.value)} />
+          </FormRow>
+          <FormRow label="Check-out" htmlFor="stay-out">
+            <FormInput id="stay-out" {...iosField.date} value={checkOut} onChange={(e) => setCheckOut(e.target.value)} />
+          </FormRow>
+        </FormGroup>
+        <FormGroup title="Links">
+          <FormRow label="Link" htmlFor="stay-url">
+            <FormInput id="stay-url" {...iosField.url} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />
+          </FormRow>
+          <FormRow label="Confirm" htmlFor="stay-confirm">
+            <FormInput
+              id="stay-confirm"
+              {...iosField.url}
+              value={confirmationUrl}
+              onChange={(e) => setConfirmationUrl(e.target.value)}
+              placeholder="https://"
+            />
+          </FormRow>
+          <FormRow label="Map" htmlFor="stay-map">
+            <FormInput id="stay-map" {...iosField.url} value={mapUrl} onChange={(e) => setMapUrl(e.target.value)} placeholder="https://" />
+          </FormRow>
+          <FormStack label="Notes" htmlFor="stay-notes">
+            <FormTextarea id="stay-notes" {...iosField.sentences} rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
+          </FormStack>
+        </FormGroup>
+        <DocumentAttach documents={documents} onChange={setDocuments} onError={setErr} linkFieldId="stay-confirm" />
+        <FormActions
+          saving={saving}
+          deleting={deleting}
+          onDelete={state.mode === "edit" ? () => void handleDelete() : undefined}
+        />
       </form>
     </ModalSheet>
   );

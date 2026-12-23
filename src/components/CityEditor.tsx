@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { City, GeocodeResult } from "@/lib/contract";
 import { apiJson } from "./api";
 import { countSpanDays } from "./city-theme";
+import { FormActions, FormGroup, FormInput, FormRow, FormStack, FormTextarea, iosField } from "./FormBits";
 import { ModalSheet } from "./StationBadge";
 import { useTrip } from "./TripProvider";
 
@@ -238,30 +239,27 @@ export function CityEditor({
           </div>
         ) : null}
 
-        <div>
-          <label htmlFor="city-name" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Name
-          </label>
-          <input
-            id="city-name"
-            type="text"
-            required
-            autoComplete="off"
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              setNameEdited(true);
-            }}
-            className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
-          />
+        <FormGroup title="City">
+          <FormRow label="Name" htmlFor="city-name">
+            <FormInput
+              id="city-name"
+              {...iosField.words}
+              required
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                setNameEdited(true);
+              }}
+            />
+          </FormRow>
           {suggestions.length > 0 ? (
-            <ul className="mt-1.5 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg)]">
+            <ul className="bg-[var(--bg)]">
               {suggestions.map((hit) => (
                 <li key={`${hit.name}-${hit.latitude}-${hit.longitude}`}>
                   <button
                     type="button"
                     onClick={() => pickSuggestion(hit)}
-                    className="flex min-h-[44px] w-full flex-col items-start justify-center px-3 py-2 text-left"
+                    className="flex min-h-[44px] w-full flex-col items-start justify-center px-3.5 py-2 text-left"
                   >
                     <span className="text-sm font-semibold text-[var(--ink)]">{hit.name}</span>
                     <span className="text-xs text-[var(--ink-muted)]">
@@ -272,63 +270,27 @@ export function CityEditor({
               ))}
             </ul>
           ) : null}
-        </div>
+        </FormGroup>
 
-        <div className="grid grid-cols-2 gap-2.5">
-          <div>
-            <label htmlFor="city-start" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-              Start
-            </label>
-            <input
-              id="city-start"
-              type="date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-base text-[var(--ink)]"
+        <FormGroup title="Dates">
+          <FormRow label="Start" htmlFor="city-start">
+            <FormInput id="city-start" {...iosField.date} value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+          </FormRow>
+          <FormRow label="End" htmlFor="city-end">
+            <FormInput id="city-end" {...iosField.date} value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+          </FormRow>
+          <FormRow label="Days" htmlFor="city-days">
+            <FormInput
+              id="city-days"
+              {...iosField.numeric}
+              value={dayCount}
+              onChange={(e) => setDayCount(e.target.value.replace(/\D/g, "").slice(0, 2))}
             />
-          </div>
-          <div>
-            <label htmlFor="city-end" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-              End
-            </label>
-            <input
-              id="city-end"
-              type="date"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-base text-[var(--ink)]"
-            />
-          </div>
-        </div>
-
-        <div>
-          <label htmlFor="city-days" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Days
-          </label>
-          <input
-            id="city-days"
-            type="number"
-            inputMode="numeric"
-            min={0}
-            max={60}
-            value={dayCount}
-            onChange={(e) => setDayCount(e.target.value)}
-            className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base tabular-nums text-[var(--ink)]"
-          />
-        </div>
-
-        <div>
-          <label htmlFor="city-notes" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Notes
-          </label>
-          <textarea
-            id="city-notes"
-            rows={3}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            className="mt-1.5 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-base text-[var(--ink)]"
-          />
-        </div>
+          </FormRow>
+          <FormStack label="Notes" htmlFor="city-notes">
+            <FormTextarea id="city-notes" {...iosField.sentences} rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
+          </FormStack>
+        </FormGroup>
 
         {state.mode === "edit" && !state.city.startDate ? (
           <div className="flex gap-2">
@@ -375,24 +337,12 @@ export function CityEditor({
           </div>
         ) : null}
 
-        <div className="flex gap-2.5 pt-1">
-          {state.mode === "edit" && !confirmDelete ? (
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(true)}
-              className="min-h-[48px] rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-4 text-sm font-semibold text-[var(--danger)]"
-            >
-              Delete
-            </button>
-          ) : null}
-          <button
-            type="submit"
-            disabled={saving || deleting}
-            className="min-h-[48px] flex-1 rounded-xl bg-[var(--tokyo)] text-sm font-semibold text-white disabled:opacity-50"
-          >
-            {saving ? "Saving..." : state.mode === "edit" ? "Save" : "Add city"}
-          </button>
-        </div>
+        <FormActions
+          saving={saving}
+          deleting={deleting}
+          saveLabel={state.mode === "edit" ? "Save" : "Add city"}
+          onDelete={state.mode === "edit" && !confirmDelete ? () => setConfirmDelete(true) : undefined}
+        />
       </form>
     </ModalSheet>
   );

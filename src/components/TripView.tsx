@@ -2,10 +2,9 @@
 
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { City, Flight, Idea, IdeaCategory, Member, Stay } from "@/lib/contract";
-import { assignedNames, groupFlightsByPerson } from "@/lib/flight-people";
+import type { City, Idea, IdeaCategory, Stay } from "@/lib/contract";
 import { googleMapsSearchUrl } from "@/lib/places/links";
-import { cityForDate, dayDate, nearestCity, staysOnDay, todayForTrip } from "@/lib/trip-day";
+import { cityForDate, dayDate, nearestCity, stayOnDay, staysOnDay, todayForTrip } from "@/lib/trip-day";
 import { apiJson } from "./api";
 import {
   IDEA_CATEGORIES,
@@ -13,7 +12,6 @@ import {
   deriveTripDateRange,
   formatCityDateSubtitle,
   formatDateRange,
-  formatDateWithWeekday,
   formatDayHeading,
   getCityTheme,
 } from "./city-theme";
@@ -30,9 +28,10 @@ import { FlightEditor, type FlightEditorState } from "./FlightEditor";
 import { MemberAvatar } from "./MemberAvatar";
 import { HopLine } from "./HopLine";
 import { ImportSheet } from "./ImportSheet";
-import { DayStationBadge, SafeLinkedText } from "./StationBadge";
-import { BedIcon, CategoryIcon, PinIcon, PlaneIcon, SectionLabel } from "./TripIcons";
+import { DayStationBadge, ModalSheet, SafeLinkedText } from "./StationBadge";
+import { BedIcon, CategoryIcon, PinIcon, SectionLabel } from "./TripIcons";
 import { StayEditor, type StayEditorState } from "./StayEditor";
+import { CategoryBubbles, type CategoryBubbleId } from "./CategoryBubbles";
 import { SafariHomeScreenHint } from "./TripShell";
 import { useTrip } from "./TripProvider";
 
@@ -83,79 +82,6 @@ function Chevron({ open }: { open: boolean }) {
     >
       <path d="M6 9l6 6 6-6" />
     </svg>
-  );
-}
-
-function flightCode(flight: Flight): string {
-  return [flight.airline, flight.flightNumber].filter(Boolean).join(" ") || "Flight";
-}
-
-function flightSummary(flight: Flight): string {
-  const route = `${flight.fromPlace} → ${flight.toPlace}`;
-  return [flightCode(flight), route, flight.departAt].filter(Boolean).join(" · ");
-}
-
-function FlightCard({
-  flight,
-  members,
-  onEdit,
-}: {
-  flight: Flight;
-  members: Member[];
-  onEdit: () => void;
-}) {
-  const confirmHref = safeHttpUrl(flight.confirmationUrl);
-  const people = assignedNames(flight.travelers, members);
-  return (
-    <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3">
-      <div className="mb-1.5 flex items-center gap-1.5 text-[var(--osaka)]">
-        <PlaneIcon className="h-3.5 w-3.5" />
-        <span className="text-[11px] font-bold uppercase tracking-wide">Flight</span>
-      </div>
-      <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
-        <div className="min-w-0">
-          <p className="truncate text-lg font-extrabold tracking-tight text-[var(--ink)]">{flight.fromPlace}</p>
-          <p className="text-xs font-semibold tabular-nums text-[var(--ink-muted)]">{flight.departAt || "Time not set"}</p>
-        </div>
-        <div className="flex flex-col items-center pb-0.5">
-          <p className="text-[11px] font-bold text-[var(--ink-muted)]">{flightCode(flight)}</p>
-          <span className="mt-0.5 text-[var(--osaka)]" aria-hidden="true">
-            →
-          </span>
-        </div>
-        <div className="min-w-0 text-right">
-          <p className="truncate text-lg font-extrabold tracking-tight text-[var(--ink)]">{flight.toPlace}</p>
-          <p className="text-xs font-semibold tabular-nums text-[var(--ink-muted)]">{flight.arriveAt || "—"}</p>
-        </div>
-      </div>
-      <div className="mt-1.5 flex items-center justify-between gap-2">
-        {flight.confirmation ? (
-          <p className="min-w-0 truncate text-xs text-[var(--ink-muted)]">Confirmation {flight.confirmation}</p>
-        ) : (
-          <span />
-        )}
-        <div className="flex shrink-0 items-center -space-x-1">
-          {people.length === 0 ? (
-            <span className="text-[11px] font-semibold text-[var(--ink-muted)]">
-              {flight.travelers.trim() || "Everyone"}
-            </span>
-          ) : (
-            people.map((name) => <MemberAvatar key={name} name={name} size={22} />)
-          )}
-        </div>
-      </div>
-      <div className="mt-0.5 flex flex-wrap items-center gap-3">
-        <button type="button" onClick={onEdit} className="inline-flex min-h-[44px] min-w-[44px] items-center text-xs font-semibold text-[var(--osaka)]">
-          Edit
-        </button>
-        {confirmHref ? (
-          <a href={confirmHref} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] min-w-[44px] items-center text-xs font-semibold text-[var(--osaka)]">
-            Confirm
-          </a>
-        ) : null}
-      </div>
-      <DocumentThumbs documents={flight.documents ?? []} />
-    </div>
   );
 }
 
@@ -369,77 +295,51 @@ function IdeaRow({
   );
 }
 
-function StayBlock({ stay, onEdit }: { stay: Stay; onEdit: () => void }) {
-  const href = safeHttpUrl(stay.url);
-  const confirmHref = safeHttpUrl(stay.confirmationUrl);
-  const mapsHref = safeHttpUrl(stay.mapUrl) ?? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stay.name)}`;
-  const checkIn = formatDateWithWeekday(stay.checkIn);
-  const checkOut = formatDateWithWeekday(stay.checkOut);
+function DayHotelLine({
+  stay,
+  leaving,
+  arriving,
+  transfer,
+  colorVar,
+}: {
+  stay: Stay;
+  leaving: boolean;
+  arriving: boolean;
+  transfer: boolean;
+  colorVar?: string;
+}) {
+  if (leaving && !arriving) {
+    return (
+      <div
+        className="rounded-xl border px-2.5 py-2"
+        style={{
+          borderColor: colorVar ?? "var(--rail-amber)",
+          background: "color-mix(in srgb, var(--rail-amber) 14%, var(--surface))",
+        }}
+      >
+        <p className="text-[11px] font-extrabold uppercase tracking-wide" style={{ color: colorVar ?? "var(--rail-amber)" }}>
+          Checkout
+        </p>
+        <p className="mt-0.5 flex items-center gap-1.5 text-sm font-extrabold text-[var(--ink)]">
+          <BedIcon className="h-3.5 w-3.5" />
+          Checking out of {stay.name}
+        </p>
+      </div>
+    );
+  }
+  if (transfer && arriving) {
+    return (
+      <p className="flex items-center gap-1.5 text-xs font-bold text-[var(--osaka)]">
+        <BedIcon className="h-3.5 w-3.5" />
+        Checking into {stay.name}
+      </p>
+    );
+  }
   return (
-    <button
-      type="button"
-      onClick={onEdit}
-      className="flex min-h-[44px] w-full flex-col gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-left transition active:scale-[0.99]"
-    >
-      <span className="flex w-full items-start justify-between gap-2">
-        <span className="flex min-w-0 items-start gap-2">
-          <span className="mt-0.5 text-[var(--ink-muted)]">
-            <BedIcon className="h-4 w-4" />
-          </span>
-          <span className="block truncate text-sm font-semibold text-[var(--ink)]">{stay.name}</span>
-        </span>
-        <span className="flex shrink-0 items-center gap-1">
-          <a
-            href={mapsHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(e) => e.stopPropagation()}
-            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-xs font-semibold text-[var(--osaka)]"
-          >
-            Map
-          </a>
-          {href ? (
-            <a
-              href={href}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => e.stopPropagation()}
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-xs font-semibold text-[var(--osaka)]"
-            >
-              Link
-            </a>
-          ) : null}
-          {confirmHref ? (
-            <a
-              href={confirmHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => e.stopPropagation()}
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-xs font-semibold text-[var(--osaka)]"
-            >
-              Confirm
-            </a>
-          ) : !href ? (
-            <span className="text-xs font-semibold text-[var(--ink-muted)]">Edit</span>
-          ) : null}
-        </span>
-      </span>
-      {checkIn || checkOut ? (
-        <span className="grid w-full grid-cols-2 gap-2">
-          <span>
-            <span className="block text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">Check-in</span>
-            <span className="block text-xs font-semibold text-[var(--ink)]">{checkIn ?? "Not set"}</span>
-          </span>
-          <span className="text-right">
-            <span className="block text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">Check-out</span>
-            <span className="block text-xs font-semibold text-[var(--ink)]">{checkOut ?? "Not set"}</span>
-          </span>
-        </span>
-      ) : (
-        <span className="text-xs text-[var(--ink-muted)]">Stay dates not set</span>
-      )}
-      <DocumentThumbs documents={stay.documents ?? []} compact />
-    </button>
+    <p className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-muted)]">
+      <BedIcon className="h-3.5 w-3.5" />
+      Staying at {stay.name}
+    </p>
   );
 }
 
@@ -462,7 +362,6 @@ export function TripView() {
 
   const cities = bootstrap?.cities ?? [];
   const stays = bootstrap?.stays ?? [];
-  const flights = bootstrap?.flights ?? [];
   const members = bootstrap?.members ?? [];
   const ideas = bootstrap?.ideas ?? [];
   const cityParam = searchParams.get("city");
@@ -508,8 +407,9 @@ export function TripView() {
   const [addingDay, setAddingDay] = useState(false);
   const [activeDay, setActiveDay] = useState<number | null>(null);
   const [collapsedDays, setCollapsedDays] = useState<Set<number>>(new Set());
-  const [flightsOpen, setFlightsOpen] = useState(false);
+  const [addChoiceOpen, setAddChoiceOpen] = useState(false);
   const locatedRef = useRef(false);
+  const jump = searchParams.get("jump");
   const { entry: forecast } = useCityForecast(selectedCity?.id ?? "");
 
   useEffect(() => {
@@ -589,10 +489,47 @@ export function TripView() {
 
   const theme = selectedCity ? getCityTheme(selectedCity.name) : null;
   const tripRange = deriveTripDateRange(cities);
-  const nextFlight = flights.find((flight) => flight.departAt) ?? flights[0] ?? null;
+  const tonightStay = selectedCity
+    ? stayOnDay(cityStays, selectedCity.id, today && cityForDate(cities, today)?.id === selectedCity.id ? today : selectedCity.startDate)
+    : null;
+
+  useEffect(() => {
+    if (!jump || !bootstrap) return;
+    const target = jump === "places" ? "backlog" : jump === "days" ? "days-section" : null;
+    if (!target) return;
+    const timer = window.setTimeout(() => {
+      document.getElementById(target)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [jump, bootstrap, selectedKey]);
+
+  const pickBubble = (id: CategoryBubbleId) => {
+    if (id === "flights") {
+      router.push(`/trips/${tripId}/flights`);
+      return;
+    }
+    if (id === "stays") {
+      router.push(`/trips/${tripId}/stays`);
+      return;
+    }
+    if (id === "places") {
+      document.getElementById("backlog")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (id === "days") {
+      if (!selectedCity && cities[0]) {
+        router.push(`/trips/${tripId}/?city=${encodeURIComponent(cities[0].id)}&jump=days`);
+        return;
+      }
+      document.getElementById("days-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    setAddChoiceOpen(true);
+  };
+
   const backlogSection =
     selectedCity || wholeTrip ? (
-      <section className="mt-5">
+      <section id="backlog" className="mt-5 scroll-mt-32">
         <div className="flex items-center justify-between gap-2">
           <h2>
             <SectionLabel icon={<PinIcon />}>Backlog</SectionLabel>
@@ -804,69 +741,9 @@ export function TripView() {
             </div>
           ) : null}
 
-          <section className="mt-4">
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                aria-expanded={flightsOpen}
-                onClick={() => setFlightsOpen((open) => !open)}
-                className="flex min-h-[44px] min-w-0 flex-1 items-center justify-between gap-2 text-left"
-              >
-                <SectionLabel icon={<PlaneIcon />}>Flights</SectionLabel>
-                <span className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-[var(--ink-muted)]">
-                    {flights.length === 0 ? "None yet" : `${flights.length} ${flights.length === 1 ? "flight" : "flights"}`}
-                  </span>
-                  <Chevron open={flightsOpen} />
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!requireMember()) return;
-                  setFlightEditor({ open: true });
-                }}
-                className="inline-flex min-h-[44px] items-center text-sm font-semibold text-[var(--osaka)]"
-              >
-                Add flight
-              </button>
-            </div>
-            {!flightsOpen && nextFlight ? (
-              <p className="flex items-center gap-1.5 text-sm text-[var(--ink-muted)]">
-                <PlaneIcon className="h-3.5 w-3.5" />
-                {flightSummary(nextFlight)}
-              </p>
-            ) : null}
-            <CollapsePanel open={flightsOpen}>
-              {flights.length === 0 ? (
-                <p className="text-sm text-[var(--ink-muted)]">No flights yet</p>
-              ) : (
-                <div className="mt-1.5 space-y-3">
-                  {groupFlightsByPerson(flights, members).map((group) => (
-                    <div key={group.name}>
-                      <div className="mb-1.5 flex items-center gap-2">
-                        {group.name === "Everyone" ? null : <MemberAvatar name={group.name} size={22} />}
-                        <h3 className="text-xs font-bold uppercase tracking-wide text-[var(--ink-muted)]">{group.name}</h3>
-                      </div>
-                      <div className="space-y-2">
-                        {group.flights.map((flight) => (
-                          <FlightCard
-                            key={`${group.name}-${flight.id}`}
-                            flight={flight}
-                            members={members}
-                            onEdit={() => {
-                              if (!requireMember()) return;
-                              setFlightEditor({ open: true, flight });
-                            }}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </CollapsePanel>
-          </section>
+          <div className="mt-4">
+            <CategoryBubbles onPick={pickBubble} />
+          </div>
 
           {selectedCity ? (
           <section className="mt-4 scroll-mt-32">
@@ -918,41 +795,14 @@ export function TripView() {
                 }}
               />
 
-              <div className="mt-4" data-snap-start="">
-                <div className="flex items-center justify-between gap-2">
-                  <h2>
-                    <SectionLabel icon={<BedIcon />}>Hotel</SectionLabel>
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!requireMember()) return;
-                      setStayEditor({ open: true, mode: "create", city: selectedCity });
-                    }}
-                    className="inline-flex min-h-[44px] items-center text-sm font-semibold text-[var(--osaka)]"
-                  >
-                    Add hotel
-                  </button>
-                </div>
-                {cityStays.length === 0 ? (
-                  <p className="text-sm text-[var(--ink-muted)]">No hotel yet</p>
-                ) : (
-                  <div className="mt-1.5 space-y-2">
-                    {cityStays.map((stay) => (
-                      <StayBlock
-                        key={stay.id}
-                        stay={stay}
-                        onEdit={() => {
-                          if (!requireMember()) return;
-                          setStayEditor({ open: true, mode: "edit", city: selectedCity, stay });
-                        }}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
+              {tonightStay ? (
+                <p className="mt-3 flex items-center gap-1.5 text-sm font-semibold text-[var(--ink)]">
+                  <BedIcon className="h-4 w-4 text-[var(--ink-muted)]" />
+                  Tonight: {tonightStay.name}
+                </p>
+              ) : null}
 
-              <div className="mt-5">
+              <div id="days-section" className="mt-5 scroll-mt-32">
                 <div className="flex min-h-[44px] items-center justify-between">
                   <h2 className="text-sm font-bold text-[var(--ink)]">Days</h2>
                   {placedCount > 0 ? <span className="text-xs font-semibold text-[var(--ink-muted)]">{placedCount} placed</span> : null}
@@ -1019,19 +869,16 @@ export function TripView() {
                           </button>
                           <CollapsePanel open={open}>
                             {hotels.length > 0 ? (
-                              <div className="mt-2 space-y-1">
+                              <div className="mt-2 space-y-1.5">
                                 {hotels.map((entry) => (
-                                  <p
+                                  <DayHotelLine
                                     key={entry.stay.id}
-                                    className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-muted)]"
-                                  >
-                                    <BedIcon className="h-3.5 w-3.5" />
-                                    {entry.leaving && !entry.arriving
-                                      ? `Checking out of ${entry.stay.name}`
-                                      : transfer && entry.arriving
-                                        ? `Checking into ${entry.stay.name}`
-                                        : `Staying at ${entry.stay.name}`}
-                                  </p>
+                                    stay={entry.stay}
+                                    leaving={entry.leaving}
+                                    arriving={entry.arriving}
+                                    transfer={transfer}
+                                    colorVar={theme?.cssVar}
+                                  />
                                 ))}
                               </div>
                             ) : null}
@@ -1118,6 +965,43 @@ export function TripView() {
       <IdeaEditor state={ideaEditor} cities={cities} onClose={() => setIdeaEditor({ open: false })} />
       <FlightEditor state={flightEditor} onClose={() => setFlightEditor({ open: false })} />
       <ImportSheet open={importOpen} cities={cities} onClose={() => setImportOpen(false)} />
+      <ModalSheet open={addChoiceOpen} title="Add" onClose={() => setAddChoiceOpen(false)}>
+        <div className="grid gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (!requireMember()) return;
+              setAddChoiceOpen(false);
+              setFlightEditor({ open: true });
+            }}
+            className="min-h-[48px] rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
+          >
+            Flight
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!requireMember()) return;
+              setAddChoiceOpen(false);
+              setStayEditor({ open: true, mode: "create", city: selectedCity });
+            }}
+            className="min-h-[48px] rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
+          >
+            Hotel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!requireMember()) return;
+              setAddChoiceOpen(false);
+              setIdeaEditor({ open: true, create: true, cityId: wholeTrip ? null : selectedCity?.id ?? null });
+            }}
+            className="min-h-[48px] rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
+          >
+            Place
+          </button>
+        </div>
+      </ModalSheet>
     </main>
   );
 }

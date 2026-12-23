@@ -1,0 +1,83 @@
+"use client";
+
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useState } from "react";
+import { groupFlightsByPerson } from "@/lib/flight-people";
+import { FlightCard } from "./FlightCard";
+import { FlightEditor, type FlightEditorState } from "./FlightEditor";
+import { MemberAvatar } from "./MemberAvatar";
+import { PlusIcon } from "./TripIcons";
+import { useTrip } from "./TripProvider";
+
+export function FlightsView() {
+  const tripId = useParams<{ tripId: string }>().tripId;
+  const { bootstrap, loading, error, refresh, requireMember } = useTrip();
+  const flights = bootstrap?.flights ?? [];
+  const members = bootstrap?.members ?? [];
+  const [flightEditor, setFlightEditor] = useState<FlightEditorState>({ open: false });
+
+  return (
+    <main className="flex-1 safe-x pt-4 pb-10">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <Link href={`/trips/${tripId}/`} className="inline-flex min-h-[44px] items-center text-sm font-semibold text-[var(--osaka)]">
+            Trip
+          </Link>
+          <h1 className="text-2xl font-extrabold tracking-tight text-[var(--ink)]">Flights</h1>
+        </div>
+        <button
+          type="button"
+          aria-label="Add flight"
+          onClick={() => {
+            if (!requireMember()) return;
+            setFlightEditor({ open: true });
+          }}
+          className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-[var(--tokyo)] text-white"
+        >
+          <PlusIcon className="h-6 w-6" />
+        </button>
+      </div>
+
+      {loading && !bootstrap ? (
+        <div className="mt-4 h-40 animate-pulse rounded-3xl bg-[var(--surface)]" aria-busy="true" />
+      ) : error && !bootstrap ? (
+        <div role="alert" className="mt-4 rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] p-4 text-sm text-[var(--danger)]">
+          <p className="font-semibold">Could not load flights</p>
+          <p className="mt-1 text-xs">{error}</p>
+          <button type="button" onClick={() => void refresh()} className="mt-3 min-h-[44px] rounded-xl border border-[var(--danger)]/40 px-4 text-xs font-semibold">
+            Retry
+          </button>
+        </div>
+      ) : flights.length === 0 ? (
+        <p className="mt-6 text-sm text-[var(--ink-muted)]">No flights yet</p>
+      ) : (
+        <div className="mt-4 space-y-4">
+          {groupFlightsByPerson(flights, members).map((group) => (
+            <div key={group.name}>
+              <div className="mb-1.5 flex items-center gap-2">
+                {group.name === "Everyone" ? null : <MemberAvatar name={group.name} size={22} />}
+                <h2 className="text-xs font-bold uppercase tracking-wide text-[var(--ink-muted)]">{group.name}</h2>
+              </div>
+              <div className="space-y-2">
+                {group.flights.map((flight) => (
+                  <FlightCard
+                    key={`${group.name}-${flight.id}`}
+                    flight={flight}
+                    members={members}
+                    onEdit={() => {
+                      if (!requireMember()) return;
+                      setFlightEditor({ open: true, flight });
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <FlightEditor state={flightEditor} onClose={() => setFlightEditor({ open: false })} />
+    </main>
+  );
+}

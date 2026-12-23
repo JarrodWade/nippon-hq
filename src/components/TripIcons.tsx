@@ -110,6 +110,14 @@ export function BellIcon({ className }: IconProps) {
   );
 }
 
+export function PlusIcon({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M12 5v14M5 12h14" />
+    </Svg>
+  );
+}
+
 export function CategoryIcon({ category, className }: { category: IdeaCategory; className?: string }) {
   if (category === "food") return <ForkIcon className={className} />;
   if (category === "coffee") return <CupIcon className={className} />;

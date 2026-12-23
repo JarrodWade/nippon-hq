@@ -6,6 +6,7 @@ import { googleMapsSearchUrl } from "@/lib/places/links";
 import { apiJson } from "./api";
 import { IDEA_CATEGORIES, formatDayHeading } from "./city-theme";
 import { DocumentAttach, firstImageId } from "./DocumentAttach";
+import { FormActions, FormGroup, FormInput, FormRow, FormSelect, FormStack, FormTextarea, iosField } from "./FormBits";
 import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
 import { ModalSheet } from "./StationBadge";
@@ -14,7 +15,8 @@ import { useTrip } from "./TripProvider";
 
 export type IdeaEditorState =
   | { open: false }
-  | { open: true; idea: Idea };
+  | { open: true; idea: Idea }
+  | { open: true; create: true; cityId: string | null };
 
 function optionalUrl(label: string, value: string): string | null {
   const trimmed = value.trim();
@@ -22,6 +24,10 @@ function optionalUrl(label: string, value: string): string | null {
   const safe = safeHttpUrl(trimmed);
   if (!safe) throw new Error(`${label} must start with http:// or https://`);
   return safe;
+}
+
+function isCreate(state: IdeaEditorState): state is { open: true; create: true; cityId: string | null } {
+  return state.open && "create" in state;
 }
 
 export function IdeaEditor({
@@ -34,7 +40,8 @@ export function IdeaEditor({
   onClose: () => void;
 }) {
   const { requireMember, upsertIdeaLocal, removeIdeaLocal, toastUndo, refresh } = useTrip();
-  const idea = state.open ? state.idea : null;
+  const idea = state.open && "idea" in state ? state.idea : null;
+  const creating = isCreate(state);
   const [title, setTitle] = useState("");
   const [titleEdited, setTitleEdited] = useState(false);
   const [category, setCategory] = useState<IdeaCategory>("food");
@@ -58,28 +65,44 @@ export function IdeaEditor({
       seededRef.current = null;
       return;
     }
-    if (seededRef.current === state.idea.id) return;
-    seededRef.current = state.idea.id;
-    const row = state.idea;
+    const seedKey = creating ? `create:${state.cityId ?? "whole"}` : idea?.id ?? null;
+    if (!seedKey || seededRef.current === seedKey) return;
+    seededRef.current = seedKey;
     setSaving(false);
     setDeleting(false);
-    setTitle(row.title);
     setTitleEdited(false);
-    setCategory(row.category);
-    setCityId(row.cityId);
-    setArea(row.area);
-    setNotes(row.notes);
-    setUrl(row.url ?? "");
-    setMapUrl(row.mapUrl ?? "");
-    setReservationUrl(row.reservationUrl ?? "");
-    setTicketUrl(row.ticketUrl ?? "");
-    setDocuments(row.documents ?? []);
-    setStartTime(row.startTime ?? "");
-    setDay(row.day);
     setErr(null);
-  }, [state]);
+    if (idea) {
+      setTitle(idea.title);
+      setCategory(idea.category);
+      setCityId(idea.cityId);
+      setArea(idea.area);
+      setNotes(idea.notes);
+      setUrl(idea.url ?? "");
+      setMapUrl(idea.mapUrl ?? "");
+      setReservationUrl(idea.reservationUrl ?? "");
+      setTicketUrl(idea.ticketUrl ?? "");
+      setDocuments(idea.documents ?? []);
+      setStartTime(idea.startTime ?? "");
+      setDay(idea.day);
+    } else {
+      setTitle("");
+      setCategory("food");
+      setCityId(creating ? state.cityId : null);
+      setArea("");
+      setNotes("");
+      setUrl("");
+      setMapUrl("");
+      setReservationUrl("");
+      setTicketUrl("");
+      setDocuments([]);
+      setStartTime("");
+      setDay(null);
+    }
+  }, [state, creating, idea]);
 
-  if (!state.open || !idea) return null;
+  if (!state.open) return null;
+  if (!creating && !idea) return null;
 
   const city = cities.find((c) => c.id === cityId) ?? null;
 
@@ -115,29 +138,36 @@ export function IdeaEditor({
     setSaving(true);
     setErr(null);
     try {
-      const res = await apiJson<{ idea: Idea; changeId: number | null }>(
-        `/api/ideas/${encodeURIComponent(idea.id)}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            title: trimmed,
-            category,
-            cityId,
-            area: area.trim(),
-            notes: notes.trim(),
-            url: safeLink,
-            mapUrl: safeMap,
-            reservationUrl: safeRes,
-            ticketUrl: safeTicket,
-            confirmationImageId: firstImageId(documents),
-            documents,
-            startTime: time || null,
-            day: cityId ? day : null,
-          }),
-        },
-      );
-      upsertIdeaLocal(res.idea);
-      toastUndo("Idea updated", res.changeId);
+      const body = {
+        title: trimmed,
+        category,
+        cityId,
+        area: area.trim(),
+        notes: notes.trim(),
+        url: safeLink,
+        mapUrl: safeMap,
+        reservationUrl: safeRes,
+        ticketUrl: safeTicket,
+        confirmationImageId: firstImageId(documents),
+        documents,
+        startTime: time || null,
+        day: cityId ? day : null,
+      };
+      if (idea) {
+        const res = await apiJson<{ idea: Idea; changeId: number | null }>(
+          `/api/ideas/${encodeURIComponent(idea.id)}`,
+          { method: "PATCH", body: JSON.stringify(body) },
+        );
+        upsertIdeaLocal(res.idea);
+        toastUndo("Idea updated", res.changeId);
+      } else {
+        const res = await apiJson<{ idea: Idea; changeId: number | null }>("/api/ideas", {
+          method: "POST",
+          body: JSON.stringify(body),
+        });
+        upsertIdeaLocal(res.idea);
+        toastUndo(`Added ${res.idea.title}`, res.changeId);
+      }
       onClose();
       void refresh();
     } catch (error) {
@@ -148,7 +178,7 @@ export function IdeaEditor({
   };
 
   const handleDelete = async () => {
-    if (deleting) return;
+    if (!idea || deleting) return;
     setDeleting(true);
     try {
       const res = await apiJson<{ ok: boolean; changeId: number | null }>(
@@ -167,7 +197,7 @@ export function IdeaEditor({
   };
 
   return (
-    <ModalSheet open={state.open} title="Idea" onClose={onClose}>
+    <ModalSheet open={state.open} title={creating ? "Add a place" : "Idea"} onClose={onClose}>
       <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
         {err ? (
           <div role="alert" className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]">
@@ -175,36 +205,61 @@ export function IdeaEditor({
           </div>
         ) : null}
 
-        <div>
-          <label htmlFor="idea-title" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Title
-          </label>
-          <input
-            id="idea-title"
-            type="text"
-            required
-            value={title}
-            onChange={(e) => {
-              setTitle(e.target.value);
-              setTitleEdited(true);
-            }}
-            autoComplete="off"
-            className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
-          />
-          <PlaceSuggest
-            query={titleEdited ? title : ""}
-            city={city?.name}
-            onPick={(hit) => {
-              setTitle(hit.name);
-              if (hit.area) setArea(hit.area);
-              setMapUrl(hit.mapsUrl);
-            }}
-          />
-        </div>
+        <FormGroup title="Place">
+          <div>
+            <FormRow label="Title" htmlFor="idea-title">
+              <FormInput
+                id="idea-title"
+                {...iosField.words}
+                required
+                value={title}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  setTitleEdited(true);
+                }}
+              />
+            </FormRow>
+            <div className="px-3.5 pb-2">
+              <PlaceSuggest
+                query={titleEdited ? title : ""}
+                city={city?.name}
+                onPick={(hit) => {
+                  setTitle(hit.name);
+                  if (hit.area) setArea(hit.area);
+                  setMapUrl(hit.mapsUrl);
+                }}
+              />
+            </div>
+          </div>
+          <FormRow label="City" htmlFor="idea-city">
+            <FormSelect
+              id="idea-city"
+              value={cityId ?? ""}
+              onChange={(e) => {
+                const next = e.target.value || null;
+                setCityId(next);
+                if (!next) setDay(null);
+              }}
+            >
+              <option value="">Whole trip</option>
+              {cities.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </FormSelect>
+          </FormRow>
+          <FormRow label="Area" htmlFor="idea-area">
+            <FormInput id="idea-area" {...iosField.words} value={area} onChange={(e) => setArea(e.target.value)} />
+          </FormRow>
+          <FormRow label="Time" htmlFor="idea-time">
+            <FormInput id="idea-time" {...iosField.time} value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+          </FormRow>
+        </FormGroup>
 
         <div>
-          <span className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">Category</span>
-          <div className="mt-1.5 flex flex-wrap gap-1.5">
+          <span className="mb-1.5 block px-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">Category</span>
+          <div className="flex flex-wrap gap-1.5">
             {IDEA_CATEGORIES.map((cat) => (
               <button
                 key={cat.value}
@@ -223,33 +278,10 @@ export function IdeaEditor({
           </div>
         </div>
 
-        <div>
-          <label htmlFor="idea-city" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            City
-          </label>
-          <select
-            id="idea-city"
-            value={cityId ?? ""}
-            onChange={(e) => {
-              const next = e.target.value || null;
-              setCityId(next);
-              if (!next) setDay(null);
-            }}
-            className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
-          >
-            <option value="">Whole trip</option>
-            {cities.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
         {city && city.dayCount > 0 ? (
           <div>
-            <span className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">Day</span>
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
+            <span className="mb-1.5 block px-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">Day</span>
+            <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
                 onClick={() => setDay(null)}
@@ -278,113 +310,36 @@ export function IdeaEditor({
           </div>
         ) : null}
 
-        <div>
-          <label htmlFor="idea-area" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Area
-          </label>
-          <input
-            id="idea-area"
-            type="text"
-            value={area}
-            onChange={(e) => setArea(e.target.value)}
-            className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
-          />
-        </div>
-
-        <div>
-          <label htmlFor="idea-time" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Time
-          </label>
-          <input
-            id="idea-time"
-            type="text"
-            value={startTime}
-            onChange={(e) => setStartTime(e.target.value)}
-            placeholder="09:30"
-            className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
-          />
-        </div>
-
-        <div>
-          <label htmlFor="idea-notes" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Notes
-          </label>
-          <textarea
-            id="idea-notes"
-            rows={3}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            className="mt-1.5 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-base text-[var(--ink)]"
-          />
-        </div>
-
-        <div>
-          <label htmlFor="idea-url" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Link
-          </label>
-          <input
-            id="idea-url"
-            type="url"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
-          />
-        </div>
-        <div>
-          <label htmlFor="idea-map" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Map link
-          </label>
-          <input
-            id="idea-map"
-            type="url"
-            value={mapUrl}
-            onChange={(e) => setMapUrl(e.target.value)}
-            className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
-          />
-        </div>
-        <div>
-          <label htmlFor="idea-res" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Reservation link
-          </label>
-          <input
-            id="idea-res"
-            type="url"
-            value={reservationUrl}
-            onChange={(e) => setReservationUrl(e.target.value)}
-            className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
-          />
-        </div>
-        <div>
-          <label htmlFor="idea-ticket" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Ticket link
-          </label>
-          <input
-            id="idea-ticket"
-            type="url"
-            value={ticketUrl}
-            onChange={(e) => setTicketUrl(e.target.value)}
-            className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
-          />
-        </div>
+        <FormGroup title="Links">
+          <FormRow label="Link" htmlFor="idea-url">
+            <FormInput id="idea-url" {...iosField.url} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />
+          </FormRow>
+          <FormRow label="Map" htmlFor="idea-map">
+            <FormInput id="idea-map" {...iosField.url} value={mapUrl} onChange={(e) => setMapUrl(e.target.value)} placeholder="https://" />
+          </FormRow>
+          <FormRow label="Reserve" htmlFor="idea-res">
+            <FormInput
+              id="idea-res"
+              {...iosField.url}
+              value={reservationUrl}
+              onChange={(e) => setReservationUrl(e.target.value)}
+              placeholder="https://"
+            />
+          </FormRow>
+          <FormRow label="Ticket" htmlFor="idea-ticket">
+            <FormInput id="idea-ticket" {...iosField.url} value={ticketUrl} onChange={(e) => setTicketUrl(e.target.value)} placeholder="https://" />
+          </FormRow>
+          <FormStack label="Notes" htmlFor="idea-notes">
+            <FormTextarea id="idea-notes" {...iosField.sentences} rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
+          </FormStack>
+        </FormGroup>
         <DocumentAttach documents={documents} onChange={setDocuments} onError={setErr} linkFieldId="idea-res" />
 
-        <div className="flex gap-2.5 pt-1">
-          <button
-            type="button"
-            disabled={saving || deleting}
-            onClick={() => void handleDelete()}
-            className="min-h-[48px] rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-4 text-sm font-semibold text-[var(--danger)] disabled:opacity-50"
-          >
-            {deleting ? "..." : "Delete"}
-          </button>
-          <button
-            type="submit"
-            disabled={saving || deleting}
-            className="min-h-[48px] flex-1 rounded-xl bg-[var(--tokyo)] text-sm font-semibold text-white disabled:opacity-50"
-          >
-            {saving ? "Saving..." : "Save"}
-          </button>
-        </div>
+        <FormActions
+          saving={saving}
+          deleting={deleting}
+          onDelete={idea ? () => void handleDelete() : undefined}
+        />
       </form>
     </ModalSheet>
   );

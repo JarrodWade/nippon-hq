@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Reac
 import type { Member, Trip } from "@/lib/contract";
 import { apiJson } from "./api";
 import { monthLabel } from "./city-theme";
+import { FormActions, FormGroup, FormInput, FormRow, FormSelect, iosField } from "./FormBits";
 import { HistorySheet } from "./HistorySheet";
 import { MemberAvatar } from "./MemberAvatar";
 import { ModalSheet, NipponLogoBadge } from "./StationBadge";
@@ -14,7 +15,15 @@ import { useTrip } from "./TripProvider";
 function navTabs(tripId: string) {
   const base = `/trips/${tripId}`;
   return [
-    { href: base, label: "Trip", match: (p: string) => p === base || p === `${base}/` },
+    {
+      href: base,
+      label: "Trip",
+      match: (p: string) =>
+        p === base ||
+        p === `${base}/` ||
+        p.startsWith(`${base}/flights`) ||
+        p.startsWith(`${base}/stays`),
+    },
     { href: `${base}/chat`, label: "Chat", match: (p: string) => p.startsWith(`${base}/chat`) },
     { href: `${base}/expenses`, label: "Expenses", match: (p: string) => p.startsWith(`${base}/expenses`) },
   ] as const;
@@ -384,67 +393,31 @@ function TripEditorModal() {
           </div>
         ) : null}
 
-        <div>
-          <label htmlFor="trip-name" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Name
-          </label>
-          <input
-            id="trip-name"
-            type="text"
-            required
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)] focus:border-[var(--tokyo)] focus:outline-none"
-          />
-        </div>
+        <FormGroup title="Trip">
+          <FormRow label="Name" htmlFor="trip-name">
+            <FormInput id="trip-name" {...iosField.words} required value={name} onChange={(e) => setName(e.target.value)} />
+          </FormRow>
+          <FormRow label="Note" htmlFor="trip-window">
+            <FormInput
+              id="trip-window"
+              {...iosField.sentences}
+              type="text"
+              value={windowNote}
+              onChange={(e) => setWindowNote(e.target.value)}
+            />
+          </FormRow>
+          <FormRow label="Month" htmlFor="trip-month">
+            <FormSelect id="trip-month" value={month} onChange={(e) => setMonth(e.target.value)}>
+              {MONTHS.map((m) => (
+                <option key={m.value || "none"} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </FormSelect>
+          </FormRow>
+        </FormGroup>
 
-        <div>
-          <label htmlFor="trip-window" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Window note
-          </label>
-          <input
-            id="trip-window"
-            type="text"
-            value={windowNote}
-            onChange={(e) => setWindowNote(e.target.value)}
-            className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)] focus:border-[var(--tokyo)] focus:outline-none"
-          />
-        </div>
-
-        <div>
-          <label htmlFor="trip-month" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Month
-          </label>
-          <select
-            id="trip-month"
-            value={month}
-            onChange={(e) => setMonth(e.target.value)}
-            className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)] focus:border-[var(--tokyo)] focus:outline-none"
-          >
-            {MONTHS.map((m) => (
-              <option key={m.value || "none"} value={m.value}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="flex gap-2.5 pt-2">
-          <button
-            type="button"
-            onClick={() => setTripEditorOpen(false)}
-            className="min-h-[48px] flex-1 rounded-xl border border-[var(--border)] text-sm font-semibold text-[var(--ink)]"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={saving}
-            className="min-h-[48px] flex-1 rounded-xl bg-[var(--tokyo)] text-sm font-semibold text-white disabled:opacity-50"
-          >
-            {saving ? "Saving..." : "Save"}
-          </button>
-        </div>
+        <FormActions saving={saving} />
       </form>
     </ModalSheet>
   );

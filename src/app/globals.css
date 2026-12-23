@@ -108,6 +108,21 @@ select:focus-visible,
   outline-offset: 2px;
 }
 
+.apple-form-control:focus-visible {
+  outline: none;
+}
+
+input[type="date"].apple-form-control,
+input[type="time"].apple-form-control {
+  min-height: 32px;
+  color-scheme: light dark;
+}
+
+input[type="date"].apple-form-control::-webkit-date-and-time-value,
+input[type="time"].apple-form-control::-webkit-date-and-time-value {
+  text-align: right;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
