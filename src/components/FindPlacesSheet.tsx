@@ -5,6 +5,7 @@ import type { GooglePlace, Idea, Party, PlaceFindResponse, PlaceSuggestion } fro
 import { apiJson } from "./api";
 import { categoryLabel } from "./city-theme";
 import { locationErrorMessage, requestRoundedLocation } from "./location";
+import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
 import { ModalSheet } from "./StationBadge";
 import { useTrip } from "./TripProvider";
@@ -359,7 +360,13 @@ export function FindPlacesSheet() {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            autoComplete="off"
             className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
+          />
+          <PlaceSuggest
+            query={query}
+            city={where === "city" ? cities.find((city) => city.id === cityId)?.name : null}
+            onPick={(hit) => setQuery(hit.name)}
           />
         </div>
         <div>

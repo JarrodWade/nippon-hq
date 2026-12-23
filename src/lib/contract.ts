@@ -413,6 +413,22 @@ export const placeFindResponseSchema = z.object({
 });
 export type PlaceFindResponse = z.infer<typeof placeFindResponseSchema>;
 
+export const placeSuggestQuerySchema = z.object({
+  q: z.string().trim().min(2).max(80),
+  city: z.string().trim().max(80).optional(),
+});
+export const placeSuggestHitSchema = z.object({
+  name: z.string(),
+  area: z.string(),
+  mapsUrl: httpUrlSchema,
+});
+export type PlaceSuggestHit = z.infer<typeof placeSuggestHitSchema>;
+export const placeSuggestResponseSchema = z.object({
+  results: z.array(placeSuggestHitSchema),
+  source: z.enum(["google", "openstreetmap"]),
+});
+export type PlaceSuggestResponse = z.infer<typeof placeSuggestResponseSchema>;
+
 export const googlePlaceBodySchema = z.object({
   name: z.string().trim().min(1).max(200),
   area: z.string().max(200).optional(),

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { MESSAGE_TEXT_MAX, type ChatMessage } from "@/lib/contract";
 import { apiJson } from "./api";
+import { requestRoundedLocation } from "./location";
 import { prepareReceiptPhoto } from "./photo";
 import { useTrip } from "./TripProvider";
 
@@ -101,6 +102,13 @@ export function ChatComposer({
       if (trimmed) form.append("text", trimmed);
       if (photo) form.append("image", photo.file, photo.file.name);
       form.append("timeZone", Intl.DateTimeFormat().resolvedOptions().timeZone);
+      try {
+        const here = await requestRoundedLocation(5000, 120000);
+        form.append("latitude", String(here.latitude));
+        form.append("longitude", String(here.longitude));
+      } catch {
+        // Chat still goes out when location is off. The assistant is told none was shared.
+      }
 
       const res = await apiJson<{ messages: ChatMessage[] }>("/api/messages", {
         method: "POST",
@@ -193,6 +201,9 @@ export function ChatComposer({
           </div>
         ) : null}
 
+        <p className="mb-1.5 px-1 text-[11px] leading-snug text-[var(--ink-muted)]">
+          Sending shares your rounded location with Grok for that message. It isn&apos;t saved or shown to the group.
+        </p>
         <form onSubmit={(e) => void handleSubmit(e)} className="flex items-end gap-2">
           <input
             ref={fileInputRef}
