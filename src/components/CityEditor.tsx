@@ -48,6 +48,8 @@ export function CityEditor({
     }
     if (seededRef.current) return;
     seededRef.current = true;
+    setSaving(false);
+    setDeleting(false);
     setNameEdited(false);
     if (city) {
       setName(city.name);
@@ -188,6 +190,7 @@ export function CityEditor({
       void refresh();
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Could not remove city.");
+    } finally {
       setDeleting(false);
     }
   };

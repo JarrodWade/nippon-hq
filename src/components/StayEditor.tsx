@@ -39,6 +39,8 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
     }
     if (seededRef.current) return;
     seededRef.current = true;
+    setSaving(false);
+    setDeleting(false);
     setNameEdited(false);
     if (stay) {
       setName(stay.name);
@@ -142,6 +144,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
       void refresh();
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Could not remove hotel.");
+    } finally {
       setDeleting(false);
     }
   };
@@ -286,7 +289,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
               type="button"
               disabled={saving || deleting}
               onClick={() => void handleDelete()}
-              className="min-h-[48px] rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-4 text-sm font-semibold text-[var(--danger)]"
+              className="min-h-[48px] rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-4 text-sm font-semibold text-[var(--danger)] disabled:opacity-50"
             >
               {deleting ? "..." : "Delete"}
             </button>

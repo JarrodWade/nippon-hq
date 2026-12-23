@@ -60,6 +60,8 @@ export function IdeaEditor({
     if (seededRef.current === state.idea.id) return;
     seededRef.current = state.idea.id;
     const row = state.idea;
+    setSaving(false);
+    setDeleting(false);
     setTitle(row.title);
     setTitleEdited(false);
     setCategory(row.category);
@@ -157,6 +159,7 @@ export function IdeaEditor({
       void refresh();
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Could not remove idea.");
+    } finally {
       setDeleting(false);
     }
   };
@@ -394,7 +397,7 @@ export function IdeaEditor({
             type="button"
             disabled={saving || deleting}
             onClick={() => void handleDelete()}
-            className="min-h-[48px] rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-4 text-sm font-semibold text-[var(--danger)]"
+            className="min-h-[48px] rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-4 text-sm font-semibold text-[var(--danger)] disabled:opacity-50"
           >
             {deleting ? "..." : "Delete"}
           </button>
