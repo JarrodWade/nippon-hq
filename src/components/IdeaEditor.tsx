@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { City, Idea, IdeaCategory, TripDocument } from "@/lib/contract";
 import { googleMapsSearchUrl } from "@/lib/places/links";
 import { apiJson } from "./api";
-import { IDEA_CATEGORIES, formatDayHeading, getCityTheme } from "./city-theme";
+import { IDEA_CATEGORIES, cityPickerLabel, formatDayHeading, getCityTheme } from "./city-theme";
 import { DocumentAttach, firstImageId } from "./DocumentAttach";
 import { FormActions, FormGroup, FormInput, FormRow, FormSelect, FormStack, FormTextarea, iosField } from "./FormBits";
 import { PlaceSuggest } from "./PlaceSuggest";
@@ -262,7 +262,7 @@ export function IdeaEditor({
               <option value="">Whole trip</option>
               {cities.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name}
+                  {cityPickerLabel(c, cities)}
                 </option>
               ))}
             </FormSelect>

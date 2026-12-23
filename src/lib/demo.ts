@@ -1,5 +1,5 @@
 import type { ChatAction, City, Idea } from "./contract";
-import { findCity, mentionedCity, noSuchCity } from "./city-match";
+import { cityLabel, findCity, mentionedCity, noSuchCity } from "./city-match";
 import { parseNoteDate } from "./dates";
 import { parseExpenseNote } from "./note";
 import { buildPayload, createDraft } from "./expenses";
@@ -112,7 +112,7 @@ export async function demoReply(input: {
         { cityId: city.id, category: "activity", title, day, notes: "" },
         { name: input.me, via: "assistant" },
       );
-      const where = day ? `Day ${day} in ${city.name}` : city.name;
+      const where = day ? `Day ${day} in ${cityLabel(cities, city)}` : cityLabel(cities, city);
       return {
         text: `Added ${created.value.title} to ${where}.`,
         expenseId: null,

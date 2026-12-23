@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { Stay } from "@/lib/contract";
-import { formatDateWithWeekday } from "./city-theme";
+import { cityPickerLabel, formatDateWithWeekday } from "./city-theme";
 import { DocumentThumbs } from "./DocumentAttach";
 import { safeHttpUrl } from "./safe-url";
 import { StayEditor, type StayEditorState } from "./StayEditor";
@@ -85,7 +85,7 @@ export function StaysView() {
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-bold text-[var(--ink)]">{stay.name}</span>
-                    <span className="block text-xs text-[var(--ink-muted)]">{city?.name ?? "City not set"}</span>
+                    <span className="block text-xs text-[var(--ink-muted)]">{city ? cityPickerLabel(city, cities) : "City not set"}</span>
                     <span className="mt-1 block text-xs font-semibold text-[var(--ink)]">
                       {checkIn || checkOut ? `${checkIn ?? "Check-in not set"} → ${checkOut ?? "Check-out not set"}` : "Stay dates not set"}
                     </span>

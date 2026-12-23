@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { City, GeocodeResult } from "@/lib/contract";
+import { calendarDateInZone } from "@/lib/dates";
 import { apiJson } from "./api";
 import { countSpanDays } from "./city-theme";
 import { FormActions, FormGroup, FormInput, FormRow, FormStack, FormTextarea, iosField } from "./FormBits";
@@ -42,6 +43,7 @@ export function CityEditor({
   const [err, setErr] = useState<string | null>(null);
   const seededRef = useRef(false);
   const geocodeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const endChosen = useRef(false);
 
   useEffect(() => {
     if (!state.open) {
@@ -53,6 +55,7 @@ export function CityEditor({
     setSaving(false);
     setDeleting(false);
     setNameEdited(false);
+    endChosen.current = Boolean(city?.endDate);
     if (city) {
       setName(city.name);
       setRegion(city.region);
@@ -117,12 +120,13 @@ export function CityEditor({
       setErr("Name is required.");
       return;
     }
-    if (endDate && !startDate) {
+    const chosenEnd = endChosen.current ? endDate : "";
+    if (chosenEnd && !startDate) {
       setErr("Set a start date too.");
       return;
     }
-    if (startDate && endDate) {
-      const span = countSpanDays(startDate, endDate);
+    if (startDate && chosenEnd) {
+      const span = countSpanDays(startDate, chosenEnd);
       if (span === null || span < 1) {
         setErr("The end date is before the start date.");
         return;
@@ -147,7 +151,7 @@ export function CityEditor({
         notes: notes.trim(),
         startDate: startDate || null,
       };
-      if (startDate && endDate) body.endDate = endDate;
+      if (startDate && chosenEnd) body.endDate = chosenEnd;
       else if (parsedDays !== undefined) body.dayCount = parsedDays;
       else if (!startDate) body.dayCount = 0;
 
@@ -283,7 +287,27 @@ export function CityEditor({
             <FormInput id="city-start" {...iosField.date} value={startDate} onChange={(e) => setStartDate(e.target.value)} />
           </FormRow>
           <FormRow label="End" htmlFor="city-end">
-            <FormInput id="city-end" {...iosField.date} value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+            <FormInput
+              id="city-end"
+              {...iosField.date}
+              min={startDate || undefined}
+              value={endDate}
+              onChange={(e) => {
+                const next = e.target.value;
+                const today = calendarDateInZone(timeZone || "Asia/Tokyo");
+                const tripStart = (bootstrap?.cities ?? [])
+                  .map((row) => row.startDate)
+                  .filter((value): value is string => Boolean(value))
+                  .sort()[0];
+                const beforeTrip = Boolean((startDate && today < startDate) || (!startDate && tripStart && today < tripStart));
+                if (!endChosen.current && next === today && beforeTrip) {
+                  setEndDate("");
+                  return;
+                }
+                endChosen.current = Boolean(next);
+                setEndDate(next);
+              }}
+            />
           </FormRow>
           <FormRow label="Days" htmlFor="city-days">
             <FormInput

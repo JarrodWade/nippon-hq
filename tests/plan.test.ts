@@ -50,10 +50,15 @@ describe("cities, days and the backlog", () => {
     expect([...new Set(days)]).toEqual([1, 2, 3]);
   });
 
-  it("refuses a second city with the same name", async () => {
-    await expect(createCity({ name: "sapporo" }, joel)).rejects.toThrow("sapporo is already on the trip");
+  it("allows a second stretch with the same city name", async () => {
+    const first = (await listCities()).find((c) => c.name === "Tokyo")!;
+    const again = await createCity({ name: "Tokyo", startDate: "2027-05-20", endDate: "2027-05-22" }, joel);
+    expect(again.value.id).not.toBe(first.id);
+    expect(again.value.name).toBe("Tokyo");
+    expect((await listCities()).filter((c) => c.name === "Tokyo")).toHaveLength(2);
     const city = await otaru();
-    await expect(updateCity(city.id, { name: "Tokyo" }, joel)).rejects.toThrow("Tokyo is already on the trip");
+    await updateCity(city.id, { name: "Tokyo" }, joel);
+    expect((await getCity(city.id))!.name).toBe("Tokyo");
   });
 
   it("derives the end date and refuses a day the city does not have", async () => {

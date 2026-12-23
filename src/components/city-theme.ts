@@ -119,6 +119,15 @@ export function formatDateRange(startDate: string | null, endDate: string | null
   return `${startStr}–${endStr}`;
 }
 
+export function cityPickerLabel(city: City, cities: City[] = []): string {
+  const range = formatDateRange(city.startDate, city.endDate);
+  if (range) return `${city.name} · ${range}`;
+  const same = cities.filter((row) => row.name.trim().toLowerCase() === city.name.trim().toLowerCase());
+  if (same.length < 2) return city.name;
+  const index = same.findIndex((row) => row.id === city.id);
+  return index > 0 ? `${city.name} (${index + 1})` : city.name;
+}
+
 export function formatCityDateSubtitle(city: City): string {
   const range = formatDateRange(city.startDate, city.endDate);
   if (range) {

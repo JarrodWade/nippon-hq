@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cityForHotel, findCity, noSuchCity } from "../src/lib/city-match";
+import { cityForHotel, findCity, labelCities, mentionedCity, noSuchCity } from "../src/lib/city-match";
 import type { City } from "../src/lib/contract";
 
 const sapporo: City = {
@@ -72,5 +72,26 @@ describe("city match", () => {
         { explicit: true },
       ),
     ).toBe(datedTokyo.id);
+  });
+
+  it("picks the later Tokyo stretch by dates or by Tokyo (2)", () => {
+    const first = { ...tokyo, id: "t1", startDate: "2027-02-11", endDate: "2027-02-14", dayCount: 4 };
+    const sapporoStop = { ...sapporo, startDate: "2027-02-15", endDate: "2027-02-20", dayCount: 6 };
+    const second = { ...tokyo, id: "t2", startDate: "2027-02-21", endDate: "2027-02-23", dayCount: 3 };
+    const cities = [first, sapporoStop, second];
+    expect(labelCities(cities).map((entry) => entry.label)).toEqual(["Tokyo", "Sapporo", "Tokyo (2)"]);
+    expect(findCity(cities, "Tokyo (2)")?.id).toBe("t2");
+    expect(findCity(cities, "Tokyo")).toBeNull();
+    expect(findCity(cities, "Tokyo", { start: "2027-02-21", end: "2027-02-23" })?.id).toBe("t2");
+    expect(mentionedCity(cities, "Park Hotel Tokyo", { start: "2027-02-21", end: "2027-02-23" })?.id).toBe("t2");
+    expect(noSuchCity(cities, "Tokyo")).toContain("Tokyo (2)");
+    expect(
+      cityForHotel(
+        cities,
+        { name: "Park Hotel Tokyo", checkIn: "2027-02-21", checkOut: "2027-02-23" },
+        first.id,
+        { explicit: true },
+      ),
+    ).toBe("t2");
   });
 });
