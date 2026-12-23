@@ -117,6 +117,9 @@ export async function readPinReset(token: string): Promise<{ userId: string; nam
 export async function consumePinReset(token: string): Promise<{ userId: string; name: string } | null> {
   const info = await readPinReset(token);
   if (!info) return null;
-  await sql("update pin_resets set used_at = now() where token_hash = $1 and used_at is null", [sha256(token)]);
-  return info;
+  const updated = await sql<{ id: string }>(
+    "update pin_resets set used_at = now() where token_hash = $1 and used_at is null returning id",
+    [sha256(token)],
+  );
+  return updated[0] ? info : null;
 }
