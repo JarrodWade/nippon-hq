@@ -1,9 +1,10 @@
 "use client";
 
-import Link from "next/link";
-import { useMemo, useState } from "react";
-import type { ExpenseStatus } from "@/lib/contract";
+import { useMemo, useRef, useState, type FormEvent } from "react";
+import type { ChatMessage, ExpenseStatus } from "@/lib/contract";
+import { apiJson } from "./api";
 import { ExpenseCard } from "./ExpenseCard";
+import { prepareReceiptPhoto } from "./photo";
 import { useTrip } from "./TripProvider";
 
 type FilterKey = "all" | "drafts" | "confirmed" | "failed" | "discarded";
@@ -29,6 +30,124 @@ function matchesFilter(status: ExpenseStatus, filter: FilterKey): boolean {
     case "discarded":
       return status === "discarded";
   }
+}
+
+function ExpenseEntry() {
+  const { requireMember, refresh, refreshExpenses, showToast } = useTrip();
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const send = async (photo?: File | null) => {
+    if (sending || preparing) return;
+    if (!requireMember()) return;
+    const trimmed = text.trim();
+    if (!trimmed && !photo) return;
+    setSending(true);
+    setError(null);
+    try {
+      const form = new FormData();
+      if (trimmed) form.append("text", trimmed);
+      if (photo) form.append("image", photo, photo.name);
+      form.append("timeZone", Intl.DateTimeFormat().resolvedOptions().timeZone);
+      const res = await apiJson<{ messages: ChatMessage[] }>("/api/messages", {
+        method: "POST",
+        body: form,
+      });
+      setText("");
+      await refreshExpenses();
+      void refresh();
+      const draftId = [...res.messages].reverse().find((m) => m.expenseId)?.expenseId;
+      if (draftId) {
+        showToast("Draft ready");
+        window.setTimeout(() => {
+          document.getElementById(`expense-${draftId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 80);
+      } else {
+        showToast("Sent");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not send.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const onPhoto = async (file: File | null) => {
+    if (!file) return;
+    setPreparing(true);
+    setError(null);
+    try {
+      const prepared = await prepareReceiptPhoto(file);
+      await send(prepared);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not read that photo.");
+    } finally {
+      setPreparing(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
+  return (
+    <form
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        void send();
+      }}
+      className="mt-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3"
+    >
+      <label htmlFor="expense-note" className="sr-only">
+        Expense note
+      </label>
+      <div className="flex items-end gap-2">
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => void onPhoto(e.target.files?.[0] ?? null)}
+        />
+        <button
+          type="button"
+          disabled={sending || preparing}
+          onClick={() => fileRef.current?.click()}
+          aria-label="Add a receipt photo"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] disabled:opacity-50"
+        >
+          {preparing ? (
+            <span className="h-4 w-4 animate-spin rounded-full border-2 border-[var(--ink-muted)] border-t-transparent" />
+          ) : (
+            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+              <circle cx="12" cy="13" r="4" />
+            </svg>
+          )}
+        </button>
+        <textarea
+          id="expense-note"
+          rows={2}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="I covered ¥9,600 for ramen"
+          className="min-h-[44px] flex-1 resize-none rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-base text-[var(--ink)]"
+        />
+        <button
+          type="submit"
+          disabled={sending || preparing || !text.trim()}
+          className="inline-flex min-h-[44px] shrink-0 items-center rounded-xl bg-[var(--tokyo)] px-3 text-sm font-semibold text-white disabled:opacity-40"
+        >
+          {sending ? "..." : "Send"}
+        </button>
+      </div>
+      {error ? (
+        <p role="alert" className="mt-2 text-xs text-[var(--danger)]">
+          {error}
+        </p>
+      ) : null}
+    </form>
+  );
 }
 
 export function ExpensesView() {
@@ -58,20 +177,11 @@ export function ExpensesView() {
 
   return (
     <main className="flex-1 safe-x pt-4 pb-10">
-      <div className="flex items-start justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-extrabold tracking-tight text-[var(--ink)]">Expenses</h1>
-          <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-            Draft from Chat notes or receipt photos, review splits, then Confirm.
-          </p>
-        </div>
-        <Link
-          href="/chat"
-          className="inline-flex min-h-[44px] shrink-0 items-center rounded-full bg-[var(--ink)] px-3.5 text-xs font-bold text-[var(--bg)] active:scale-95"
-        >
-          + New in Chat
-        </Link>
+      <div>
+        <h1 className="text-xl font-extrabold tracking-tight text-[var(--ink)]">Expenses</h1>
       </div>
+
+      <ExpenseEntry />
 
       {bootstrap?.status.tracker === "test" ? (
         <div className="mt-3 rounded-2xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--amber-ink)]">
@@ -109,7 +219,7 @@ export function ExpensesView() {
               key={f.key}
               type="button"
               onClick={() => setFilter(f.key)}
-              className={`min-h-[38px] shrink-0 rounded-full border px-3.5 text-xs font-bold transition active:scale-95 ${
+              className={`min-h-[44px] shrink-0 rounded-full border px-3.5 text-xs font-bold transition active:scale-95 ${
                 active
                   ? "border-transparent bg-[var(--ink)] text-[var(--bg)]"
                   : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
@@ -151,34 +261,22 @@ export function ExpensesView() {
           <p className="text-base font-bold text-[var(--ink)]">
             {filter === "all" ? "No expenses yet" : `No ${filter} expenses`}
           </p>
-          <p className="mt-1.5 text-sm leading-relaxed text-[var(--ink-muted)]">
-            {filter === "all"
-              ? "Send a note or receipt photo in Chat — for example, “I covered ¥9,600 for ramen for me, Joel, and Robby” — to create a draft."
-              : "Switch to All to view your other expenses."}
-          </p>
-          <div className="mt-4 flex justify-center gap-2">
-            {filter !== "all" ? (
-              <button
-                type="button"
-                onClick={() => setFilter("all")}
-                className="min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--bg)] px-4 text-sm font-semibold text-[var(--ink)]"
-              >
-                Show all
-              </button>
-            ) : (
-              <Link
-                href="/chat"
-                className="inline-flex min-h-[44px] items-center rounded-xl bg-[var(--tokyo)] px-4 text-sm font-bold text-white"
-              >
-                Open Chat
-              </Link>
-            )}
-          </div>
+          {filter !== "all" ? (
+            <button
+              type="button"
+              onClick={() => setFilter("all")}
+              className="mt-4 min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--bg)] px-4 text-sm font-semibold text-[var(--ink)]"
+            >
+              Show all
+            </button>
+          ) : null}
         </div>
       ) : (
         <div className="mt-4 space-y-3">
           {filtered.map((expense) => (
-            <ExpenseCard key={expense.id} expense={expense} />
+            <div key={expense.id} id={`expense-${expense.id}`}>
+              <ExpenseCard expense={expense} />
+            </div>
           ))}
         </div>
       )}
