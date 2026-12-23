@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import type { Flight, Member } from "../src/lib/contract";
+import { assignedNames, groupFlightsByPerson } from "../src/lib/flight-people";
+
+const members: Member[] = [
+  { id: "1", name: "Jarrod" },
+  { id: "2", name: "Joel" },
+];
+
+function flight(id: string, travelers: string): Flight {
+  return {
+    id,
+    airline: "NH",
+    flightNumber: "61",
+    fromPlace: "HND",
+    toPlace: "CTS",
+    departAt: null,
+    arriveAt: null,
+    confirmation: "",
+    confirmationUrl: null,
+    notes: "",
+    travelers,
+    updatedBy: null,
+  };
+}
+
+describe("flight people", () => {
+  it("treats a blank traveler list as everyone", () => {
+    expect(assignedNames("", members)).toEqual([]);
+    expect(assignedNames("Jarrod, Joel", members)).toEqual(["Jarrod", "Joel"]);
+  });
+
+  it("groups unassigned flights under Everyone and shared flights under each person", () => {
+    const groups = groupFlightsByPerson(
+      [flight("a", ""), flight("b", "Jarrod"), flight("c", "Jarrod, Joel")],
+      members,
+    );
+    expect(groups.map((group) => group.name)).toEqual(["Everyone", "Jarrod", "Joel"]);
+    expect(groups[0]?.flights.map((row) => row.id)).toEqual(["a"]);
+    expect(groups[1]?.flights.map((row) => row.id)).toEqual(["b", "c"]);
+    expect(groups[2]?.flights.map((row) => row.id)).toEqual(["c"]);
+  });
+});

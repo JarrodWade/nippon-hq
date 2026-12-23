@@ -2,7 +2,9 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import type { Flight } from "@/lib/contract";
+import { assignedNames, formatTravelers } from "@/lib/flight-people";
 import { apiJson } from "./api";
+import { MemberAvatar } from "./MemberAvatar";
 import { safeHttpUrl } from "./safe-url";
 import { ModalSheet } from "./StationBadge";
 import { useTrip } from "./TripProvider";
@@ -10,7 +12,8 @@ import { useTrip } from "./TripProvider";
 export type FlightEditorState = { open: false } | { open: true; flight?: Flight };
 
 export function FlightEditor({ state, onClose }: { state: FlightEditorState; onClose: () => void }) {
-  const { requireMember, toastUndo, refresh } = useTrip();
+  const { bootstrap, requireMember, toastUndo, refresh } = useTrip();
+  const members = bootstrap?.members ?? [];
   const flight = state.open ? state.flight : undefined;
   const [airline, setAirline] = useState("");
   const [flightNumber, setFlightNumber] = useState("");
@@ -20,7 +23,7 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
   const [arriveAt, setArriveAt] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [confirmationUrl, setConfirmationUrl] = useState("");
-  const [travelers, setTravelers] = useState("");
+  const [assigned, setAssigned] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -35,9 +38,11 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
     setArriveAt(flight?.arriveAt ?? "");
     setConfirmation(flight?.confirmation ?? "");
     setConfirmationUrl(flight?.confirmationUrl ?? "");
-    setTravelers(flight?.travelers ?? "");
+    setAssigned(assignedNames(flight?.travelers ?? "", bootstrap?.members ?? []));
     setNotes(flight?.notes ?? "");
     setErr(null);
+    // Seed once when the sheet opens. A later member poll should not wipe the form.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.open, flight]);
 
   if (!state.open) return null;
@@ -69,7 +74,7 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
         arriveAt: arriveAt.trim() || null,
         confirmation: confirmation.trim(),
         confirmationUrl: safeUrl,
-        travelers: travelers.trim(),
+        travelers: formatTravelers(assigned),
         notes: notes.trim(),
       };
       if (flight) {
@@ -124,7 +129,31 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
         </div>
         <input value={departAt} onChange={(e) => setDepartAt(e.target.value)} placeholder="Departs" className="min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-base" />
         <input value={arriveAt} onChange={(e) => setArriveAt(e.target.value)} placeholder="Arrives" className="min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-base" />
-        <input value={travelers} onChange={(e) => setTravelers(e.target.value)} placeholder="Who is on this flight" className="min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-base" />
+        <div>
+          <p className="text-xs font-semibold text-[var(--ink-muted)]">Who is on this flight</p>
+          <p className="mt-0.5 text-xs text-[var(--ink-muted)]">Leave everyone unchecked if the flight is for the whole group.</p>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {members.map((member) => {
+              const on = assigned.includes(member.name);
+              return (
+                <button
+                  key={member.id}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() =>
+                    setAssigned((prev) => (prev.includes(member.name) ? prev.filter((name) => name !== member.name) : [...prev, member.name]))
+                  }
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold ${
+                    on ? "border-transparent bg-[var(--ink)] text-[var(--bg)]" : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
+                  }`}
+                >
+                  <MemberAvatar name={member.name} size={20} />
+                  {member.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
         <input value={confirmation} onChange={(e) => setConfirmation(e.target.value)} placeholder="Confirmation" className="min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-base" />
         <input value={confirmationUrl} onChange={(e) => setConfirmationUrl(e.target.value)} placeholder="Confirmation link" className="min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-base" />
         <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notes" rows={3} className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base" />

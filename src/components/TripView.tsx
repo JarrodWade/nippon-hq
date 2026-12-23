@@ -2,7 +2,8 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import type { City, Flight, Idea, IdeaCategory, Stay } from "@/lib/contract";
+import type { City, Flight, Idea, IdeaCategory, Member, Stay } from "@/lib/contract";
+import { assignedNames, groupFlightsByPerson } from "@/lib/flight-people";
 import { googleMapsSearchUrl } from "@/lib/places/links";
 import { cityForDate, dayDate, nearestCity, stayOnDay, todayForTrip } from "@/lib/trip-day";
 import { apiJson } from "./api";
@@ -23,6 +24,7 @@ import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
 import { CityPhoto } from "./CityPhoto";
 import { FlightEditor, type FlightEditorState } from "./FlightEditor";
+import { MemberAvatar } from "./MemberAvatar";
 import { HopLine } from "./HopLine";
 import { ImportSheet } from "./ImportSheet";
 import { DayStationBadge, SafeLinkedText } from "./StationBadge";
@@ -54,59 +56,46 @@ function Chevron({ open }: { open: boolean }) {
 
 function FlightCard({
   flight,
-  open,
-  onToggle,
+  members,
   onEdit,
 }: {
   flight: Flight;
-  open: boolean;
-  onToggle: () => void;
+  members: Member[];
   onEdit: () => void;
 }) {
   const confirmHref = safeHttpUrl(flight.confirmationUrl);
   const title = [flight.airline, flight.flightNumber].filter(Boolean).join(" ") || `${flight.fromPlace} to ${flight.toPlace}`;
+  const people = assignedNames(flight.travelers, members);
   return (
-    <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={onToggle}
-        className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left"
-      >
-        <span className="min-w-0">
-          <span className="block text-sm font-semibold text-[var(--ink)]">{title}</span>
-          <span className="block text-xs text-[var(--ink-muted)]">{flight.departAt || "Departure time not set"}</span>
-        </span>
-        <Chevron open={open} />
-      </button>
-      {open ? (
-        <div className="border-t border-[var(--border)] px-3.5 py-2.5">
+    <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
           <p className="text-sm font-semibold text-[var(--ink)]">
-            {flight.fromPlace} to {flight.toPlace}
-          </p>
-          <p className="mt-1 text-xs text-[var(--ink-muted)]">
-            Departs {flight.fromPlace}
-            {flight.departAt ? ` · ${flight.departAt}` : ""}
+            {title} · {flight.fromPlace} to {flight.toPlace}
           </p>
           <p className="text-xs text-[var(--ink-muted)]">
-            Arrives {flight.toPlace}
-            {flight.arriveAt ? ` · ${flight.arriveAt}` : ""}
+            {[flight.departAt, flight.arriveAt ? `arrives ${flight.arriveAt}` : null].filter(Boolean).join(" · ") || "Departure time not set"}
           </p>
-          {flight.travelers ? <p className="mt-1 text-xs text-[var(--ink-muted)]">{flight.travelers}</p> : null}
-          {flight.confirmation ? <p className="text-xs text-[var(--ink-muted)]">Confirmation {flight.confirmation}</p> : null}
-          {flight.notes ? <p className="mt-1 text-xs text-[var(--ink-muted)]">{flight.notes}</p> : null}
-          <div className="mt-1 flex flex-wrap items-center gap-3">
-            <button type="button" onClick={onEdit} className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--osaka)]">
-              Edit
-            </button>
-            {confirmHref ? (
-              <a href={confirmHref} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--osaka)]">
-                Confirm
-              </a>
-            ) : null}
-          </div>
         </div>
-      ) : null}
+        <div className="flex shrink-0 items-center -space-x-1">
+          {people.length === 0 ? (
+            <span className="text-[11px] font-semibold text-[var(--ink-muted)]">Everyone</span>
+          ) : (
+            people.map((name) => <MemberAvatar key={name} name={name} size={22} />)
+          )}
+        </div>
+      </div>
+      {flight.confirmation ? <p className="mt-1 text-xs text-[var(--ink-muted)]">Confirmation {flight.confirmation}</p> : null}
+      <div className="mt-1 flex flex-wrap items-center gap-3">
+        <button type="button" onClick={onEdit} className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--osaka)]">
+          Edit
+        </button>
+        {confirmHref ? (
+          <a href={confirmHref} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--osaka)]">
+            Confirm
+          </a>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -403,6 +392,7 @@ export function TripView() {
   const cities = bootstrap?.cities ?? [];
   const stays = bootstrap?.stays ?? [];
   const flights = bootstrap?.flights ?? [];
+  const members = bootstrap?.members ?? [];
   const ideas = bootstrap?.ideas ?? [];
   const cityParam = searchParams.get("city");
 
@@ -447,7 +437,7 @@ export function TripView() {
   const [addingDay, setAddingDay] = useState(false);
   const [activeDay, setActiveDay] = useState<number | null>(null);
   const [collapsedDays, setCollapsedDays] = useState<Set<number>>(new Set());
-  const [openFlights, setOpenFlights] = useState<Set<string>>(new Set());
+  const [flightsOpen, setFlightsOpen] = useState(true);
   const locatedRef = useRef(false);
   const { entry: forecast } = useCityForecast(selectedCity?.id ?? "");
 
@@ -625,7 +615,20 @@ export function TripView() {
 
           <section className="mt-4">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-[var(--ink)]">Flights</h2>
+              <button
+                type="button"
+                aria-expanded={flightsOpen}
+                onClick={() => setFlightsOpen((open) => !open)}
+                className="flex min-h-[44px] min-w-0 flex-1 items-center justify-between gap-2 text-left"
+              >
+                <span className="text-sm font-bold text-[var(--ink)]">Flights</span>
+                <span className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-[var(--ink-muted)]">
+                    {flights.length === 0 ? "None yet" : `${flights.length} ${flights.length === 1 ? "flight" : "flights"}`}
+                  </span>
+                  <Chevron open={flightsOpen} />
+                </span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -637,31 +640,35 @@ export function TripView() {
                 Add flight
               </button>
             </div>
-            {flights.length === 0 ? (
-              <p className="text-sm text-[var(--ink-muted)]">No flights yet</p>
-            ) : (
-              <div className="mt-1.5 space-y-2">
-                {flights.map((flight: Flight) => (
-                  <FlightCard
-                    key={flight.id}
-                    flight={flight}
-                    open={openFlights.has(flight.id)}
-                    onToggle={() =>
-                      setOpenFlights((prev) => {
-                        const next = new Set(prev);
-                        if (next.has(flight.id)) next.delete(flight.id);
-                        else next.add(flight.id);
-                        return next;
-                      })
-                    }
-                    onEdit={() => {
-                      if (!requireMember()) return;
-                      setFlightEditor({ open: true, flight });
-                    }}
-                  />
-                ))}
-              </div>
-            )}
+            {flightsOpen ? (
+              flights.length === 0 ? (
+                <p className="text-sm text-[var(--ink-muted)]">No flights yet</p>
+              ) : (
+                <div className="mt-1.5 space-y-3">
+                  {groupFlightsByPerson(flights, members).map((group) => (
+                    <div key={group.name}>
+                      <div className="mb-1.5 flex items-center gap-2">
+                        {group.name === "Everyone" ? null : <MemberAvatar name={group.name} size={22} />}
+                        <h3 className="text-xs font-bold uppercase tracking-wide text-[var(--ink-muted)]">{group.name}</h3>
+                      </div>
+                      <div className="space-y-2">
+                        {group.flights.map((flight) => (
+                          <FlightCard
+                            key={`${group.name}-${flight.id}`}
+                            flight={flight}
+                            members={members}
+                            onEdit={() => {
+                              if (!requireMember()) return;
+                              setFlightEditor({ open: true, flight });
+                            }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )
+            ) : null}
           </section>
 
           {selectedCity ? (
