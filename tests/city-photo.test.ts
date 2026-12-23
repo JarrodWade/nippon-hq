@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { GET as cityPhotoRoute } from "../src/app/api/city-photo/route";
 import { POST as unlock } from "../src/app/api/unlock/route";
-import { cityPhoto, resetCityPhotoCacheForTests } from "../src/lib/cities/photo";
+import { cityPhoto, fileNameFromUrl, plainText, resetCityPhotoCacheForTests } from "../src/lib/cities/photo";
 import { cookieFrom, mutateHeaders, TEST_PASSWORD } from "./helpers";
 import { closeServer, listen } from "./stub";
 
@@ -38,6 +38,15 @@ describe("city photos", () => {
     });
     expect(blocked).toBeNull();
     await closeServer(stub.server);
+  });
+
+  it("reads the Commons file name and strips credit HTML", () => {
+    expect(
+      fileNameFromUrl(
+        "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/54/SapporoCity_Skylines2020.jpg/330px-SapporoCity_Skylines2020.jpg",
+      ),
+    ).toBe("SapporoCity_Skylines2020.jpg");
+    expect(plainText('<a href="//commons.wikimedia.org/wiki/User:Morio">Morio</a>')).toBe("Morio");
   });
 
   it("serves a cached photo after unlock", async () => {
