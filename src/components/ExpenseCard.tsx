@@ -419,7 +419,7 @@ export function ExpenseCard({
             </span>
             {p.fx.isFallback ? (
               <span className="inline-flex items-center rounded-full border border-[var(--amber-border)] bg-[var(--amber-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--amber-ink)]">
-                Fallback FX
+                Fallback FX — live rate unavailable
               </span>
             ) : null}
           </div>
@@ -550,8 +550,9 @@ export function ExpenseCard({
           ) : null}
 
           <p className="mt-2.5 text-[11px] tabular-nums text-[var(--ink-muted)]">
-            FX: ¥{p.fx.rate > 0 ? (1 / p.fx.rate).toFixed(2) : "—"} / $1 ({p.fx.source}
-            {p.fx.asOf ? ` · ${p.fx.asOf}` : ""})
+            {p.fx.isFallback
+              ? `Fallback FX: ¥${p.fx.rate > 0 ? (1 / p.fx.rate).toFixed(2) : "—"} / $1. Live Frankfurter rate unavailable.`
+              : `FX: ¥${p.fx.rate > 0 ? (1 / p.fx.rate).toFixed(2) : "—"} / $1 (${p.fx.source}${p.fx.asOf ? ` · ${p.fx.asOf}` : ""})`}
           </p>
 
           <div className="mt-3.5 flex flex-wrap gap-2">

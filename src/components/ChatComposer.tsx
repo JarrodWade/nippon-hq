@@ -100,6 +100,7 @@ export function ChatComposer({
       const form = new FormData();
       if (trimmed) form.append("text", trimmed);
       if (photo) form.append("image", photo.file, photo.file.name);
+      form.append("timeZone", Intl.DateTimeFormat().resolvedOptions().timeZone);
 
       const res = await apiJson<{ messages: ChatMessage[] }>("/api/messages", {
         method: "POST",

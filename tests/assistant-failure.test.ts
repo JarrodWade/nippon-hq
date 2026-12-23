@@ -14,55 +14,55 @@ describe("assistant failure after a tool", () => {
   });
 
   it("keeps Undo and the draft link when xAI fails after a tool", async () => {
-    let calls = 0;
     const server = createServer((req, res) => {
-      calls += 1;
-      req.resume();
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk) => chunks.push(chunk as Buffer));
       req.on("end", () => {
-        if (calls === 1) {
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(
-            JSON.stringify({
-              choices: [
-                {
-                  message: {
-                    content: null,
-                    tool_calls: [
-                      {
-                        id: "call-1",
-                        type: "function",
-                        function: {
-                          name: "add_item",
-                          arguments: JSON.stringify({
-                            dayNumber: 1,
-                            city: "Tokyo",
-                            title: "Night walk",
-                            category: "sight",
-                          }),
-                        },
-                      },
-                      {
-                        id: "call-2",
-                        type: "function",
-                        function: {
-                          name: "create_expense_draft",
-                          arguments: JSON.stringify({
-                            description: "Ramen",
-                            totalJpy: 9600,
-                            participants: ["Jarrod", "Joel", "Robby"],
-                          }),
-                        },
-                      },
-                    ],
-                  },
-                },
-              ],
-            }),
-          );
+        const body = Buffer.concat(chunks).toString("utf8");
+        if (body.includes('"role":"tool"') || body.includes("tool_call_id")) {
+          res.writeHead(500, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "nope" }));
           return;
         }
-        res.writeHead(500, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: "nope" }));
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: "call-1",
+                      type: "function",
+                      function: {
+                        name: "add_item",
+                        arguments: JSON.stringify({
+                          dayNumber: 1,
+                          city: "Tokyo",
+                          title: "Night walk",
+                          category: "sight",
+                        }),
+                      },
+                    },
+                    {
+                      id: "call-2",
+                      type: "function",
+                      function: {
+                        name: "create_expense_draft",
+                        arguments: JSON.stringify({
+                          description: "Ramen",
+                          totalJpy: 9600,
+                          participants: ["Jarrod", "Joel", "Robby"],
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        );
       });
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

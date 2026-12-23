@@ -1,4 +1,5 @@
 import { expensePayloadSchema, type Expense, type ExpensePayload } from "./contract";
+import { calendarDateInZone, isCalendarDate } from "./dates";
 import { sql } from "./db";
 import { getFxQuote } from "./fx";
 import { newId } from "./ids";
@@ -42,6 +43,7 @@ export async function buildPayload(input: {
   lineItems?: ExpensePayload["lineItems"];
   notes?: string;
   submittedBy: string;
+  timeZone?: string;
 }): Promise<ExpensePayload> {
   const trip = await getTrip();
   const fx = await getFxQuote();
@@ -51,13 +53,15 @@ export async function buildPayload(input: {
   const totalUsd = usdFromJpy(totalJpy, fx.rate);
   const usdParts = splitUsd(jpyParts, totalUsd);
   const id = newId();
+  const givenDate = input.date?.trim() ?? "";
+  const date = isCalendarDate(givenDate) ? givenDate : calendarDateInZone(input.timeZone ?? "UTC");
   return {
     schema: "nippon-hq.expense.v1",
     id,
     trip: trip.name,
     description: input.description,
     merchant: { name: input.merchantName ?? "", originalName: input.merchantOriginal ?? "" },
-    date: input.date ?? "",
+    date,
     paidBy: input.paidBy,
     participants: names,
     splits: names.map((name, i) => ({ name, jpy: jpyParts[i] ?? 0, usd: usdParts[i] ?? 0 })),
@@ -122,6 +126,13 @@ export async function discardExpense(id: string): Promise<Expense | null> {
 }
 
 export async function confirmExpense(id: string): Promise<Expense | null> {
+  const current = await getExpense(id);
+  if (!current) return null;
+  if (current.status === "draft" || current.status === "failed") {
+    if (!isCalendarDate(current.payload.date.trim())) {
+      throw Object.assign(new Error("Set a date before confirming"), { status: 400 });
+    }
+  }
   const live = trackerLive();
   const nextStatus = live ? "sending" : "logged";
   const claimed = await sql<ExpenseRow>(

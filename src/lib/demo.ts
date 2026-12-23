@@ -1,4 +1,5 @@
 import type { ChatAction } from "./contract";
+import { parseNoteDate } from "./dates";
 import { parseExpenseNote } from "./note";
 import { buildPayload, createDraft } from "./expenses";
 import {
@@ -26,9 +27,11 @@ export async function demoReply(input: {
   me: string;
   members: string[];
   hasPhoto: boolean;
+  timeZone?: string;
 }): Promise<DemoResult> {
   const text = input.text.trim();
   const lower = text.toLowerCase();
+  const noteDate = parseNoteDate(text);
 
   if (input.hasPhoto) {
     const payload = await buildPayload({
@@ -38,6 +41,8 @@ export async function demoReply(input: {
       totalJpy: 0,
       notes: text,
       submittedBy: input.me,
+      date: noteDate ?? undefined,
+      timeZone: input.timeZone,
     });
     const draft = await createDraft(payload);
     return {
@@ -56,6 +61,8 @@ export async function demoReply(input: {
       totalJpy: note.totalJpy,
       notes: text,
       submittedBy: input.me,
+      date: noteDate ?? undefined,
+      timeZone: input.timeZone,
     });
     const draft = await createDraft(payload);
     const who = note.participants.join(", ");
@@ -64,25 +71,6 @@ export async function demoReply(input: {
       expenseId: draft.id,
       actions: [],
     };
-  }
-
-  const dayMatch = lower.match(/\bday\s*(\d+)\b/);
-  if (dayMatch || /\b(itinerary|plan|schedule)\b/.test(lower)) {
-    const items = await listItems();
-    const day = dayMatch ? Number(dayMatch[1]) : null;
-    const filtered = day ? items.filter((item) => item.dayNumber === day) : items;
-    if (filtered.length === 0) {
-      return { text: day ? `Nothing is planned for Day ${day} yet.` : "The itinerary is empty.", expenseId: null, actions: [] };
-    }
-    const lines = filtered.map((item) => {
-      const time = item.startTime ? `${item.startTime} ` : "";
-      return `Day ${item.dayNumber} · ${item.city}: ${time}${item.title}`;
-    });
-    return { text: lines.join("\n"), expenseId: null, actions: [] };
-  }
-
-  if (/\bweather\b/.test(lower)) {
-    return { text: await weatherText(), expenseId: null, actions: [] };
   }
 
   const add = text.match(/^(?:please\s+)?add\s+(.+?)(?:\s+to\s+day\s+(\d+))?(?:\s+in\s+([A-Za-z]+))?$/i);
@@ -121,6 +109,25 @@ export async function demoReply(input: {
     const city = rec[2] ? rec[2][0].toUpperCase() + rec[2].slice(1).toLowerCase() : "Tokyo";
     await createRecommendation({ title, kind: "spot", city, note: `Suggested by ${input.me}` }, input.me);
     return { text: `Added ${title} to Ideas.`, expenseId: null, actions: [] };
+  }
+
+  const dayMatch = lower.match(/\bday\s*(\d+)\b/);
+  if (dayMatch || /\b(itinerary|plan|schedule)\b/.test(lower)) {
+    const items = await listItems();
+    const day = dayMatch ? Number(dayMatch[1]) : null;
+    const filtered = day ? items.filter((item) => item.dayNumber === day) : items;
+    if (filtered.length === 0) {
+      return { text: day ? `Nothing is planned for Day ${day} yet.` : "The itinerary is empty.", expenseId: null, actions: [] };
+    }
+    const lines = filtered.map((item) => {
+      const time = item.startTime ? `${item.startTime} ` : "";
+      return `Day ${item.dayNumber} · ${item.city}: ${time}${item.title}`;
+    });
+    return { text: lines.join("\n"), expenseId: null, actions: [] };
+  }
+
+  if (/\bweather\b/.test(lower)) {
+    return { text: await weatherText(), expenseId: null, actions: [] };
   }
 
   if (/\b(ideas|recommendations)\b/.test(lower)) {

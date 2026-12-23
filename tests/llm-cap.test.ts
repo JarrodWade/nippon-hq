@@ -50,34 +50,34 @@ describe("xAI caps and message length", () => {
   });
 
   it("reserves one usage row per xAI call", async () => {
-    let calls = 0;
     const server = createServer((req, res) => {
-      calls += 1;
-      req.resume();
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk) => chunks.push(chunk as Buffer));
       req.on("end", () => {
+        const body = Buffer.concat(chunks).toString("utf8");
         res.writeHead(200, { "content-type": "application/json" });
-        if (calls === 1) {
-          res.end(
-            JSON.stringify({
-              choices: [
-                {
-                  message: {
-                    content: null,
-                    tool_calls: [
-                      {
-                        id: "call-1",
-                        type: "function",
-                        function: { name: "read_itinerary", arguments: "{}" },
-                      },
-                    ],
-                  },
-                },
-              ],
-            }),
-          );
+        if (body.includes('"role":"tool"') || body.includes("tool_call_id")) {
+          res.end(JSON.stringify({ choices: [{ message: { content: "Here is the plan.", tool_calls: [] } }] }));
           return;
         }
-        res.end(JSON.stringify({ choices: [{ message: { content: "Here is the plan.", tool_calls: [] } }] }));
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: "call-1",
+                      type: "function",
+                      function: { name: "read_itinerary", arguments: "{}" },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        );
       });
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

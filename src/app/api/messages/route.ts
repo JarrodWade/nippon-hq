@@ -1,5 +1,6 @@
 import { assistantTurn } from "@/lib/assistant";
 import { messageTextSchema } from "@/lib/contract";
+import { resolveTimeZone } from "@/lib/dates";
 import { error, json, withSession } from "@/lib/http";
 import { assertImage } from "@/lib/photos";
 import { insertMessage, listMembers, listMessages, saveImage } from "@/lib/store";
@@ -27,6 +28,7 @@ export async function POST(request: Request) {
       imageId = await saveImage(imageMime, bytes);
     }
     if (!text && !imageId) return error("Message is empty", 400);
+    const timeZone = resolveTimeZone(String(form.get("timeZone") ?? ""));
 
     const user = await insertMessage({
       authorId: session.member.id,
@@ -42,6 +44,7 @@ export async function POST(request: Request) {
       sessionHash: session.tokenHash,
       imageId,
       imageMime,
+      timeZone,
     });
     const assistant = await insertMessage({
       authorId: null,
