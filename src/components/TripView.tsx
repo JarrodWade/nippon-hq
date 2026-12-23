@@ -477,7 +477,6 @@ export function TripView() {
                     <h1 className="text-2xl font-extrabold tracking-tight text-[var(--ink)]">{selectedCity.name}</h1>
                     <p className="mt-0.5 text-sm text-[var(--ink-muted)]">{formatCityDateSubtitle(selectedCity)}</p>
                     {selectedCity.region ? <p className="text-xs text-[var(--ink-muted)]">{selectedCity.region}</p> : null}
-                    <p className="text-[11px] text-[var(--ink-muted)]">Photo from Wikipedia</p>
                   </div>
                 </div>
                 <button
