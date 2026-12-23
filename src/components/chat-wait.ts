@@ -1,9 +1,19 @@
 import type { ChatMessage } from "@/lib/contract";
 import { ApiClientError, apiJson } from "./api";
 
+export type TripMemoryFact = {
+  id: string;
+  fact: string;
+  saidBy: string;
+  createdAt: string;
+};
+
 export type ChatApiResult = {
   messages: ChatMessage[];
   pending?: boolean;
+  memory?: TripMemoryFact[];
+  hasArchive?: boolean;
+  archive?: boolean;
 };
 
 const REPLY_WAIT_MS = 180_000;

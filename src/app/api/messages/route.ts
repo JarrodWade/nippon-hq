@@ -1,4 +1,5 @@
 import { after } from "next/server";
+import { listTripMemory } from "@/lib/chat-memory";
 import { finishAssistantReply } from "@/lib/chat-reply";
 import { coordinatesSchema, messageTextSchema } from "@/lib/contract";
 import { resolveTimeZone } from "@/lib/dates";
@@ -6,8 +7,10 @@ import { error, json, withTrip } from "@/lib/http";
 import { assertImage } from "@/lib/photos";
 import {
   chatReplyPending,
+  hasArchiveMessages,
   insertMessage,
   latestMessage,
+  listArchiveMessages,
   listMembers,
   listMessages,
   saveImage,
@@ -17,12 +20,30 @@ import { currentTrip, runWithTrip } from "@/lib/trip-context";
 /** Assistant turns can take a while; keep the invocation alive after the POST returns. */
 export const maxDuration = 300;
 
+async function chatPayload(afterId: string | null) {
+  const messages = await listMessages(afterId);
+  const latest = afterId ? await latestMessage() : (messages[messages.length - 1] ?? null);
+  return {
+    messages,
+    pending: chatReplyPending(latest),
+    memory: await listTripMemory(),
+    hasArchive: await hasArchiveMessages(),
+  };
+}
+
 export async function GET(request: Request) {
   return withTrip(request, {}, async () => {
-    const afterId = new URL(request.url).searchParams.get("after");
-    const messages = await listMessages(afterId);
-    const latest = afterId ? await latestMessage() : (messages[messages.length - 1] ?? null);
-    return json({ messages, pending: chatReplyPending(latest) });
+    const url = new URL(request.url);
+    if (url.searchParams.get("archive") === "1") {
+      return json({
+        messages: await listArchiveMessages(),
+        pending: false,
+        archive: true,
+        memory: await listTripMemory(),
+        hasArchive: await hasArchiveMessages(),
+      });
+    }
+    return json(await chatPayload(url.searchParams.get("after")));
   });
 }
 
@@ -72,7 +93,12 @@ export async function POST(request: Request) {
     // Tests call this handler directly, so they still wait for the stored reply.
     if (process.env.VITEST === "true") {
       const assistant = await finishAssistantReply(turn);
-      return json({ messages: [user, assistant], pending: false });
+      return json({
+        messages: [user, assistant],
+        pending: false,
+        memory: await listTripMemory(),
+        hasArchive: await hasArchiveMessages(),
+      });
     }
 
     const scope = currentTrip();
@@ -85,6 +111,11 @@ export async function POST(request: Request) {
     } catch {
       void work;
     }
-    return json({ messages: [user], pending: true });
+    return json({
+      messages: [user],
+      pending: true,
+      memory: await listTripMemory(),
+      hasArchive: await hasArchiveMessages(),
+    });
   });
 }

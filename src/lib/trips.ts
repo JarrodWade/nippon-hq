@@ -68,11 +68,6 @@ export async function createTrip(
       owner.id,
     ]);
     await q("insert into trip_members (trip_id, user_id, role) values ($1, $2, 'owner')", [id, owner.id]);
-    await q(
-      `insert into chat_messages (id, trip_id, role, text, actions, is_demo)
-       values ($1, $2, 'assistant', $3, '[]'::jsonb, false)`,
-      [newId(), id, "Welcome to Nippon HQ. Ask about a city, add an idea, or send a receipt when you have one."],
-    );
   });
   return { id, name, windowNote: input.windowNote?.trim() ?? "", month, role: "owner" };
 }

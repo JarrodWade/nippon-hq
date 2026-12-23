@@ -1,6 +1,7 @@
 import { assistantTurn } from "./assistant";
+import { compactPrivateChat, rememberFactsFromText } from "./chat-memory";
 import type { ChatMessage } from "./contract";
-import { insertMessage } from "./store";
+import { insertMessage, listMessages } from "./store";
 
 export type AssistantTurnInput = {
   text: string;
@@ -17,7 +18,7 @@ export type AssistantTurnInput = {
 export async function finishAssistantReply(input: AssistantTurnInput): Promise<ChatMessage> {
   try {
     const reply = await assistantTurn(input);
-    return insertMessage({
+    const stored = await insertMessage({
       authorId: null,
       role: "assistant",
       text: reply.text,
@@ -25,11 +26,16 @@ export async function finishAssistantReply(input: AssistantTurnInput): Promise<C
       actions: reply.actions,
       isDemo: reply.isDemo,
     });
+    await rememberFactsFromText(input.text);
+    await compactPrivateChat(await listMessages(), input.sessionHash);
+    return stored;
   } catch {
-    return insertMessage({
+    const stored = await insertMessage({
       authorId: null,
       role: "assistant",
       text: "The assistant couldn't reach Grok. Try again in a moment.",
     });
+    await rememberFactsFromText(input.text).catch(() => undefined);
+    return stored;
   }
 }

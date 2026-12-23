@@ -1,5 +1,5 @@
 import { error, withSession } from "@/lib/http";
-import { getImage } from "@/lib/store";
+import { getImage, imageVisibleTo } from "@/lib/store";
 import { getTripMembership } from "@/lib/trips";
 
 export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }) {
@@ -10,6 +10,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
     if (!image) return error("Image not found", 404);
     const membership = await getTripMembership(image.tripId, session.member.id);
     if (!membership) return error("Image not found", 404);
+    if (!(await imageVisibleTo(id, image.tripId, session.member.id))) return error("Image not found", 404);
     const filename = image.filename?.replace(/["\r\n]/g, "") || (image.mime === "application/pdf" ? "document.pdf" : "photo");
     return new Response(new Uint8Array(image.bytes), {
       headers: {

@@ -142,6 +142,10 @@ export async function demoReply(input: {
     };
   }
 
+  if (/^(?:please\s+)?remember(?:\s+that)?[:\s]+/i.test(text)) {
+    return { text: "Noted for the trip.", expenseId: null, actions: [] };
+  }
+
   if (/\bweather\b/.test(lower)) {
     return { text: await weatherText(), expenseId: null, actions: [] };
   }

@@ -3,21 +3,27 @@ import type { ChatAction, ChatMessage, Member } from "./contract";
 import { sql } from "./db";
 import { newId } from "./ids";
 import { memberHasNotesToken } from "./notes-tokens";
-import { currentTripId } from "./trip-context";
+import { currentTripId, currentUser } from "./trip-context";
 import { listTripMembers } from "./trips";
+
+const WELCOME = "Welcome to Nippon HQ. Ask about a city, add an idea, or send a receipt when you have one.";
+
+const MESSAGE_SELECT = `select m.id, m.author_id, mem.name as author_name, m.role, m.text, m.image_id, m.expense_id, m.actions, m.is_demo, m.created_at::text
+         from chat_messages m
+         left join users mem on mem.id = m.author_id`;
 
 export async function ensureWelcome(): Promise<void> {
   const tripId = currentTripId();
-  const rows = await sql<{ n: string }>("select count(*)::text as n from chat_messages where trip_id = $1", [tripId]);
+  const userId = currentUser().id;
+  const rows = await sql<{ n: string }>(
+    "select count(*)::text as n from chat_messages where trip_id = $1 and thread_user_id = $2",
+    [tripId, userId],
+  );
   if (Number(rows[0]?.n ?? 0) > 0) return;
   await sql(
-    `insert into chat_messages (id, trip_id, role, text, actions, is_demo)
-     values ($1, $2, 'assistant', $3, '[]'::jsonb, false)`,
-    [
-      newId(),
-      tripId,
-      "Welcome to Nippon HQ. Ask about a city, add an idea, or send a receipt when you have one.",
-    ],
+    `insert into chat_messages (id, trip_id, thread_user_id, role, text, actions, is_demo)
+     values ($1, $2, $3, 'assistant', $4, '[]'::jsonb, false)`,
+    [newId(), tripId, userId, WELCOME],
   );
 }
 
@@ -93,39 +99,77 @@ function mapMessage(row: MessageRow): ChatMessage {
 export async function listMessages(after?: string | null): Promise<ChatMessage[]> {
   await ensureWelcome();
   const tripId = currentTripId();
+  const userId = currentUser().id;
   const rows = after
     ? await sql<MessageRow>(
-        `select m.id, m.author_id, mem.name as author_name, m.role, m.text, m.image_id, m.expense_id, m.actions, m.is_demo, m.created_at::text
-         from chat_messages m
-         left join users mem on mem.id = m.author_id
-         where m.trip_id = $2 and m.created_at > (select created_at from chat_messages where id = $1)
+        `${MESSAGE_SELECT}
+         where m.trip_id = $2 and m.thread_user_id = $3
+           and m.created_at > (select created_at from chat_messages where id = $1 and trip_id = $2 and thread_user_id = $3)
          order by m.created_at, m.id`,
-        [after, tripId],
+        [after, tripId, userId],
       )
     : await sql<MessageRow>(
-        `select m.id, m.author_id, mem.name as author_name, m.role, m.text, m.image_id, m.expense_id, m.actions, m.is_demo, m.created_at::text
-         from chat_messages m
-         left join users mem on mem.id = m.author_id
-         where m.trip_id = $1
+        `${MESSAGE_SELECT}
+         where m.trip_id = $1 and m.thread_user_id = $2
          order by m.created_at, m.id`,
-        [tripId],
+        [tripId, userId],
       );
   return rows.map(mapMessage);
 }
 
+export async function listArchiveMessages(): Promise<ChatMessage[]> {
+  const rows = await sql<MessageRow>(
+    `${MESSAGE_SELECT}
+     where m.trip_id = $1 and m.thread_user_id is null
+     order by m.created_at, m.id`,
+    [currentTripId()],
+  );
+  return rows.map(mapMessage);
+}
+
+export async function hasArchiveMessages(): Promise<boolean> {
+  const rows = await sql<{ n: string }>(
+    "select count(*)::text as n from chat_messages where trip_id = $1 and thread_user_id is null",
+    [currentTripId()],
+  );
+  return Number(rows[0]?.n ?? 0) > 0;
+}
+
 export async function latestMessage(): Promise<ChatMessage | null> {
   await ensureWelcome();
-  const tripId = currentTripId();
   const rows = await sql<MessageRow>(
-    `select m.id, m.author_id, mem.name as author_name, m.role, m.text, m.image_id, m.expense_id, m.actions, m.is_demo, m.created_at::text
-     from chat_messages m
-     left join users mem on mem.id = m.author_id
-     where m.trip_id = $1
+    `${MESSAGE_SELECT}
+     where m.trip_id = $1 and m.thread_user_id = $2
      order by m.created_at desc, m.id desc
      limit 1`,
-    [tripId],
+    [currentTripId(), currentUser().id],
   );
   return rows[0] ? mapMessage(rows[0]) : null;
+}
+
+/** Chat photos stay with the person who sent them, unless the file is on the trip or in the old group chat. */
+export async function imageVisibleTo(imageId: string, tripId: string, userId: string): Promise<boolean> {
+  const attached = await sql<{ n: string }>(
+    `select (
+        (select count(*) from stays s
+          where s.trip_id = $2 and (s.confirmation_image_id = $1
+            or exists (select 1 from jsonb_array_elements(s.documents) d where d->>'id' = $1)))
+        + (select count(*) from ideas i
+          where i.trip_id = $2 and (i.confirmation_image_id = $1
+            or exists (select 1 from jsonb_array_elements(i.documents) d where d->>'id' = $1)))
+        + (select count(*) from flights f
+          where f.trip_id = $2
+            and exists (select 1 from jsonb_array_elements(f.documents) d where d->>'id' = $1))
+      )::text as n`,
+    [imageId, tripId],
+  );
+  if (Number(attached[0]?.n ?? 0) > 0) return true;
+  const chat = await sql<{ thread_user_id: string | null }>(
+    "select thread_user_id from chat_messages where image_id = $1 and trip_id = $2",
+    [imageId, tripId],
+  );
+  if (chat.length === 0) return true;
+  return chat.some((row) => row.thread_user_id === null || row.thread_user_id === userId);
 }
 
 export function chatReplyPending(latest: ChatMessage | null): boolean {
@@ -143,11 +187,12 @@ export async function insertMessage(input: {
 }): Promise<ChatMessage> {
   const id = newId();
   await sql(
-    `insert into chat_messages (id, trip_id, author_id, role, text, image_id, expense_id, actions, is_demo)
-     values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)`,
+    `insert into chat_messages (id, trip_id, thread_user_id, author_id, role, text, image_id, expense_id, actions, is_demo)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10)`,
     [
       id,
       currentTripId(),
+      currentUser().id,
       input.authorId,
       input.role,
       input.text,
@@ -158,9 +203,7 @@ export async function insertMessage(input: {
     ],
   );
   const rows = await sql<MessageRow>(
-    `select m.id, m.author_id, mem.name as author_name, m.role, m.text, m.image_id, m.expense_id, m.actions, m.is_demo, m.created_at::text
-     from chat_messages m
-     left join users mem on mem.id = m.author_id
+    `${MESSAGE_SELECT}
      where m.id = $1`,
     [id],
   );

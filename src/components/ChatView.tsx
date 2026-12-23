@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatAction, ChatMessage } from "@/lib/contract";
 import { apiJson } from "./api";
 import { ChatComposer } from "./ChatComposer";
-import type { ChatApiResult } from "./chat-wait";
+import type { ChatApiResult, TripMemoryFact } from "./chat-wait";
 import { ExpenseCard } from "./ExpenseCard";
 import { MemberAvatar } from "./MemberAvatar";
 import { SafeLinkedText } from "./StationBadge";
@@ -41,6 +41,10 @@ export function ChatView() {
   const [doneActions, setDoneActions] = useState<Record<string, string>>({});
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [awaitingReply, setAwaitingReply] = useState(false);
+  const [memory, setMemory] = useState<TripMemoryFact[]>([]);
+  const [hasArchive, setHasArchive] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archiveMessages, setArchiveMessages] = useState<ChatMessage[]>([]);
   const lastIdRef = useRef<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const initialScrolledRef = useRef(false);
@@ -75,6 +79,8 @@ export function ChatView() {
       const after = incremental && lastIdRef.current ? `?after=${encodeURIComponent(lastIdRef.current)}` : "";
       const res = await apiJson<ChatApiResult>(`/api/messages${after}`);
       applyMessages(res.messages, incremental, res.pending);
+      if (res.memory) setMemory(res.memory);
+      if (typeof res.hasArchive === "boolean") setHasArchive(res.hasArchive);
       setError(null);
     } catch (err) {
       if (!incremental) {
@@ -161,6 +167,17 @@ export function ChatView() {
 
   const expenseById = new Map(expenses.map((e) => [e.id, e]));
   const me = bootstrap?.me;
+  const visibleMessages = archiveOpen ? archiveMessages : messages;
+
+  const openArchive = async () => {
+    try {
+      const res = await apiJson<ChatApiResult>("/api/messages?archive=1");
+      setArchiveMessages(res.messages);
+      setArchiveOpen(true);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not load the earlier group chat.", { tone: "error" });
+    }
+  };
 
   return (
     <>
@@ -169,6 +186,38 @@ export function ChatView() {
           <p className="mb-2 truncate text-xs text-[var(--ink-muted)]">
             <span className="font-bold text-[var(--ink)]">Demo assistant</span> · Ask about the trip or draft an expense.
           </p>
+        ) : null}
+
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <p className="text-xs text-[var(--ink-muted)]">
+            {archiveOpen ? "Earlier group chat · read only" : "Your private chat on this trip"}
+          </p>
+          {hasArchive ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (archiveOpen) setArchiveOpen(false);
+                else void openArchive();
+              }}
+              className="min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)]"
+            >
+              {archiveOpen ? "Back to my chat" : "Earlier group chat"}
+            </button>
+          ) : null}
+        </div>
+
+        {!archiveOpen && memory.length > 0 ? (
+          <section className="mb-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3">
+            <p className="text-xs font-bold text-[var(--ink)]">Trip memory</p>
+            <ul className="mt-1.5 space-y-1">
+              {memory.map((row) => (
+                <li key={row.id} className="text-sm text-[var(--ink)]">
+                  {row.fact}
+                  <span className="text-[var(--ink-muted)]"> · {row.saidBy}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
         ) : null}
 
         {loading && messages.length === 0 ? (
@@ -200,16 +249,18 @@ export function ChatView() {
               Retry
             </button>
           </div>
-        ) : messages.length === 0 ? (
+        ) : visibleMessages.length === 0 ? (
           <div className="my-auto rounded-3xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)] px-5 py-8 text-center">
-            <p className="text-base font-bold text-[var(--ink)]">No messages yet</p>
+            <p className="text-base font-bold text-[var(--ink)]">{archiveOpen ? "No earlier group chat" : "No messages yet"}</p>
             <p className="mt-1 text-sm text-[var(--ink-muted)]">
-              Ask about a city, add an idea, or log an expense below.
+              {archiveOpen
+                ? "This trip has no saved group chat from before private chats."
+                : "Ask about a city, add an idea, or log an expense below."}
             </p>
           </div>
         ) : (
           <div className="space-y-3">
-            {messages.map((msg) => {
+            {visibleMessages.map((msg) => {
               const isUser = msg.role === "user";
               const isMine = isUser && me && msg.author?.id === me.id;
               const linkedExpense = msg.expenseId ? expenseById.get(msg.expenseId) : undefined;
@@ -294,7 +345,7 @@ export function ChatView() {
                 </div>
               );
             })}
-            {awaitingReply ? (
+            {!archiveOpen && awaitingReply ? (
               <div className="flex flex-col items-start" aria-live="polite" aria-busy="true">
                 <div className="mb-1 flex items-center gap-1.5 px-1 text-[11px] font-semibold text-[var(--ink-muted)]">
                   <span>Nippon HQ</span>
@@ -308,7 +359,7 @@ export function ChatView() {
             <div ref={bottomRef} />
           </div>
         )}
-        {awaitingReply && (loading || messages.length === 0 || error) ? (
+        {!archiveOpen && awaitingReply && (loading || messages.length === 0 || error) ? (
           <div className="mt-3 flex items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm text-[var(--ink)]" aria-live="polite" aria-busy="true">
             <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-[var(--tokyo)] border-t-transparent" />
             <span>Thinking…</span>
@@ -316,6 +367,7 @@ export function ChatView() {
         ) : null}
       </main>
 
+      {archiveOpen ? null : (
       <ChatComposer
         waiting={awaitingReply}
         onSendStart={(draft) => {
@@ -345,6 +397,7 @@ export function ChatView() {
           localSendRef.current = false;
           setMessages((prev) => prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX)));
           applyMessages(sent, true, false);
+          void loadMessages(true);
           setTimeout(() => {
             bottomRef.current?.scrollIntoView({ behavior: "smooth" });
           }, 60);
@@ -355,6 +408,7 @@ export function ChatView() {
           setWaiting(false);
         }}
       />
+      )}
 
       {lightboxUrl ? (
         <div
