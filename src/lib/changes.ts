@@ -1,7 +1,7 @@
 import type { Change, ChangeKind, ChangesResponse, ChangeVia, RestorePreview } from "./contract";
 import { sql, transaction, type Query } from "./db";
 
-export type Entity = "trip" | "city" | "stay" | "idea" | "vote";
+export type Entity = "trip" | "city" | "stay" | "idea" | "vote" | "flight";
 type Row = Record<string, unknown>;
 
 export type Actor = { name: string | null; via: ChangeVia };
@@ -18,13 +18,23 @@ const TABLES: Record<Entity, { table: string; columns: string[] }> = {
   },
   stay: {
     table: "stays",
-    columns: ["city_id", "name", "check_in", "check_out", "url", "map_url", "notes", ...COMMON],
+    columns: [
+      "city_id", "name", "check_in", "check_out", "url", "map_url", "confirmation_url", "confirmation_image_id",
+      "notes", ...COMMON,
+    ],
   },
   idea: {
     table: "ideas",
     columns: [
-      "city_id", "category", "title", "area", "notes", "url", "map_url", "reservation_url", "ticket_url", "day",
-      "start_time", "sort_order", "is_sample", "created_by", ...COMMON,
+      "city_id", "category", "title", "area", "notes", "url", "map_url", "reservation_url", "ticket_url",
+      "confirmation_image_id", "day", "start_time", "sort_order", "is_sample", "created_by", ...COMMON,
+    ],
+  },
+  flight: {
+    table: "flights",
+    columns: [
+      "airline", "flight_number", "from_place", "to_place", "depart_at", "arrive_at", "confirmation",
+      "confirmation_url", "notes", "travelers", ...COMMON,
     ],
   },
   vote: { table: "idea_votes", columns: ["idea_id", "member_id", "vote"] },
@@ -36,7 +46,14 @@ const IGNORED_IN_DIFF = new Set(["updated_by", "updated_at", "created_at"]);
 // Writers queue here, so change ids follow commit order and "restore to this point" has no gaps.
 const CHANGE_LOCK = 87231403;
 
-const NOUN: Record<Entity, string> = { trip: "trip", city: "city", stay: "hotel", idea: "idea", vote: "vote" };
+const NOUN: Record<Entity, string> = {
+  trip: "trip",
+  city: "city",
+  stay: "hotel",
+  idea: "idea",
+  vote: "vote",
+  flight: "flight",
+};
 
 function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -58,7 +75,7 @@ async function readRow(q: Query, entity: Entity, id: string): Promise<Row | null
 }
 
 function labelOf(entity: Entity, row: Row | null): string {
-  const text = row?.title ?? row?.name;
+  const text = row?.title ?? row?.name ?? (row?.from_place && row?.to_place ? `${row.from_place} to ${row.to_place}` : null);
   return typeof text === "string" && text !== "" ? text : NOUN[entity];
 }
 
@@ -167,7 +184,9 @@ const LABELS: Record<string, string> = {
   title: "Title", name: "Name", area: "Area", notes: "Notes", category: "Type", day: "Day", start_time: "Time",
   url: "Link", map_url: "Map link", reservation_url: "Reservation link", ticket_url: "Ticket link",
   start_date: "Start", day_count: "Days", check_in: "Check-in", check_out: "Check-out", window_note: "When",
-  region: "Region", month: "Month",
+  region: "Region", month: "Month", confirmation_url: "Confirmation", confirmation: "Confirmation",
+  airline: "Airline", flight_number: "Flight", from_place: "From", to_place: "To", depart_at: "Departs",
+  arrive_at: "Arrives", travelers: "Travelers",
 };
 
 function show(value: unknown): string {

@@ -1,7 +1,7 @@
 import { sql } from "@/lib/db";
 import { withSession } from "@/lib/http";
 
-const TABLES = ["trip", "members", "cities", "stays", "ideas", "idea_votes", "expenses", "change_sets", "change_rows"];
+const TABLES = ["trip", "members", "cities", "stays", "ideas", "flights", "idea_votes", "expenses", "change_sets", "change_rows"];
 
 /** A copy of the plan that lives outside the database. Sessions, unlock attempts, chat and photos stay out of it. */
 export async function GET(request: Request) {

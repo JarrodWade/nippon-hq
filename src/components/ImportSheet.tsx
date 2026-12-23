@@ -1,0 +1,196 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import type { City, ImportItem } from "@/lib/contract";
+import { findCity, mentionedCity } from "@/lib/city-match";
+import { apiJson } from "./api";
+import { ModalSheet } from "./StationBadge";
+import { useTrip } from "./TripProvider";
+
+export function ImportSheet({
+  open,
+  cities,
+  onClose,
+}: {
+  open: boolean;
+  cities: City[];
+  onClose: () => void;
+}) {
+  const { bootstrap, requireMember, toastUndo, refresh } = useTrip();
+  const [text, setText] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [items, setItems] = useState<ImportItem[] | null>(null);
+  const [picked, setPicked] = useState<boolean[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  if (!open) return null;
+
+  const preview = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!requireMember()) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const form = new FormData();
+      form.set("text", text);
+      if (file) form.set("image", file, file.name);
+      const res = await apiJson<{ items: ImportItem[] }>("/api/import", { method: "POST", body: form });
+      setItems(res.items);
+      setPicked(res.items.map(() => true));
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Could not read that.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = async () => {
+    if (!items || !requireMember()) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      let lastChange: number | null = null;
+      const existingFlights = [...(bootstrap?.flights ?? [])];
+      for (const [index, item] of items.entries()) {
+        if (!picked[index]) continue;
+        if (item.kind === "flight") {
+          const fromPlace = item.fromPlace || item.title;
+          const toPlace = item.toPlace || "TBD";
+          const flightNumber = item.flightNumber ?? "";
+          const duplicate = existingFlights.some(
+            (flight) =>
+              flight.fromPlace === fromPlace &&
+              flight.toPlace === toPlace &&
+              (flight.flightNumber === flightNumber || (!flight.flightNumber && !flightNumber)),
+          );
+          if (duplicate) continue;
+          const res = await apiJson<{ changeId: number | null }>("/api/flights", {
+            method: "POST",
+            body: JSON.stringify({
+              airline: item.airline ?? "",
+              flightNumber,
+              fromPlace,
+              toPlace,
+              departAt: item.departAt,
+              arriveAt: item.arriveAt,
+              confirmation: item.confirmation ?? "",
+              confirmationUrl: item.url && /^https?:\/\//i.test(item.url) ? item.url : null,
+              travelers: item.travelers ?? "",
+              notes: item.notes,
+            }),
+          });
+          lastChange = res.changeId;
+          existingFlights.push({
+            id: "pending",
+            airline: item.airline ?? "",
+            flightNumber,
+            fromPlace,
+            toPlace,
+            departAt: item.departAt,
+            arriveAt: item.arriveAt,
+            confirmation: item.confirmation ?? "",
+            confirmationUrl: null,
+            notes: item.notes,
+            travelers: item.travelers ?? "",
+            updatedBy: null,
+          });
+        } else if (item.kind === "hotel") {
+          const city =
+            (item.city && findCity(cities, item.city)) ||
+            mentionedCity(cities, `${item.title} ${item.notes} ${item.city ?? ""}`) ||
+            cities[0];
+          if (!city) throw new Error("Add a city before importing a hotel.");
+          const res = await apiJson<{ changeId: number | null }>("/api/stays", {
+            method: "POST",
+            body: JSON.stringify({
+              cityId: city.id,
+              name: item.title,
+              checkIn: item.checkIn,
+              checkOut: item.checkOut,
+              url: item.url && /^https?:\/\//i.test(item.url) ? item.url : null,
+              confirmationUrl: item.url && /^https?:\/\//i.test(item.url) ? item.url : null,
+              notes: item.notes,
+            }),
+          });
+          lastChange = res.changeId;
+        } else {
+          const city =
+            (item.city ? findCity(cities, item.city) : null) ||
+            mentionedCity(cities, `${item.title} ${item.notes} ${item.city ?? ""}`) ||
+            cities[0];
+          const res = await apiJson<{ changeId: number | null }>("/api/ideas", {
+            method: "POST",
+            body: JSON.stringify({
+              cityId: city?.id ?? null,
+              category: item.category ?? "activity",
+              title: item.title,
+              area: item.area ?? "",
+              notes: item.notes,
+              url: item.url && /^https?:\/\//i.test(item.url) ? item.url : null,
+            }),
+          });
+          lastChange = res.changeId;
+        }
+      }
+      toastUndo("Imported", lastChange);
+      setText("");
+      setFile(null);
+      setItems(null);
+      onClose();
+      void refresh();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Could not save the import.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <ModalSheet open title="Import" subtitle="Paste a confirmation or add a screenshot, then review before saving." onClose={onClose}>
+      {!items ? (
+        <form onSubmit={(e) => void preview(e)} className="space-y-3">
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            rows={6}
+            placeholder="Hotel confirmation, flight, or a list of places"
+            className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base"
+          />
+          <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          {err ? <p className="text-sm text-[var(--danger)]">{err}</p> : null}
+          <button type="submit" disabled={busy} className="min-h-[44px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-white">
+            {busy ? "Reading..." : "Review"}
+          </button>
+        </form>
+      ) : (
+        <div className="space-y-3">
+          {items.length === 0 ? <p className="text-sm text-[var(--ink-muted)]">Nothing clear enough to import.</p> : null}
+          {items.map((item, index) => (
+            <label key={`${item.kind}-${item.title}-${index}`} className="flex items-start gap-2 rounded-xl border border-[var(--border)] p-3">
+              <input
+                type="checkbox"
+                checked={picked[index] ?? false}
+                onChange={(e) => setPicked((prev) => prev.map((value, i) => (i === index ? e.target.checked : value)))}
+                className="mt-1"
+              />
+              <span>
+                <span className="block text-xs font-semibold uppercase text-[var(--ink-muted)]">{item.kind}</span>
+                <span className="block text-sm font-bold text-[var(--ink)]">{item.title}</span>
+                {item.city || item.fromPlace ? (
+                  <span className="block text-xs text-[var(--ink-muted)]">
+                    {item.kind === "flight" ? `${item.fromPlace ?? ""} to ${item.toPlace ?? ""}` : item.city}
+                  </span>
+                ) : null}
+              </span>
+            </label>
+          ))}
+          {err ? <p className="text-sm text-[var(--danger)]">{err}</p> : null}
+          <button type="button" disabled={busy} onClick={() => void save()} className="min-h-[44px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-white">
+            {busy ? "Saving..." : "Save selected"}
+          </button>
+        </div>
+      )}
+    </ModalSheet>
+  );
+}
