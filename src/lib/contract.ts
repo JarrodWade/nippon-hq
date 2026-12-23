@@ -253,9 +253,32 @@ export type Bootstrap = z.infer<typeof bootstrapSchema>;
 
 export const MESSAGE_TEXT_MAX = 4000;
 export const messageTextSchema = z.string().max(MESSAGE_TEXT_MAX);
-export const unlockBodySchema = z.object({ password: z.string().max(200) });
+export const unlockBodySchema = z.object({
+  name: z.string().max(40).optional(),
+  pin: z.string().max(8).optional(),
+  password: z.string().max(200).optional(),
+});
 export const memberCreateSchema = z.object({ name: z.string().min(1).max(40) });
 export const meBodySchema = z.object({ memberId: z.string() });
+export const registerBodySchema = z.object({
+  name: z.string().trim().min(1).max(40),
+  pin: z.string().regex(/^\d{8}$/),
+});
+export const claimStartSchema = z.object({ password: z.string().max(200) });
+export const claimBodySchema = z.object({
+  password: z.string().max(200),
+  userId: z.string().min(1),
+  pin: z.string().regex(/^\d{8}$/),
+});
+export const tripCreateSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  windowNote: z.string().max(200).optional(),
+  month: z.number().int().min(1).max(12).nullable().optional(),
+});
+export const pinResetBodySchema = z.object({
+  token: z.string().min(1),
+  pin: z.string().regex(/^\d{8}$/),
+});
 export const tripPatchSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
   windowNote: z.string().max(200).optional(),

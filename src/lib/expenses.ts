@@ -7,6 +7,7 @@ import { splitEqual, splitUsd, usdFromJpy } from "./money";
 import { logOnly, type Actor } from "./changes";
 import { getTrip } from "./plan";
 import { listMembers } from "./store";
+import { currentTripId } from "./trip-context";
 import { getMemberNotesToken, memberHasNotesToken } from "./notes-tokens";
 import { sendToTracker, TrackerSendError } from "./tracker";
 
@@ -23,13 +24,17 @@ function mapExpense(row: ExpenseRow): Expense {
 }
 
 export async function getExpense(id: string): Promise<Expense | null> {
-  const rows = await sql<ExpenseRow>("select id, status, payload, error from expenses where id = $1", [id]);
+  const rows = await sql<ExpenseRow>("select id, status, payload, error from expenses where id = $1 and trip_id = $2", [
+    id,
+    currentTripId(),
+  ]);
   return rows[0] ? mapExpense(rows[0]) : null;
 }
 
 export async function listExpenses(): Promise<Expense[]> {
   const rows = await sql<ExpenseRow>(
-    "select id, status, payload, error from expenses order by created_at desc, id desc",
+    "select id, status, payload, error from expenses where trip_id = $1 order by created_at desc, id desc",
+    [currentTripId()],
   );
   return rows.map(mapExpense);
 }
@@ -84,8 +89,9 @@ function label(payload: ExpensePayload): string {
 }
 
 export async function createDraft(payload: ExpensePayload, via: Actor["via"] = "assistant"): Promise<Expense> {
-  await sql("insert into expenses (id, status, payload) values ($1, 'draft', $2::jsonb)", [
+  await sql("insert into expenses (id, trip_id, status, payload) values ($1, $2, 'draft', $3::jsonb)", [
     payload.id,
+    currentTripId(),
     JSON.stringify(payload),
   ]);
   await logOnly({ name: payload.submittedBy, via }, "expense", `Drafted ${label(payload)}`);
@@ -120,9 +126,10 @@ export async function patchExpense(
     merged.totalJpy = current.payload.totalJpy;
     merged.totalUsd = current.payload.totalUsd;
   }
-  await sql("update expenses set payload = $2::jsonb, updated_at = now() where id = $1 and status = 'draft'", [
+  await sql("update expenses set payload = $2::jsonb, updated_at = now() where id = $1 and trip_id = $3 and status = 'draft'", [
     id,
     JSON.stringify(merged),
+    currentTripId(),
   ]);
   if (JSON.stringify(merged) !== JSON.stringify(current.payload)) {
     await logOnly({ name, via: "app" }, "expense", `Edited the draft for ${label(merged)}`);
@@ -133,9 +140,9 @@ export async function patchExpense(
 export async function discardExpense(id: string, name: string | null = null): Promise<Expense | null> {
   const rows = await sql<ExpenseRow>(
     `update expenses set status = 'discarded', updated_at = now()
-     where id = $1 and status in ('draft', 'failed')
+     where id = $1 and trip_id = $2 and status in ('draft', 'failed')
      returning id, status, payload, error`,
-    [id],
+    [id, currentTripId()],
   );
   if (!rows[0]) return getExpense(id);
   const expense = mapExpense(rows[0]);
@@ -159,9 +166,9 @@ export async function confirmExpense(
   const nextStatus = live ? "sending" : "logged";
   const claimed = await sql<ExpenseRow>(
     `update expenses set status = $2, error = null, updated_at = now()
-     where id = $1 and status in ('draft', 'failed')
+     where id = $1 and trip_id = $3 and status in ('draft', 'failed')
      returning id, status, payload, error`,
-    [id, nextStatus],
+    [id, nextStatus, currentTripId()],
   );
   if (!claimed[0]) return getExpense(id);
   const expense = mapExpense(claimed[0]);
@@ -174,16 +181,16 @@ export async function confirmExpense(
     await sendToTracker(expense.payload, token);
     const sent = await sql<ExpenseRow>(
       `update expenses set status = 'sent', error = null, updated_at = now()
-       where id = $1 returning id, status, payload, error`,
-      [id],
+       where id = $1 and trip_id = $2 returning id, status, payload, error`,
+      [id, currentTripId()],
     );
     return sent[0] ? mapExpense(sent[0]) : expense;
   } catch (err) {
     const message = trackerFailureMessage(err);
     const failed = await sql<ExpenseRow>(
       `update expenses set status = 'failed', error = $2, updated_at = now()
-       where id = $1 returning id, status, payload, error`,
-      [id, message],
+       where id = $1 and trip_id = $3 returning id, status, payload, error`,
+      [id, message, currentTripId()],
     );
     return failed[0] ? mapExpense(failed[0]) : expense;
   }

@@ -3,6 +3,7 @@ import type { Flight, FlightCreate, FlightPatch } from "./contract";
 import { sql } from "./db";
 import { newId } from "./ids";
 import type { Changed } from "./plan";
+import { currentTripId } from "./trip-context";
 
 type FlightRow = {
   id: string;
@@ -20,7 +21,7 @@ type FlightRow = {
 };
 
 const FLIGHTS = `select id, airline, flight_number, from_place, to_place, depart_at, arrive_at, confirmation,
-  confirmation_url, notes, travelers, updated_by from flights where deleted_at is null`;
+  confirmation_url, notes, travelers, updated_by from flights where deleted_at is null and trip_id = $1`;
 
 function mapFlight(row: FlightRow): Flight {
   return {
@@ -40,12 +41,12 @@ function mapFlight(row: FlightRow): Flight {
 }
 
 export async function listFlights(): Promise<Flight[]> {
-  const rows = await sql<FlightRow>(`${FLIGHTS} order by depart_at nulls last, created_at, id`);
+  const rows = await sql<FlightRow>(`${FLIGHTS} order by depart_at nulls last, created_at, id`, [currentTripId()]);
   return rows.map(mapFlight);
 }
 
 async function getFlight(id: string): Promise<Flight | null> {
-  const rows = await sql<FlightRow>(`${FLIGHTS} and id = $1`, [id]);
+  const rows = await sql<FlightRow>(`${FLIGHTS} and id = $2`, [currentTripId(), id]);
   return rows[0] ? mapFlight(rows[0]) : null;
 }
 
@@ -58,6 +59,7 @@ export async function createFlight(input: FlightCreate, actor: Actor): Promise<C
   const id = newId();
   const { changeId } = await change(actor, "plan", async (w) => {
     await w.insert("flight", id, {
+      trip_id: currentTripId(),
       airline: input.airline ?? "",
       flight_number: input.flightNumber ?? "",
       from_place: input.fromPlace,

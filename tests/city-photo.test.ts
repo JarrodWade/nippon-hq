@@ -1,8 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { GET as cityPhotoRoute } from "../src/app/api/city-photo/route";
-import { POST as unlock } from "../src/app/api/unlock/route";
 import { cityPhoto, fileNameFromUrl, plainText, resetCityPhotoCacheForTests } from "../src/lib/cities/photo";
-import { cookieFrom, mutateHeaders, TEST_PASSWORD } from "./helpers";
+import { mutateHeaders, openTestSession, TEST_PASSWORD } from "./helpers";
 import { closeServer, listen } from "./stub";
 
 describe("city photos", () => {
@@ -50,16 +49,9 @@ describe("city photos", () => {
   });
 
   it("serves a cached photo after unlock", async () => {
-    const unlocked = await unlock(
-      new Request("http://local/api/unlock", {
-        method: "POST",
-        headers: mutateHeaders(),
-        body: JSON.stringify({ password: TEST_PASSWORD }),
-      }),
-    );
-    const cookie = cookieFrom(unlocked);
+    const cookie = await openTestSession("Jarrod");
     const response = await cityPhotoRoute(
-      new Request("http://local/api/city-photo?name=Sapporo", { headers: { cookie } }),
+      new Request("http://local/api/city-photo?name=Sapporo", { headers: { cookie, "x-nippon-trip": "trip-nippon-v3" } }),
     );
     expect([200, 404]).toContain(response.status);
     if (response.status === 200) {

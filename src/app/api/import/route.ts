@@ -1,10 +1,10 @@
 import { previewImport } from "@/lib/import-plan";
-import { error, json, withSession } from "@/lib/http";
+import { error, json, withTrip } from "@/lib/http";
 import { assertImage } from "@/lib/photos";
 import { IMPORT_RAW_TEXT_MAX, readWhatsAppExportFile } from "@/lib/whatsapp-export";
 
 export async function POST(request: Request) {
-  return withSession(request, { mutate: true }, async (session) => {
+  return withTrip(request, { mutate: true }, async (session) => {
     if (!session.member) return error("Pick a display name first", 400);
     const form = await request.formData();
     let text = String(form.get("text") ?? "").trim().slice(0, IMPORT_RAW_TEXT_MAX);

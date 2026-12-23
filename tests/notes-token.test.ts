@@ -1,39 +1,17 @@
 import { createServer } from "node:http";
 import { beforeAll, describe, expect, it } from "vitest";
-import { POST as unlock } from "../src/app/api/unlock/route";
 import { POST as members } from "../src/app/api/members/route";
 import { POST as me } from "../src/app/api/me/route";
 import { POST as messages } from "../src/app/api/messages/route";
 import { POST as confirm } from "../src/app/api/expenses/[id]/confirm/route";
 import { GET as getToken, PUT as putToken } from "../src/app/api/tracker-token/route";
 import { GET as bootstrap } from "../src/app/api/bootstrap/route";
-import { cookieFrom, mutateHeaders, TEST_PASSWORD } from "./helpers";
+import { mutateHeaders, openTestSession, TEST_PASSWORD } from "./helpers";
 
 async function sessionFor(name: string): Promise<{ cookie: string; memberId: string }> {
-  const unlocked = await unlock(
-    new Request("http://local/api/unlock", {
-      method: "POST",
-      headers: mutateHeaders(),
-      body: JSON.stringify({ password: TEST_PASSWORD }),
-    }),
-  );
-  const cookie = cookieFrom(unlocked);
-  const created = await members(
-    new Request("http://local/api/members", {
-      method: "POST",
-      headers: mutateHeaders(cookie),
-      body: JSON.stringify({ name }),
-    }),
-  );
-  const member = (await created.json()).member as { id: string };
-  await me(
-    new Request("http://local/api/me", {
-      method: "POST",
-      headers: mutateHeaders(cookie),
-      body: JSON.stringify({ memberId: member.id }),
-    }),
-  );
-  return { cookie, memberId: member.id };
+  const cookie = await openTestSession(name);
+  const memberId = name === "Jarrod" ? "m-jarrod" : name === "Joel" ? "m-joel" : name === "Robby" ? "m-robby" : "m-sam";
+  return { cookie, memberId };
 }
 
 describe("per-member tracker tokens", () => {
@@ -65,9 +43,9 @@ describe("per-member tracker tokens", () => {
     const joelStatus = await getToken(new Request("http://local/api/tracker-token", { headers: { cookie: joel.cookie } }));
     expect(await joelStatus.json()).toEqual({ saved: false });
 
-    const live = await bootstrap(new Request("http://local/api/bootstrap", { headers: { cookie: jarrod.cookie } }));
+    const live = await bootstrap(new Request("http://local/api/bootstrap", { headers: { cookie: jarrod.cookie, "x-nippon-trip": "trip-nippon-v3" } }));
     expect((await live.json()).status.tracker).toBe("live");
-    const testMode = await bootstrap(new Request("http://local/api/bootstrap", { headers: { cookie: joel.cookie } }));
+    const testMode = await bootstrap(new Request("http://local/api/bootstrap", { headers: { cookie: joel.cookie, "x-nippon-trip": "trip-nippon-v3" } }));
     expect((await testMode.json()).status.tracker).toBe("test");
   });
 
@@ -101,7 +79,7 @@ describe("per-member tracker tokens", () => {
     const posted = await messages(
       new Request("http://local/api/messages", {
         method: "POST",
-        headers: { "sec-fetch-site": "same-origin", cookie: jarrod.cookie },
+        headers: { "sec-fetch-site": "same-origin", cookie: jarrod.cookie, "x-nippon-trip": "trip-nippon-v3" },
         body: form,
       }),
     );

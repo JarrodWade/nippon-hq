@@ -16,6 +16,7 @@ import {
 import { addDays, daysBetween } from "./dates";
 import { sql } from "./db";
 import { newId } from "./ids";
+import { currentTripId } from "./trip-context";
 
 type Row = Record<string, unknown>;
 
@@ -63,14 +64,18 @@ const CITY_COLUMNS = `id, name, region, latitude, longitude, time_zone, start_da
 
 export async function listCities(): Promise<City[]> {
   const rows = await sql<CityRow>(
-    `select ${CITY_COLUMNS} from cities where deleted_at is null
+    `select ${CITY_COLUMNS} from cities where trip_id = $1 and deleted_at is null
      order by start_date nulls last, sort_order, created_at, id`,
+    [currentTripId()],
   );
   return rows.map(mapCity);
 }
 
 export async function getCity(id: string): Promise<City | null> {
-  const rows = await sql<CityRow>(`select ${CITY_COLUMNS} from cities where id = $1 and deleted_at is null`, [id]);
+  const rows = await sql<CityRow>(
+    `select ${CITY_COLUMNS} from cities where id = $1 and trip_id = $2 and deleted_at is null`,
+    [id, currentTripId()],
+  );
   return rows[0] ? mapCity(rows[0]) : null;
 }
 
@@ -91,7 +96,7 @@ type StayRow = {
 const STAYS = `select s.id, s.city_id, s.name, s.check_in::text, s.check_out::text, s.url, s.map_url,
     s.confirmation_url, s.confirmation_image_id, s.notes, s.updated_by
   from stays s join cities c on c.id = s.city_id and c.deleted_at is null
-  where s.deleted_at is null`;
+  where s.deleted_at is null and s.trip_id = $1`;
 
 function mapStay(row: StayRow): Stay {
   return {
@@ -110,11 +115,11 @@ function mapStay(row: StayRow): Stay {
 }
 
 export async function listStays(): Promise<Stay[]> {
-  return (await sql<StayRow>(`${STAYS} order by s.check_in nulls last, s.created_at, s.id`)).map(mapStay);
+  return (await sql<StayRow>(`${STAYS} order by s.check_in nulls last, s.created_at, s.id`, [currentTripId()])).map(mapStay);
 }
 
 async function getStay(id: string): Promise<Stay | null> {
-  const rows = await sql<StayRow>(`${STAYS} and s.id = $1`, [id]);
+  const rows = await sql<StayRow>(`${STAYS} and s.id = $2`, [currentTripId(), id]);
   return rows[0] ? mapStay(rows[0]) : null;
 }
 
@@ -147,7 +152,7 @@ const IDEAS = `select i.id, i.city_id, i.category, i.title, i.area, i.notes, i.u
     coalesce((select sum(v.vote) from idea_votes v where v.idea_id = i.id), 0) as score,
     coalesce((select v.vote from idea_votes v where v.idea_id = i.id and v.member_id = $1), 0) as my_vote
   from ideas i left join cities c on c.id = i.city_id
-  where i.deleted_at is null and (i.city_id is null or c.deleted_at is null)`;
+  where i.deleted_at is null and i.trip_id = $2 and (i.city_id is null or c.deleted_at is null)`;
 
 function mapIdea(row: IdeaRow): Idea {
   const vote = Number(row.my_vote);
@@ -179,27 +184,28 @@ export async function listIdeas(memberId: string | null): Promise<Idea[]> {
   const rows = await sql<IdeaRow>(
     `select * from (${IDEAS}) x
      order by day nulls last, start_time nulls last, sort_order, score desc, title, id`,
-    [memberId],
+    [memberId, currentTripId()],
   );
   return rows.map(mapIdea);
 }
 
 export async function getIdea(id: string, memberId: string | null = null): Promise<Idea | null> {
-  const rows = await sql<IdeaRow>(`${IDEAS} and i.id = $2`, [memberId, id]);
+  const rows = await sql<IdeaRow>(`${IDEAS} and i.id = $3`, [memberId, currentTripId(), id]);
   return rows[0] ? mapIdea(rows[0]) : null;
 }
 
 export async function getTrip(): Promise<Trip> {
   const rows = await sql<{ name: string; window_note: string; month: number | null }>(
-    "select name, window_note, month from trip where id = 1",
+    "select name, window_note, month from trips where id = $1",
+    [currentTripId()],
   );
   const row = rows[0];
-  return { name: row?.name ?? "Nippon V3", windowNote: row?.window_note ?? "", month: row?.month ?? null };
+  return { name: row?.name ?? "Trip", windowNote: row?.window_note ?? "", month: row?.month ?? null };
 }
 
 export async function patchTrip(patch: TripPatch, actor: Actor): Promise<Changed<Trip>> {
   const { changeId } = await change(actor, "plan", async (w) => {
-    await w.update("trip", "1", { name: patch.name, window_note: patch.windowNote, month: patch.month });
+    await w.update("trip", currentTripId(), { name: patch.name, window_note: patch.windowNote, month: patch.month });
     return { summary: "Edited the trip details", result: null };
   });
   return { value: await getTrip(), changeId };
@@ -218,8 +224,8 @@ function cityName(row: Row | null): string {
 
 async function assertCityNameFree(w: ChangeWriter, name: string, exceptId?: string): Promise<void> {
   const taken = await w.q<{ id: string }>(
-    "select id from cities where deleted_at is null and lower(name) = lower($1) and ($2::text is null or id <> $2) limit 1",
-    [name, exceptId ?? null],
+    "select id from cities where trip_id = $3 and deleted_at is null and lower(name) = lower($1) and ($2::text is null or id <> $2) limit 1",
+    [name, exceptId ?? null, currentTripId()],
   );
   if (taken[0]) throw badRequest(`${name} is already on the trip`);
 }
@@ -237,8 +243,12 @@ export async function createCity(input: CityCreate, actor: Actor): Promise<Chang
   const dayCount = start && input.endDate ? spanDays(start, input.endDate) : (input.dayCount ?? (start ? 1 : 0));
   const { changeId } = await change(actor, "plan", async (w) => {
     await assertCityNameFree(w, input.name);
-    const last = await w.q<{ n: number | null }>("select max(sort_order) as n from cities where deleted_at is null");
+    const last = await w.q<{ n: number | null }>(
+      "select max(sort_order) as n from cities where trip_id = $1 and deleted_at is null",
+      [currentTripId()],
+    );
     await w.insert("city", id, {
+      trip_id: currentTripId(),
       name: input.name,
       region: input.region ?? "",
       latitude: input.latitude ?? null,
@@ -335,6 +345,7 @@ export async function createStay(input: StayCreate, actor: Actor): Promise<Chang
   const { changeId } = await change(actor, "plan", async (w) => {
     const city = await liveCity(w, input.cityId);
     await w.insert("stay", id, {
+      trip_id: currentTripId(),
       city_id: input.cityId,
       name: input.name,
       check_in: input.checkIn ?? null,
@@ -405,10 +416,11 @@ export async function createIdea(input: IdeaCreate, actor: Actor): Promise<Chang
   const { changeId } = await change(actor, "plan", async (w) => {
     const city = await checkDay(w, input.cityId, day);
     const last = await w.q<{ n: number | null }>(
-      "select max(sort_order) as n from ideas where city_id is not distinct from $1::text and deleted_at is null",
-      [input.cityId],
+      "select max(sort_order) as n from ideas where trip_id = $2 and city_id is not distinct from $1::text and deleted_at is null",
+      [input.cityId, currentTripId()],
     );
     await w.insert("idea", id, {
+      trip_id: currentTripId(),
       city_id: input.cityId,
       category: input.category,
       title: input.title,

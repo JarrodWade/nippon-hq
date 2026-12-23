@@ -4,7 +4,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Nippon HQ",
-  description: "Trip companion for Nippon V3",
+  description: "Trip companion for Japan",
   applicationName: "Nippon HQ",
   appleWebApp: {
     capable: true,

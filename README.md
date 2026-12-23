@@ -1,10 +1,10 @@
 # Nippon HQ
 
-Shared trip companion for Nippon V3. Password-locked public web app.
+Shared trip companion for Japan trips. Public web app with personal PIN sign-in.
 
 ```bash
 npm install
 npm run dev
 ```
 
-The app stays locked until `ADMIN_PASSWORD` is set in the server environment.
+People sign in with a name and an 8-digit PIN. During the 30-day claim window, `ADMIN_PASSWORD` still lets current members claim their names.

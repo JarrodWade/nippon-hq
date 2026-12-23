@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter, useSearchParams } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { City, Flight, Idea, IdeaCategory, Member, Stay } from "@/lib/contract";
 import { assignedNames, groupFlightsByPerson } from "@/lib/flight-people";
@@ -453,6 +453,8 @@ function StayBlock({ stay, onEdit }: { stay: Stay; onEdit: () => void }) {
 }
 
 export function TripView() {
+  const params = useParams<{ tripId: string }>();
+  const tripId = params.tripId;
   const router = useRouter();
   const searchParams = useSearchParams();
   const {
@@ -489,10 +491,10 @@ export function TripView() {
   useEffect(() => {
     if (!bootstrap) return;
     if (cities.length === 1 && cityParam !== cities[0]!.id && cityParam !== WHOLE) {
-      router.replace(`/?city=${encodeURIComponent(cities[0]!.id)}`);
+      router.replace(`/trips/${tripId}/?city=${encodeURIComponent(cities[0]!.id)}`);
     } else if (cities.length > 1 && !cityParam) {
       const pick = todayCity ?? cities[0]!;
-      router.replace(`/?city=${encodeURIComponent(pick.id)}`);
+      router.replace(`/trips/${tripId}/?city=${encodeURIComponent(pick.id)}`);
     }
   }, [bootstrap, cities, cityParam, router, todayCity?.id]);
 
@@ -535,7 +537,7 @@ export function TripView() {
       try {
         const coords = await requestRoundedLocation();
         const near = nearestCity(cities, coords);
-        if (near) router.replace(`/?city=${encodeURIComponent(near.id)}`);
+        if (near) router.replace(`/trips/${tripId}/?city=${encodeURIComponent(near.id)}`);
       } catch {
         // Keep the city already chosen from today's dates.
       }
@@ -543,7 +545,7 @@ export function TripView() {
   }, [bootstrap, cities, cityParam, router]);
 
   const selectCity = (key: string) => {
-    router.push(`/?city=${encodeURIComponent(key)}`);
+    router.push(`/trips/${tripId}/?city=${encodeURIComponent(key)}`);
   };
 
   const filteredBacklog = categoryFilter === "all" ? backlog : backlog.filter((idea) => idea.category === categoryFilter);

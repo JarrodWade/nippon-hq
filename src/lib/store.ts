@@ -3,54 +3,54 @@ import type { ChatAction, ChatMessage, Member } from "./contract";
 import { sql } from "./db";
 import { newId } from "./ids";
 import { memberHasNotesToken } from "./notes-tokens";
+import { currentTripId } from "./trip-context";
+import { listTripMembers } from "./trips";
 
 export async function ensureWelcome(): Promise<void> {
-  const rows = await sql<{ n: string }>("select count(*)::text as n from chat_messages");
+  const tripId = currentTripId();
+  const rows = await sql<{ n: string }>("select count(*)::text as n from chat_messages where trip_id = $1", [tripId]);
   if (Number(rows[0]?.n ?? 0) > 0) return;
   await sql(
-    `insert into chat_messages (id, role, text, actions, is_demo)
-     values ($1, 'assistant', $2, '[]'::jsonb, false)`,
+    `insert into chat_messages (id, trip_id, role, text, actions, is_demo)
+     values ($1, $2, 'assistant', $3, '[]'::jsonb, false)`,
     [
       newId(),
+      tripId,
       "Welcome to Nippon HQ. Ask about a city, add an idea, or send a receipt when you have one.",
     ],
   );
 }
 
 export async function listMembers(): Promise<Member[]> {
-  return sql<Member>("select id, name from members order by name");
+  const members = await listTripMembers(currentTripId());
+  return members.map(({ id, name }) => ({ id, name }));
 }
 
 export async function addMember(name: string): Promise<Member> {
-  const trimmed = name.trim();
-  const existing = await sql<Member>("select id, name from members where lower(name) = lower($1)", [trimmed]);
-  if (existing[0]) return existing[0];
-  const member = { id: newId(), name: trimmed };
-  await sql("insert into members (id, name) values ($1, $2)", [member.id, member.name]);
-  await logOnly({ name: member.name, via: "app" }, "member", `${member.name} joined`);
-  return member;
+  throw Object.assign(new Error("Invite people to this trip instead"), { status: 400 });
 }
 
 const IMAGE_CAP = 250;
 
 export async function saveImage(mime: string, bytes: Buffer): Promise<string> {
-  const rows = await sql<{ n: string }>("select count(*)::text as n from images");
+  const tripId = currentTripId();
+  const rows = await sql<{ n: string }>("select count(*)::text as n from images where trip_id = $1", [tripId]);
   if (Number(rows[0]?.n ?? 0) >= IMAGE_CAP) {
     throw Object.assign(new Error("Photo storage is full"), { status: 429 });
   }
   const id = newId();
-  await sql("insert into images (id, mime, bytes) values ($1, $2, $3)", [id, mime, bytes]);
+  await sql("insert into images (id, trip_id, mime, bytes) values ($1, $2, $3, $4)", [id, tripId, mime, bytes]);
   return id;
 }
 
-export async function getImage(id: string): Promise<{ mime: string; bytes: Buffer } | null> {
-  const rows = await sql<{ mime: string; bytes: Buffer | Uint8Array }>(
-    "select mime, bytes from images where id = $1",
+export async function getImage(id: string): Promise<{ mime: string; bytes: Buffer; tripId: string } | null> {
+  const rows = await sql<{ mime: string; bytes: Buffer | Uint8Array; trip_id: string }>(
+    "select mime, bytes, trip_id from images where id = $1",
     [id],
   );
   const row = rows[0];
   if (!row) return null;
-  return { mime: row.mime, bytes: Buffer.from(row.bytes) };
+  return { mime: row.mime, bytes: Buffer.from(row.bytes), tripId: row.trip_id };
 }
 
 type MessageRow = {
@@ -83,20 +83,23 @@ function mapMessage(row: MessageRow): ChatMessage {
 
 export async function listMessages(after?: string | null): Promise<ChatMessage[]> {
   await ensureWelcome();
+  const tripId = currentTripId();
   const rows = after
     ? await sql<MessageRow>(
         `select m.id, m.author_id, mem.name as author_name, m.role, m.text, m.image_id, m.expense_id, m.actions, m.is_demo, m.created_at::text
          from chat_messages m
-         left join members mem on mem.id = m.author_id
-         where m.created_at > (select created_at from chat_messages where id = $1)
+         left join users mem on mem.id = m.author_id
+         where m.trip_id = $2 and m.created_at > (select created_at from chat_messages where id = $1)
          order by m.created_at, m.id`,
-        [after],
+        [after, tripId],
       )
     : await sql<MessageRow>(
         `select m.id, m.author_id, mem.name as author_name, m.role, m.text, m.image_id, m.expense_id, m.actions, m.is_demo, m.created_at::text
          from chat_messages m
-         left join members mem on mem.id = m.author_id
+         left join users mem on mem.id = m.author_id
+         where m.trip_id = $1
          order by m.created_at, m.id`,
+        [tripId],
       );
   return rows.map(mapMessage);
 }
@@ -112,10 +115,11 @@ export async function insertMessage(input: {
 }): Promise<ChatMessage> {
   const id = newId();
   await sql(
-    `insert into chat_messages (id, author_id, role, text, image_id, expense_id, actions, is_demo)
-     values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8)`,
+    `insert into chat_messages (id, trip_id, author_id, role, text, image_id, expense_id, actions, is_demo)
+     values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)`,
     [
       id,
+      currentTripId(),
       input.authorId,
       input.role,
       input.text,
@@ -128,7 +132,7 @@ export async function insertMessage(input: {
   const rows = await sql<MessageRow>(
     `select m.id, m.author_id, mem.name as author_name, m.role, m.text, m.image_id, m.expense_id, m.actions, m.is_demo, m.created_at::text
      from chat_messages m
-     left join members mem on mem.id = m.author_id
+     left join users mem on mem.id = m.author_id
      where m.id = $1`,
     [id],
   );

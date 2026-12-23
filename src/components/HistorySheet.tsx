@@ -118,7 +118,7 @@ export function HistorySheet() {
       <ModalSheet open={historyOpen} title="History" onClose={() => setHistoryOpen(false)}>
         <div className="mb-3 flex items-center justify-between gap-2">
           <a
-            href="/api/export"
+            href={`/api/export?trip=${encodeURIComponent(typeof window === "undefined" ? "" : window.location.pathname.split("/")[2] ?? "")}`}
             className="inline-flex min-h-[44px] items-center text-sm font-semibold text-[var(--osaka)]"
           >
             Download a copy

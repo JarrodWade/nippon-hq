@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { hopBetween } from "@/lib/hop";
-import { error, json, withSession } from "@/lib/http";
+import { error, json, withTrip } from "@/lib/http";
 
 const querySchema = z.object({
   from: z.string().trim().min(1).max(160),
@@ -8,7 +8,7 @@ const querySchema = z.object({
 });
 
 export async function GET(request: Request) {
-  return withSession(request, {}, async () => {
+  return withTrip(request, {}, async () => {
     const url = new URL(request.url);
     const parsed = querySchema.safeParse({
       from: url.searchParams.get("from") ?? "",

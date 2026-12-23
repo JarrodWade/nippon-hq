@@ -19,8 +19,12 @@ export function passwordConfigured(): boolean {
   return (process.env.ADMIN_PASSWORD ?? "").length > 0;
 }
 
-/** The unlock page shows a number pad when the secret is 8 digits, and a password field otherwise. */
+/** The claim window still uses the old group secret. Personal sign-in always uses an 8-digit PIN. */
 export function unlockIsPin(): boolean {
+  return true;
+}
+
+export function groupSecretIsPin(): boolean {
   return /^\d{8}$/.test(process.env.ADMIN_PASSWORD ?? "");
 }
 
@@ -114,12 +118,12 @@ export async function markUnlockSuccess(id: string): Promise<void> {
   await sql("update unlock_attempts set success = true where id = $1", [id]);
 }
 
-export async function createSession(): Promise<string> {
+export async function createSession(userId: string): Promise<string> {
   const token = newToken();
   const expires = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString();
   await sql(
-    "insert into sessions (token_hash, password_fingerprint, expires_at) values ($1, $2, $3)",
-    [sha256(token), passwordFingerprint(), expires],
+    "insert into sessions (token_hash, password_fingerprint, expires_at, member_id, user_id) values ($1, $2, $3, $4, $4)",
+    [sha256(token), passwordFingerprint() || "personal-pin", expires, userId],
   );
   return token;
 }
@@ -131,34 +135,32 @@ export async function destroySession(request: Request): Promise<void> {
 }
 
 async function sessionFromToken(token: string | null): Promise<Session | null> {
-  if (!passwordConfigured()) return null;
   if (!token) return null;
   const rows = await sql<{
     token_hash: string;
-    password_fingerprint: string;
     expires_at: string;
     member_id: string | null;
     member_name: string | null;
   }>(
-    `select s.token_hash, s.password_fingerprint, s.expires_at::text, s.member_id, m.name as member_name
+    `select s.token_hash, s.expires_at::text, coalesce(s.user_id, s.member_id) as member_id, u.name as member_name
      from sessions s
-     left join members m on m.id = s.member_id
+     left join users u on u.id = coalesce(s.user_id, s.member_id)
      where s.token_hash = $1`,
     [sha256(token)],
   );
   const row = rows[0];
   if (!row) return null;
-  if (row.password_fingerprint !== passwordFingerprint()) {
+  if (new Date(row.expires_at).getTime() <= Date.now()) {
     await sql("delete from sessions where token_hash = $1", [row.token_hash]);
     return null;
   }
-  if (new Date(row.expires_at).getTime() <= Date.now()) {
+  if (!row.member_id || !row.member_name) {
     await sql("delete from sessions where token_hash = $1", [row.token_hash]);
     return null;
   }
   return {
     tokenHash: row.token_hash,
-    member: row.member_id && row.member_name ? { id: row.member_id, name: row.member_name } : null,
+    member: { id: row.member_id, name: row.member_name },
   };
 }
 

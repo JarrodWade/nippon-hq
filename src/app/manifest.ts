@@ -4,7 +4,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "Nippon HQ",
     short_name: "Nippon HQ",
-    description: "Trip companion for Nippon V3",
+    description: "Trip companion for Japan",
     start_url: "/",
     display: "standalone",
     background_color: "#ffffff",

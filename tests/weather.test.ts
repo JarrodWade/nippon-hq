@@ -1,5 +1,4 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { POST as unlock } from "../src/app/api/unlock/route";
 import { POST as createCityRoute } from "../src/app/api/cities/route";
 import { GET as geocodeRoute } from "../src/app/api/geocode/route";
 import { GET as weatherRoute } from "../src/app/api/weather/route";
@@ -13,7 +12,7 @@ import { expireFreshCacheForTests, getTripWeather, resetWeatherCachesForTests } 
 import { loadTypical } from "../src/lib/weather/typical";
 import { knownWeather } from "../src/lib/weather/summary";
 import * as plan from "../src/lib/plan";
-import { cookieFrom, mutateHeaders, readHeaders, TEST_PASSWORD } from "./helpers";
+import { mutateHeaders, openTestSession, readHeaders, TEST_PASSWORD } from "./helpers";
 
 const joel = { name: "Joel", via: "app" as const };
 
@@ -103,15 +102,7 @@ function weatherFetch(options?: {
 }
 
 async function unlockCookie(): Promise<string> {
-  const response = await unlock(
-    new Request("http://local/api/unlock", {
-      method: "POST",
-      headers: mutateHeaders(),
-      body: JSON.stringify({ password: TEST_PASSWORD }),
-    }),
-  );
-  expect(response.status).toBe(200);
-  return cookieFrom(response);
+  return openTestSession("Jarrod");
 }
 
 beforeAll(() => {

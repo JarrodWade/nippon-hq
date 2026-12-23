@@ -1,5 +1,4 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { POST as unlock } from "../src/app/api/unlock/route";
 import { POST as members } from "../src/app/api/members/route";
 import { POST as me } from "../src/app/api/me/route";
 import { POST as messages } from "../src/app/api/messages/route";
@@ -7,33 +6,10 @@ import { GET as expense } from "../src/app/api/expenses/[id]/route";
 import { POST as undo } from "../src/app/api/changes/[id]/undo/route";
 import { calendarDateInZone } from "../src/lib/dates";
 import { listCities, listIdeas, updateCity } from "../src/lib/plan";
-import { cookieFrom, mutateHeaders, TEST_PASSWORD } from "./helpers";
+import { mutateHeaders, openTestSession, TEST_PASSWORD } from "./helpers";
 
 async function sessionCookie(): Promise<string> {
-  const unlocked = await unlock(
-    new Request("http://local/api/unlock", {
-      method: "POST",
-      headers: mutateHeaders(),
-      body: JSON.stringify({ password: TEST_PASSWORD }),
-    }),
-  );
-  const cookie = cookieFrom(unlocked);
-  const created = await members(
-    new Request("http://local/api/members", {
-      method: "POST",
-      headers: mutateHeaders(cookie),
-      body: JSON.stringify({ name: "Jarrod" }),
-    }),
-  );
-  const member = (await created.json()).member as { id: string };
-  await me(
-    new Request("http://local/api/me", {
-      method: "POST",
-      headers: mutateHeaders(cookie),
-      body: JSON.stringify({ memberId: member.id }),
-    }),
-  );
-  return cookie;
+  return openTestSession("Jarrod");
 }
 
 async function say(cookie: string, text: string, timeZone?: string) {
@@ -43,7 +19,7 @@ async function say(cookie: string, text: string, timeZone?: string) {
   return messages(
     new Request("http://local/api/messages", {
       method: "POST",
-      headers: { "sec-fetch-site": "same-origin", cookie },
+      headers: { "sec-fetch-site": "same-origin", cookie, "x-nippon-trip": "trip-nippon-v3" },
       body: form,
     }),
   );
@@ -119,7 +95,7 @@ describe("demo mode", () => {
     expect(posted.status).toBe(200);
     const assistant = (await posted.json()).messages[1];
     expect(assistant.expenseId).toBeTruthy();
-    const got = await expense(new Request("http://local/api/expenses/x", { headers: { cookie } }), {
+    const got = await expense(new Request("http://local/api/expenses/x", { headers: { cookie, "x-nippon-trip": "trip-nippon-v3" } }), {
       params: Promise.resolve({ id: assistant.expenseId }),
     });
     const payload = (await got.json()).expense.payload as { date: string };

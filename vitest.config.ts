@@ -8,6 +8,7 @@ export default defineConfig({
     isolate: true,
     hookTimeout: 30000,
     testTimeout: 30000,
+    setupFiles: ["./tests/setup.ts"],
   },
   resolve: {
     alias: {

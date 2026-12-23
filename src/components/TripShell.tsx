@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { useParams, usePathname } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Member, Trip } from "@/lib/contract";
 import { apiJson } from "./api";
@@ -11,11 +11,14 @@ import { MemberAvatar } from "./MemberAvatar";
 import { ModalSheet, NipponLogoBadge } from "./StationBadge";
 import { useTrip } from "./TripProvider";
 
-const NAV_TABS = [
-  { href: "/", label: "Trip", match: (p: string) => p === "/" },
-  { href: "/chat", label: "Chat", match: (p: string) => p.startsWith("/chat") },
-  { href: "/expenses", label: "Expenses", match: (p: string) => p.startsWith("/expenses") },
-] as const;
+function navTabs(tripId: string) {
+  const base = `/trips/${tripId}`;
+  return [
+    { href: base, label: "Trip", match: (p: string) => p === base || p === `${base}/` },
+    { href: `${base}/chat`, label: "Chat", match: (p: string) => p.startsWith(`${base}/chat`) },
+    { href: `${base}/expenses`, label: "Expenses", match: (p: string) => p.startsWith(`${base}/expenses`) },
+  ] as const;
+}
 
 const A2HS_STORAGE_KEY = "nippon-hq:a2hs-dismissed";
 
@@ -90,73 +93,35 @@ export function SafariHomeScreenHint() {
 }
 
 function NamePickerModal() {
-  const {
-    bootstrap,
-    namePickerOpen,
-    setNamePickerOpen,
-    setMe,
-    addMemberLocal,
-    refresh,
-    showToast,
-  } = useTrip();
-  const [newName, setNewName] = useState("");
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+  const { bootstrap, namePickerOpen, setNamePickerOpen, showToast } = useTrip();
+  const params = useParams<{ tripId: string }>();
+  const tripId = params.tripId;
   const [locking, setLocking] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [role, setRole] = useState<"owner" | "member" | null>(null);
+  const [inviteUrl, setInviteUrl] = useState<string | null>(null);
+  const [resetUrl, setResetUrl] = useState<string | null>(null);
+  const [invites, setInvites] = useState<{ id: string; expiresAt: string; revoked: boolean }[]>([]);
+  const [members, setMembers] = useState<(Member & { role: "owner" | "member" })[]>([]);
 
   const me = bootstrap?.me ?? null;
-  const members = bootstrap?.members ?? [];
 
-  const pickMember = async (member: Member) => {
-    setErr(null);
-    setBusyId(member.id);
-    try {
-      const res = await apiJson<{ me: Member }>("/api/me", {
-        method: "POST",
-        body: JSON.stringify({ memberId: member.id }),
-      });
-      setMe(res.me);
-      setNamePickerOpen(false);
-      showToast(`Signed in as ${res.me.name}`);
-      void refresh();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "Could not select name.");
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const addAndPick = async (e: FormEvent) => {
-    e.preventDefault();
-    const trimmed = newName.trim();
-    if (!trimmed) {
-      setErr("Enter a name first.");
-      return;
-    }
-    setErr(null);
-    setAdding(true);
-    try {
-      const created = await apiJson<{ member: Member }>("/api/members", {
-        method: "POST",
-        body: JSON.stringify({ name: trimmed }),
-      });
-      addMemberLocal(created.member);
-      const picked = await apiJson<{ me: Member }>("/api/me", {
-        method: "POST",
-        body: JSON.stringify({ memberId: created.member.id }),
-      });
-      setMe(picked.me);
-      setNewName("");
-      setNamePickerOpen(false);
-      showToast(`Signed in as ${picked.me.name}`);
-      void refresh();
-    } catch (error) {
-      setErr(error instanceof Error ? error.message : "Could not add name.");
-    } finally {
-      setAdding(false);
-    }
-  };
+  useEffect(() => {
+    if (!namePickerOpen || !tripId) return;
+    void apiJson<{ members: (Member & { role: "owner" | "member" })[]; role: "owner" | "member" }>(`/api/trips/${tripId}`)
+      .then((data) => {
+        setMembers(data.members);
+        setRole(data.role);
+        if (data.role === "owner") {
+          return apiJson<{ invites: { id: string; expiresAt: string; revoked: boolean }[] }>(`/api/trips/${tripId}/invites`);
+        }
+        return null;
+      })
+      .then((data) => {
+        if (data) setInvites(data.invites);
+      })
+      .catch((error) => setErr(error instanceof Error ? error.message : "Could not load people."));
+  }, [namePickerOpen, tripId]);
 
   const handleLock = async () => {
     setLocking(true);
@@ -165,17 +130,65 @@ function NamePickerModal() {
       await apiJson<{ ok: boolean }>("/api/lock", { method: "POST" });
       window.location.assign("/unlock");
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Could not lock session.");
+      setErr(error instanceof Error ? error.message : "Could not sign out.");
       setLocking(false);
+    }
+  };
+
+  const makeInvite = async () => {
+    setErr(null);
+    try {
+      const created = await apiJson<{ url: string }>(`/api/trips/${tripId}/invites`, { method: "POST" });
+      setInviteUrl(created.url);
+      const data = await apiJson<{ invites: { id: string; expiresAt: string; revoked: boolean }[] }>(`/api/trips/${tripId}/invites`);
+      setInvites(data.invites);
+      showToast("Invite link ready");
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Could not create an invite.");
+    }
+  };
+
+  const revoke = async (inviteId: string) => {
+    setErr(null);
+    try {
+      await apiJson(`/api/trips/${tripId}/invites`, { method: "DELETE", body: JSON.stringify({ inviteId }) });
+      setInvites((prev) => prev.map((invite) => (invite.id === inviteId ? { ...invite, revoked: true } : invite)));
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Could not revoke that invite.");
+    }
+  };
+
+  const resetPin = async (userId: string) => {
+    setErr(null);
+    try {
+      const created = await apiJson<{ url: string }>(`/api/trips/${tripId}/invites`, {
+        method: "PUT",
+        body: JSON.stringify({ userId }),
+      });
+      setResetUrl(created.url);
+      showToast("PIN reset link ready");
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Could not make a PIN reset link.");
+    }
+  };
+
+  const removeMember = async (userId: string, name: string) => {
+    setErr(null);
+    try {
+      await apiJson(`/api/trips/${tripId}`, { method: "DELETE", body: JSON.stringify({ userId }) });
+      setMembers((prev) => prev.filter((member) => member.id !== userId));
+      showToast(`Removed ${name}`);
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Could not remove that person.");
     }
   };
 
   return (
     <ModalSheet
       open={namePickerOpen}
-      title={me ? "Who's using this phone?" : "Pick your name"}
+      title={me ? me.name : "Account"}
       onClose={() => setNamePickerOpen(false)}
-      dismissible={Boolean(me)}
+      dismissible
     >
       {err ? (
         <div
@@ -187,65 +200,79 @@ function NamePickerModal() {
       ) : null}
 
       <div className="grid grid-cols-1 gap-2.5">
-        {members.map((member) => {
-          const active = me?.id === member.id;
-          const isBusy = busyId === member.id;
-          return (
-            <button
-              key={member.id}
-              type="button"
-              disabled={busyId !== null || adding}
-              onClick={() => void pickMember(member)}
-              className={`flex min-h-[52px] w-full items-center justify-between rounded-2xl border px-4 py-3 text-left transition active:scale-[0.99] ${
-                active
-                  ? "border-[var(--tokyo)] bg-[var(--tokyo)]/10 text-[var(--ink)]"
-                  : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--border-strong)]"
-              }`}
-            >
-              <span className="flex items-center gap-3 min-w-0">
-                <MemberAvatar name={member.name} size={32} />
-                <span className="truncate text-base font-semibold">{member.name}</span>
+        {members.map((member) => (
+          <div
+            key={member.id}
+            className="flex min-h-[52px] w-full items-center justify-between rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3"
+          >
+            <span className="flex min-w-0 items-center gap-3">
+              <MemberAvatar name={member.name} size={32} />
+              <span className="min-w-0">
+                <span className="block truncate text-base font-semibold">{member.name}</span>
+                <span className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">{member.role}</span>
               </span>
-              <span className="shrink-0 text-xs font-semibold text-[var(--ink-muted)]">
-                {isBusy ? "Saving..." : active ? "Current" : "Select"}
+            </span>
+            {role === "owner" && member.id !== me?.id ? (
+              <span className="flex shrink-0 gap-2">
+                <button
+                  type="button"
+                  onClick={() => void resetPin(member.id)}
+                  className="min-h-[44px] rounded-full border border-[var(--border)] px-3 text-xs font-semibold"
+                >
+                  Reset PIN
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void removeMember(member.id, member.name)}
+                  className="min-h-[44px] rounded-full border border-[var(--border)] px-3 text-xs font-semibold text-[var(--danger)]"
+                >
+                  Remove
+                </button>
               </span>
-            </button>
-          );
-        })}
+            ) : null}
+          </div>
+        ))}
       </div>
 
-      <form onSubmit={(e) => void addAndPick(e)} className="mt-5 border-t border-[var(--border)] pt-4">
-        <label htmlFor="new-member-name" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-          Add another name
-        </label>
-        <div className="mt-2 flex gap-2">
-          <input
-            id="new-member-name"
-            type="text"
-            maxLength={40}
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder="Alex"
-            className="min-h-[46px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--tokyo)] focus:outline-none"
-          />
+      {role === "owner" ? (
+        <div className="mt-5 space-y-3 border-t border-[var(--border)] pt-4">
           <button
-            type="submit"
-            disabled={adding || busyId !== null}
-            className="min-h-[46px] shrink-0 rounded-xl bg-[var(--ink)] px-4 text-sm font-semibold text-[var(--bg)] disabled:opacity-50 active:scale-[0.98]"
+            type="button"
+            onClick={() => void makeInvite()}
+            className="min-h-[48px] w-full rounded-xl bg-[var(--tokyo)] px-4 text-sm font-bold text-white"
           >
-            {adding ? "Adding..." : "Add"}
+            Create invite link
           </button>
+          {inviteUrl ? (
+            <p className="break-all rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs">{inviteUrl}</p>
+          ) : null}
+          {resetUrl ? (
+            <p className="break-all rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs">{resetUrl}</p>
+          ) : null}
+          {invites.filter((invite) => !invite.revoked).map((invite) => (
+            <button
+              key={invite.id}
+              type="button"
+              onClick={() => void revoke(invite.id)}
+              className="min-h-[44px] w-full rounded-xl border border-[var(--border)] text-sm font-semibold"
+            >
+              Revoke invite
+            </button>
+          ))}
         </div>
-      </form>
+      ) : null}
 
-      <div className="mt-5 border-t border-[var(--border)] pt-4">
+      <div className="mt-5 grid gap-2 border-t border-[var(--border)] pt-4">
+        <a href="/" className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[var(--border)] text-sm font-semibold">
+          All trips
+        </a>
         <button
           type="button"
           onClick={() => void handleLock()}
           disabled={locking}
           className="min-h-[44px] w-full rounded-xl border border-[var(--border)] text-sm font-semibold text-[var(--danger)] active:scale-[0.98]"
         >
-          {locking ? "Locking..." : "Lock this device"}
+          {locking ? "Signing out..." : "Sign out"}
         </button>
       </div>
     </ModalSheet>
@@ -254,9 +281,16 @@ function NamePickerModal() {
 
 function TripMenuSheet() {
   const { tripMenuOpen, setTripMenuOpen, setTripEditorOpen, setHistoryOpen } = useTrip();
+  const tripId = useParams<{ tripId: string }>().tripId;
   return (
     <ModalSheet open={tripMenuOpen} title="Trip" onClose={() => setTripMenuOpen(false)}>
       <div className="grid gap-2">
+        <a
+          href="/"
+          className="min-h-[48px] rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 text-left text-sm font-semibold leading-[48px] text-[var(--ink)]"
+        >
+          All trips
+        </a>
         <button
           type="button"
           onClick={() => {
@@ -278,7 +312,7 @@ function TripMenuSheet() {
           History
         </button>
         <a
-          href="/api/export"
+          href={`/api/export?trip=${encodeURIComponent(tripId ?? "")}`}
           className="inline-flex min-h-[48px] items-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 text-sm font-semibold text-[var(--ink)]"
         >
           Download a copy
@@ -418,6 +452,8 @@ function TripEditorModal() {
 
 export function TripShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const tripId = useParams<{ tripId: string }>().tripId;
+  const tabs = navTabs(tripId);
   const {
     bootstrap,
     expenses,
@@ -482,17 +518,17 @@ export function TripShell({ children }: { children: ReactNode }) {
               type="button"
               onClick={() => setNamePickerOpen(true)}
               className="inline-flex min-h-[44px] max-w-[140px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-sm font-semibold text-[var(--ink)] active:scale-95"
-              aria-label="Switch display name or lock app"
+              aria-label="Account, invites, or sign out"
             >
               <MemberAvatar name={me?.name} size={22} />
-              <span className="truncate">{me ? me.name : "Pick name"}</span>
+              <span className="truncate">{me ? me.name : "Account"}</span>
             </button>
           </div>
 
           <nav aria-label="Primary" className="-mx-1 grid grid-cols-3 gap-1 pb-1">
-            {NAV_TABS.map((tab) => {
+            {tabs.map((tab) => {
               const active = tab.match(pathname);
-              const showBadge = tab.href === "/expenses" && pendingDrafts > 0;
+              const showBadge = tab.href.endsWith("/expenses") && pendingDrafts > 0;
               return (
                 <Link
                   key={tab.href}

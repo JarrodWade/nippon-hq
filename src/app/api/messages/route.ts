@@ -1,19 +1,19 @@
 import { assistantTurn } from "@/lib/assistant";
 import { coordinatesSchema, messageTextSchema } from "@/lib/contract";
 import { resolveTimeZone } from "@/lib/dates";
-import { error, json, withSession } from "@/lib/http";
+import { error, json, withTrip } from "@/lib/http";
 import { assertImage } from "@/lib/photos";
 import { insertMessage, listMembers, listMessages, saveImage } from "@/lib/store";
 
 export async function GET(request: Request) {
-  return withSession(request, {}, async () => {
+  return withTrip(request, {}, async () => {
     const after = new URL(request.url).searchParams.get("after");
     return json({ messages: await listMessages(after) });
   });
 }
 
 export async function POST(request: Request) {
-  return withSession(request, { mutate: true }, async (session) => {
+  return withTrip(request, { mutate: true }, async (session) => {
     if (!session.member) return error("Pick a display name first", 400);
     const form = await request.formData();
     const parsedText = messageTextSchema.safeParse(String(form.get("text") ?? "").trim());

@@ -1,9 +1,9 @@
 import { expensePayloadSchema } from "@/lib/contract";
 import { getExpense, patchExpense } from "@/lib/expenses";
-import { error, json, readJson, withSession } from "@/lib/http";
+import { error, json, readJson, withTrip } from "@/lib/http";
 
 export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }) {
-  return withSession(request, {}, async () => {
+  return withTrip(request, {}, async () => {
     const { id } = await ctx.params;
     const expense = await getExpense(id);
     if (!expense) return error("Expense not found", 404);
@@ -12,7 +12,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
 }
 
 export async function PATCH(request: Request, ctx: { params: Promise<{ id: string }> }) {
-  return withSession(request, { mutate: true }, async (session) => {
+  return withTrip(request, { mutate: true }, async (session) => {
     const { id } = await ctx.params;
     const body = (await readJson(request)) as { payload?: unknown };
     const parsed = expensePayloadSchema.partial().safeParse(body.payload ?? body);

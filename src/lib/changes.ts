@@ -1,5 +1,6 @@
 import type { Change, ChangeKind, ChangesResponse, ChangeVia, RestorePreview } from "./contract";
 import { sql, transaction, type Query } from "./db";
+import { currentTripId } from "./trip-context";
 
 export type Entity = "trip" | "city" | "stay" | "idea" | "vote" | "flight";
 type Row = Record<string, unknown>;
@@ -8,32 +9,32 @@ export type Actor = { name: string | null; via: ChangeVia };
 
 const COMMON = ["updated_by", "deleted_at"];
 const TABLES: Record<Entity, { table: string; columns: string[] }> = {
-  trip: { table: "trip", columns: ["name", "window_note", "month"] },
+  trip: { table: "trips", columns: ["name", "window_note", "month"] },
   city: {
     table: "cities",
     columns: [
-      "name", "region", "latitude", "longitude", "time_zone", "start_date", "day_count", "notes", "sort_order",
+      "trip_id", "name", "region", "latitude", "longitude", "time_zone", "start_date", "day_count", "notes", "sort_order",
       "is_sample", ...COMMON,
     ],
   },
   stay: {
     table: "stays",
     columns: [
-      "city_id", "name", "check_in", "check_out", "url", "map_url", "confirmation_url", "confirmation_image_id",
+      "trip_id", "city_id", "name", "check_in", "check_out", "url", "map_url", "confirmation_url", "confirmation_image_id",
       "notes", ...COMMON,
     ],
   },
   idea: {
     table: "ideas",
     columns: [
-      "city_id", "category", "title", "area", "notes", "url", "map_url", "reservation_url", "ticket_url",
+      "trip_id", "city_id", "category", "title", "area", "notes", "url", "map_url", "reservation_url", "ticket_url",
       "confirmation_image_id", "day", "start_time", "sort_order", "is_sample", "created_by", ...COMMON,
     ],
   },
   flight: {
     table: "flights",
     columns: [
-      "airline", "flight_number", "from_place", "to_place", "depart_at", "arrive_at", "confirmation",
+      "trip_id", "airline", "flight_number", "from_place", "to_place", "depart_at", "arrive_at", "confirmation",
       "confirmation_url", "notes", "travelers", ...COMMON,
     ],
   },
@@ -68,7 +69,21 @@ export class ChangeConflict extends Error {
 
 async function readRow(q: Query, entity: Entity, id: string): Promise<Row | null> {
   const { table } = TABLES[entity];
-  const rows = await q<{ row: Row | string }>(`select to_jsonb(t) as row from ${table} t where t.id::text = $1`, [id]);
+  const tripId = currentTripId();
+  const rows =
+    entity === "trip"
+      ? await q<{ row: Row | string }>(`select to_jsonb(t) as row from ${table} t where t.id::text = $1`, [id])
+      : entity === "vote"
+        ? await q<{ row: Row | string }>(
+            `select to_jsonb(t) as row from ${table} t
+             join ideas i on i.id = t.idea_id
+             where t.id::text = $1 and i.trip_id = $2`,
+            [id, tripId],
+          )
+        : await q<{ row: Row | string }>(
+            `select to_jsonb(t) as row from ${table} t where t.id::text = $1 and t.trip_id = $2`,
+            [id, tripId],
+          );
   const row = rows[0]?.row;
   if (!row) return null;
   return typeof row === "string" ? (JSON.parse(row) as Row) : row;
@@ -110,11 +125,19 @@ export class ChangeWriter {
     const used = columns.filter((c) => patch[c] !== undefined && !same(patch[c], before[c]));
     if (!used.some((c) => !IGNORED_IN_DIFF.has(c))) return before;
     const touch = "updated_at" in before ? ", updated_at = now()" : "";
-    await this.q(
-      `update ${table} as t set ${used.map((c) => `${c} = r.${c}`).join(", ")}${touch}
-       from jsonb_populate_record(null::${table}, $2::jsonb) r where t.id::text = $1`,
-      [id, JSON.stringify(patch)],
-    );
+    if (entity === "trip" || entity === "vote") {
+      await this.q(
+        `update ${table} as t set ${used.map((c) => `${c} = r.${c}`).join(", ")}${touch}
+         from jsonb_populate_record(null::${table}, $2::jsonb) r where t.id::text = $1`,
+        [id, JSON.stringify(patch)],
+      );
+    } else {
+      await this.q(
+        `update ${table} as t set ${used.map((c) => `${c} = r.${c}`).join(", ")}${touch}
+         from jsonb_populate_record(null::${table}, $3::jsonb) r where t.id::text = $1 and t.trip_id = $2`,
+        [id, currentTripId(), JSON.stringify(patch)],
+      );
+    }
     const after = (await this.read(entity, id))!;
     this.rows.push({ entity, id, before, after });
     return after;
@@ -148,8 +171,8 @@ async function save(
   undoes?: number,
 ): Promise<number> {
   const made = await q<{ id: string }>(
-    "insert into change_sets (actor, via, kind, summary, undoes) values ($1, $2, $3, $4, $5) returning id::text",
-    [actor.name, actor.via, kind, summary, undoes ?? null],
+    "insert into change_sets (trip_id, actor, via, kind, summary, undoes) values ($1, $2, $3, $4, $5, $6) returning id::text",
+    [currentTripId(), actor.name, actor.via, kind, summary, undoes ?? null],
   );
   const setId = Number(made[0]!.id);
   for (const row of rows) {
@@ -233,10 +256,10 @@ export async function listChanges(input: { before?: number | null; limit?: numbe
             (select jsonb_agg(jsonb_build_object('entity', r.entity, 'before', r.before, 'after', r.after) order by r.id)
              from change_rows r where r.set_id = s.id) as rows
      from change_sets s
-     where ($1::bigint is null or s.id < $1::bigint)
+     where s.trip_id = $3 and ($1::bigint is null or s.id < $1::bigint)
      order by s.id desc
      limit $2`,
-    [input.before ?? null, limit + 1],
+    [input.before ?? null, limit + 1, currentTripId()],
   );
   const page = rows.slice(0, limit).map(mapSet);
   return { changes: page, nextBefore: rows.length > limit ? (page.at(-1)?.id ?? null) : null };
@@ -264,7 +287,10 @@ function revertPatch(entity: Entity, before: Row | null): Row {
  */
 export async function undoChange(id: number, name: string | null, force = false): Promise<number | null> {
   const done = await change({ name, via: "undo" }, "plan", async (w) => {
-    const sets = await w.q<{ summary: string }>("select summary from change_sets where id = $1", [id]);
+    const sets = await w.q<{ summary: string }>("select summary from change_sets where id = $1 and trip_id = $2", [
+      id,
+      currentTripId(),
+    ]);
     if (!sets[0]) throw Object.assign(new Error("Change not found"), { status: 404 });
     const rows = await w.q<StoredRow>(
       "select entity, entity_id, before, after from change_rows where set_id = $1 order by id desc",
@@ -298,19 +324,21 @@ export async function undoChange(id: number, name: string | null, force = false)
 
 async function firstRowsAfter(q: Query, to: number): Promise<StoredRow[]> {
   return q<StoredRow>(
-    `select distinct on (entity, entity_id) entity, entity_id, before, after
-     from change_rows where set_id > $1
-     order by entity, entity_id, set_id, id`,
-    [to],
+    `select distinct on (r.entity, r.entity_id) r.entity, r.entity_id, r.before, r.after
+     from change_rows r
+     join change_sets s on s.id = r.set_id
+     where r.set_id > $1 and s.trip_id = $2
+     order by r.entity, r.entity_id, r.set_id, r.id`,
+    [to, currentTripId()],
   );
 }
 
 export async function previewRestore(to: number): Promise<RestorePreview> {
   const sets = await sql<{ summary: string }>(
     `select s.summary from change_sets s
-     where s.id > $1 and exists (select 1 from change_rows r where r.set_id = s.id)
+     where s.trip_id = $2 and s.id > $1 and exists (select 1 from change_rows r where r.set_id = s.id)
      order by s.id desc`,
-    [to],
+    [to, currentTripId()],
   );
   const rows = await firstRowsAfter(sql, to);
   let rowCount = 0;
@@ -332,7 +360,10 @@ export async function restoreTo(to: number, name: string | null): Promise<number
   const done = await change({ name, via: "restore" }, "plan", async (w) => {
     let when = "the start";
     if (to > 0) {
-      const sets = await w.q<{ summary: string }>("select summary from change_sets where id = $1", [to]);
+      const sets = await w.q<{ summary: string }>("select summary from change_sets where id = $1 and trip_id = $2", [
+        to,
+        currentTripId(),
+      ]);
       if (!sets[0]) throw Object.assign(new Error("Change not found"), { status: 404 });
       when = `just after "${sets[0].summary}"`;
     }

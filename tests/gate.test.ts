@@ -2,12 +2,13 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { POST as unlock } from "../src/app/api/unlock/route";
 import { GET as bootstrap } from "../src/app/api/bootstrap/route";
 import { GET as expenses } from "../src/app/api/expenses/route";
-import { clearSessionCookie, sessionCookie, unlockIsPin } from "../src/lib/auth";
-import { cookieFrom, mutateHeaders, TEST_PASSWORD } from "./helpers";
+import { GET as trips } from "../src/app/api/trips/route";
+import { clearSessionCookie, sessionCookie } from "../src/lib/auth";
+import { cookieFrom, mutateHeaders, openTestSession, TEST_PIN } from "./helpers";
 
-describe("password gate", () => {
+describe("personal PIN gate", () => {
   beforeAll(() => {
-    process.env.ADMIN_PASSWORD = TEST_PASSWORD;
+    process.env.ADMIN_PASSWORD = "throwaway-gate-password";
     process.env.VITEST = "true";
     process.env.PGLITE_MEMORY = "1";
   });
@@ -19,12 +20,13 @@ describe("password gate", () => {
     expect(body).toEqual({ error: "Locked" });
   });
 
-  it("rejects a wrong password and accepts the real one", async () => {
+  it("rejects a wrong PIN and accepts a claimed name", async () => {
+    await openTestSession("Jarrod", TEST_PIN);
     const bad = await unlock(
       new Request("http://local/api/unlock", {
         method: "POST",
         headers: mutateHeaders(),
-        body: JSON.stringify({ password: "nope" }),
+        body: JSON.stringify({ name: "Jarrod", pin: "00000000" }),
       }),
     );
     expect(bad.status).toBe(401);
@@ -33,7 +35,7 @@ describe("password gate", () => {
       new Request("http://local/api/unlock", {
         method: "POST",
         headers: mutateHeaders(),
-        body: JSON.stringify({ password: TEST_PASSWORD }),
+        body: JSON.stringify({ name: "Jarrod", pin: TEST_PIN }),
       }),
     );
     expect(good.status).toBe(200);
@@ -41,27 +43,28 @@ describe("password gate", () => {
     expect(setCookie.startsWith("nhq_session=")).toBe(true);
     expect(setCookie.includes("Secure")).toBe(false);
     const cookie = cookieFrom(good);
-    expect(cookie.startsWith("nhq_session=")).toBe(true);
 
     const https = await unlock(
       new Request("https://local/api/unlock", {
         method: "POST",
         headers: mutateHeaders(),
-        body: JSON.stringify({ password: TEST_PASSWORD }),
+        body: JSON.stringify({ name: "Jarrod", pin: TEST_PIN }),
       }),
     );
     expect(https.headers.get("set-cookie") ?? "").toContain("Secure");
 
-
     const open = await bootstrap(
-      new Request("http://local/api/bootstrap", { headers: { cookie } }),
+      new Request("http://local/api/bootstrap", { headers: { cookie, "x-nippon-trip": "trip-nippon-v3" } }),
     );
     expect(open.status).toBe(200);
 
-    const list = await expenses(new Request("http://local/api/expenses", { headers: { cookie } }));
+    const list = await expenses(new Request("http://local/api/expenses", { headers: { cookie, "x-nippon-trip": "trip-nippon-v3" } }));
     expect(list.status).toBe(200);
     const listed = await list.json();
     expect(Array.isArray(listed.expenses)).toBe(true);
+
+    const mine = await trips(new Request("http://local/api/trips", { headers: { cookie, "x-nippon-trip": "trip-nippon-v3" } }));
+    expect(mine.status).toBe(200);
   });
 
   it("sets Secure on the published app even when the host omits x-forwarded-proto", () => {
@@ -72,42 +75,5 @@ describe("password gate", () => {
     expect(clearSessionCookie(request)).toContain("Secure");
     if (previousAppId === undefined) delete process.env.CURSOR_APP_ID;
     else process.env.CURSOR_APP_ID = previousAppId;
-  });
-
-  it("uses the number pad only for an 8-digit secret", async () => {
-    const previous = process.env.ADMIN_PASSWORD;
-    for (const [secret, isPin] of [["40718263", true], ["4071", false], ["4071826a", false], ["407182639", false]] as const) {
-      process.env.ADMIN_PASSWORD = secret;
-      expect(unlockIsPin()).toBe(isPin);
-    }
-    process.env.ADMIN_PASSWORD = "40718263";
-    const attempt = (password: string) =>
-      unlock(
-        new Request("http://local/api/unlock", {
-          method: "POST",
-          headers: mutateHeaders(),
-          body: JSON.stringify({ password }),
-        }),
-      );
-    const wrong = await attempt("40718264");
-    expect(wrong.status).toBe(401);
-    expect(await wrong.json()).toEqual({ error: "Wrong PIN" });
-    expect((await attempt("40718263")).status).toBe(200);
-    process.env.ADMIN_PASSWORD = previous;
-  });
-
-  it("refuses unlock when setup is unfinished", async () => {
-    const previous = process.env.ADMIN_PASSWORD;
-    delete process.env.ADMIN_PASSWORD;
-    const response = await unlock(
-      new Request("http://local/api/unlock", {
-        method: "POST",
-        headers: mutateHeaders(),
-        body: JSON.stringify({ password: "anything" }),
-      }),
-    );
-    expect(response.status).toBe(503);
-    expect(await response.json()).toEqual({ error: "Setup isn't finished" });
-    process.env.ADMIN_PASSWORD = previous;
   });
 });

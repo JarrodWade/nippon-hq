@@ -40,11 +40,18 @@ function redirectToUnlockIfLocked(status: number) {
   }
 }
 
+export function tripIdFromPath(pathname = typeof window === "undefined" ? "" : window.location.pathname): string | null {
+  const match = pathname.match(/^\/trips\/([^/]+)/);
+  return match?.[1] ? decodeURIComponent(match[1]) : null;
+}
+
 export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
+  const tripId = tripIdFromPath();
+  if (tripId && !headers.has("x-nippon-trip")) headers.set("x-nippon-trip", tripId);
   const res = await fetch(url, {
     credentials: "same-origin",
     ...init,

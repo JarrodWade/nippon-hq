@@ -1,9 +1,9 @@
-import { error, json, withSession } from "@/lib/http";
+import { error, json, withTrip } from "@/lib/http";
 import { assertImage } from "@/lib/photos";
 import { saveImage } from "@/lib/store";
 
 export async function POST(request: Request) {
-  return withSession(request, { mutate: true }, async (session) => {
+  return withTrip(request, { mutate: true }, async (session) => {
     if (!session.member) return error("Pick a display name first", 400);
     const form = await request.formData();
     const file = form.get("image");

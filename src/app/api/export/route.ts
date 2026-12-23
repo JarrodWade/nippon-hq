@@ -1,15 +1,40 @@
 import { sql } from "@/lib/db";
-import { withSession } from "@/lib/http";
+import { withTrip } from "@/lib/http";
+import { currentTripId } from "@/lib/trip-context";
 
-const TABLES = ["trip", "members", "cities", "stays", "ideas", "flights", "idea_votes", "expenses", "change_sets", "change_rows"];
-
-/** A copy of the plan that lives outside the database. Sessions, unlock attempts, chat and photos stay out of it. */
+/** A copy of the open trip. Sessions, unlock attempts, chat and photos stay out of it. */
 export async function GET(request: Request) {
-  return withSession(request, {}, async () => {
-    const copy: Record<string, unknown> = { exportedAt: new Date().toISOString() };
-    for (const table of TABLES) {
-      copy[table] = (await sql<{ row: unknown }>(`select to_jsonb(t) as row from ${table} t order by t.id`)).map((r) => r.row);
+  return withTrip(request, {}, async () => {
+    const tripId = currentTripId();
+    const copy: Record<string, unknown> = { exportedAt: new Date().toISOString(), tripId };
+    copy.trip = (await sql<{ row: unknown }>("select to_jsonb(t) as row from trips t where t.id = $1", [tripId])).map(
+      (r) => r.row,
+    );
+    copy.members = (
+      await sql<{ row: unknown }>(
+        `select to_jsonb(u) as row from users u
+         join trip_members m on m.user_id = u.id
+         where m.trip_id = $1 order by u.id`,
+        [tripId],
+      )
+    ).map((r) => r.row);
+    for (const table of ["cities", "stays", "ideas", "flights", "expenses", "change_sets"] as const) {
+      copy[table] = (
+        await sql<{ row: unknown }>(`select to_jsonb(t) as row from ${table} t where t.trip_id = $1 order by t.id`, [tripId])
+      ).map((r) => r.row);
     }
+    copy.idea_votes = (
+      await sql<{ row: unknown }>(
+        `select to_jsonb(v) as row from idea_votes v join ideas i on i.id = v.idea_id where i.trip_id = $1 order by v.id`,
+        [tripId],
+      )
+    ).map((r) => r.row);
+    copy.change_rows = (
+      await sql<{ row: unknown }>(
+        `select to_jsonb(r) as row from change_rows r join change_sets s on s.id = r.set_id where s.trip_id = $1 order by r.id`,
+        [tripId],
+      )
+    ).map((r) => r.row);
     return new Response(JSON.stringify(copy, null, 2), {
       headers: {
         "content-type": "application/json",

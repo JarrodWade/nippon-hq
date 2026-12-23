@@ -5,7 +5,7 @@ import { TripView } from "@/components/TripView";
 
 export const dynamic = "force-dynamic";
 
-export default async function HomePage() {
+export default async function TripHomePage() {
   if (!(await getPageSession())) {
     redirect("/unlock");
   }

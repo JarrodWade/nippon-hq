@@ -1,9 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { POST as unlock } from "../src/app/api/unlock/route";
 import { POST as me } from "../src/app/api/me/route";
 import { GET as members } from "../src/app/api/members/route";
 import { POST as messages } from "../src/app/api/messages/route";
-import { cookieFrom, mutateHeaders, TEST_PASSWORD } from "./helpers";
+import { mutateHeaders, openTestSession, TEST_PASSWORD } from "./helpers";
 import { closeServer, completed, functionCall, json, listen, messageOutput, reasoningItem } from "./stub";
 
 describe("assistant failure after a tool", () => {
@@ -40,15 +39,8 @@ describe("assistant failure after a tool", () => {
     process.env.XAI_API_KEY = "test-xai-key";
     process.env.XAI_BASE_URL = stub.url;
 
-    const unlocked = await unlock(
-      new Request("http://local/api/unlock", {
-        method: "POST",
-        headers: mutateHeaders(),
-        body: JSON.stringify({ password: TEST_PASSWORD }),
-      }),
-    );
-    const cookie = cookieFrom(unlocked);
-    const list = await members(new Request("http://local/api/members", { headers: { cookie } }));
+    const cookie = await openTestSession("Jarrod");
+    const list = await members(new Request("http://local/api/members", { headers: { cookie, "x-nippon-trip": "trip-nippon-v3" } }));
     const jarrod = ((await list.json()).members as { id: string; name: string }[]).find((m) => m.name === "Jarrod");
     await me(
       new Request("http://local/api/me", {
@@ -62,7 +54,7 @@ describe("assistant failure after a tool", () => {
     const response = await messages(
       new Request("http://local/api/messages", {
         method: "POST",
-        headers: { "sec-fetch-site": "same-origin", cookie },
+        headers: { "sec-fetch-site": "same-origin", cookie, "x-nippon-trip": "trip-nippon-v3" },
         body: form,
       }),
     );

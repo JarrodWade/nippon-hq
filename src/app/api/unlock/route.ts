@@ -1,34 +1,31 @@
 import {
   createSession,
   markUnlockSuccess,
-  passwordConfigured,
-  passwordsMatch,
   reserveUnlockAttempt,
   sessionCookie,
   assertSameSite,
-  unlockIsPin,
 } from "@/lib/auth";
 import { error, handleError, json, readJson } from "@/lib/http";
 import { unlockBodySchema } from "@/lib/contract";
+import { verifyUserPin } from "@/lib/users";
+import { isPin } from "@/lib/pins";
 
 export async function POST(request: Request) {
   try {
     assertSameSite(request);
-    if (!passwordConfigured()) {
-      return error("Setup isn't finished", 503);
-    }
     const body = unlockBodySchema.safeParse(await readJson(request, 2048));
     const reserved = await reserveUnlockAttempt();
     if (!reserved) {
       return error("Too many attempts. Try again later.", 429);
     }
-    const given = body.success ? body.data.password : "";
-    const expected = process.env.ADMIN_PASSWORD ?? "";
-    const ok = passwordsMatch(given, expected);
-    if (!ok) return error(unlockIsPin() ? "Wrong PIN" : "Wrong password", 401);
+    const name = body.success ? (body.data.name ?? "").trim() : "";
+    const pin = body.success ? (body.data.pin ?? body.data.password ?? "") : "";
+    if (!name || !isPin(pin)) return error("Enter your name and 8-digit PIN", 400);
+    const user = await verifyUserPin(name, pin);
+    if (!user) return error("Wrong name or PIN", 401);
     await markUnlockSuccess(reserved);
-    const token = await createSession();
-    return json({ ok: true }, 200, { "Set-Cookie": sessionCookie(token, request) });
+    const token = await createSession(user.id);
+    return json({ ok: true, me: user }, 200, { "Set-Cookie": sessionCookie(token, request) });
   } catch (err) {
     return handleError(err);
   }

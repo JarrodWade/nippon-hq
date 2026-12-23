@@ -1,26 +1,27 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { POST as unlock } from "../src/app/api/unlock/route";
 import { sql } from "../src/lib/db";
-import { cookieFrom, mutateHeaders, TEST_PASSWORD } from "./helpers";
+import { cookieFrom, mutateHeaders, openTestSession, TEST_PASSWORD, TEST_PIN } from "./helpers";
 
 async function wrongUnlock() {
   return unlock(
     new Request("http://local/api/unlock", {
       method: "POST",
       headers: mutateHeaders(),
-      body: JSON.stringify({ password: "wrong-password" }),
+      body: JSON.stringify({ name: "Jarrod", pin: "00000000" }),
     }),
   );
 }
 
 describe("unlock throttle", () => {
-  beforeAll(() => {
+  beforeAll(async () => {
     process.env.ADMIN_PASSWORD = TEST_PASSWORD;
     process.env.VITEST = "true";
     process.env.PGLITE_MEMORY = "1";
+    await openTestSession("Jarrod", TEST_PIN);
   });
 
-  it("still accepts the correct password after 50 wrong ones", async () => {
+  it("still accepts the correct PIN after 50 wrong ones", async () => {
     for (let i = 0; i < 50; i += 1) {
       const response = await wrongUnlock();
       expect(response.status).toBe(401);
@@ -29,7 +30,7 @@ describe("unlock throttle", () => {
       new Request("http://local/api/unlock", {
         method: "POST",
         headers: mutateHeaders(),
-        body: JSON.stringify({ password: TEST_PASSWORD }),
+        body: JSON.stringify({ name: "Jarrod", pin: TEST_PIN }),
       }),
     );
     expect(good.status).toBe(200);

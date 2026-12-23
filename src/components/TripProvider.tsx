@@ -152,7 +152,6 @@ export function TripProvider({ children }: { children: ReactNode }) {
       setError(null);
       if (!data.me && !promptedOnceRef.current) {
         promptedOnceRef.current = true;
-        setNamePickerOpen(true);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load trip data.");
@@ -245,13 +244,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
     };
   }, [refresh, refreshExpenses]);
 
-  const requireMember = useCallback(() => {
-    if (!bootstrap?.me) {
-      setNamePickerOpen(true);
-      return false;
-    }
-    return true;
-  }, [bootstrap?.me]);
+  const requireMember = useCallback(() => Boolean(bootstrap?.me), [bootstrap?.me]);
 
   const setMe = useCallback((member: Member) => {
     setBootstrap((prev) => {

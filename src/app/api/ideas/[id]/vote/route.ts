@@ -1,9 +1,9 @@
 import { voteBodySchema } from "@/lib/contract";
-import { error, json, readJson, withSession } from "@/lib/http";
+import { error, json, readJson, withTrip } from "@/lib/http";
 import { voteIdea } from "@/lib/plan";
 
 export async function PUT(request: Request, ctx: { params: Promise<{ id: string }> }) {
-  return withSession(request, { mutate: true }, async (session) => {
+  return withTrip(request, { mutate: true }, async (session) => {
     if (!session.member) return error("Pick a display name first", 400);
     const { id } = await ctx.params;
     const parsed = voteBodySchema.safeParse(await readJson(request));
