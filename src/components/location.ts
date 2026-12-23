@@ -3,11 +3,13 @@ export function roundCoord(value: number): number {
 }
 
 export function locationErrorMessage(err: unknown): string {
-  if (typeof GeolocationPositionError !== "undefined" && err instanceof GeolocationPositionError) {
-    if (err.code === err.PERMISSION_DENIED) return "Location permission was denied.";
-    if (err.code === err.POSITION_UNAVAILABLE) return "Location is unavailable.";
-    if (err.code === err.TIMEOUT) return "Location timed out.";
-  }
+  const code =
+    typeof err === "object" && err !== null && "code" in err && typeof (err as { code: unknown }).code === "number"
+      ? (err as { code: number }).code
+      : null;
+  if (code === 1) return "Location permission was denied.";
+  if (code === 2) return "Location is unavailable.";
+  if (code === 3) return "Location timed out.";
   if (err instanceof Error && err.message) return err.message;
   return "Could not get location.";
 }

@@ -38,14 +38,13 @@ export function CityWeather({ cityId }: { cityId: string }) {
   const [hereError, setHereError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
     try {
       const data = await apiJson<WeatherResponse>("/api/weather");
       const match = data.cities.find((c) => c.cityId === cityId) ?? null;
       setEntry(match);
       setUnavailable(!match);
     } catch {
-      setEntry(null);
+      setEntry((prev) => prev);
       setUnavailable(true);
     } finally {
       setLoading(false);
@@ -56,6 +55,9 @@ export function CityWeather({ cityId }: { cityId: string }) {
     setHere(null);
     setHereError(null);
     setOpenDays(false);
+    setEntry(null);
+    setUnavailable(false);
+    setLoading(true);
     void load();
   }, [load]);
 
@@ -84,37 +86,39 @@ export function CityWeather({ cityId }: { cityId: string }) {
     <section aria-label="Weather" className="mt-3">
       {loading && !shown ? (
         <div className="h-11 animate-pulse rounded-xl bg-[var(--surface)]" aria-busy="true" />
-      ) : unavailable && !here ? (
-        <p className="text-sm text-[var(--ink-muted)]">Weather unavailable</p>
       ) : shown ? (
-        <button
-          type="button"
-          onClick={() => setOpenDays((v) => !v)}
-          className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl text-left"
-        >
-          <span className="min-w-0 text-sm text-[var(--ink)]">
+        <div className="flex items-center justify-between gap-2">
+          <p className="min-w-0 text-sm text-[var(--ink)]">
             {shown.current ? (
-              <>
-                <span className="font-semibold tabular-nums">{formatTemp(shown.current.tempC)}</span>
-                <span className="text-[var(--ink-muted)]"> {describeWmoCode(shown.current.weatherCode)}</span>
-              </>
+              <span className="font-semibold tabular-nums">{formatTemp(shown.current.tempC)}</span>
             ) : (
               <span className="text-[var(--ink-muted)]">No live reading</span>
             )}
+            {shown.current ? (
+              <span className="text-[var(--ink-muted)]"> {describeWmoCode(shown.current.weatherCode)}</span>
+            ) : null}
             {today ? (
               <span className="text-[var(--ink-muted)]">
                 {" "}
-                · {formatTemp(today.highC)} / {formatTemp(today.lowC)}
+                · {formatTemp(today.highC)}/{formatTemp(today.lowC)}
               </span>
             ) : null}
             {shown.isStale ? (
-              <span className="ml-1.5 rounded-full border border-[var(--amber-border)] bg-[var(--amber-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--amber-ink)]">
+              <span className="ml-1.5 inline-flex items-center rounded-full border border-[var(--amber-border)] bg-[var(--amber-bg)] px-2 py-0.5 align-middle text-[11px] font-semibold text-[var(--amber-ink)]">
                 Stale
               </span>
             ) : null}
-          </span>
-          <span className="shrink-0 text-xs font-semibold text-[var(--ink-muted)]">{openDays ? "Hide" : "Next days"}</span>
-        </button>
+          </p>
+          <button
+            type="button"
+            onClick={() => setOpenDays((v) => !v)}
+            className="inline-flex min-h-[44px] shrink-0 items-center text-xs font-semibold text-[var(--ink-muted)]"
+          >
+            {openDays ? "Hide" : "Next days"}
+          </button>
+        </div>
+      ) : unavailable && !here ? (
+        <p className="text-sm text-[var(--ink-muted)]">Weather unavailable</p>
       ) : null}
 
       {openDays && shown ? (

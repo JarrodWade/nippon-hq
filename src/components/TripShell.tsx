@@ -243,15 +243,14 @@ function NamePickerModal() {
         </div>
       </form>
 
-      <div className="mt-5 flex items-center justify-between border-t border-[var(--border)] pt-4">
-        <p className="text-xs text-[var(--ink-muted)]">Lock this device</p>
+      <div className="mt-5 border-t border-[var(--border)] pt-4">
         <button
           type="button"
           onClick={() => void handleLock()}
           disabled={locking}
-          className="min-h-[44px] rounded-xl border border-[var(--border)] px-3.5 text-sm font-semibold text-[var(--danger)] active:scale-[0.98]"
+          className="min-h-[44px] w-full rounded-xl border border-[var(--border)] text-sm font-semibold text-[var(--danger)] active:scale-[0.98]"
         >
-          {locking ? "Locking..." : "Lock"}
+          {locking ? "Locking..." : "Lock this device"}
         </button>
       </div>
     </ModalSheet>
