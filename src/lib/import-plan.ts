@@ -148,7 +148,9 @@ export async function previewImport(input: {
   const prepared = input.text.trim() || input.filename ? prepareImportText(input.text, input.filename ?? "") : { text: "", whatsapp: false, truncated: false };
   if (!llmConfigured()) {
     if (!prepared.text && imageDataUrls.length > 0) {
-      throw Object.assign(new Error("Paste the confirmation text for now. Screenshot reading needs the trip assistant."), { status: 400 });
+      throw Object.assign(new Error("Paste the confirmation text for now. Screenshot reading needs the trip assistant."), {
+        status: 400,
+      });
     }
     return {
       items: demoImport(prepared.text, cities, dates).map((item) => placeItem(item, cities, members, dates, prepared.text)),
@@ -189,6 +191,7 @@ export async function previewImport(input: {
         "Use null for unknown fields. Do not invent confirmation numbers or prices.",
         prepared.text ? `Text:\n${prepared.text}` : "No pasted text.",
         imageDataUrls.length > 1 ? `There are ${imageDataUrls.length} photos. Read every photo.` : "",
+        "If a PDF or email is included, read the booking details from that text.",
       ].join(" "),
     },
   ];

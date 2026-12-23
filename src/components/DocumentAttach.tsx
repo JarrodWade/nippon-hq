@@ -172,7 +172,7 @@ export function DocumentAttach({
                   href={`/api/images/${encodeURIComponent(doc.id)}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-sm font-semibold text-[var(--osaka)]"
+                  className="block text-sm font-semibold text-[var(--osaka)]"
                 >
                   {doc.name}
                 </a>
@@ -180,7 +180,7 @@ export function DocumentAttach({
               <button
                 type="button"
                 onClick={() => onChange(documents.filter((row) => row.id !== doc.id))}
-                className="mt-1 inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--danger)]"
+                className="mt-1 flex min-h-[44px] items-center text-xs font-semibold text-[var(--danger)]"
               >
                 Remove Document
               </button>

@@ -37,6 +37,18 @@ export const tripDocumentSchema = z.object({
 export type TripDocument = z.infer<typeof tripDocumentSchema>;
 export const tripDocumentsSchema = z.array(tripDocumentSchema).max(30);
 
+export const tripFolderDocumentSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  mime: z.string(),
+  kind: z.enum(["file", "email"]),
+  status: z.enum(["waiting", "kept", "placed"]),
+  imageId: z.string().nullable(),
+  body: z.string(),
+  createdAt: z.string(),
+});
+export type TripFolderDocument = z.infer<typeof tripFolderDocumentSchema>;
+
 export const calendarDateSchema = z.string().refine(isCalendarDate, "Date must be YYYY-MM-DD");
 
 /**
@@ -258,6 +270,7 @@ export const bootstrapSchema = z.object({
   stays: z.array(staySchema),
   ideas: z.array(ideaSchema),
   flights: z.array(flightSchema),
+  documents: z.array(tripFolderDocumentSchema),
   status: appStatusSchema,
 });
 export type Bootstrap = z.infer<typeof bootstrapSchema>;

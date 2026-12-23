@@ -1,0 +1,182 @@
+import type { TripDocument, TripFolderDocument } from "./contract";
+import { sql } from "./db";
+import { parseSavedEmail } from "./email-text";
+import { newId } from "./ids";
+import { extractPdfText } from "./pdf-text";
+import { currentTripId, currentUser } from "./trip-context";
+import { getImage, saveImage } from "./store";
+
+export const TRIP_DOCUMENT_MAX = 100;
+export const WAITING_DOCUMENT_MAX = 20;
+const EMAIL_BODY_MAX = 200_000;
+const BODY_PREVIEW_MAX = 4000;
+
+type DocumentRow = {
+  id: string;
+  image_id: string | null;
+  name: string;
+  mime: string;
+  kind: "file" | "email";
+  body: string;
+  status: "waiting" | "kept" | "placed";
+  created_at: string;
+};
+
+export function folderDocumentFromRow(row: DocumentRow, includeBody = false): TripFolderDocument {
+  return {
+    id: row.id,
+    name: row.name,
+    mime: row.mime,
+    kind: row.kind,
+    status: row.status,
+    imageId: row.image_id,
+    body: includeBody ? row.body : row.body.slice(0, BODY_PREVIEW_MAX),
+    createdAt: row.created_at,
+  };
+}
+
+export async function listTripDocuments(): Promise<TripFolderDocument[]> {
+  const rows = await sql<DocumentRow>(
+    `select id, image_id, name, mime, kind, body, status, created_at::text
+     from trip_documents
+     where trip_id = $1 and deleted_at is null and status <> 'placed'
+     order by created_at desc, id desc`,
+    [currentTripId()],
+  );
+  return rows.map((row) => folderDocumentFromRow(row));
+}
+
+export async function getTripDocument(id: string): Promise<TripFolderDocument | null> {
+  const rows = await sql<DocumentRow>(
+    `select id, image_id, name, mime, kind, body, status, created_at::text
+     from trip_documents
+     where id = $1 and trip_id = $2 and deleted_at is null`,
+    [id, currentTripId()],
+  );
+  return rows[0] ? folderDocumentFromRow(rows[0], true) : null;
+}
+
+export async function addTripFile(input: {
+  bytes: Buffer;
+  mime: string;
+  name: string;
+}): Promise<TripFolderDocument> {
+  await assertRoom();
+  const imageId = await saveImage(input.mime, input.bytes, input.name);
+  return insertDocument({
+    imageId,
+    name: input.name,
+    mime: input.mime,
+    kind: "file",
+    body: "",
+  });
+}
+
+export async function addTripEmail(input: { name?: string; text: string; filename?: string }): Promise<TripFolderDocument> {
+  await assertRoom();
+  const parsed = parseSavedEmail(input.text, input.filename ?? input.name ?? "");
+  const body = parsed.body.trim();
+  if (!body) throw Object.assign(new Error("Paste the email text"), { status: 400 });
+  return insertDocument({
+    imageId: null,
+    name: (input.name?.trim() || parsed.name).slice(0, 160),
+    mime: "text/plain",
+    kind: "email",
+    body: body.slice(0, EMAIL_BODY_MAX),
+  });
+}
+
+export async function setTripDocumentStatus(
+  id: string,
+  status: "waiting" | "kept" | "placed",
+): Promise<TripFolderDocument | null> {
+  const rows = await sql<DocumentRow>(
+    `update trip_documents set status = $3
+     where id = $1 and trip_id = $2 and deleted_at is null
+     returning id, image_id, name, mime, kind, body, status, created_at::text`,
+    [id, currentTripId(), status],
+  );
+  return rows[0] ? folderDocumentFromRow(rows[0], true) : null;
+}
+
+export async function deleteTripDocument(id: string): Promise<boolean> {
+  const rows = await sql<{ id: string }>(
+    `update trip_documents set deleted_at = now()
+     where id = $1 and trip_id = $2 and deleted_at is null
+     returning id`,
+    [id, currentTripId()],
+  );
+  return rows.length > 0;
+}
+
+export async function sourceDocumentsForImport(ids: string[]): Promise<{
+  documents: TripDocument[];
+  imageDataUrls: string[];
+  pdfTexts: string[];
+  emailTexts: string[];
+}> {
+  const documents: TripDocument[] = [];
+  const imageDataUrls: string[] = [];
+  const pdfTexts: string[] = [];
+  const emailTexts: string[] = [];
+  for (const id of ids.slice(0, 8)) {
+    const doc = await getTripDocument(id);
+    if (!doc) continue;
+    if (doc.kind === "email") {
+      emailTexts.push(doc.body);
+      continue;
+    }
+    if (!doc.imageId) continue;
+    const image = await getImage(doc.imageId);
+    if (!image || image.tripId !== currentTripId()) continue;
+    documents.push({ id: imageIdOrDoc(doc), name: doc.name, mime: doc.mime });
+    if (doc.mime.startsWith("image/")) {
+      imageDataUrls.push(`data:${doc.mime};base64,${image.bytes.toString("base64")}`);
+    } else if (doc.mime === "application/pdf") {
+      const text = extractPdfText(image.bytes);
+      if (text) pdfTexts.push(text);
+    }
+  }
+  return { documents, imageDataUrls, pdfTexts, emailTexts };
+}
+
+async function insertDocument(input: {
+  imageId: string | null;
+  name: string;
+  mime: string;
+  kind: "file" | "email";
+  body: string;
+}): Promise<TripFolderDocument> {
+  const id = newId();
+  const name = input.name.trim().slice(0, 160) || (input.kind === "email" ? "Saved email" : "Document");
+  await sql(
+    `insert into trip_documents (id, trip_id, image_id, name, mime, kind, body, status, created_by)
+     values ($1, $2, $3, $4, $5, $6, $7, 'waiting', $8)`,
+    [id, currentTripId(), input.imageId, name, input.mime, input.kind, input.body, currentUser().id],
+  );
+  const saved = await getTripDocument(id);
+  if (!saved) throw new Error("Could not save that document");
+  return saved;
+}
+
+async function assertRoom(): Promise<void> {
+  const tripId = currentTripId();
+  const total = await sql<{ n: string }>(
+    "select count(*)::text as n from trip_documents where trip_id = $1 and deleted_at is null and status <> 'placed'",
+    [tripId],
+  );
+  if (Number(total[0]?.n ?? 0) >= TRIP_DOCUMENT_MAX) {
+    throw Object.assign(new Error("Documents folder is full"), { status: 429 });
+  }
+  const waiting = await sql<{ n: string }>(
+    "select count(*)::text as n from trip_documents where trip_id = $1 and deleted_at is null and status = 'waiting'",
+    [tripId],
+  );
+  if (Number(waiting[0]?.n ?? 0) >= WAITING_DOCUMENT_MAX) {
+    throw Object.assign(new Error("Review the waiting documents first"), { status: 429 });
+  }
+}
+
+function imageIdOrDoc(doc: TripFolderDocument): string {
+  return doc.imageId ?? doc.id;
+}

@@ -24,6 +24,7 @@ import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
 import { CityPhoto } from "./CityPhoto";
 import { DocumentThumbs } from "./DocumentAttach";
+import { DocumentsFolder } from "./DocumentsFolder";
 import { FlightEditor, type FlightEditorState } from "./FlightEditor";
 import { MemberAvatar } from "./MemberAvatar";
 import { HopLine } from "./HopLine";
@@ -364,6 +365,8 @@ export function TripView() {
   const stays = bootstrap?.stays ?? [];
   const members = bootstrap?.members ?? [];
   const ideas = bootstrap?.ideas ?? [];
+  const documents = bootstrap?.documents ?? [];
+  const waitingDocuments = documents.filter((doc) => doc.status === "waiting");
   const cityParam = searchParams.get("city");
 
   const today = todayForTrip(cities);
@@ -400,6 +403,8 @@ export function TripView() {
   const [ideaEditor, setIdeaEditor] = useState<IdeaEditorState>({ open: false });
   const [flightEditor, setFlightEditor] = useState<FlightEditorState>({ open: false });
   const [importOpen, setImportOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const reviewPrompted = useRef(false);
   const [categoryFilter, setCategoryFilter] = useState<"all" | IdeaCategory>("all");
   const [quickTitle, setQuickTitle] = useState("");
   const [quickCategory, setQuickCategory] = useState<IdeaCategory>("food");
@@ -410,6 +415,12 @@ export function TripView() {
   const [addChoiceOpen, setAddChoiceOpen] = useState(false);
   const locatedRef = useRef(false);
   const jump = searchParams.get("jump");
+
+  useEffect(() => {
+    if (!bootstrap || reviewPrompted.current || waitingDocuments.length === 0) return;
+    reviewPrompted.current = true;
+    setReviewOpen(true);
+  }, [bootstrap, waitingDocuments.length]);
   const { entry: forecast } = useCityForecast(selectedCity?.id ?? "");
 
   useEffect(() => {
@@ -745,6 +756,8 @@ export function TripView() {
             <CategoryBubbles onPick={pickBubble} />
           </div>
 
+          <DocumentsFolder documents={documents} onReview={() => setReviewOpen(true)} />
+
           {selectedCity ? (
           <section className="mt-4 scroll-mt-32">
             <div className="flex items-start justify-between gap-2">
@@ -965,6 +978,12 @@ export function TripView() {
       <IdeaEditor state={ideaEditor} cities={cities} onClose={() => setIdeaEditor({ open: false })} />
       <FlightEditor state={flightEditor} onClose={() => setFlightEditor({ open: false })} />
       <ImportSheet open={importOpen} cities={cities} onClose={() => setImportOpen(false)} />
+      <ImportSheet
+        open={reviewOpen}
+        cities={cities}
+        waitingDocuments={waitingDocuments}
+        onClose={() => setReviewOpen(false)}
+      />
       <ModalSheet
         open={addChoiceOpen}
         title="Add"

@@ -3,6 +3,7 @@ import { json, withTrip } from "@/lib/http";
 import { listFlights } from "@/lib/flights";
 import { getTrip, listCities, listIdeas, listStays } from "@/lib/plan";
 import { ensureWelcome, googleConfigured, listMembers, llmConfigured, trackerConfigured } from "@/lib/store";
+import { listTripDocuments } from "@/lib/trip-documents";
 
 export async function GET(request: Request) {
   return withTrip(request, {}, async (session) => {
@@ -15,6 +16,7 @@ export async function GET(request: Request) {
       stays: await listStays(),
       ideas: await listIdeas(session.member?.id ?? null),
       flights: await listFlights(),
+      documents: await listTripDocuments(),
       status: {
         llm: llmConfigured() ? "live" : "demo",
         tracker: (await trackerConfigured(session.member?.id ?? null)) ? "live" : "test",

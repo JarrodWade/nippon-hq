@@ -1,0 +1,167 @@
+import { describe, expect, it } from "vitest";
+import { GET as bootstrap } from "../src/app/api/bootstrap/route";
+import { DELETE as removeDocument, PATCH as patchDocument } from "../src/app/api/documents/[id]/route";
+import { POST as addDocument } from "../src/app/api/documents/route";
+import { GET as readImage } from "../src/app/api/images/[id]/route";
+import { POST as importPreview } from "../src/app/api/import/route";
+import { POST as createStay } from "../src/app/api/stays/route";
+import { parseSavedEmail } from "../src/lib/email-text";
+import { extractPdfText, pdfWithText } from "../src/lib/pdf-text";
+import { listCities } from "../src/lib/plan";
+import { mutateHeaders, openTestSession, readHeaders } from "./helpers";
+
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x43, 0x00]);
+
+describe("trip documents folder", () => {
+  it("reads text from a simple PDF and a saved email", () => {
+    const pdf = pdfWithText("Hotel: Park Hyatt Tokyo");
+    expect(extractPdfText(pdf)).toContain("Park Hyatt Tokyo");
+    expect(parseSavedEmail("Subject: Andaz Tokyo\n\nCheck-in 2027-05-12", "booking.eml")).toEqual({
+      name: "Andaz Tokyo",
+      body: "Check-in 2027-05-12",
+    });
+  });
+
+  it("stores a waiting PDF, photo, and email on the trip", async () => {
+    const cookie = await openTestSession("Jarrod");
+    const pdf = pdfWithText("Hotel: Park Hyatt Tokyo\nNH 61 HND CTS");
+    const form = new FormData();
+    form.append("file", new File([new Uint8Array(pdf)], "folio.pdf", { type: "application/pdf" }));
+    form.append("file", new File([JPEG], "ticket.jpg", { type: "image/jpeg" }));
+    const uploaded = await addDocument(
+      new Request("http://local/api/documents", {
+        method: "POST",
+        headers: { "sec-fetch-site": "same-origin", cookie, "x-nippon-trip": "trip-nippon-v3" },
+        body: form,
+      }),
+    );
+    expect(uploaded.status).toBe(200);
+    const files = (await uploaded.json()) as { documents: { id: string; status: string; imageId: string }[] };
+    expect(files.documents).toHaveLength(2);
+    expect(files.documents.every((doc) => doc.status === "waiting")).toBe(true);
+
+    const email = await addDocument(
+      new Request("http://local/api/documents", {
+        method: "POST",
+        headers: mutateHeaders(cookie),
+        body: JSON.stringify({ text: "Hotel: Park Hyatt Tokyo\nCheck-in 2027-05-12" }),
+      }),
+    );
+    expect(email.status).toBe(200);
+
+    const opened = await bootstrap(new Request("http://local/api/bootstrap", { headers: readHeaders(cookie) }));
+    const body = (await opened.json()) as { documents: { name: string; status: string; kind: string }[] };
+    expect(body.documents.some((doc) => doc.kind === "email" && doc.status === "waiting")).toBe(true);
+    expect(body.documents.filter((doc) => doc.status === "waiting").length).toBeGreaterThanOrEqual(3);
+
+    const imageId = files.documents.find((doc) => doc.imageId)?.imageId;
+    const photo = await readImage(new Request(`http://local/api/images/${imageId}`, { headers: readHeaders(cookie) }), {
+      params: Promise.resolve({ id: imageId! }),
+    });
+    expect(photo.status).toBe(200);
+  });
+
+  it("reviews a waiting PDF through import and can leave it in Documents", async () => {
+    const cookie = await openTestSession("Jarrod");
+    const previous = process.env.XAI_API_KEY;
+    delete process.env.XAI_API_KEY;
+    try {
+      const form = new FormData();
+      form.append("file", new File([new Uint8Array(pdfWithText("Hotel: Park Hyatt Tokyo"))], "stay.pdf", { type: "application/pdf" }));
+      const uploaded = await addDocument(
+        new Request("http://local/api/documents", {
+          method: "POST",
+          headers: { "sec-fetch-site": "same-origin", cookie, "x-nippon-trip": "trip-nippon-v3" },
+          body: form,
+        }),
+      );
+      const saved = (await uploaded.json()) as { document: { id: string; imageId: string; name: string; mime: string } };
+      const previewForm = new FormData();
+      previewForm.append("documentId", saved.document.id);
+      const preview = await importPreview(
+        new Request("http://local/api/import", {
+          method: "POST",
+          headers: { "sec-fetch-site": "same-origin", cookie, "x-nippon-trip": "trip-nippon-v3" },
+          body: previewForm,
+        }),
+      );
+      expect(preview.status).toBe(200);
+      const reviewed = (await preview.json()) as { items: { kind: string; title: string }[]; documents: { id: string }[] };
+      expect(reviewed.items[0]?.kind).toBe("hotel");
+      expect(reviewed.documents[0]?.id).toBe(saved.document.imageId);
+
+      const kept = await patchDocument(
+        new Request(`http://local/api/documents/${saved.document.id}`, {
+          method: "PATCH",
+          headers: mutateHeaders(cookie),
+          body: JSON.stringify({ status: "kept" }),
+        }),
+        { params: Promise.resolve({ id: saved.document.id }) },
+      );
+      expect(kept.status).toBe(200);
+
+      const tokyo = (await listCities()).find((city) => city.name === "Tokyo")!;
+      const stay = await createStay(
+        new Request("http://local/api/stays", {
+          method: "POST",
+          headers: mutateHeaders(cookie),
+          body: JSON.stringify({
+            cityId: tokyo.id,
+            name: "Park Hyatt Tokyo",
+            documents: [{ id: saved.document.imageId, name: saved.document.name, mime: saved.document.mime }],
+          }),
+        }),
+      );
+      expect(stay.status).toBe(200);
+      const created = (await stay.json()) as { stay: { documents: { id: string }[] } };
+      expect(created.stay.documents[0]?.id).toBe(saved.document.imageId);
+    } finally {
+      if (previous === undefined) delete process.env.XAI_API_KEY;
+      else process.env.XAI_API_KEY = previous;
+    }
+  });
+
+  it("accepts a PDF on the manual import sheet", async () => {
+    const cookie = await openTestSession("Jarrod");
+    const previous = process.env.XAI_API_KEY;
+    delete process.env.XAI_API_KEY;
+    try {
+      const form = new FormData();
+      form.append("image", new File([new Uint8Array(pdfWithText("Hotel: Park Hyatt Tokyo"))], "stay.pdf", { type: "application/pdf" }));
+      const response = await importPreview(
+        new Request("http://local/api/import", {
+          method: "POST",
+          headers: { "sec-fetch-site": "same-origin", cookie, "x-nippon-trip": "trip-nippon-v3" },
+          body: form,
+        }),
+      );
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as { items: { kind: string }[]; documents: { mime: string }[] };
+      expect(body.items[0]?.kind).toBe("hotel");
+      expect(body.documents[0]?.mime).toBe("application/pdf");
+    } finally {
+      if (previous === undefined) delete process.env.XAI_API_KEY;
+      else process.env.XAI_API_KEY = previous;
+    }
+  });
+
+  it("lets a member remove a document", async () => {
+    const cookie = await openTestSession("Jarrod");
+    const added = await addDocument(
+      new Request("http://local/api/documents", {
+        method: "POST",
+        headers: mutateHeaders(cookie),
+        body: JSON.stringify({ text: "Travel insurance policy" }),
+      }),
+    );
+    const saved = (await added.json()) as { document: { id: string } };
+    const gone = await removeDocument(
+      new Request(`http://local/api/documents/${saved.document.id}`, {
+        method: "DELETE",
+        headers: mutateHeaders(cookie),
+      }),
+      { params: Promise.resolve({ id: saved.document.id }) },
+    );
+    expect(gone.status).toBe(200);
+  });
+});
