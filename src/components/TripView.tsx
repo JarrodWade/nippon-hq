@@ -472,12 +472,11 @@ export function TripView() {
             <section className="mt-4">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex min-w-0 items-start gap-3">
-                  <CityPhoto name={selectedCity.name} size={52} />
+                  <CityPhoto key={selectedCity.id} name={selectedCity.name} size={52} credit />
                   <div className="min-w-0">
                     <h1 className="text-2xl font-extrabold tracking-tight text-[var(--ink)]">{selectedCity.name}</h1>
                     <p className="mt-0.5 text-sm text-[var(--ink-muted)]">{formatCityDateSubtitle(selectedCity)}</p>
                     {selectedCity.region ? <p className="text-xs text-[var(--ink-muted)]">{selectedCity.region}</p> : null}
-                    <p className="text-[11px] text-[var(--ink-muted)]">Photo from Wikipedia</p>
                   </div>
                 </div>
                 <button
