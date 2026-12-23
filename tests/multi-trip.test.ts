@@ -90,11 +90,21 @@ describe("trips, invites, and isolation", () => {
       }),
     );
     expect(changed.status).toBe(200);
+    expect(changed.headers.get("set-cookie")).toBeNull();
     const stale = await bootstrap(
       new Request("http://local/api/bootstrap", { headers: { cookie: mika, "x-nippon-trip": solo.id } }),
     );
     expect(stale.status).toBe(401);
-    const mikaAfterReset = cookieFrom(changed);
+    const { POST: unlock } = await import("../src/app/api/unlock/route");
+    const signedIn = await unlock(
+      new Request("http://local/api/unlock", {
+        method: "POST",
+        headers: mutateHeaders(),
+        body: JSON.stringify({ name: "Mika", pin: "86421357" }),
+      }),
+    );
+    expect(signedIn.status).toBe(200);
+    const mikaAfterReset = cookieFrom(signedIn);
 
     const removed = await removeMember(
       new Request(`http://local/api/trips/${solo.id}`, {
