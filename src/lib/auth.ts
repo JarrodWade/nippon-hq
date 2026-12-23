@@ -19,6 +19,11 @@ export function passwordConfigured(): boolean {
   return (process.env.ADMIN_PASSWORD ?? "").length > 0;
 }
 
+/** The unlock page shows a number pad when the secret is 8 digits, and a password field otherwise. */
+export function unlockIsPin(): boolean {
+  return /^\d{8}$/.test(process.env.ADMIN_PASSWORD ?? "");
+}
+
 export function passwordFingerprint(): string {
   return sha256(process.env.ADMIN_PASSWORD ?? "");
 }

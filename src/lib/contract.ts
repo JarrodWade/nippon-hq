@@ -13,6 +13,8 @@ export type Member = z.infer<typeof memberSchema>;
 export const tripSchema = z.object({
   name: z.string(),
   windowNote: z.string(),
+  /** Expected month, 1 to 12. Cities without dates use it for their typical weather. */
+  month: z.number().int().nullable(),
 });
 export type Trip = z.infer<typeof tripSchema>;
 
@@ -237,7 +239,9 @@ export const meBodySchema = z.object({ memberId: z.string() });
 export const tripPatchSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
   windowNote: z.string().max(200).optional(),
+  month: z.number().int().min(1).max(12).nullable().optional(),
 });
+export type TripPatch = z.infer<typeof tripPatchSchema>;
 
 export const CITY_DAYS_MAX = 60;
 const cityFields = {
@@ -319,7 +323,7 @@ export const weatherDaySchema = z.object({
   precipitationChance: z.number().nullable(),
 });
 
-/** Past averages for the month the stop falls in. Null when the city has no dates. */
+/** Past averages for the month of the stop, or the trip's expected month when the city has no dates. */
 export const weatherTypicalSchema = z.object({
   monthLabel: z.string(),
   highC: z.number(),

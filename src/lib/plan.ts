@@ -11,6 +11,7 @@ import {
   type StayCreate,
   type StayPatch,
   type Trip,
+  type TripPatch,
 } from "./contract";
 import { addDays, daysBetween } from "./dates";
 import { sql } from "./db";
@@ -182,13 +183,16 @@ export async function getIdea(id: string, memberId: string | null = null): Promi
 }
 
 export async function getTrip(): Promise<Trip> {
-  const rows = await sql<{ name: string; window_note: string }>("select name, window_note from trip where id = 1");
-  return { name: rows[0]?.name ?? "Nippon V3", windowNote: rows[0]?.window_note ?? "" };
+  const rows = await sql<{ name: string; window_note: string; month: number | null }>(
+    "select name, window_note, month from trip where id = 1",
+  );
+  const row = rows[0];
+  return { name: row?.name ?? "Nippon V3", windowNote: row?.window_note ?? "", month: row?.month ?? null };
 }
 
-export async function patchTrip(patch: { name?: string; windowNote?: string }, actor: Actor): Promise<Changed<Trip>> {
+export async function patchTrip(patch: TripPatch, actor: Actor): Promise<Changed<Trip>> {
   const { changeId } = await change(actor, "plan", async (w) => {
-    await w.update("trip", "1", { name: patch.name, window_note: patch.windowNote });
+    await w.update("trip", "1", { name: patch.name, window_note: patch.windowNote, month: patch.month });
     return { summary: "Edited the trip details", result: null };
   });
   return { value: await getTrip(), changeId };

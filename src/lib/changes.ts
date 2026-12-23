@@ -8,7 +8,7 @@ export type Actor = { name: string | null; via: ChangeVia };
 
 const COMMON = ["updated_by", "deleted_at"];
 const TABLES: Record<Entity, { table: string; columns: string[] }> = {
-  trip: { table: "trip", columns: ["name", "window_note"] },
+  trip: { table: "trip", columns: ["name", "window_note", "month"] },
   city: {
     table: "cities",
     columns: [
@@ -167,7 +167,7 @@ const LABELS: Record<string, string> = {
   title: "Title", name: "Name", area: "Area", notes: "Notes", category: "Type", day: "Day", start_time: "Time",
   url: "Link", map_url: "Map link", reservation_url: "Reservation link", ticket_url: "Ticket link",
   start_date: "Start", day_count: "Days", check_in: "Check-in", check_out: "Check-out", window_note: "When",
-  region: "Region",
+  region: "Region", month: "Month",
 };
 
 function show(value: unknown): string {

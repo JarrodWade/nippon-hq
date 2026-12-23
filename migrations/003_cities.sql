@@ -90,6 +90,10 @@ create table change_rows (
 create index change_rows_set on change_rows (set_id);
 create index change_rows_entity on change_rows (entity, entity_id, set_id);
 
+alter table trip add column month integer check (month between 1 and 12);
+update trip set month = 5, window_note = 'May, about two weeks, Hokkaido down to Tokyo'
+where id = 1 and window_note = 'May or July, not decided';
+
 -- One city per name used in v1. Spelling and case differences collapse into the first use.
 insert into cities (id, name, latitude, longitude, region, start_date, day_count, sort_order, is_sample, deleted_at)
 select
@@ -223,10 +227,11 @@ from (values
     'https://www.google.com/maps/search/?api=1&query=Mount+Moiwa+Ropeway+Sapporo', 4)
 ) as v (id, category, title, area, notes, map_url, sort_order);
 
--- Hide a v1 sample city only when nobody has touched it: every row is still a sample and has no votes.
--- It is written to the log, so the group can undo it.
-create temporary table retired_cities on commit drop as
-select c.id, to_jsonb(c) as before
+-- Tidy up v1 sample cities nobody has touched: every row is still a sample and has no votes.
+-- Kyoto and Osaka are off the route, so they are hidden. The trip ends in Tokyo, so Tokyo stays,
+-- last and undated, with its samples in the backlog. All of it is logged, so the group can undo it.
+create temporary table untouched_cities on commit drop as
+select c.id, c.name, to_jsonb(c) as before
 from cities c
 where c.is_sample
   and c.deleted_at is null
@@ -238,16 +243,30 @@ where c.is_sample
     select 1 from idea_votes v join ideas i on i.id = v.idea_id where i.city_id = c.id and v.vote <> 0
   );
 
-update cities set deleted_at = now() where id in (select id from retired_cities);
+create temporary table untouched_tokyo_ideas on commit drop as
+select i.id, to_jsonb(i) as before
+from ideas i join untouched_cities u on u.id = i.city_id
+where u.name = 'Tokyo';
 
-with made as (
-  insert into change_sets (actor, via, kind, summary)
-  select null, 'system', 'plan',
-    'Cleared the untouched sample plans for ' ||
-    (select string_agg(before ->> 'name', ', ' order by before ->> 'name') from retired_cities)
-  where exists (select 1 from retired_cities)
-  returning id
-)
+update cities set deleted_at = now() where id in (select id from untouched_cities where name <> 'Tokyo');
+update cities set day_count = 0, start_date = null, sort_order = 900, is_sample = false
+where id in (select id from untouched_cities where name = 'Tokyo');
+update ideas set
+  day = null,
+  start_time = null,
+  deleted_at = case when id = 'seed-tky-1-travel' then now() end
+where id in (select id from untouched_tokyo_ideas);
+
+create temporary table tidy_set on commit drop as
+select nextval(pg_get_serial_sequence('change_sets', 'id')) as id
+where exists (select 1 from untouched_cities);
+
+insert into change_sets (id, actor, via, kind, summary)
+select id, null, 'system', 'plan', 'Tidied the untouched sample plans for a Hokkaido to Tokyo route' from tidy_set;
+
 insert into change_rows (set_id, entity, entity_id, before, after)
-select made.id, 'city', c.id, r.before, to_jsonb(c)
-from made, retired_cities r join cities c on c.id = r.id;
+select t.id, 'city', c.id, u.before, to_jsonb(c)
+from tidy_set t cross join untouched_cities u join cities c on c.id = u.id
+union all
+select t.id, 'idea', i.id, u.before, to_jsonb(i)
+from tidy_set t cross join untouched_tokyo_ideas u join ideas i on i.id = u.id;

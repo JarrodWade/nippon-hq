@@ -9,10 +9,12 @@ import {
   deleteIdea,
   getCity,
   getIdea,
+  getTrip,
   listCities,
   listIdeas,
   listStays,
   updateCity,
+  patchTrip,
   updateIdea,
   voteIdea,
 } from "../src/lib/plan";
@@ -33,8 +35,12 @@ describe("cities, days and the backlog", () => {
     await restoreTo(1, null);
   });
 
-  it("starts with Sapporo and hides the untouched v1 samples, undoably", async () => {
-    expect((await listCities()).map((c) => c.name)).toEqual(["Sapporo"]);
+  it("starts as Sapporo then Tokyo in May, and can put the v1 samples back", async () => {
+    expect((await listCities()).map((c) => c.name)).toEqual(["Sapporo", "Tokyo"]);
+    expect((await getTrip()).month).toBe(5);
+    const tokyo = (await listIdeas(null)).filter((i) => i.title === "Meiji Jingu");
+    expect(tokyo.map((i) => i.day)).toEqual([null]);
+    expect((await listIdeas(null)).some((i) => i.title === "Arrive at Haneda")).toBe(false);
     await undoChange(1, "Joel");
     expect((await listCities()).map((c) => c.name).sort()).toEqual(["Kyoto", "Osaka", "Sapporo", "Tokyo"]);
     const kyoto = (await listCities()).find((c) => c.name === "Kyoto")!;
@@ -94,6 +100,13 @@ describe("change log", () => {
     const again = await updateIdea(made.id, { notes: "Go at dusk" }, robby);
     expect(again!.changeId).toBeNull();
     expect((await last()).id).toBe(entry.id);
+  });
+
+  it("undoes a trip edit", async () => {
+    const done = await patchTrip({ month: 7, windowNote: "July" }, robby);
+    expect(done.value.month).toBe(7);
+    await undoChange(done.changeId!, "Joel");
+    expect(await getTrip()).toMatchObject({ month: 5, windowNote: "May, about two weeks, Hokkaido down to Tokyo" });
   });
 
   it("undoes one change and keeps later edits to other fields", async () => {

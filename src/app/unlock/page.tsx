@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { getPageSession, passwordConfigured } from "@/lib/auth";
+import { getPageSession, passwordConfigured, unlockIsPin } from "@/lib/auth";
 import { UnlockView } from "@/components/UnlockView";
 
 export const dynamic = "force-dynamic";
@@ -9,5 +9,5 @@ export default async function UnlockPage() {
   if (session) {
     redirect("/");
   }
-  return <UnlockView configured={passwordConfigured()} />;
+  return <UnlockView configured={passwordConfigured()} pin={unlockIsPin()} />;
 }
