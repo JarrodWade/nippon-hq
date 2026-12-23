@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { City, Stay, TripDocument } from "@/lib/contract";
 import { googleMapsSearchUrl } from "@/lib/places/links";
+import { cityPickerLabel } from "./city-theme";
 import { apiJson } from "./api";
 import { DocumentAttach, firstImageId } from "./DocumentAttach";
 import { FormActions, FormGroup, FormInput, FormRow, FormSelect, FormStack, FormTextarea, iosField } from "./FormBits";
@@ -222,7 +223,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
               {cities.length === 0 ? <option value="">No cities yet</option> : null}
               {cities.map((row) => (
                 <option key={row.id} value={row.id}>
-                  {row.name}
+                  {cityPickerLabel(row, cities)}
                 </option>
               ))}
             </FormSelect>

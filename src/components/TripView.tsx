@@ -10,6 +10,7 @@ import {
   IDEA_CATEGORIES,
   categoryLabel,
   deriveTripDateRange,
+  cityPickerLabel,
   formatCityDateSubtitle,
   formatDateRange,
   formatDayHeading,
@@ -684,7 +685,7 @@ export function TripView() {
                     <span className="flex flex-col">
                     <span className="text-sm font-bold">{city.name}</span>
                     <span className={`text-[11px] ${active ? "text-white/85" : "text-[var(--ink-muted)]"}`}>
-                      {dates ?? "Dates not set"}
+                      {dates ?? cityPickerLabel(city, cities)}
                     </span>
                     </span>
                   </button>

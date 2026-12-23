@@ -23,6 +23,12 @@ export type HotelPlace = {
   checkOut?: string | null;
 };
 
+export type CityWhen = {
+  start?: string | null;
+  end?: string | null;
+  date?: string | null;
+};
+
 function mapQueryText(mapUrl: string | null | undefined): string {
   if (!mapUrl) return "";
   try {
@@ -48,7 +54,12 @@ function placeText(hotel: HotelPlace, assignedName: string | undefined): string 
 function cityHint(cities: City[], text: string): City | null {
   if (!text.trim()) return null;
   const nameHits = cities.filter((city) => mentionsName(text, city.name));
-  if (nameHits.length > 0) return nameHits.sort((a, b) => b.name.length - a.name.length)[0] ?? null;
+  if (nameHits.length === 1) return nameHits[0] ?? null;
+  if (nameHits.length > 1) {
+    const unique = new Set(nameHits.map((city) => key(city.name)));
+    if (unique.size === 1) return null;
+    return nameHits.sort((a, b) => b.name.length - a.name.length)[0] ?? null;
+  }
   const regionHits = cities.filter((city) => city.region && mentionsName(text, city.region));
   const unique = new Set(regionHits.map((city) => key(city.region)));
   if (regionHits.length === 1 && unique.size === 1) return regionHits[0] ?? null;
@@ -101,8 +112,35 @@ function cityFitsHotel(city: City, hotel: HotelPlace, assignedName: string | und
   return Boolean(nights && span && rangesOverlap(nights, span) && !transferOnly(hotel, city));
 }
 
+function whenRange(when?: CityWhen): { start: string; end: string } | null {
+  if (!when) return null;
+  if (when.date) return { start: when.date, end: when.date };
+  if (!when.start && !when.end) return null;
+  const start = when.start ?? when.end!;
+  const end = when.end ?? when.start!;
+  return { start, end: end < start ? start : end };
+}
+
+function citiesOnDates(cities: City[], when?: CityWhen): City[] {
+  const range = whenRange(when);
+  if (!range) return [];
+  return cities.filter((city) => {
+    const span = cityNights(city);
+    return span !== null && rangesOverlap(range, span);
+  });
+}
+
+function pickByDates(candidates: City[], when?: CityWhen): City | null {
+  const hits = citiesOnDates(candidates, when);
+  if (hits.length === 1) return hits[0] ?? null;
+  const range = whenRange(when);
+  if (!range || hits.length === 0) return null;
+  return hits.find((city) => city.startDate === range.start) ?? null;
+}
+
 /**
- * Pick the trip city a hotel belongs to. Name and place win over dates.
+ * Pick the trip city a hotel belongs to. Dates win when they cover exactly one stretch.
+ * Name and place are used when the dates do not decide.
  * A checkout that lands on another city's first day is a transfer, not a reason to keep the hotel there.
  * An explicit city stays unless that city is clearly wrong and another match is clear.
  */
@@ -114,16 +152,19 @@ export function cityForHotel(
 ): string {
   const assigned = cities.find((city) => city.id === assignedCityId) ?? null;
   const assignedName = assigned?.name;
+  const fromDates = dateCity(cities, hotel);
   const fromName = cityHint(cities, hotel.name);
   const fromPlace = cityHint(cities, placeText(hotel, assignedName));
-  const fromDates = dateCity(cities, hotel);
-  const match = fromName ?? fromPlace ?? fromDates;
+  const match = fromDates ?? fromName ?? fromPlace;
   if (!match) return assignedCityId;
   if (!assigned || match.id === assigned.id) return match.id;
 
   const assignedFits = cityFitsHotel(assigned, hotel, assignedName);
-  const matchClear = Boolean(fromName || fromPlace || fromDates);
-  const currentWrong = !assignedFits || Boolean(fromName && fromName.id !== assigned.id);
+  const matchClear = Boolean(fromDates || fromName || fromPlace);
+  const currentWrong =
+    !assignedFits ||
+    Boolean(fromDates && fromDates.id !== assigned.id) ||
+    Boolean(fromName && fromName.id !== assigned.id);
 
   if (options.explicit && !(currentWrong && matchClear)) return assigned.id;
   if (currentWrong && matchClear) return match.id;
@@ -140,20 +181,48 @@ export function labelCities(cities: City[]): { label: string; city: City }[] {
   });
 }
 
-export function findCity(cities: City[], name: string): City | null {
-  return labelCities(cities).find((entry) => key(entry.label) === key(name))?.city ?? null;
+export function cityLabel(cities: City[], city: City): string {
+  return labelCities(cities).find((entry) => entry.city.id === city.id)?.label ?? city.name;
+}
+
+export function findCity(cities: City[], name: string, when?: CityWhen): City | null {
+  const wanted = key(name);
+  if (!wanted) return null;
+  const labeled = labelCities(cities);
+  const byLabel = labeled.find((entry) => key(entry.label) === wanted);
+  if (byLabel && wanted !== key(byLabel.city.name)) return byLabel.city;
+
+  const nameHits = cities.filter((city) => key(city.name) === wanted);
+  if (nameHits.length === 1) return nameHits[0] ?? null;
+  if (nameHits.length > 1) return pickByDates(nameHits, when);
+  return byLabel?.city ?? null;
 }
 
 export function noSuchCity(cities: City[], name: string): string {
   if (cities.length === 0) return `"${name}" isn't on the trip. There are no cities yet, so add one first.`;
-  return `"${name}" isn't on the trip. Cities: ${labelCities(cities).map((entry) => entry.label).join(", ")}.`;
+  const same = cities.filter((city) => key(city.name) === key(name));
+  const listed = labelCities(cities)
+    .map((entry) => entry.label)
+    .join(", ");
+  if (same.length > 1) {
+    return `"${name}" is on the trip more than once. Use the dates or a label such as ${cityLabel(cities, same[1]!)}. Cities: ${listed}.`;
+  }
+  return `"${name}" isn't on the trip. Cities: ${listed}.`;
 }
 
-export function mentionedCity(cities: City[], text: string): City | null {
+export function mentionedCity(cities: City[], text: string, when?: CityWhen): City | null {
+  const labeled = labelCities(cities);
+  const labelHits = labeled.filter((entry) => key(entry.label) !== key(entry.city.name) && mentionsName(text, entry.label));
+  if (labelHits.length === 1) return labelHits[0]!.city;
+
   const words = ` ${key(text).replace(/[^\p{L}\p{N}]+/gu, " ")} `;
   const hits = cities.filter((city) => {
     const name = key(city.name).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     return name !== "" && words.includes(` ${name} `);
   });
-  return hits.sort((a, b) => b.name.length - a.name.length)[0] ?? null;
+  if (hits.length === 0) return pickByDates(cities, when);
+  const bestName = hits.sort((a, b) => b.name.length - a.name.length)[0]!;
+  const same = hits.filter((city) => key(city.name) === key(bestName.name));
+  if (same.length === 1) return same[0] ?? null;
+  return pickByDates(same, when);
 }

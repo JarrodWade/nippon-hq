@@ -15,6 +15,10 @@ function calendarOrNull(value: string | null): string | null {
   return value && isCalendarDate(value) ? value : null;
 }
 
+function stayWhen(item: { checkIn?: string | null; checkOut?: string | null }) {
+  return { start: item.checkIn ?? null, end: item.checkOut ?? null };
+}
+
 const IMPORT_ACCEPT = "image/*,application/pdf,.pdf";
 
 export function ImportSheet({
@@ -270,9 +274,10 @@ export function ImportSheet({
             updatedBy: null,
           });
         } else if (item.kind === "hotel") {
+          const when = stayWhen(item);
           const city =
-            (item.city && findCity(cities, item.city)) ||
-            mentionedCity(cities, `${item.title} ${item.notes} ${item.city ?? ""}`) ||
+            (item.city && findCity(cities, item.city, when)) ||
+            mentionedCity(cities, `${item.title} ${item.notes} ${item.city ?? ""}`, when) ||
             cities[0];
           if (!city) throw new Error("Add a city before importing a hotel.");
           const res = await apiJson<{ changeId: number | null }>("/api/stays", {

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { findCity, mentionedCity } from "./city-match";
+import { cityLabel, findCity, mentionedCity } from "./city-match";
 import { ideaCategorySchema, type City, type ImportItem, type Member } from "./contract";
 import { assignedNames, formatTravelers } from "./flight-people";
 import {
@@ -100,7 +100,13 @@ function demoImport(text: string, cities: City[], dates: ImportDateContext): Imp
       blankItem({
         kind: "hotel",
         title,
-        city: mentionedCity(cities, `${title} ${text}`)?.name ?? cities[0]?.name ?? null,
+        city: (() => {
+          const hit = mentionedCity(cities, `${title} ${text}`, {
+            start: labeledStay.checkIn ?? isoDates[0] ?? parseNoteDate(text),
+            end: labeledStay.checkOut ?? isoDates[1] ?? null,
+          });
+          return hit ? cityLabel(cities, hit) : (cities[0] ? cityLabel(cities, cities[0]) : null);
+        })(),
         checkIn: labeledStay.checkIn ?? isoDates[0] ?? parseNoteDate(text),
         checkOut: labeledStay.checkOut ?? isoDates[1] ?? null,
       }),
@@ -124,7 +130,10 @@ function demoImport(text: string, cities: City[], dates: ImportDateContext): Imp
       blankItem({
         kind: "idea",
         title: text.trim().split("\n")[0]!.slice(0, 200),
-        city: mentionedCity(cities, text)?.name ?? cities[0]?.name ?? null,
+        city: (() => {
+          const hit = mentionedCity(cities, text);
+          return hit ? cityLabel(cities, hit) : (cities[0] ? cityLabel(cities, cities[0]) : null);
+        })(),
         category: "activity",
         notes: text.trim().slice(0, 4000),
       }),
@@ -168,7 +177,8 @@ export async function previewImport(input: {
     cities
       .map((city) => {
         const span = [city.startDate, city.endDate].filter(Boolean).join(" to ");
-        return span ? `${city.name} ${span}` : city.name;
+        const label = cityLabel(cities, city);
+        return span ? `${label} ${span}` : label;
       })
       .join(", ") || "none yet";
   const tripYearHint = dates.tripYear
@@ -182,7 +192,7 @@ export async function previewImport(input: {
       text: [
         "Extract trip items from this booking text, screenshot, or group chat notes.",
         "Return hotels, flights, and places or activities.",
-        `Cities already on the trip: ${cityDates}. Use one of those names when it fits.`,
+        `Cities already on the trip: ${cityDates}. Use one of those names when it fits. If the trip stops in a city twice, pick the stretch whose dates cover the booking, or write a label such as Tokyo (2).`,
         tripYearHint,
         `People on the trip: ${memberNames}. For flight travelers, use those first names.`,
         "Airline tickets often write one passenger as LAST/FIRST, such as WADE/JARROD. That is one person, not a separate traveler named Wade.",
@@ -285,7 +295,11 @@ function placeItem(
     const matched = assignedNames(dated.travelers ?? "", members);
     return matched.length > 0 ? { ...dated, travelers: formatTravelers(matched) } : dated;
   }
-  if (dated.city && findCity(cities, dated.city)) return dated;
-  const hit = mentionedCity(cities, `${dated.title} ${dated.notes} ${dated.area ?? ""} ${dated.city ?? ""}`);
-  return hit ? { ...dated, city: hit.name } : dated;
+  const when = { start: dated.checkIn, end: dated.checkOut };
+  if (dated.city) {
+    const found = findCity(cities, dated.city, when);
+    if (found) return { ...dated, city: cityLabel(cities, found) };
+  }
+  const hit = mentionedCity(cities, `${dated.title} ${dated.notes} ${dated.area ?? ""} ${dated.city ?? ""}`, when);
+  return hit ? { ...dated, city: cityLabel(cities, hit) } : dated;
 }
