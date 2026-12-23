@@ -202,12 +202,7 @@ function IdeaRow({
         </button>
         <CompactVotes idea={idea} />
       </div>
-      {idea.notes ? (
-        <p className="mt-1 line-clamp-2 text-sm text-[var(--ink-muted)]">
-          <SafeLinkedText text={idea.notes} />
-        </p>
-      ) : null}
-      <div className="mt-2 flex flex-wrap items-center gap-2">
+      <div className="mt-1 flex flex-wrap items-center gap-2">
         <PlaceControl idea={idea} city={city} />
         {mapHref ? (
           <a href={mapHref} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--osaka)]">
@@ -316,6 +311,10 @@ export function TripView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedKey]);
 
+  useEffect(() => {
+    if (placedCount > 0) setDaysOpen(true);
+  }, [placedCount]);
+
   const selectCity = (key: string) => {
     router.push(`/?city=${encodeURIComponent(key)}`);
   };
@@ -370,7 +369,7 @@ export function TripView() {
   const theme = selectedCity ? getCityTheme(selectedCity.name) : null;
 
   return (
-    <main className="flex-1 safe-x pt-4 pb-10">
+    <main className="flex-1 safe-x pt-4 pb-28">
       <SafariHomeScreenHint />
 
       {loading && !bootstrap ? (
@@ -388,37 +387,30 @@ export function TripView() {
         </div>
       ) : (
         <>
-          <div className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-1 no-scrollbar">
-            {cities.map((city) => {
-              const t = getCityTheme(city.name);
-              const active = selectedKey === city.id;
-              const dates = formatDateRange(city.startDate, city.endDate);
-              return (
-                <button
-                  key={city.id}
-                  type="button"
-                  onClick={() => selectCity(city.id)}
-                  className={`inline-flex min-h-[44px] shrink-0 flex-col items-start justify-center rounded-2xl border px-3 py-1.5 text-left ${
-                    active ? "border-transparent text-white" : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
-                  }`}
-                  style={active ? { background: t.cssVar } : undefined}
-                >
-                  <span className="text-sm font-bold">{city.name}</span>
-                  <span className={`text-[11px] ${active ? "text-white/85" : "text-[var(--ink-muted)]"}`}>
-                    {dates ?? "Dates not set"}
-                  </span>
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              onClick={() => selectCity(WHOLE)}
-              className={`inline-flex min-h-[44px] shrink-0 items-center rounded-2xl px-3 text-xs font-semibold ${
-                wholeTrip ? "bg-[var(--ink)] text-[var(--bg)]" : "text-[var(--ink-muted)]"
-              }`}
-            >
-              Whole trip
-            </button>
+          <div className="flex items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+              {cities.map((city) => {
+                const t = getCityTheme(city.name);
+                const active = selectedKey === city.id;
+                const dates = formatDateRange(city.startDate, city.endDate);
+                return (
+                  <button
+                    key={city.id}
+                    type="button"
+                    onClick={() => selectCity(city.id)}
+                    className={`inline-flex min-h-[44px] shrink-0 flex-col items-start justify-center rounded-2xl border px-3 py-1.5 text-left ${
+                      active ? "border-transparent text-white" : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
+                    }`}
+                    style={active ? { background: t.cssVar } : undefined}
+                  >
+                    <span className="text-sm font-bold">{city.name}</span>
+                    <span className={`text-[11px] ${active ? "text-white/85" : "text-[var(--ink-muted)]"}`}>
+                      {dates ?? "Dates not set"}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
             <button
               type="button"
               onClick={() => {
@@ -430,6 +422,15 @@ export function TripView() {
               Add city
             </button>
           </div>
+          <button
+            type="button"
+            onClick={() => selectCity(WHOLE)}
+            className={`mt-1 inline-flex min-h-[44px] items-center text-sm font-semibold ${
+              wholeTrip ? "text-[var(--ink)]" : "text-[var(--ink-muted)]"
+            }`}
+          >
+            Whole trip
+          </button>
 
           {cities.length === 0 && !wholeTrip ? (
             <div className="mt-6 rounded-3xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)] px-5 py-8 text-center">
@@ -624,13 +625,14 @@ export function TripView() {
                     Add
                   </button>
                 </div>
-                <div className="-mx-1 mt-2 flex gap-1.5 overflow-x-auto px-1 pb-1 no-scrollbar">
+                <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Category for the new idea">
                   {IDEA_CATEGORIES.map((cat) => (
                     <button
                       key={cat.value}
                       type="button"
+                      aria-pressed={quickCategory === cat.value}
                       onClick={() => setQuickCategory(cat.value)}
-                      className={`min-h-[44px] shrink-0 rounded-full border px-3 text-xs font-semibold ${
+                      className={`min-h-[44px] rounded-full border px-3 text-xs font-semibold ${
                         quickCategory === cat.value
                           ? "border-transparent bg-[var(--ink)] text-[var(--bg)]"
                           : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
@@ -642,33 +644,26 @@ export function TripView() {
                 </div>
               </form>
 
-              <div className="-mx-1 mt-2 flex gap-1.5 overflow-x-auto px-1 pb-1 no-scrollbar">
-                <button
-                  type="button"
-                  onClick={() => setCategoryFilter("all")}
-                  className={`min-h-[44px] shrink-0 rounded-full border px-3 text-xs font-semibold ${
-                    categoryFilter === "all"
-                      ? "border-[var(--ink)] bg-[var(--ink)]/10 text-[var(--ink)]"
-                      : "border-[var(--border)] text-[var(--ink-muted)]"
-                  }`}
-                >
-                  All
-                </button>
-                {IDEA_CATEGORIES.map((cat) => (
-                  <button
-                    key={cat.value}
-                    type="button"
-                    onClick={() => setCategoryFilter(cat.value)}
-                    className={`min-h-[44px] shrink-0 rounded-full border px-3 text-xs font-semibold ${
-                      categoryFilter === cat.value
-                        ? "border-[var(--ink)] bg-[var(--ink)]/10 text-[var(--ink)]"
-                        : "border-[var(--border)] text-[var(--ink-muted)]"
-                    }`}
+              {backlog.length > 0 ? (
+                <div className="mt-3 flex items-center gap-2">
+                  <label htmlFor="backlog-filter" className="text-sm text-[var(--ink-muted)]">
+                    Show
+                  </label>
+                  <select
+                    id="backlog-filter"
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value as "all" | IdeaCategory)}
+                    className="min-h-[44px] w-full max-w-[12rem] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)]"
                   >
-                    {cat.label}
-                  </button>
-                ))}
-              </div>
+                    <option value="all">All</option>
+                    {IDEA_CATEGORIES.map((cat) => (
+                      <option key={cat.value} value={cat.value}>
+                        {cat.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
 
               {filteredBacklog.length === 0 ? (
                 <p className="mt-3 text-sm text-[var(--ink-muted)]">
