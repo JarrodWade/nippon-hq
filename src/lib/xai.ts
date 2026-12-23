@@ -1,70 +1,174 @@
-export type XaiTool = {
+const DEFAULT_MODEL = "grok-4.7";
+const DEFAULT_BASE = "https://api.grok.com/v1";
+const TIMEOUT_MS = 60_000;
+
+/** Tabelog's terms bar reusing its content, so Grok never searches or opens it. */
+export const EXCLUDED_DOMAINS = ["tabelog.com"];
+/** The API caps search rounds, not single searches: one round can hold a few. */
+export const MAX_SEARCH_TURNS = 4;
+
+export type XaiFunctionTool = {
   type: "function";
-  function: { name: string; description: string; parameters: Record<string, unknown> };
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
 };
 
-export type XaiMessage =
-  | { role: "system" | "assistant"; content: string | null; tool_calls?: XaiToolCall[] }
-  | { role: "user"; content: string | XaiUserPart[] }
-  | { role: "tool"; tool_call_id: string; content: string };
-
-export type XaiUserPart =
-  | { type: "text"; text: string }
-  | { type: "image_url"; image_url: { url: string } };
-
-export type XaiToolCall = {
-  id: string;
-  type: "function";
-  function: { name: string; arguments: string };
+export type XaiUserLocation = {
+  type: "approximate";
+  country?: string;
+  city?: string;
+  region?: string;
+  timezone?: string;
 };
+
+export type XaiWebSearchTool = {
+  type: "web_search";
+  filters: { excluded_domains: string[] };
+  user_location?: XaiUserLocation;
+};
+
+export type XaiTool = XaiFunctionTool | XaiWebSearchTool;
+
+export type XaiContentPart =
+  | { type: "input_text"; text: string }
+  | { type: "input_image"; image_url: string; detail: "high" };
+
+/** Items Grok returned go back exactly as they came: altered encrypted reasoning is rejected. */
+export type XaiOutputItem = { type: string } & Record<string, unknown>;
+
+export type XaiInputItem =
+  | { role: "system" | "assistant"; content: string }
+  | { role: "user"; content: string | XaiContentPart[] }
+  | { type: "function_call_output"; call_id: string; output: string }
+  | XaiOutputItem;
+
+export type XaiToolCall = { callId: string; name: string; arguments: string };
 
 export type XaiResult = {
-  content: string | null;
+  text: string;
   toolCalls: XaiToolCall[];
+  output: XaiOutputItem[];
+  citations: string[];
+  searched: boolean;
 };
-
-const DEFAULT_MODEL = "grok-4.7";
-const DEFAULT_BASE = "https://api.x.ai/v1";
 
 export function xaiModel(): string {
   return process.env.XAI_MODEL?.trim() || DEFAULT_MODEL;
 }
 
 export function xaiBaseUrl(): string {
-  return process.env.XAI_BASE_URL?.trim() || DEFAULT_BASE;
+  return (process.env.XAI_BASE_URL?.trim() || DEFAULT_BASE).replace(/\/+$/, "");
 }
 
-export async function xaiChat(input: {
-  messages: XaiMessage[];
+export function webSearchTool(place?: { city?: string; region?: string; timeZone?: string } | null): XaiWebSearchTool {
+  const tool: XaiWebSearchTool = { type: "web_search", filters: { excluded_domains: EXCLUDED_DOMAINS } };
+  if (!place) return tool;
+  const location: XaiUserLocation = { type: "approximate" };
+  if (!place.timeZone || place.timeZone === "Asia/Tokyo") location.country = "JP";
+  if (place.city) location.city = place.city;
+  if (place.region) location.region = place.region;
+  if (place.timeZone) location.timezone = place.timeZone;
+  return { ...tool, user_location: location };
+}
+
+export function isExcludedUrl(value: string): boolean {
+  try {
+    const host = new URL(value).hostname.toLowerCase();
+    return EXCLUDED_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+  } catch {
+    return true;
+  }
+}
+
+type RawResponse = {
+  status?: unknown;
+  error?: unknown;
+  output?: unknown;
+  citations?: unknown;
+};
+
+function readOutput(body: RawResponse): XaiResult {
+  const output = (Array.isArray(body.output) ? body.output : []) as XaiOutputItem[];
+  const texts: string[] = [];
+  const toolCalls: XaiToolCall[] = [];
+  const citations = new Set<string>();
+  for (const item of output) {
+    if (item.type === "function_call") {
+      toolCalls.push({
+        callId: String(item.call_id ?? ""),
+        name: String(item.name ?? ""),
+        arguments: typeof item.arguments === "string" ? item.arguments : "",
+      });
+    }
+    if (item.type !== "message" || !Array.isArray(item.content)) continue;
+    for (const part of item.content as { type?: string; text?: unknown; annotations?: unknown }[]) {
+      if (part.type !== "output_text") continue;
+      if (typeof part.text === "string") texts.push(part.text);
+      for (const note of Array.isArray(part.annotations) ? part.annotations : []) {
+        if (note?.type === "url_citation" && typeof note.url === "string") citations.add(note.url);
+      }
+    }
+  }
+  for (const url of Array.isArray(body.citations) ? body.citations : []) {
+    if (typeof url === "string") citations.add(url);
+  }
+  return {
+    text: texts.join("\n").trim(),
+    toolCalls,
+    output,
+    citations: [...citations],
+    searched: output.some((item) => item.type === "web_search_call"),
+  };
+}
+
+export async function xaiRespond(input: {
+  input: XaiInputItem[];
   tools: XaiTool[];
+  format?: { name: string; schema: Record<string, unknown> };
   fetchImpl?: typeof fetch;
 }): Promise<XaiResult> {
   const key = process.env.XAI_API_KEY?.trim() ?? "";
   if (!key) throw new Error("XAI_API_KEY is not set");
-  const fetchImpl = input.fetchImpl ?? fetch;
-  const response = await fetchImpl(`${xaiBaseUrl()}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${key}`,
-    },
-    body: JSON.stringify({
-      model: xaiModel(),
-      messages: input.messages,
-      tools: input.tools,
-      tool_choice: "auto",
-    }),
-    signal: AbortSignal.timeout(60_000),
-  });
-  if (!response.ok) {
-    throw new Error(`xAI returned ${response.status}`);
+  const request: Record<string, unknown> = {
+    model: xaiModel(),
+    input: input.input,
+    tools: input.tools,
+    store: false,
+    // Low keeps a turn with a few searches inside the timeout; the model's default is high.
+    reasoning: { effort: "low" },
+    include: ["reasoning.encrypted_content"],
+  };
+  if (input.tools.some((tool) => tool.type === "web_search")) request.max_turns = MAX_SEARCH_TURNS;
+  if (input.format) {
+    request.text = {
+      format: { type: "json_schema", name: input.format.name, schema: input.format.schema, strict: true },
+    };
+    // Inline markers would land inside the JSON strings. Annotations then list the sources met during search.
+    request.include = ["reasoning.encrypted_content", "no_inline_citations"];
   }
-  const body = (await response.json()) as {
-    choices?: { message?: { content?: string | null; tool_calls?: XaiToolCall[] } }[];
-  };
-  const message = body.choices?.[0]?.message;
-  return {
-    content: message?.content ?? null,
-    toolCalls: message?.tool_calls ?? [],
-  };
+
+  let response: Response;
+  try {
+    response = await (input.fetchImpl ?? fetch)(`${xaiBaseUrl()}/responses`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify(request),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (err) {
+    // The original message is dropped because a malformed header error quotes the key.
+    const timedOut = err instanceof Error && err.name === "TimeoutError";
+    throw new Error(timedOut ? "xAI timed out" : "xAI could not be reached");
+  }
+  if (!response.ok) throw new Error(`xAI returned ${response.status}`);
+  let body: RawResponse | null;
+  try {
+    body = (await response.json()) as RawResponse | null;
+  } catch {
+    throw new Error("xAI returned an unreadable response");
+  }
+  if (!body || body.error) throw new Error("xAI reported an error");
+  if (body.status !== "completed") throw new Error("xAI did not finish the response");
+  return readOutput(body);
 }

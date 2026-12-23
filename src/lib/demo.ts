@@ -1,15 +1,10 @@
-import type { ChatAction } from "./contract";
+import type { ChatAction, City, Idea } from "./contract";
+import { findCity, mentionedCity, noSuchCity } from "./city-match";
 import { parseNoteDate } from "./dates";
 import { parseExpenseNote } from "./note";
 import { buildPayload, createDraft } from "./expenses";
-import {
-  createItem,
-  createRecommendation,
-  listItems,
-  listRecommendations,
-  knownWeather,
-  softDeleteItem,
-} from "./store";
+import { createIdea, deleteIdea, listCities, listIdeas, listStays } from "./plan";
+import { knownWeather } from "./weather/summary";
 
 export type DemoResult = {
   text: string;
@@ -17,9 +12,33 @@ export type DemoResult = {
   actions: ChatAction[];
 };
 
+function undoAction(changeId: number | null): ChatAction[] {
+  if (changeId === null) return [];
+  return [{ kind: "undo-change", label: "Undo", itemId: String(changeId) }];
+}
+
 async function weatherText(): Promise<string> {
   const weather = await knownWeather();
-  return weather ?? "Weather unavailable.";
+  return weather || "Weather unavailable.";
+}
+
+function defaultCity(cities: City[]): City | null {
+  return cities[0] ?? null;
+}
+
+function plannedText(city: City, ideas: Idea[], hotels: { cityId: string; name: string }[]): string {
+  const inCity = ideas.filter((idea) => idea.cityId === city.id);
+  const stays = hotels.filter((stay) => stay.cityId === city.id);
+  if (inCity.length === 0 && stays.length === 0) return `Nothing is planned in ${city.name} yet.`;
+  const lines = [
+    ...stays.map((stay) => `Hotel · ${stay.name}`),
+    ...inCity.map((idea) => {
+      const when = idea.day ? `Day ${idea.day}` : "Backlog";
+      const time = idea.startTime ? ` ${idea.startTime}` : "";
+      return `${when}${time} · ${idea.title}`;
+    }),
+  ];
+  return `What's planned in ${city.name}:\n${lines.join("\n")}`;
 }
 
 export async function demoReply(input: {
@@ -32,6 +51,7 @@ export async function demoReply(input: {
   const text = input.text.trim();
   const lower = text.toLowerCase();
   const noteDate = parseNoteDate(text);
+  const cities = await listCities();
 
   if (input.hasPhoto) {
     const payload = await buildPayload({
@@ -73,75 +93,84 @@ export async function demoReply(input: {
     };
   }
 
-  const add = text.match(/^(?:please\s+)?add\s+(.+?)(?:\s+to\s+day\s+(\d+))?(?:\s+in\s+([A-Za-z]+))?$/i);
-  if (add) {
-    const title = add[1].trim();
-    const dayNumber = add[2] ? Number(add[2]) : 1;
-    const city = add[3] ? add[3][0].toUpperCase() + add[3].slice(1).toLowerCase() : "Tokyo";
-    const item = await createItem(
-      { dayNumber, city, title, category: "activity", notes: "" },
-      input.me,
-    );
-    return {
-      text: `Added ${item.title} to Day ${item.dayNumber} in ${item.city}.`,
-      expenseId: null,
-      actions: [{ kind: "undo-add", label: "Undo", itemId: item.id }],
-    };
+  const addDay = text.match(/^(?:please\s+)?add\s+(.+?)\s+to\s+day\s+(\d+)(?:\s+in\s+(.+))?$/i);
+  const addCity = text.match(/^(?:please\s+)?add\s+(.+?)\s+to\s+(.+)$/i);
+  if (addDay || addCity) {
+    const title = (addDay?.[1] ?? addCity?.[1] ?? "").trim();
+    const day = addDay ? Number(addDay[2]) : null;
+    const named = (addDay?.[3] ?? (addDay ? "" : addCity?.[2] ?? "")).trim();
+    let city: City | null = null;
+    if (named) {
+      city = findCity(cities, named);
+      if (!city) return { text: noSuchCity(cities, named), expenseId: null, actions: [] };
+    } else {
+      city = defaultCity(cities);
+      if (!city) return { text: "There are no cities on the trip yet, so add one first.", expenseId: null, actions: [] };
+    }
+    try {
+      const created = await createIdea(
+        { cityId: city.id, category: "activity", title, day, notes: "" },
+        { name: input.me, via: "assistant" },
+      );
+      const where = day ? `Day ${day} in ${city.name}` : city.name;
+      return {
+        text: `Added ${created.value.title} to ${where}.`,
+        expenseId: null,
+        actions: undoAction(created.changeId),
+      };
+    } catch (err) {
+      return {
+        text: err instanceof Error ? err.message : "Could not add that.",
+        expenseId: null,
+        actions: [],
+      };
+    }
   }
 
   const remove = text.match(/^(?:please\s+)?(?:remove|delete)\s+(.+)$/i);
   if (remove) {
     const needle = remove[1].trim().toLowerCase();
-    const items = await listItems();
-    const item = items.find((row) => row.title.toLowerCase().includes(needle));
-    if (!item) return { text: `I couldn't find "${remove[1].trim()}" on the itinerary.`, expenseId: null, actions: [] };
-    await softDeleteItem(item.id);
+    const ideas = await listIdeas(null);
+    const idea = ideas.find((row) => row.title.toLowerCase().includes(needle));
+    if (!idea) return { text: `I couldn't find "${remove[1].trim()}" on the trip.`, expenseId: null, actions: [] };
+    const removed = await deleteIdea(idea.id, { name: input.me, via: "assistant" });
+    if (!removed) return { text: `I couldn't find "${remove[1].trim()}" on the trip.`, expenseId: null, actions: [] };
     return {
-      text: `Removed ${item.title}.`,
+      text: `Removed ${removed.title}.`,
       expenseId: null,
-      actions: [{ kind: "restore", label: "Undo", itemId: item.id }],
+      actions: undoAction(removed.changeId),
     };
-  }
-
-  const rec = text.match(/^(?:please\s+)?recommend\s+(.+?)(?:\s+in\s+([A-Za-z]+))?$/i);
-  if (rec) {
-    const title = rec[1].trim();
-    const city = rec[2] ? rec[2][0].toUpperCase() + rec[2].slice(1).toLowerCase() : "Tokyo";
-    await createRecommendation({ title, kind: "spot", city, note: `Suggested by ${input.me}` }, input.me);
-    return { text: `Added ${title} to Ideas.`, expenseId: null, actions: [] };
-  }
-
-  const dayMatch = lower.match(/\bday\s*(\d+)\b/);
-  if (dayMatch || /\b(itinerary|plan|schedule)\b/.test(lower)) {
-    const items = await listItems();
-    const day = dayMatch ? Number(dayMatch[1]) : null;
-    const filtered = day ? items.filter((item) => item.dayNumber === day) : items;
-    if (filtered.length === 0) {
-      return { text: day ? `Nothing is planned for Day ${day} yet.` : "The itinerary is empty.", expenseId: null, actions: [] };
-    }
-    const lines = filtered.map((item) => {
-      const time = item.startTime ? `${item.startTime} ` : "";
-      return `Day ${item.dayNumber} · ${item.city}: ${time}${item.title}`;
-    });
-    return { text: lines.join("\n"), expenseId: null, actions: [] };
   }
 
   if (/\bweather\b/.test(lower)) {
     return { text: await weatherText(), expenseId: null, actions: [] };
   }
 
-  if (/\b(ideas|recommendations)\b/.test(lower)) {
-    const recs = await listRecommendations(null);
-    if (recs.length === 0) return { text: "No ideas yet.", expenseId: null, actions: [] };
+  const planned = /\b(what's planned|whats planned|what is planned|planned in|plan in)\b/.test(lower);
+  const named = mentionedCity(cities, text);
+  if (planned || named || /\b(itinerary|plan|schedule|ideas)\b/.test(lower)) {
+    if (named) {
+      return {
+        text: plannedText(named, await listIdeas(null), await listStays()),
+        expenseId: null,
+        actions: [],
+      };
+    }
+    const city = defaultCity(cities);
+    if (!city) return { text: "There are no cities on the trip yet.", expenseId: null, actions: [] };
+    const unknown = text.match(/\bin\s+([A-Za-z][A-Za-z\s'-]+)$/i);
+    if (unknown && !findCity(cities, unknown[1].trim())) {
+      return { text: noSuchCity(cities, unknown[1].trim()), expenseId: null, actions: [] };
+    }
     return {
-      text: recs.map((r) => `${r.title} (${r.city}) · ${r.score}`).join("\n"),
+      text: plannedText(city, await listIdeas(null), await listStays()),
       expenseId: null,
       actions: [],
     };
   }
 
   return {
-    text: "Demo mode is on. I can answer day or weather questions, add or remove a plan, save an idea, or draft an expense from a note like “I covered ¥9,600 for ramen for me, Joel, and Robby”.",
+    text: "Demo mode is on. I can say what's planned in a city, add or remove an idea, check the weather, or draft an expense from a note like “I covered ¥9,600 for ramen for me, Joel, and Robby”.",
     expenseId: null,
     actions: [],
   };

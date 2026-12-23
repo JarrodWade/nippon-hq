@@ -4,7 +4,9 @@ import { POST as members } from "../src/app/api/members/route";
 import { POST as me } from "../src/app/api/me/route";
 import { POST as messages } from "../src/app/api/messages/route";
 import { GET as expense } from "../src/app/api/expenses/[id]/route";
+import { POST as undo } from "../src/app/api/changes/[id]/undo/route";
 import { calendarDateInZone } from "../src/lib/dates";
+import { listCities, listIdeas, updateCity } from "../src/lib/plan";
 import { cookieFrom, mutateHeaders, TEST_PASSWORD } from "./helpers";
 
 async function sessionCookie(): Promise<string> {
@@ -34,6 +36,19 @@ async function sessionCookie(): Promise<string> {
   return cookie;
 }
 
+async function say(cookie: string, text: string, timeZone?: string) {
+  const form = new FormData();
+  form.set("text", text);
+  if (timeZone) form.set("timeZone", timeZone);
+  return messages(
+    new Request("http://local/api/messages", {
+      method: "POST",
+      headers: { "sec-fetch-site": "same-origin", cookie },
+      body: form,
+    }),
+  );
+}
+
 describe("demo mode", () => {
   beforeAll(() => {
     process.env.ADMIN_PASSWORD = TEST_PASSWORD;
@@ -42,40 +57,65 @@ describe("demo mode", () => {
     delete process.env.XAI_API_KEY;
   });
 
-  it("adds an item when the message names a day", async () => {
+  it("adds an idea to a named city backlog and can undo it", async () => {
     const cookie = await sessionCookie();
-    const form = new FormData();
-    form.set("text", "Add Night market to Day 5 in Kyoto");
-    const posted = await messages(
-      new Request("http://local/api/messages", {
-        method: "POST",
-        headers: { "sec-fetch-site": "same-origin", cookie },
-        body: form,
-      }),
-    );
+    const posted = await say(cookie, "Add Canal walk to Sapporo");
     expect(posted.status).toBe(200);
     const assistant = (await posted.json()).messages[1];
     expect(assistant.isDemo).toBe(true);
-    expect(assistant.text).toBe("Added Night market to Day 5 in Kyoto.");
-    expect(assistant.actions.some((a: { kind: string }) => a.kind === "undo-add")).toBe(true);
+    expect(assistant.text).toBe("Added Canal walk to Sapporo.");
+    expect(assistant.actions.some((a: { kind: string }) => a.kind === "undo-change")).toBe(true);
+    const rows = await listIdeas(null);
+    const idea = rows.find((row) => row.title === "Canal walk");
+    expect(idea?.day).toBeNull();
 
-    const { listItems } = await import("../src/lib/store");
-    const rows = await listItems();
-    expect(rows.some((row) => row.title === "Night market" && row.dayNumber === 5 && row.city === "Kyoto")).toBe(true);
+    const changeId = assistant.actions[0].itemId as string;
+    const undone = await undo(
+      new Request("http://local/api/changes/x", {
+        method: "POST",
+        headers: mutateHeaders(cookie),
+        body: JSON.stringify({}),
+      }),
+      { params: Promise.resolve({ id: changeId }) },
+    );
+    expect(undone.status).toBe(200);
+    expect((await listIdeas(null)).some((row) => row.title === "Canal walk")).toBe(false);
+  });
+
+  it("adds an idea to a named day in Sapporo", async () => {
+    const cookie = await sessionCookie();
+    const sapporo = (await listCities()).find((city) => city.name === "Sapporo")!;
+    if (sapporo.dayCount < 2) await updateCity(sapporo.id, { dayCount: 2 }, { name: "Jarrod", via: "app" });
+    const posted = await say(cookie, "Add Night market to Day 2 in Sapporo");
+    const assistant = (await posted.json()).messages[1];
+    expect(assistant.text).toBe("Added Night market to Day 2 in Sapporo.");
+    const rows = await listIdeas(null);
+    expect(rows.some((row) => row.title === "Night market" && row.day === 2)).toBe(true);
+  });
+
+  it("does not invent a city that is not on the trip", async () => {
+    const cookie = await sessionCookie();
+    const posted = await say(cookie, "Add Canal walk to Otaru");
+    const assistant = (await posted.json()).messages[1];
+    expect(assistant.text).toContain("Otaru");
+    expect(assistant.text).toContain("Sapporo");
+    expect((await listIdeas(null)).some((row) => row.title === "Canal walk")).toBe(false);
+  });
+
+  it("answers what's planned in Sapporo, weather, and remove", async () => {
+    const cookie = await sessionCookie();
+    await say(cookie, "Add Soup curry to Sapporo");
+    const planned = await say(cookie, "what's planned in Sapporo");
+    expect(((await planned.json()).messages[1].text as string).toLowerCase()).toContain("soup curry");
+    const weather = await say(cookie, "weather");
+    expect((await weather.json()).messages[1].text).toMatch(/weather/i);
+    const removed = await say(cookie, "remove Soup curry");
+    expect((await removed.json()).messages[1].text).toContain("Removed");
   });
 
   it("dates a ramen draft with the sender's local day when the note has none", async () => {
     const cookie = await sessionCookie();
-    const form = new FormData();
-    form.set("text", "I covered ¥9,600 for ramen for me, Joel, and Robby");
-    form.set("timeZone", "Pacific/Honolulu");
-    const posted = await messages(
-      new Request("http://local/api/messages", {
-        method: "POST",
-        headers: { "sec-fetch-site": "same-origin", cookie },
-        body: form,
-      }),
-    );
+    const posted = await say(cookie, "I covered ¥9,600 for ramen for me, Joel, and Robby", "Pacific/Honolulu");
     expect(posted.status).toBe(200);
     const assistant = (await posted.json()).messages[1];
     expect(assistant.expenseId).toBeTruthy();
