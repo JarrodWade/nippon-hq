@@ -17,7 +17,7 @@ export async function GET(request: Request) {
       flights: await listFlights(),
       status: {
         llm: llmConfigured() ? "live" : "demo",
-        tracker: trackerConfigured() ? "live" : "test",
+        tracker: (await trackerConfigured(session.member?.id ?? null)) ? "live" : "test",
         google: googleConfigured() ? "live" : "off",
       },
     };

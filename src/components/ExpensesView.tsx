@@ -5,6 +5,7 @@ import type { ChatMessage, ExpenseStatus } from "@/lib/contract";
 import { apiJson } from "./api";
 import { ExpenseCard } from "./ExpenseCard";
 import { prepareReceiptPhoto } from "./photo";
+import { TrackerTokenPanel } from "./TrackerTokenPanel";
 import { useTrip } from "./TripProvider";
 
 type FilterKey = "all" | "drafts" | "confirmed" | "failed" | "discarded";
@@ -183,9 +184,11 @@ export function ExpensesView() {
 
       <ExpenseEntry />
 
+      <TrackerTokenPanel />
+
       {bootstrap?.status.tracker === "test" ? (
         <div className="mt-3 rounded-2xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--amber-ink)]">
-          Tracker test mode — confirming logs expenses locally here instead of sending to an external tracker.
+          No payment tracker token saved for you yet. Confirming logs the expense here and does not send a draft.
         </div>
       ) : null}
 

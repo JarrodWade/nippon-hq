@@ -7,7 +7,8 @@ import { splitEqual, splitUsd, usdFromJpy } from "./money";
 import { logOnly, type Actor } from "./changes";
 import { getTrip } from "./plan";
 import { listMembers } from "./store";
-import { sendToTracker, trackerLive } from "./tracker";
+import { getMemberNotesToken, memberHasNotesToken } from "./notes-tokens";
+import { sendToTracker, TrackerSendError } from "./tracker";
 
 type ExpenseRow = {
   id: string;
@@ -142,7 +143,11 @@ export async function discardExpense(id: string, name: string | null = null): Pr
   return expense;
 }
 
-export async function confirmExpense(id: string, name: string | null = null): Promise<Expense | null> {
+export async function confirmExpense(
+  id: string,
+  name: string | null = null,
+  memberId: string | null = null,
+): Promise<Expense | null> {
   const current = await getExpense(id);
   if (!current) return null;
   if (current.status === "draft" || current.status === "failed") {
@@ -150,7 +155,7 @@ export async function confirmExpense(id: string, name: string | null = null): Pr
       throw Object.assign(new Error("Set a date before confirming"), { status: 400 });
     }
   }
-  const live = trackerLive();
+  const live = memberId ? await memberHasNotesToken(memberId) : false;
   const nextStatus = live ? "sending" : "logged";
   const claimed = await sql<ExpenseRow>(
     `update expenses set status = $2, error = null, updated_at = now()
@@ -164,7 +169,9 @@ export async function confirmExpense(id: string, name: string | null = null): Pr
   if (!live) return expense;
 
   try {
-    await sendToTracker(expense.payload);
+    const token = memberId ? await getMemberNotesToken(memberId) : null;
+    if (!token) throw new TrackerSendError("Save your payment tracker token before confirming");
+    await sendToTracker(expense.payload, token);
     const sent = await sql<ExpenseRow>(
       `update expenses set status = 'sent', error = null, updated_at = now()
        where id = $1 returning id, status, payload, error`,
@@ -183,11 +190,11 @@ export async function confirmExpense(id: string, name: string | null = null): Pr
 }
 
 export function trackerFailureMessage(err: unknown): string {
+  if (err instanceof TrackerSendError) return err.message;
   const raw = err instanceof Error ? err.message : "";
-  if (raw.includes("timed out")) return "The tracker timed out and may have received this expense";
-  if (raw.includes("redirect")) return "The tracker redirected; the expense was not confirmed as sent";
-  if (/^Tracker returned \d+$/.test(raw)) return "The tracker could not record this expense";
-  return "The tracker send failed";
+  if (raw.includes("timed out")) return "The payment tracker timed out and may have received this note. Retry to check.";
+  if (raw.includes("redirect")) return "The payment tracker redirected; the draft was not confirmed as received";
+  return "The payment tracker send failed";
 }
 
 export async function knownNames(): Promise<string[]> {
