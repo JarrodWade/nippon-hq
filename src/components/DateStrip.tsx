@@ -24,7 +24,12 @@ export function DateStrip({
   const theme = getCityTheme(cityName);
 
   return (
-    <div className="-mx-1 mt-3 flex gap-1.5 overflow-x-auto px-1 pb-1 no-scrollbar" role="tablist" aria-label="Trip days">
+    <div
+      className="sticky z-20 -mx-4 mt-3 flex gap-1.5 overflow-x-auto bg-[var(--bg)]/95 px-4 py-1.5 no-scrollbar backdrop-blur-md"
+      style={{ top: "calc(env(safe-area-inset-top, 0px) + 6.6rem)" }}
+      role="tablist"
+      aria-label="Trip days"
+    >
       {Array.from({ length: dayCount }, (_, i) => i + 1).map((day) => {
         const heading = formatDayHeading(day, startDate);
         const date = dayDate(startDate, day);

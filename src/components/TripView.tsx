@@ -10,8 +10,10 @@ import { apiJson } from "./api";
 import {
   IDEA_CATEGORIES,
   categoryLabel,
+  deriveTripDateRange,
   formatCityDateSubtitle,
   formatDateRange,
+  formatDateWithWeekday,
   formatDayHeading,
   getCityTheme,
 } from "./city-theme";
@@ -54,6 +56,15 @@ function Chevron({ open }: { open: boolean }) {
   );
 }
 
+function flightCode(flight: Flight): string {
+  return [flight.airline, flight.flightNumber].filter(Boolean).join(" ") || "Flight";
+}
+
+function flightSummary(flight: Flight): string {
+  const route = `${flight.fromPlace} → ${flight.toPlace}`;
+  return [flightCode(flight), route, flight.departAt].filter(Boolean).join(" · ");
+}
+
 function FlightCard({
   flight,
   members,
@@ -64,19 +75,31 @@ function FlightCard({
   onEdit: () => void;
 }) {
   const confirmHref = safeHttpUrl(flight.confirmationUrl);
-  const title = [flight.airline, flight.flightNumber].filter(Boolean).join(" ") || `${flight.fromPlace} to ${flight.toPlace}`;
   const people = assignedNames(flight.travelers, members);
   return (
-    <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5">
-      <div className="flex items-start justify-between gap-2">
+    <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3">
+      <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
         <div className="min-w-0">
-          <p className="text-sm font-semibold text-[var(--ink)]">
-            {title} · {flight.fromPlace} to {flight.toPlace}
-          </p>
-          <p className="text-xs text-[var(--ink-muted)]">
-            {[flight.departAt, flight.arriveAt ? `arrives ${flight.arriveAt}` : null].filter(Boolean).join(" · ") || "Departure time not set"}
-          </p>
+          <p className="truncate text-lg font-extrabold tracking-tight text-[var(--ink)]">{flight.fromPlace}</p>
+          <p className="text-xs font-semibold tabular-nums text-[var(--ink-muted)]">{flight.departAt || "Time not set"}</p>
         </div>
+        <div className="flex flex-col items-center pb-0.5">
+          <p className="text-[11px] font-bold text-[var(--ink-muted)]">{flightCode(flight)}</p>
+          <span className="mt-0.5 text-[var(--osaka)]" aria-hidden="true">
+            →
+          </span>
+        </div>
+        <div className="min-w-0 text-right">
+          <p className="truncate text-lg font-extrabold tracking-tight text-[var(--ink)]">{flight.toPlace}</p>
+          <p className="text-xs font-semibold tabular-nums text-[var(--ink-muted)]">{flight.arriveAt || "—"}</p>
+        </div>
+      </div>
+      <div className="mt-1.5 flex items-center justify-between gap-2">
+        {flight.confirmation ? (
+          <p className="min-w-0 truncate text-xs text-[var(--ink-muted)]">Confirmation {flight.confirmation}</p>
+        ) : (
+          <span />
+        )}
         <div className="flex shrink-0 items-center -space-x-1">
           {people.length === 0 ? (
             <span className="text-[11px] font-semibold text-[var(--ink-muted)]">
@@ -87,8 +110,7 @@ function FlightCard({
           )}
         </div>
       </div>
-      {flight.confirmation ? <p className="mt-1 text-xs text-[var(--ink-muted)]">Confirmation {flight.confirmation}</p> : null}
-      <div className="mt-1 flex flex-wrap items-center gap-3">
+      <div className="mt-0.5 flex flex-wrap items-center gap-3">
         <button type="button" onClick={onEdit} className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--osaka)]">
           Edit
         </button>
@@ -316,7 +338,8 @@ function StayBlock({ stay, onEdit }: { stay: Stay; onEdit: () => void }) {
   const href = safeHttpUrl(stay.url);
   const confirmHref = safeHttpUrl(stay.confirmationUrl);
   const mapsHref = safeHttpUrl(stay.mapUrl) ?? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stay.name)}`;
-  const range = formatDateRange(stay.checkIn, stay.checkOut);
+  const checkIn = formatDateWithWeekday(stay.checkIn);
+  const checkOut = formatDateWithWeekday(stay.checkOut);
   return (
     <button
       type="button"
@@ -326,7 +349,6 @@ function StayBlock({ stay, onEdit }: { stay: Stay; onEdit: () => void }) {
       <span className="flex w-full items-start justify-between gap-2">
         <span className="min-w-0">
           <span className="block text-sm font-semibold text-[var(--ink)]">{stay.name}</span>
-          {range ? <span className="block text-xs text-[var(--ink-muted)]">{range}</span> : null}
         </span>
         <span className="flex shrink-0 items-center gap-2">
           <a
@@ -364,6 +386,20 @@ function StayBlock({ stay, onEdit }: { stay: Stay; onEdit: () => void }) {
           ) : null}
         </span>
       </span>
+      {checkIn || checkOut ? (
+        <span className="grid w-full grid-cols-2 gap-2">
+          <span>
+            <span className="block text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">Check-in</span>
+            <span className="block text-xs font-semibold text-[var(--ink)]">{checkIn ?? "Not set"}</span>
+          </span>
+          <span className="text-right">
+            <span className="block text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">Check-out</span>
+            <span className="block text-xs font-semibold text-[var(--ink)]">{checkOut ?? "Not set"}</span>
+          </span>
+        </span>
+      ) : (
+        <span className="text-xs text-[var(--ink-muted)]">Stay dates not set</span>
+      )}
       {stay.confirmationImageId ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
@@ -439,7 +475,7 @@ export function TripView() {
   const [addingDay, setAddingDay] = useState(false);
   const [activeDay, setActiveDay] = useState<number | null>(null);
   const [collapsedDays, setCollapsedDays] = useState<Set<number>>(new Set());
-  const [flightsOpen, setFlightsOpen] = useState(true);
+  const [flightsOpen, setFlightsOpen] = useState(false);
   const locatedRef = useRef(false);
   const { entry: forecast } = useCityForecast(selectedCity?.id ?? "");
 
@@ -519,6 +555,8 @@ export function TripView() {
   };
 
   const theme = selectedCity ? getCityTheme(selectedCity.name) : null;
+  const tripRange = deriveTripDateRange(cities);
+  const nextFlight = flights.find((flight) => flight.departAt) ?? flights[0] ?? null;
 
   return (
     <main className="flex-1 safe-x pt-4 pb-28">
@@ -589,15 +627,27 @@ export function TripView() {
               </button>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => selectCity(WHOLE)}
-            className={`mt-1 inline-flex min-h-[44px] items-center text-sm font-semibold ${
-              wholeTrip ? "text-[var(--ink)]" : "text-[var(--ink-muted)]"
-            }`}
-          >
-            Whole trip
-          </button>
+          <div className="mt-1 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => selectCity(WHOLE)}
+              className={`inline-flex min-h-[44px] items-center text-sm font-semibold ${
+                wholeTrip ? "text-[var(--ink)]" : "text-[var(--ink-muted)]"
+              }`}
+            >
+              Whole trip
+            </button>
+            <div className="flex min-w-0 items-center gap-2">
+              {tripRange ? <p className="truncate text-xs font-semibold text-[var(--ink-muted)]">{tripRange}</p> : null}
+              {members.length > 0 ? (
+                <div className="flex items-center -space-x-1.5" aria-label="Trip members">
+                  {members.map((member) => (
+                    <MemberAvatar key={member.id} name={member.name} size={22} />
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          </div>
 
           {cities.length === 0 && !wholeTrip ? (
             <div className="mt-6 rounded-3xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)] px-5 py-8 text-center">
@@ -642,6 +692,9 @@ export function TripView() {
                 Add flight
               </button>
             </div>
+            {!flightsOpen && nextFlight ? (
+              <p className="text-sm text-[var(--ink-muted)]">{flightSummary(nextFlight)}</p>
+            ) : null}
             {flightsOpen ? (
               flights.length === 0 ? (
                 <p className="text-sm text-[var(--ink-muted)]">No flights yet</p>
@@ -867,6 +920,25 @@ export function TripView() {
           {wholeTrip ? (
             <section className="mt-4">
               <h1 className="text-2xl font-extrabold tracking-tight text-[var(--ink)]">Whole trip</h1>
+              {tripRange ? <p className="mt-0.5 text-sm text-[var(--ink-muted)]">{tripRange}</p> : null}
+              {cities.length > 0 ? (
+                <div className="mt-3 space-y-2">
+                  {cities.map((city) => (
+                    <button
+                      key={city.id}
+                      type="button"
+                      onClick={() => selectCity(city.id)}
+                      className="flex min-h-[56px] w-full items-center gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-left"
+                    >
+                      <CityPhoto name={city.name} size={40} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-bold text-[var(--ink)]">{city.name}</span>
+                        <span className="block text-xs text-[var(--ink-muted)]">{formatCityDateSubtitle(city)}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
             </section>
           ) : null}
 

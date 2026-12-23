@@ -67,7 +67,7 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
   const { entry, ready } = useCityForecast(cityId);
   const [here, setHere] = useState<WeatherCity | null>(null);
   const [hereLabel, setHereLabel] = useState<string | null>(null);
-  const [openDays, setOpenDays] = useState(true);
+  const [openDays, setOpenDays] = useState(false);
   const [locating, setLocating] = useState(false);
   const [hereError, setHereError] = useState<string | null>(null);
 
@@ -75,7 +75,7 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
     setHere(null);
     setHereLabel(null);
     setHereError(null);
-    setOpenDays(true);
+    setOpenDays(false);
   }, [cityId]);
 
   const loadHere = useCallback(
