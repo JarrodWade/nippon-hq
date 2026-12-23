@@ -24,6 +24,12 @@ export function UnlockView({ configured }: { configured: boolean }) {
         method: "POST",
         body: JSON.stringify({ password }),
       });
+      const session = await fetch("/api/bootstrap", { credentials: "same-origin" });
+      if (!session.ok) {
+        setError("The password was accepted, but this browser did not keep the session. Try again on HTTPS or localhost.");
+        setSubmitting(false);
+        return;
+      }
       window.location.assign("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not unlock.");

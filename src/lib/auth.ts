@@ -43,8 +43,13 @@ export function readCookie(request: Request, name: string): string | null {
   return null;
 }
 
+export function requestIsHttps(request: Request): boolean {
+  if (new URL(request.url).protocol === "https:") return true;
+  const forwarded = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  return forwarded === "https";
+}
+
 export function sessionCookie(token: string, request: Request): string {
-  const secure = new URL(request.url).protocol === "https:" || process.env.NODE_ENV === "production";
   const parts = [
     `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
     "Path=/",
@@ -52,14 +57,13 @@ export function sessionCookie(token: string, request: Request): string {
     "SameSite=Lax",
     `Max-Age=${SESSION_DAYS * 24 * 60 * 60}`,
   ];
-  if (secure) parts.push("Secure");
+  if (requestIsHttps(request)) parts.push("Secure");
   return parts.join("; ");
 }
 
 export function clearSessionCookie(request: Request): string {
-  const secure = new URL(request.url).protocol === "https:" || process.env.NODE_ENV === "production";
   const parts = [`${SESSION_COOKIE}=`, "Path=/", "HttpOnly", "SameSite=Lax", "Max-Age=0"];
-  if (secure) parts.push("Secure");
+  if (requestIsHttps(request)) parts.push("Secure");
   return parts.join("; ");
 }
 

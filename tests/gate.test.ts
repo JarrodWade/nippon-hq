@@ -36,8 +36,20 @@ describe("password gate", () => {
       }),
     );
     expect(good.status).toBe(200);
+    const setCookie = good.headers.get("set-cookie") ?? "";
+    expect(setCookie.startsWith("nhq_session=")).toBe(true);
+    expect(setCookie.includes("Secure")).toBe(false);
     const cookie = cookieFrom(good);
     expect(cookie.startsWith("nhq_session=")).toBe(true);
+
+    const https = await unlock(
+      new Request("https://local/api/unlock", {
+        method: "POST",
+        headers: mutateHeaders(),
+        body: JSON.stringify({ password: TEST_PASSWORD }),
+      }),
+    );
+    expect(https.headers.get("set-cookie") ?? "").toContain("Secure");
 
     const open = await bootstrap(
       new Request("http://local/api/bootstrap", { headers: { cookie } }),
