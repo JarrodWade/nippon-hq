@@ -4,12 +4,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatAction, ChatMessage } from "@/lib/contract";
 import { apiJson } from "./api";
 import { ChatComposer } from "./ChatComposer";
+import type { ChatApiResult } from "./chat-wait";
 import { ExpenseCard } from "./ExpenseCard";
 import { MemberAvatar } from "./MemberAvatar";
 import { SafeLinkedText } from "./StationBadge";
 import { useTrip } from "./TripProvider";
 
 const CHAT_POLL_MS = 4000;
+const CHAT_PENDING_POLL_MS = 1000;
+const LOCAL_MESSAGE_PREFIX = "local-";
 
 function formatMessageTime(iso: string): string {
   const d = new Date(iso);
@@ -37,19 +40,41 @@ export function ChatView() {
   const [error, setError] = useState<string | null>(null);
   const [doneActions, setDoneActions] = useState<Record<string, string>>({});
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [awaitingReply, setAwaitingReply] = useState(false);
   const lastIdRef = useRef<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const initialScrolledRef = useRef(false);
+  const awaitingReplyRef = useRef(false);
+  const localSendRef = useRef(false);
+
+  const setWaiting = useCallback((pending: boolean) => {
+    awaitingReplyRef.current = pending;
+    setAwaitingReply(pending);
+  }, []);
+
+  const applyMessages = useCallback((incoming: ChatMessage[], incremental: boolean, pending?: boolean) => {
+    setMessages((prev) => {
+      const incomingHasUser = incoming.some((message) => message.role === "user");
+      const kept = incremental
+        ? prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX) || !incomingHasUser)
+        : [];
+      const next = incremental ? mergeMessages(kept, incoming) : incoming;
+      const lastReal = [...next].reverse().find((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX));
+      lastIdRef.current = lastReal?.id ?? null;
+      return next;
+    });
+    if (pending === true) {
+      setWaiting(true);
+    } else if (pending === false && !localSendRef.current) {
+      setWaiting(false);
+    }
+  }, [setWaiting]);
 
   const loadMessages = useCallback(async (incremental: boolean) => {
     try {
       const after = incremental && lastIdRef.current ? `?after=${encodeURIComponent(lastIdRef.current)}` : "";
-      const res = await apiJson<{ messages: ChatMessage[] }>(`/api/messages${after}`);
-      setMessages((prev) => {
-        const next = incremental ? mergeMessages(prev, res.messages) : res.messages;
-        lastIdRef.current = next[next.length - 1]?.id ?? null;
-        return next;
-      });
+      const res = await apiJson<ChatApiResult>(`/api/messages${after}`);
+      applyMessages(res.messages, incremental, res.pending);
       setError(null);
     } catch (err) {
       if (!incremental) {
@@ -58,11 +83,13 @@ export function ChatView() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyMessages]);
 
   useEffect(() => {
     void loadMessages(false);
+  }, [loadMessages]);
 
+  useEffect(() => {
     let timer: ReturnType<typeof setInterval> | null = null;
     const start = () => {
       if (timer) return;
@@ -70,7 +97,7 @@ export function ChatView() {
         if (document.visibilityState === "visible") {
           void loadMessages(true);
         }
-      }, CHAT_POLL_MS);
+      }, awaitingReplyRef.current ? CHAT_PENDING_POLL_MS : CHAT_POLL_MS);
     };
     const stop = () => {
       if (!timer) return;
@@ -92,7 +119,7 @@ export function ChatView() {
       stop();
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [loadMessages]);
+  }, [loadMessages, awaitingReply]);
 
   useEffect(() => {
     if (!loading && messages.length > 0 && !initialScrolledRef.current) {
@@ -267,21 +294,65 @@ export function ChatView() {
                 </div>
               );
             })}
+            {awaitingReply ? (
+              <div className="flex flex-col items-start" aria-live="polite" aria-busy="true">
+                <div className="mb-1 flex items-center gap-1.5 px-1 text-[11px] font-semibold text-[var(--ink-muted)]">
+                  <span>Nippon HQ</span>
+                </div>
+                <div className="flex max-w-[92%] items-center gap-2.5 rounded-2xl rounded-tl-md border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-[15px] text-[var(--ink)] shadow-xs">
+                  <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-[var(--tokyo)] border-t-transparent" />
+                  <span>Thinking…</span>
+                </div>
+              </div>
+            ) : null}
             <div ref={bottomRef} />
           </div>
         )}
+        {awaitingReply && (loading || messages.length === 0 || error) ? (
+          <div className="mt-3 flex items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm text-[var(--ink)]" aria-live="polite" aria-busy="true">
+            <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-[var(--tokyo)] border-t-transparent" />
+            <span>Thinking…</span>
+          </div>
+        ) : null}
       </main>
 
       <ChatComposer
-        onSent={(sent) => {
-          setMessages((prev) => {
-            const next = mergeMessages(prev, sent);
-            lastIdRef.current = next[next.length - 1]?.id ?? null;
-            return next;
-          });
+        waiting={awaitingReply}
+        onSendStart={(draft) => {
+          const local: ChatMessage = {
+            id: `${LOCAL_MESSAGE_PREFIX}${Date.now()}`,
+            author: me ? { id: me.id, name: me.name } : null,
+            role: "user",
+            text: draft.text,
+            imageUrl: draft.imageUrl,
+            expenseId: null,
+            actions: [],
+            isDemo: false,
+            createdAt: new Date().toISOString(),
+          };
+          setMessages((prev) => [...prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX)), local]);
+          localSendRef.current = true;
+          setWaiting(true);
           setTimeout(() => {
             bottomRef.current?.scrollIntoView({ behavior: "smooth" });
           }, 60);
+        }}
+        onAccepted={(accepted) => {
+          localSendRef.current = false;
+          applyMessages(accepted, true, true);
+        }}
+        onSent={(sent) => {
+          localSendRef.current = false;
+          setMessages((prev) => prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX)));
+          applyMessages(sent, true, false);
+          setTimeout(() => {
+            bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+          }, 60);
+        }}
+        onSendFailed={() => {
+          localSendRef.current = false;
+          setMessages((prev) => prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX)));
+          setWaiting(false);
         }}
       />
 

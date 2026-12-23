@@ -104,6 +104,25 @@ export async function listMessages(after?: string | null): Promise<ChatMessage[]
   return rows.map(mapMessage);
 }
 
+export async function latestMessage(): Promise<ChatMessage | null> {
+  await ensureWelcome();
+  const tripId = currentTripId();
+  const rows = await sql<MessageRow>(
+    `select m.id, m.author_id, mem.name as author_name, m.role, m.text, m.image_id, m.expense_id, m.actions, m.is_demo, m.created_at::text
+     from chat_messages m
+     left join users mem on mem.id = m.author_id
+     where m.trip_id = $1
+     order by m.created_at desc, m.id desc
+     limit 1`,
+    [tripId],
+  );
+  return rows[0] ? mapMessage(rows[0]) : null;
+}
+
+export function chatReplyPending(latest: ChatMessage | null): boolean {
+  return latest?.role === "user";
+}
+
 export async function insertMessage(input: {
   authorId: string | null;
   role: "user" | "assistant";

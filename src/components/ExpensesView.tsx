@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import type { ChatMessage, ExpenseStatus } from "@/lib/contract";
 import { apiJson } from "./api";
+import { isTransientChatFailure, waitForChatReply, type ChatApiResult } from "./chat-wait";
 import { ExpenseCard } from "./ExpenseCard";
 import { prepareReceiptPhoto } from "./photo";
 import { TrackerTokenPanel } from "./TrackerTokenPanel";
@@ -53,10 +54,20 @@ function ExpenseEntry() {
       if (trimmed) form.append("text", trimmed);
       if (photo) form.append("image", photo, photo.name);
       form.append("timeZone", Intl.DateTimeFormat().resolvedOptions().timeZone);
-      const res = await apiJson<{ messages: ChatMessage[] }>("/api/messages", {
-        method: "POST",
-        body: form,
-      });
+      let res: ChatApiResult;
+      try {
+        res = await apiJson<ChatApiResult>("/api/messages", {
+          method: "POST",
+          body: form,
+        });
+      } catch (err) {
+        if (!isTransientChatFailure(err)) throw err;
+        res = { messages: [], pending: true };
+      }
+      if (res.pending || !res.messages.some((message) => message.role === "assistant")) {
+        const acceptedId = res.messages[0]?.id ?? null;
+        res = await waitForChatReply(acceptedId);
+      }
       setText("");
       await refreshExpenses();
       void refresh();

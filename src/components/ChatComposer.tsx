@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { MESSAGE_TEXT_MAX, type ChatMessage } from "@/lib/contract";
 import { apiJson } from "./api";
+import { isTransientChatFailure, waitForChatReply, type ChatApiResult } from "./chat-wait";
 import { requestRoundedLocation } from "./location";
 import { prepareReceiptPhoto } from "./photo";
 import { useTrip } from "./TripProvider";
@@ -14,10 +15,18 @@ type PhotoDraft = {
 
 export function ChatComposer({
   placeholder = "Ask or log an expense",
+  waiting = false,
+  onSendStart,
+  onAccepted,
   onSent,
+  onSendFailed,
 }: {
   placeholder?: string;
+  waiting?: boolean;
+  onSendStart?: (draft: { text: string; imageUrl: string | null }) => void;
+  onAccepted?: (messages: ChatMessage[]) => void;
   onSent?: (messages: ChatMessage[]) => void;
+  onSendFailed?: () => void;
 }) {
   const { requireMember, refresh, refreshExpenses } = useTrip();
   const [text, setText] = useState("");
@@ -25,6 +34,7 @@ export function ChatComposer({
   const [preparingPhoto, setPreparingPhoto] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const busy = sending || waiting;
   const [keyboardOffset, setKeyboardOffset] = useState(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -85,11 +95,12 @@ export function ChatComposer({
 
   const handleSubmit = async (e?: FormEvent) => {
     if (e) e.preventDefault();
-    if (sending || preparingPhoto) return;
+    if (busy || preparingPhoto) return;
     if (!requireMember()) return;
 
     const trimmed = text.trim();
-    if (!trimmed && !photo) return;
+    const draftPhoto = photo;
+    if (!trimmed && !draftPhoto) return;
     if (trimmed.length > MESSAGE_TEXT_MAX) {
       setError(`Message is too long (${trimmed.length.toLocaleString("en-US")} / ${MESSAGE_TEXT_MAX.toLocaleString("en-US")} characters).`);
       return;
@@ -97,34 +108,54 @@ export function ChatComposer({
 
     setSending(true);
     setError(null);
+    setText("");
+    if (textareaRef.current) textareaRef.current.style.height = "auto";
+    onSendStart?.({ text: trimmed, imageUrl: draftPhoto?.previewUrl ?? null });
+
     try {
       const form = new FormData();
       if (trimmed) form.append("text", trimmed);
-      if (photo) form.append("image", photo.file, photo.file.name);
+      if (draftPhoto) form.append("image", draftPhoto.file, draftPhoto.file.name);
       form.append("timeZone", Intl.DateTimeFormat().resolvedOptions().timeZone);
       try {
-        const here = await requestRoundedLocation(5000, 120000);
+        const here = await requestRoundedLocation(1500, 120000);
         form.append("latitude", String(here.latitude));
         form.append("longitude", String(here.longitude));
       } catch {
         // Chat still goes out when location is off. The assistant is told none was shared.
       }
 
-      const res = await apiJson<{ messages: ChatMessage[] }>("/api/messages", {
-        method: "POST",
-        body: form,
-      });
-
-      setText("");
-      clearPhoto();
-      if (textareaRef.current) {
-        textareaRef.current.style.height = "auto";
+      let acceptedId: string | null = null;
+      try {
+        const res = await apiJson<ChatApiResult>("/api/messages", {
+          method: "POST",
+          body: form,
+        });
+        acceptedId = res.messages[0]?.id ?? null;
+        onAccepted?.(res.messages);
+        if (!res.pending && res.messages.some((message) => message.role === "assistant")) {
+          onSent?.(res.messages);
+          clearPhoto();
+          void refresh();
+          void refreshExpenses();
+          return;
+        }
+      } catch (err) {
+        if (!isTransientChatFailure(err)) throw err;
       }
-      onSent?.(res.messages);
+
+      const waited = await waitForChatReply(acceptedId);
+      if (waited.pending) {
+        onAccepted?.(waited.messages);
+        return;
+      }
+      onSent?.(waited.messages);
+      clearPhoto();
       void refresh();
       void refreshExpenses();
     } catch (err) {
-      // Preserve user's text and photo so they can retry without retyping/re-selecting.
+      onSendFailed?.();
+      setText(trimmed);
       setError(err instanceof Error ? err.message : "Failed to send message. Try again.");
     } finally {
       setSending(false);
@@ -136,7 +167,7 @@ export function ChatComposer({
   const canSend =
     (trimmedLen > 0 || Boolean(photo)) &&
     !overLimit &&
-    !sending &&
+    !busy &&
     !preparingPhoto;
 
   return (
@@ -190,7 +221,7 @@ export function ChatComposer({
             <button
               type="button"
               onClick={clearPhoto}
-              disabled={sending}
+              disabled={busy}
               aria-label="Remove selected photo"
               className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--bg)]"
             >
@@ -214,7 +245,7 @@ export function ChatComposer({
           />
           <button
             type="button"
-            disabled={sending || preparingPhoto}
+            disabled={busy || preparingPhoto}
             onClick={() => fileInputRef.current?.click()}
             aria-label="Attach photo or receipt"
             className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] active:scale-95 disabled:opacity-50"
@@ -254,7 +285,7 @@ export function ChatComposer({
             aria-label="Send message"
             className="inline-flex h-11 min-w-[44px] shrink-0 items-center justify-center rounded-full bg-[var(--tokyo)] px-3.5 text-sm font-bold text-white transition active:scale-95 disabled:opacity-40"
           >
-            {sending ? (
+            {busy ? (
               <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
             ) : (
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">

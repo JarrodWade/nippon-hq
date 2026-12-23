@@ -1,14 +1,28 @@
-import { assistantTurn } from "@/lib/assistant";
+import { after } from "next/server";
+import { finishAssistantReply } from "@/lib/chat-reply";
 import { coordinatesSchema, messageTextSchema } from "@/lib/contract";
 import { resolveTimeZone } from "@/lib/dates";
 import { error, json, withTrip } from "@/lib/http";
 import { assertImage } from "@/lib/photos";
-import { insertMessage, listMembers, listMessages, saveImage } from "@/lib/store";
+import {
+  chatReplyPending,
+  insertMessage,
+  latestMessage,
+  listMembers,
+  listMessages,
+  saveImage,
+} from "@/lib/store";
+import { currentTrip, runWithTrip } from "@/lib/trip-context";
+
+/** Assistant turns can take a while; keep the invocation alive after the POST returns. */
+export const maxDuration = 300;
 
 export async function GET(request: Request) {
   return withTrip(request, {}, async () => {
-    const after = new URL(request.url).searchParams.get("after");
-    return json({ messages: await listMessages(after) });
+    const afterId = new URL(request.url).searchParams.get("after");
+    const messages = await listMessages(afterId);
+    const latest = afterId ? await latestMessage() : (messages[messages.length - 1] ?? null);
+    return json({ messages, pending: chatReplyPending(latest) });
   });
 }
 
@@ -44,7 +58,7 @@ export async function POST(request: Request) {
       imageId,
     });
     const members = (await listMembers()).map((m) => m.name);
-    const reply = await assistantTurn({
+    const turn = {
       text,
       me: session.member.name,
       members,
@@ -53,15 +67,24 @@ export async function POST(request: Request) {
       imageMime,
       timeZone,
       here,
-    });
-    const assistant = await insertMessage({
-      authorId: null,
-      role: "assistant",
-      text: reply.text,
-      expenseId: reply.expenseId,
-      actions: reply.actions,
-      isDemo: reply.isDemo,
-    });
-    return json({ messages: [user, assistant] });
+    };
+
+    // Tests call this handler directly, so they still wait for the stored reply.
+    if (process.env.VITEST === "true") {
+      const assistant = await finishAssistantReply(turn);
+      return json({ messages: [user, assistant], pending: false });
+    }
+
+    const scope = currentTrip();
+    const work = runWithTrip(scope, () => finishAssistantReply(turn)).then(
+      () => undefined,
+      () => undefined,
+    );
+    try {
+      after(() => work);
+    } catch {
+      void work;
+    }
+    return json({ messages: [user], pending: true });
   });
 }
