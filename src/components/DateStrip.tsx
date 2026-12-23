@@ -5,6 +5,12 @@ import { createPortal } from "react-dom";
 import { formatDayHeading, getCityTheme } from "./city-theme";
 import { dayDate } from "@/lib/trip-day";
 
+function stripBlockHeight(strip: HTMLDivElement | null): number {
+  if (!strip) return 0;
+  const style = getComputedStyle(strip);
+  return strip.offsetHeight + (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
+}
+
 export function DateStrip({
   dayCount,
   startDate,
@@ -24,12 +30,16 @@ export function DateStrip({
 }) {
   const stripRef = useRef<HTMLDivElement | null>(null);
   const anchorRef = useRef<HTMLDivElement | null>(null);
+  const stripHeightRef = useRef(0);
   const [docked, setDocked] = useState(false);
   const [stripHeight, setStripHeight] = useState(0);
   const [dockNode, setDockNode] = useState<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
     setDockNode(document.getElementById("date-strip-dock"));
+    return () => {
+      document.documentElement.style.setProperty("--app-strip-h", "0px");
+    };
   }, []);
 
   useLayoutEffect(() => {
@@ -43,9 +53,18 @@ export function DateStrip({
     };
 
     const measure = () => {
-      const height = stripRef.current?.offsetHeight ?? 0;
-      if (height > 0) setStripHeight(height);
-      document.documentElement.style.setProperty("--app-strip-h", `${height}px`);
+      const height = stripBlockHeight(stripRef.current);
+      // Keep the last good height while the strip is moving into or out of the dock.
+      if (height <= 0) return;
+      if (height !== stripHeightRef.current) {
+        stripHeightRef.current = height;
+        setStripHeight(height);
+      }
+      const root = document.documentElement;
+      const next = `${stripRef.current?.offsetHeight ?? height}px`;
+      if (root.style.getPropertyValue("--app-strip-h") !== next) {
+        root.style.setProperty("--app-strip-h", next);
+      }
     };
 
     const syncDock = () => {
@@ -53,7 +72,8 @@ export function DateStrip({
       const line = stickLine();
       setDocked((wasDocked) => {
         if (!wasDocked && anchorTop <= line + 1) return true;
-        if (wasDocked && anchorTop > line + 1) return false;
+        // Leave a little room so a 1px layout settle cannot undock and redock.
+        if (wasDocked && anchorTop > line + 8) return false;
         return wasDocked;
       });
     };
@@ -67,12 +87,12 @@ export function DateStrip({
       syncDock();
     });
     if (stripRef.current) observer.observe(stripRef.current);
-    observer.observe(document.documentElement);
+    const header = document.querySelector("header.app-top-bar");
+    if (header) observer.observe(header);
     return () => {
       window.removeEventListener("scroll", syncDock);
       window.removeEventListener("resize", measure);
       observer.disconnect();
-      document.documentElement.style.setProperty("--app-strip-h", "0px");
     };
   }, [dayCount, docked]);
 
@@ -85,7 +105,7 @@ export function DateStrip({
       id="date-strip"
       data-docked={docked ? "true" : "false"}
       className={`z-20 flex gap-1.5 overflow-x-auto border-b border-[var(--border)] bg-[var(--bg)] py-1.5 no-scrollbar ${
-        docked ? "px-0 pb-2" : "-mx-4 mt-3 px-4"
+        docked ? "px-0" : "-mx-4 px-4"
       }`}
       role="tablist"
       aria-label="Trip days"
@@ -136,14 +156,9 @@ export function DateStrip({
   );
 
   return (
-    <>
-      <div
-        ref={anchorRef}
-        id="date-strip-anchor"
-        aria-hidden="true"
-        style={{ height: docked ? stripHeight : 0 }}
-      />
+    <div ref={anchorRef} id="date-strip-anchor" className="mt-3">
+      {docked ? <div aria-hidden="true" style={{ height: stripHeight }} /> : null}
       {docked && dockNode ? createPortal(strip, dockNode) : strip}
-    </>
+    </div>
   );
 }
