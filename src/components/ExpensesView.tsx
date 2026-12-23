@@ -199,7 +199,7 @@ export function ExpensesView() {
 
       {bootstrap?.status.tracker === "test" ? (
         <div className="mt-3 rounded-2xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--amber-ink)]">
-          No payment tracker token saved for you yet. Confirming logs the expense here and does not send a draft.
+          No token saved for Joel&apos;s payment tracker yet. Confirming logs the expense here and does not send a draft.
         </div>
       ) : null}
 

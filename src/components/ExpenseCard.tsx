@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Expense, ExpensePayload } from "@/lib/contract";
+import { TRACKER_CONFIRM_DISCLOSURE } from "@/lib/tracker-copy";
 import { apiJson } from "./api";
 import { useTrip } from "./TripProvider";
 
@@ -554,6 +555,12 @@ export function ExpenseCard({
               ? `Fallback FX: ¥${p.fx.rate > 0 ? (1 / p.fx.rate).toFixed(2) : "—"} / $1. Live Frankfurter rate unavailable.`
               : `FX: ¥${p.fx.rate > 0 ? (1 / p.fx.rate).toFixed(2) : "—"} / $1 (${p.fx.source}${p.fx.asOf ? ` · ${p.fx.asOf}` : ""})`}
           </p>
+
+          {canConfirm ? (
+            <p className="mt-3 text-xs leading-relaxed text-[var(--ink-muted)]">
+              {TRACKER_CONFIRM_DISCLOSURE}
+            </p>
+          ) : null}
 
           <div className="mt-3.5 flex flex-wrap gap-2">
             {canConfirm ? (

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { JOEL_TRACKER_NAME, TRACKER_CONFIRM_DISCLOSURE } from "@/lib/tracker-copy";
 import { apiJson } from "./api";
 import { useTrip } from "./TripProvider";
 
@@ -73,11 +74,12 @@ export function TrackerTokenPanel() {
   return (
     <section className="mt-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
       <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-        Your payment tracker token
+        Your token for {JOEL_TRACKER_NAME}
       </p>
       <p className="mt-1 text-xs leading-relaxed text-[var(--ink-muted)]">
-        Each person needs their own token from Payments, Paste from notes, Let it send drafts here.
-        Confirming an expense sends a draft for you to review. It does not add a payment.
+        Each person needs their own token from {JOEL_TRACKER_NAME}. In that tracker, open Payments,
+        Paste from notes, and let it send drafts here. {TRACKER_CONFIRM_DISCLOSURE} It does not add a
+        payment.
       </p>
       {saved ? (
         <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -94,7 +96,7 @@ export function TrackerTokenPanel() {
       ) : (
         <form onSubmit={(event) => void save(event)} className="mt-2.5 flex flex-col gap-2">
           <label className="sr-only" htmlFor="tracker-token">
-            Payment tracker token
+            Token for {JOEL_TRACKER_NAME}
           </label>
           <input
             id="tracker-token"
