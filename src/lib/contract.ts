@@ -19,6 +19,17 @@ export type Trip = z.infer<typeof tripSchema>;
 export const itemCategorySchema = z.enum(["food", "sight", "travel", "stay", "activity"]);
 export type ItemCategory = z.infer<typeof itemCategorySchema>;
 
+export const httpUrlSchema = z
+  .string()
+  .refine((value) => {
+    try {
+      const url = new URL(value);
+      return url.protocol === "http:" || url.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }, "URL must be http or https");
+
 export const itineraryItemSchema = z.object({
   id: z.string(),
   dayNumber: z.number().int(),
@@ -133,6 +144,11 @@ export const expenseSchema = z.object({
 });
 export type Expense = z.infer<typeof expenseSchema>;
 
+export const expensesResponseSchema = z.object({
+  expenses: z.array(expenseSchema),
+});
+export type ExpensesResponse = z.infer<typeof expensesResponseSchema>;
+
 export const appStatusSchema = z.object({
   llm: z.enum(["live", "demo"]),
   tracker: z.enum(["live", "test"]),
@@ -164,9 +180,9 @@ export const itemCreateSchema = z.object({
   title: z.string().min(1),
   notes: z.string().optional(),
   category: itemCategorySchema,
-  mapUrl: z.string().nullable().optional(),
-  reservationUrl: z.string().nullable().optional(),
-  ticketUrl: z.string().nullable().optional(),
+  mapUrl: httpUrlSchema.nullable().optional(),
+  reservationUrl: httpUrlSchema.nullable().optional(),
+  ticketUrl: httpUrlSchema.nullable().optional(),
   sortOrder: z.number().int().optional(),
 });
 export const itemPatchSchema = itemCreateSchema.partial();
@@ -175,7 +191,7 @@ export const recommendationCreateSchema = z.object({
   kind: recommendationKindSchema,
   city: z.string().min(1),
   note: z.string().optional(),
-  url: z.string().nullable().optional(),
+  url: httpUrlSchema.nullable().optional(),
 });
 export const recommendationPatchSchema = recommendationCreateSchema.partial();
 export const voteBodySchema = z.object({
@@ -184,3 +200,47 @@ export const voteBodySchema = z.object({
 export const expensePatchSchema = z.object({
   payload: expensePayloadSchema.partial().optional(),
 });
+
+export const weatherCityNameSchema = z.enum(["Tokyo", "Kyoto", "Osaka"]);
+export type WeatherCityName = z.infer<typeof weatherCityNameSchema>;
+
+export const weatherCurrentSchema = z.object({
+  tempC: z.number(),
+  weatherCode: z.number().int(),
+  precipitationMm: z.number(),
+  windKph: z.number(),
+  isDay: z.boolean(),
+  observedAt: z.string(),
+});
+
+export const weatherDaySchema = z.object({
+  date: z.string(),
+  weatherCode: z.number().int(),
+  highC: z.number(),
+  lowC: z.number(),
+  precipitationChance: z.number().nullable(),
+});
+
+export const weatherTypicalSchema = z.object({
+  month: z.enum(["May", "July"]),
+  highC: z.number(),
+  lowC: z.number(),
+  rainfallMm: z.number(),
+  fromYear: z.number().int(),
+  toYear: z.number().int(),
+});
+
+export const weatherCitySchema = z.object({
+  city: weatherCityNameSchema,
+  current: weatherCurrentSchema.nullable(),
+  days: z.array(weatherDaySchema),
+  fetchedAt: z.string().nullable(),
+  isStale: z.boolean(),
+  typical: z.array(weatherTypicalSchema),
+});
+export type WeatherCity = z.infer<typeof weatherCitySchema>;
+
+export const weatherResponseSchema = z.object({
+  cities: z.array(weatherCitySchema),
+});
+export type WeatherResponse = z.infer<typeof weatherResponseSchema>;

@@ -27,7 +27,9 @@ export async function sql<T = Record<string, unknown>>(
 }
 
 async function startLocal(): Promise<PGlite> {
-  const db = new PGlite(process.env.NODE_ENV === "production" ? undefined : ".pglite");
+  const memory =
+    process.env.NODE_ENV === "production" || process.env.VITEST === "true" || process.env.PGLITE_MEMORY === "1";
+  const db = new PGlite(memory ? undefined : ".pglite");
   try {
     await db.exec("create table if not exists schema_migrations (name text primary key)");
     const done = new Set(
