@@ -36,6 +36,81 @@ function ideasFor(ideas: Idea[], cityId: string | null): Idea[] {
   return ideas.filter((idea) => idea.cityId === cityId);
 }
 
+function Chevron({ open }: { open: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={`h-4 w-4 shrink-0 text-[var(--ink-muted)] transition-transform ${open ? "rotate-180" : ""}`}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M6 9l6 6 6-6" />
+    </svg>
+  );
+}
+
+function FlightCard({
+  flight,
+  open,
+  onToggle,
+  onEdit,
+}: {
+  flight: Flight;
+  open: boolean;
+  onToggle: () => void;
+  onEdit: () => void;
+}) {
+  const confirmHref = safeHttpUrl(flight.confirmationUrl);
+  const title = [flight.airline, flight.flightNumber].filter(Boolean).join(" ") || `${flight.fromPlace} to ${flight.toPlace}`;
+  return (
+    <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={onToggle}
+        className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left"
+      >
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold text-[var(--ink)]">{title}</span>
+          <span className="block text-xs text-[var(--ink-muted)]">{flight.departAt || "Departure time not set"}</span>
+        </span>
+        <Chevron open={open} />
+      </button>
+      {open ? (
+        <div className="border-t border-[var(--border)] px-3.5 py-2.5">
+          <p className="text-sm font-semibold text-[var(--ink)]">
+            {flight.fromPlace} to {flight.toPlace}
+          </p>
+          <p className="mt-1 text-xs text-[var(--ink-muted)]">
+            Departs {flight.fromPlace}
+            {flight.departAt ? ` · ${flight.departAt}` : ""}
+          </p>
+          <p className="text-xs text-[var(--ink-muted)]">
+            Arrives {flight.toPlace}
+            {flight.arriveAt ? ` · ${flight.arriveAt}` : ""}
+          </p>
+          {flight.travelers ? <p className="mt-1 text-xs text-[var(--ink-muted)]">{flight.travelers}</p> : null}
+          {flight.confirmation ? <p className="text-xs text-[var(--ink-muted)]">Confirmation {flight.confirmation}</p> : null}
+          {flight.notes ? <p className="mt-1 text-xs text-[var(--ink-muted)]">{flight.notes}</p> : null}
+          <div className="mt-1 flex flex-wrap items-center gap-3">
+            <button type="button" onClick={onEdit} className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--osaka)]">
+              Edit
+            </button>
+            {confirmHref ? (
+              <a href={confirmHref} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--osaka)]">
+                Confirm
+              </a>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function CompactVotes({ idea }: { idea: Idea }) {
   const { requireMember, upsertIdeaLocal, showToast } = useTrip();
   const [busy, setBusy] = useState(false);
@@ -323,7 +398,6 @@ export function TripView() {
     upsertCityLocal,
     toastUndo,
     showToast,
-    openFindPlaces,
   } = useTrip();
 
   const cities = bootstrap?.cities ?? [];
@@ -370,16 +444,17 @@ export function TripView() {
   const [quickTitle, setQuickTitle] = useState("");
   const [quickCategory, setQuickCategory] = useState<IdeaCategory>("food");
   const [adding, setAdding] = useState(false);
-  const [daysOpen, setDaysOpen] = useState(false);
   const [addingDay, setAddingDay] = useState(false);
   const [activeDay, setActiveDay] = useState<number | null>(null);
+  const [collapsedDays, setCollapsedDays] = useState<Set<number>>(new Set());
+  const [openFlights, setOpenFlights] = useState<Set<string>>(new Set());
   const locatedRef = useRef(false);
   const { entry: forecast } = useCityForecast(selectedCity?.id ?? "");
 
   useEffect(() => {
-    setDaysOpen((selectedCity?.dayCount ?? 0) > 0);
     setCategoryFilter("all");
     setActiveDay(null);
+    setCollapsedDays(new Set());
     // Only reset when the selected city changes, not on every poll.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedKey]);
@@ -443,7 +518,6 @@ export function TripView() {
       );
       upsertCityLocal(res.city);
       toastUndo("Added a day", res.changeId);
-      setDaysOpen(true);
       void refresh();
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Could not add a day.", { tone: "error" });
@@ -567,40 +641,25 @@ export function TripView() {
               <p className="text-sm text-[var(--ink-muted)]">No flights yet</p>
             ) : (
               <div className="mt-1.5 space-y-2">
-                {flights.map((flight: Flight) => {
-                  const confirmHref = safeHttpUrl(flight.confirmationUrl);
-                  return (
-                    <button
-                      key={flight.id}
-                      type="button"
-                      onClick={() => {
-                        if (!requireMember()) return;
-                        setFlightEditor({ open: true, flight });
-                      }}
-                      className="flex min-h-[44px] w-full items-start justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-left"
-                    >
-                      <span className="min-w-0">
-                        <span className="block text-sm font-semibold text-[var(--ink)]">
-                          {[flight.airline, flight.flightNumber].filter(Boolean).join(" ") || "Flight"} · {flight.fromPlace} to {flight.toPlace}
-                        </span>
-                        <span className="block text-xs text-[var(--ink-muted)]">
-                          {[flight.departAt, flight.travelers, flight.confirmation].filter(Boolean).join(" · ") || "Details not set"}
-                        </span>
-                      </span>
-                      {confirmHref ? (
-                        <a
-                          href={confirmHref}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--osaka)]"
-                        >
-                          Confirm
-                        </a>
-                      ) : null}
-                    </button>
-                  );
-                })}
+                {flights.map((flight: Flight) => (
+                  <FlightCard
+                    key={flight.id}
+                    flight={flight}
+                    open={openFlights.has(flight.id)}
+                    onToggle={() =>
+                      setOpenFlights((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(flight.id)) next.delete(flight.id);
+                        else next.add(flight.id);
+                        return next;
+                      })
+                    }
+                    onEdit={() => {
+                      if (!requireMember()) return;
+                      setFlightEditor({ open: true, flight });
+                    }}
+                  />
+                ))}
               </div>
             )}
           </section>
@@ -643,7 +702,11 @@ export function TripView() {
                 today={today}
                 activeDay={activeDay}
                 onPick={(day) => {
-                  setDaysOpen(true);
+                  setCollapsedDays((prev) => {
+                    const next = new Set(prev);
+                    next.delete(day);
+                    return next;
+                  });
                   setActiveDay(day);
                   requestAnimationFrame(() => {
                     document.getElementById(`day-${day}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -684,82 +747,100 @@ export function TripView() {
               </div>
 
               <div className="mt-5">
-                <button
-                  type="button"
-                  onClick={() => setDaysOpen((v) => !v)}
-                  className="flex min-h-[44px] w-full items-center justify-between text-left"
-                >
+                <div className="flex min-h-[44px] items-center justify-between">
                   <h2 className="text-sm font-bold text-[var(--ink)]">Days</h2>
-                  <span className="text-xs font-semibold text-[var(--ink-muted)]">
-                    {placedCount > 0 ? `${placedCount} placed` : daysOpen ? "Hide" : "Show"}
-                  </span>
-                </button>
-                {daysOpen ? (
+                  {placedCount > 0 ? <span className="text-xs font-semibold text-[var(--ink-muted)]">{placedCount} placed</span> : null}
+                </div>
+                {selectedCity.dayCount === 0 ? (
+                  <button
+                    type="button"
+                    disabled={addingDay}
+                    onClick={() => void addDay()}
+                    className="mt-1 min-h-[44px] text-sm font-semibold text-[var(--osaka)]"
+                  >
+                    Add a day
+                  </button>
+                ) : (
                   <div className="mt-2 space-y-3">
-                    {selectedCity.dayCount === 0 ? (
-                      <p className="text-sm text-[var(--ink-muted)]">No days yet</p>
-                    ) : (
-                      Array.from({ length: selectedCity.dayCount }, (_, i) => i + 1).map((n) => {
-                        const heading = formatDayHeading(n, selectedCity.startDate);
-                        const dayIdeas = cityIdeas.filter((idea) => idea.day === n);
-                        const date = dayDate(selectedCity.startDate, n);
-                        const hotel = stayOnDay(cityStays, selectedCity.id, date);
-                        const weatherLine = dayForecastLabel(forecast, date);
-                        return (
-                          <div
-                            key={n}
-                            id={`day-${n}`}
-                            className={`scroll-mt-28 rounded-2xl border bg-[var(--surface)] p-3 ${
-                              activeDay === n || date === today ? "border-[var(--tokyo)]" : "border-[var(--border)]"
-                            }`}
+                    {Array.from({ length: selectedCity.dayCount }, (_, i) => i + 1).map((n) => {
+                      const heading = formatDayHeading(n, selectedCity.startDate);
+                      const dayIdeas = cityIdeas.filter((idea) => idea.day === n);
+                      const date = dayDate(selectedCity.startDate, n);
+                      const hotel = stayOnDay(cityStays, selectedCity.id, date);
+                      const weatherLine = dayForecastLabel(forecast, date);
+                      const open = !collapsedDays.has(n);
+                      return (
+                        <div
+                          key={n}
+                          id={`day-${n}`}
+                          className={`scroll-mt-28 rounded-2xl border bg-[var(--surface)] p-3 ${
+                            activeDay === n || date === today ? "border-[var(--tokyo)]" : "border-[var(--border)]"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            aria-expanded={open}
+                            onClick={() =>
+                              setCollapsedDays((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(n)) next.delete(n);
+                                else next.add(n);
+                                return next;
+                              })
+                            }
+                            className="flex min-h-[44px] w-full items-center gap-2.5 text-left"
                           >
-                            <div className="flex items-center gap-2.5">
-                              {theme ? (
-                                <DayStationBadge dayNumber={n} cityCode={theme.code} colorVar={theme.cssVar} />
+                            {theme ? (
+                              <DayStationBadge dayNumber={n} cityCode={theme.code} colorVar={theme.cssVar} />
+                            ) : null}
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-bold text-[var(--ink)]">{heading.primary}</p>
+                              {heading.dateLabel ? (
+                                <p className="text-xs text-[var(--ink-muted)]">{heading.dateLabel}</p>
                               ) : null}
-                              <div className="min-w-0 flex-1">
-                                <p className="text-sm font-bold text-[var(--ink)]">{heading.primary}</p>
-                                {heading.dateLabel ? (
-                                  <p className="text-xs text-[var(--ink-muted)]">{heading.dateLabel}</p>
-                                ) : null}
-                              </div>
-                              {weatherLine ? (
-                                <p className="shrink-0 text-right text-[11px] font-semibold text-[var(--ink-muted)]">{weatherLine}</p>
+                              {!open ? (
+                                <p className="text-xs text-[var(--ink-muted)]">
+                                  {dayIdeas.length === 0 ? "No stops" : `${dayIdeas.length} ${dayIdeas.length === 1 ? "stop" : "stops"}`}
+                                </p>
                               ) : null}
                             </div>
-                            {hotel ? (
-                              <p className="mt-2 text-xs font-semibold text-[var(--ink-muted)]">Staying at {hotel.name}</p>
+                            {weatherLine ? (
+                              <p className="shrink-0 text-right text-[11px] font-semibold text-[var(--ink-muted)]">{weatherLine}</p>
                             ) : null}
-                            {dayIdeas.length > 0 ? (
-                              <div className="mt-2 space-y-2">
-                                {dayIdeas.map((idea, index) => {
-                                  const next = dayIdeas[index + 1];
-                                  return (
-                                    <div key={idea.id}>
-                                      <IdeaRow
-                                        idea={idea}
-                                        city={selectedCity}
-                                        onOpen={() => {
-                                          if (!requireMember()) return;
-                                          setIdeaEditor({ open: true, idea });
-                                        }}
+                            <Chevron open={open} />
+                          </button>
+                          {open && hotel ? (
+                            <p className="mt-2 text-xs font-semibold text-[var(--ink-muted)]">Staying at {hotel.name}</p>
+                          ) : null}
+                          {open && dayIdeas.length > 0 ? (
+                            <div className="mt-2 space-y-2">
+                              {dayIdeas.map((idea, index) => {
+                                const next = dayIdeas[index + 1];
+                                return (
+                                  <div key={idea.id}>
+                                    <IdeaRow
+                                      idea={idea}
+                                      city={selectedCity}
+                                      onOpen={() => {
+                                        if (!requireMember()) return;
+                                        setIdeaEditor({ open: true, idea });
+                                      }}
+                                    />
+                                    {next ? (
+                                      <HopLine
+                                        from={[idea.title, idea.area, selectedCity.name].filter(Boolean).join(" ")}
+                                        to={[next.title, next.area, selectedCity.name].filter(Boolean).join(" ")}
+                                        toLabel={next.title}
                                       />
-                                      {next ? (
-                                        <HopLine
-                                          from={[idea.title, idea.area, selectedCity.name].filter(Boolean).join(" ")}
-                                          to={[next.title, next.area, selectedCity.name].filter(Boolean).join(" ")}
-                                          toLabel={next.title}
-                                        />
-                                      ) : null}
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            ) : null}
-                          </div>
-                        );
-                      })
-                    )}
+                                    ) : null}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
                     <button
                       type="button"
                       disabled={addingDay}
@@ -769,16 +850,7 @@ export function TripView() {
                       {addingDay ? "Adding..." : "Add a day"}
                     </button>
                   </div>
-                ) : selectedCity.dayCount === 0 ? (
-                  <button
-                    type="button"
-                    disabled={addingDay}
-                    onClick={() => void addDay()}
-                    className="mt-1 min-h-[44px] text-sm font-semibold text-[var(--osaka)]"
-                  >
-                    Add a day
-                  </button>
-                ) : null}
+                )}
               </div>
             </section>
           ) : null}
@@ -793,29 +865,20 @@ export function TripView() {
             <section className="mt-5">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-[var(--ink)]">Backlog</h2>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!requireMember()) return;
-                    openFindPlaces(wholeTrip ? null : selectedCity?.id ?? null);
-                  }}
-                  className="inline-flex min-h-[44px] items-center text-sm font-semibold text-[var(--osaka)]"
-                >
-                  Find places
-                </button>
               </div>
 
               <form onSubmit={(e) => void quickAdd(e)} className="mt-2">
-                <label htmlFor="quick-idea" className="sr-only">
-                  Idea title
+                <label htmlFor="quick-idea" className="block text-sm font-semibold text-[var(--ink)]">
+                  Add an idea
                 </label>
-                <div className="flex gap-2">
+                <p className="mt-0.5 text-xs text-[var(--ink-muted)]">Search a place or type a title, then save it.</p>
+                <div className="mt-1.5 flex gap-2">
                   <input
                     id="quick-idea"
                     type="text"
                     value={quickTitle}
                     onChange={(e) => setQuickTitle(e.target.value)}
-                    placeholder="Add an idea"
+                    placeholder="Search a place or add an idea"
                     autoComplete="off"
                     className="min-h-[46px] min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
                   />
