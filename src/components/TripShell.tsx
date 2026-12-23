@@ -8,6 +8,7 @@ import { apiJson } from "./api";
 import { monthLabel } from "./city-theme";
 import { FindPlacesSheet } from "./FindPlacesSheet";
 import { HistorySheet } from "./HistorySheet";
+import { MemberAvatar } from "./MemberAvatar";
 import { ModalSheet, NipponLogoBadge } from "./StationBadge";
 import { useTrip } from "./TripProvider";
 
@@ -203,12 +204,7 @@ function NamePickerModal() {
               }`}
             >
               <span className="flex items-center gap-3 min-w-0">
-                <span
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-extrabold text-white"
-                  style={{ background: active ? "var(--tokyo)" : "var(--ink-muted)" }}
-                >
-                  {member.name.slice(0, 1).toUpperCase()}
-                </span>
+                <MemberAvatar name={member.name} size={32} />
                 <span className="truncate text-base font-semibold">{member.name}</span>
               </span>
               <span className="shrink-0 text-xs font-semibold text-[var(--ink-muted)]">
@@ -466,12 +462,7 @@ export function TripShell({ children }: { children: ReactNode }) {
               className="inline-flex min-h-[44px] max-w-[140px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-sm font-semibold text-[var(--ink)] active:scale-95"
               aria-label="Switch display name or lock app"
             >
-              <span
-                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white"
-                style={{ background: me ? "var(--tokyo)" : "var(--ink-muted)" }}
-              >
-                {me ? me.name.slice(0, 1).toUpperCase() : "?"}
-              </span>
+              <MemberAvatar name={me?.name} size={22} />
               <span className="truncate">{me ? me.name : "Pick name"}</span>
             </button>
           </div>
