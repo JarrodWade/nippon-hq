@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
-import type { City, ImportItem, TripDocument, TripFolderDocument } from "@/lib/contract";
+import type { City, ImportItem, TripFolderDocument } from "@/lib/contract";
 import { findCity, mentionedCity } from "@/lib/city-match";
 import { isCalendarDate } from "@/lib/dates";
+import { categoryForImportItems } from "@/lib/document-category";
 import { apiJson } from "./api";
 import { isPdfFile, prepareReceiptPhoto } from "./photo";
 import { BedIcon, PinIcon, PlaneIcon } from "./TripIcons";
@@ -35,7 +36,7 @@ export function ImportSheet({
   const [previewUrls, setPreviewUrls] = useState<string[]>([]);
   const [items, setItems] = useState<ImportItem[] | null>(null);
   const [picked, setPicked] = useState<boolean[]>([]);
-  const [sourceDocuments, setSourceDocuments] = useState<TripDocument[]>([]);
+  const [sourceDocuments, setSourceDocuments] = useState<TripFolderDocument[]>([]);
   const [busy, setBusy] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -81,14 +82,15 @@ export function ImportSheet({
     try {
       const form = new FormData();
       for (const doc of waitingDocuments) form.append("documentId", doc.id);
-      const res = await apiJson<{ items: ImportItem[]; documents?: TripDocument[] }>("/api/import", {
+      const res = await apiJson<{ items: ImportItem[]; documents?: TripFolderDocument[] }>("/api/import", {
         method: "POST",
         body: form,
       });
       setItems(res.items);
       setPicked(res.items.map(() => true));
-      setSourceDocuments(res.documents ?? []);
-      setNote("Review each booking, then save it on the trip or leave the file in Documents.");
+      setSourceDocuments(res.documents ?? waitingDocuments);
+      setNote("Review each booking, then save it on the trip. The file stays in Documents.");
+      void refresh();
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Could not read that.");
       setItems([]);
@@ -122,6 +124,7 @@ export function ImportSheet({
       for (const file of incoming) {
         prepared.push(isPdfFile(file) ? file : await prepareReceiptPhoto(file));
       }
+      setSourceDocuments([]);
       setFiles((current) => [...current, ...prepared]);
       setPreviewUrls((current) => [
         ...current,
@@ -175,9 +178,13 @@ export function ImportSheet({
     try {
       const form = new FormData();
       form.set("text", text);
-      for (const file of files) form.append("image", file, file.name);
-      if (exportFile) form.set("export", exportFile, exportFile.name);
-      const res = await apiJson<{ items: ImportItem[]; documents?: TripDocument[]; whatsapp?: boolean; truncated?: boolean }>(
+      if (sourceDocuments.length > 0) {
+        for (const doc of sourceDocuments) form.append("documentId", doc.id);
+      } else {
+        for (const file of files) form.append("image", file, file.name);
+        if (exportFile) form.set("export", exportFile, exportFile.name);
+      }
+      const res = await apiJson<{ items: ImportItem[]; documents?: TripFolderDocument[]; whatsapp?: boolean; truncated?: boolean }>(
         "/api/import",
         {
           method: "POST",
@@ -187,6 +194,7 @@ export function ImportSheet({
       setItems(res.items);
       setPicked(res.items.map(() => true));
       setSourceDocuments(res.documents ?? []);
+      void refresh();
       if (res.whatsapp && res.truncated) {
         setNote("This chat was long, so import read the latest messages.");
       } else if (res.whatsapp) {
@@ -199,11 +207,12 @@ export function ImportSheet({
     }
   };
 
-  const markFolder = async (status: "kept" | "placed") => {
-    for (const doc of waitingDocuments) {
+  const keepInDocuments = async (category: ReturnType<typeof categoryForImportItems>) => {
+    const docs = reviewingFolder ? waitingDocuments : sourceDocuments;
+    for (const doc of docs) {
       await apiJson(`/api/documents/${encodeURIComponent(doc.id)}`, {
         method: "PATCH",
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status: "kept", category }),
       });
     }
   };
@@ -215,7 +224,7 @@ export function ImportSheet({
     try {
       let lastChange: number | null = null;
       const existingFlights = [...(bootstrap?.flights ?? [])];
-      const attached = sourceDocuments;
+      const selected = items.filter((_, index) => picked[index]);
       for (const [index, item] of items.entries()) {
         if (!picked[index]) continue;
         if (item.kind === "flight") {
@@ -242,7 +251,6 @@ export function ImportSheet({
               confirmationUrl: item.url && /^https?:\/\//i.test(item.url) ? item.url : null,
               travelers: item.travelers ?? "",
               notes: item.notes,
-              documents: attached,
             }),
           });
           lastChange = res.changeId;
@@ -256,7 +264,7 @@ export function ImportSheet({
             arriveAt: item.arriveAt,
             confirmation: item.confirmation ?? "",
             confirmationUrl: null,
-            documents: attached,
+            documents: [],
             notes: item.notes,
             travelers: item.travelers ?? "",
             updatedBy: null,
@@ -277,7 +285,6 @@ export function ImportSheet({
               url: item.url && /^https?:\/\//i.test(item.url) ? item.url : null,
               confirmationUrl: item.url && /^https?:\/\//i.test(item.url) ? item.url : null,
               notes: item.notes,
-              documents: attached,
             }),
           });
           lastChange = res.changeId;
@@ -295,13 +302,12 @@ export function ImportSheet({
               area: item.area ?? "",
               notes: item.notes,
               url: item.url && /^https?:\/\//i.test(item.url) ? item.url : null,
-              documents: attached,
             }),
           });
           lastChange = res.changeId;
         }
       }
-      if (reviewingFolder) await markFolder(picked.some(Boolean) ? "placed" : "kept");
+      await keepInDocuments(categoryForImportItems(selected.length > 0 ? selected : items));
       toastUndo("Imported", lastChange);
       reset();
       onClose();
@@ -318,7 +324,7 @@ export function ImportSheet({
     setBusy(true);
     setErr(null);
     try {
-      await markFolder("kept");
+      await keepInDocuments(categoryForImportItems(items ?? []));
       reset();
       onClose();
       void refresh();
@@ -335,8 +341,8 @@ export function ImportSheet({
       title={reviewingFolder ? "Review documents" : "Import"}
       subtitle={
         reviewingFolder
-          ? "Place each booking on the trip, or leave the file in Documents."
-          : "Paste a confirmation or WhatsApp chat, or add an export, photos, or PDFs, then review before saving."
+          ? "Save each booking on the trip. The file stays in Documents under Stay, Flight, or Activity."
+          : "Paste a confirmation or WhatsApp chat, or add an export, photos, or PDFs, then review before saving. Files stay in Documents."
       }
       onClose={onClose}
     >
@@ -522,7 +528,6 @@ export function ImportSheet({
               onClick={() => {
                 setItems(null);
                 setPicked([]);
-                setSourceDocuments([]);
                 setErr(null);
                 setNote(null);
               }}

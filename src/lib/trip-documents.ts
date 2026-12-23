@@ -1,5 +1,6 @@
 import type { TripDocument, TripFolderDocument } from "./contract";
 import { sql } from "./db";
+import { isDocumentCategory, type DocumentCategory } from "./document-category";
 import { parseSavedEmail } from "./email-text";
 import { newId } from "./ids";
 import { extractPdfText } from "./pdf-text";
@@ -19,8 +20,11 @@ type DocumentRow = {
   kind: "file" | "email";
   body: string;
   status: "waiting" | "kept" | "placed";
+  category: string | null;
   created_at: string;
 };
+
+const DOCUMENT_SELECT = `id, image_id, name, mime, kind, body, status, category, created_at::text`;
 
 export function folderDocumentFromRow(row: DocumentRow, includeBody = false): TripFolderDocument {
   return {
@@ -28,7 +32,8 @@ export function folderDocumentFromRow(row: DocumentRow, includeBody = false): Tr
     name: row.name,
     mime: row.mime,
     kind: row.kind,
-    status: row.status,
+    status: row.status === "placed" ? "kept" : row.status,
+    category: isDocumentCategory(row.category) ? row.category : null,
     imageId: row.image_id,
     body: includeBody ? row.body : row.body.slice(0, BODY_PREVIEW_MAX),
     createdAt: row.created_at,
@@ -37,9 +42,9 @@ export function folderDocumentFromRow(row: DocumentRow, includeBody = false): Tr
 
 export async function listTripDocuments(): Promise<TripFolderDocument[]> {
   const rows = await sql<DocumentRow>(
-    `select id, image_id, name, mime, kind, body, status, created_at::text
+    `select ${DOCUMENT_SELECT}
      from trip_documents
-     where trip_id = $1 and deleted_at is null and status <> 'placed'
+     where trip_id = $1 and deleted_at is null
      order by created_at desc, id desc`,
     [currentTripId()],
   );
@@ -48,7 +53,7 @@ export async function listTripDocuments(): Promise<TripFolderDocument[]> {
 
 export async function getTripDocument(id: string): Promise<TripFolderDocument | null> {
   const rows = await sql<DocumentRow>(
-    `select id, image_id, name, mime, kind, body, status, created_at::text
+    `select ${DOCUMENT_SELECT}
      from trip_documents
      where id = $1 and trip_id = $2 and deleted_at is null`,
     [id, currentTripId()],
@@ -60,8 +65,11 @@ export async function addTripFile(input: {
   bytes: Buffer;
   mime: string;
   name: string;
+  status?: "waiting" | "kept";
+  category?: DocumentCategory | null;
 }): Promise<TripFolderDocument> {
-  await assertRoom();
+  const status = input.status ?? "waiting";
+  await assertRoom(status === "waiting");
   const imageId = await saveImage(input.mime, input.bytes, input.name);
   return insertDocument({
     imageId,
@@ -69,11 +77,20 @@ export async function addTripFile(input: {
     mime: input.mime,
     kind: "file",
     body: "",
+    status,
+    category: input.category ?? null,
   });
 }
 
-export async function addTripEmail(input: { name?: string; text: string; filename?: string }): Promise<TripFolderDocument> {
-  await assertRoom();
+export async function addTripEmail(input: {
+  name?: string;
+  text: string;
+  filename?: string;
+  status?: "waiting" | "kept";
+  category?: DocumentCategory | null;
+}): Promise<TripFolderDocument> {
+  const status = input.status ?? "waiting";
+  await assertRoom(status === "waiting");
   const parsed = parseSavedEmail(input.text, input.filename ?? input.name ?? "");
   const body = parsed.body.trim();
   if (!body) throw Object.assign(new Error("Paste the email text"), { status: 400 });
@@ -83,6 +100,8 @@ export async function addTripEmail(input: { name?: string; text: string; filenam
     mime: "text/plain",
     kind: "email",
     body: body.slice(0, EMAIL_BODY_MAX),
+    status,
+    category: input.category ?? null,
   });
 }
 
@@ -90,11 +109,22 @@ export async function setTripDocumentStatus(
   id: string,
   status: "waiting" | "kept" | "placed",
 ): Promise<TripFolderDocument | null> {
+  return updateTripDocument(id, { status: status === "placed" ? "kept" : status });
+}
+
+export async function updateTripDocument(
+  id: string,
+  patch: { status?: "waiting" | "kept" | "placed"; category?: DocumentCategory | null },
+): Promise<TripFolderDocument | null> {
+  const current = await getTripDocument(id);
+  if (!current) return null;
+  const status = patch.status === "placed" ? "kept" : (patch.status ?? current.status);
+  const category = patch.category === undefined ? current.category : patch.category;
   const rows = await sql<DocumentRow>(
-    `update trip_documents set status = $3
+    `update trip_documents set status = $3, category = $4
      where id = $1 and trip_id = $2 and deleted_at is null
-     returning id, image_id, name, mime, kind, body, status, created_at::text`,
-    [id, currentTripId(), status],
+     returning ${DOCUMENT_SELECT}`,
+    [id, currentTripId(), status, category],
   );
   return rows[0] ? folderDocumentFromRow(rows[0], true) : null;
 }
@@ -111,17 +141,20 @@ export async function deleteTripDocument(id: string): Promise<boolean> {
 
 export async function sourceDocumentsForImport(ids: string[]): Promise<{
   documents: TripDocument[];
+  folderDocuments: TripFolderDocument[];
   imageDataUrls: string[];
   pdfTexts: string[];
   emailTexts: string[];
 }> {
   const documents: TripDocument[] = [];
+  const folderDocuments: TripFolderDocument[] = [];
   const imageDataUrls: string[] = [];
   const pdfTexts: string[] = [];
   const emailTexts: string[] = [];
   for (const id of ids.slice(0, 8)) {
     const doc = await getTripDocument(id);
     if (!doc) continue;
+    folderDocuments.push(doc);
     if (doc.kind === "email") {
       emailTexts.push(doc.body);
       continue;
@@ -137,7 +170,7 @@ export async function sourceDocumentsForImport(ids: string[]): Promise<{
       if (text) pdfTexts.push(text);
     }
   }
-  return { documents, imageDataUrls, pdfTexts, emailTexts };
+  return { documents, folderDocuments, imageDataUrls, pdfTexts, emailTexts };
 }
 
 async function insertDocument(input: {
@@ -146,33 +179,47 @@ async function insertDocument(input: {
   mime: string;
   kind: "file" | "email";
   body: string;
+  status: "waiting" | "kept";
+  category: DocumentCategory | null;
 }): Promise<TripFolderDocument> {
   const id = newId();
   const name = input.name.trim().slice(0, 160) || (input.kind === "email" ? "Saved email" : "Document");
   await sql(
-    `insert into trip_documents (id, trip_id, image_id, name, mime, kind, body, status, created_by)
-     values ($1, $2, $3, $4, $5, $6, $7, 'waiting', $8)`,
-    [id, currentTripId(), input.imageId, name, input.mime, input.kind, input.body, currentUser().id],
+    `insert into trip_documents (id, trip_id, image_id, name, mime, kind, body, status, category, created_by)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+    [
+      id,
+      currentTripId(),
+      input.imageId,
+      name,
+      input.mime,
+      input.kind,
+      input.body,
+      input.status,
+      input.category,
+      currentUser().id,
+    ],
   );
   const saved = await getTripDocument(id);
   if (!saved) throw new Error("Could not save that document");
   return saved;
 }
 
-async function assertRoom(): Promise<void> {
+async function assertRoom(waiting: boolean): Promise<void> {
   const tripId = currentTripId();
   const total = await sql<{ n: string }>(
-    "select count(*)::text as n from trip_documents where trip_id = $1 and deleted_at is null and status <> 'placed'",
+    "select count(*)::text as n from trip_documents where trip_id = $1 and deleted_at is null",
     [tripId],
   );
   if (Number(total[0]?.n ?? 0) >= TRIP_DOCUMENT_MAX) {
     throw Object.assign(new Error("Documents folder is full"), { status: 429 });
   }
-  const waiting = await sql<{ n: string }>(
+  if (!waiting) return;
+  const waitingCount = await sql<{ n: string }>(
     "select count(*)::text as n from trip_documents where trip_id = $1 and deleted_at is null and status = 'waiting'",
     [tripId],
   );
-  if (Number(waiting[0]?.n ?? 0) >= WAITING_DOCUMENT_MAX) {
+  if (Number(waitingCount[0]?.n ?? 0) >= WAITING_DOCUMENT_MAX) {
     throw Object.assign(new Error("Review the waiting documents first"), { status: 429 });
   }
 }

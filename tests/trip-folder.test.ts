@@ -86,19 +86,26 @@ describe("trip documents folder", () => {
         }),
       );
       expect(preview.status).toBe(200);
-      const reviewed = (await preview.json()) as { items: { kind: string; title: string }[]; documents: { id: string }[] };
+      const reviewed = (await preview.json()) as {
+        items: { kind: string; title: string }[];
+        documents: { id: string; category: string | null }[];
+      };
       expect(reviewed.items[0]?.kind).toBe("hotel");
-      expect(reviewed.documents[0]?.id).toBe(saved.document.imageId);
+      expect(reviewed.documents[0]?.id).toBe(saved.document.id);
+      expect(reviewed.documents[0]?.category).toBe("stay");
 
       const kept = await patchDocument(
         new Request(`http://local/api/documents/${saved.document.id}`, {
           method: "PATCH",
           headers: mutateHeaders(cookie),
-          body: JSON.stringify({ status: "kept" }),
+          body: JSON.stringify({ status: "kept", category: "stay" }),
         }),
         { params: Promise.resolve({ id: saved.document.id }) },
       );
       expect(kept.status).toBe(200);
+      const keptBody = (await kept.json()) as { document: { status: string; category: string | null } };
+      expect(keptBody.document.status).toBe("kept");
+      expect(keptBody.document.category).toBe("stay");
 
       const tokyo = (await listCities()).find((city) => city.name === "Tokyo")!;
       const stay = await createStay(
@@ -108,13 +115,19 @@ describe("trip documents folder", () => {
           body: JSON.stringify({
             cityId: tokyo.id,
             name: "Park Hyatt Tokyo",
-            documents: [{ id: saved.document.imageId, name: saved.document.name, mime: saved.document.mime }],
+            checkIn: "2027-05-12",
+            checkOut: "2027-05-14",
           }),
         }),
       );
       expect(stay.status).toBe(200);
-      const created = (await stay.json()) as { stay: { documents: { id: string }[] } };
-      expect(created.stay.documents[0]?.id).toBe(saved.document.imageId);
+      const created = (await stay.json()) as { stay: { documents: { id: string }[]; checkIn: string | null } };
+      expect(created.stay.documents).toEqual([]);
+      expect(created.stay.checkIn).toBe("2027-05-12");
+
+      const opened = await bootstrap(new Request("http://local/api/bootstrap", { headers: readHeaders(cookie) }));
+      const folder = (await opened.json()) as { documents: { id: string; status: string; category: string | null }[] };
+      expect(folder.documents.some((doc) => doc.id === saved.document.id && doc.category === "stay")).toBe(true);
     } finally {
       if (previous === undefined) delete process.env.XAI_API_KEY;
       else process.env.XAI_API_KEY = previous;
@@ -136,9 +149,47 @@ describe("trip documents folder", () => {
         }),
       );
       expect(response.status).toBe(200);
-      const body = (await response.json()) as { items: { kind: string }[]; documents: { mime: string }[] };
+      const body = (await response.json()) as {
+        items: { kind: string }[];
+        documents: { id: string; mime: string; status: string; category: string | null }[];
+      };
       expect(body.items[0]?.kind).toBe("hotel");
       expect(body.documents[0]?.mime).toBe("application/pdf");
+      expect(body.documents[0]?.status).toBe("kept");
+      expect(body.documents[0]?.category).toBe("stay");
+
+      const opened = await bootstrap(new Request("http://local/api/bootstrap", { headers: readHeaders(cookie) }));
+      const folder = (await opened.json()) as { documents: { id: string; mime: string; category: string | null }[] };
+      expect(folder.documents.some((doc) => doc.id === body.documents[0]?.id && doc.category === "stay")).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.XAI_API_KEY;
+      else process.env.XAI_API_KEY = previous;
+    }
+  });
+
+  it("saves a pasted flight email in Documents under Flight", async () => {
+    const cookie = await openTestSession("Jarrod");
+    const previous = process.env.XAI_API_KEY;
+    delete process.env.XAI_API_KEY;
+    try {
+      const form = new FormData();
+      form.set("text", "NH 61 HND CTS");
+      const response = await importPreview(
+        new Request("http://local/api/import", {
+          method: "POST",
+          headers: { "sec-fetch-site": "same-origin", cookie, "x-nippon-trip": "trip-nippon-v3" },
+          body: form,
+        }),
+      );
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        items: { kind: string }[];
+        documents: { kind: string; category: string | null; status: string }[];
+      };
+      expect(body.items[0]?.kind).toBe("flight");
+      expect(body.documents[0]?.kind).toBe("email");
+      expect(body.documents[0]?.category).toBe("flight");
+      expect(body.documents[0]?.status).toBe("kept");
     } finally {
       if (previous === undefined) delete process.env.XAI_API_KEY;
       else process.env.XAI_API_KEY = previous;

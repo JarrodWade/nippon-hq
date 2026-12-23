@@ -43,6 +43,7 @@ export const tripFolderDocumentSchema = z.object({
   mime: z.string(),
   kind: z.enum(["file", "email"]),
   status: z.enum(["waiting", "kept", "placed"]),
+  category: z.enum(["stay", "flight", "activity"]).nullable(),
   imageId: z.string().nullable(),
   body: z.string(),
   createdAt: z.string(),

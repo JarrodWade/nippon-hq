@@ -2,14 +2,19 @@
 
 import { useState } from "react";
 import type { TripFolderDocument } from "@/lib/contract";
+import { DOCUMENT_CATEGORIES, documentCategoryLabel, type DocumentCategory } from "@/lib/document-category";
 import { isImageDocument } from "@/lib/documents";
 import { apiJson } from "./api";
 import { isPdfFile, prepareTripPhoto } from "./photo";
 import { ModalSheet } from "./StationBadge";
-import { FolderIcon, SectionLabel } from "./TripIcons";
+import { BedIcon, FolderIcon, PinIcon, PlaneIcon, SectionLabel } from "./TripIcons";
 import { useTrip } from "./TripProvider";
 
 const DOCUMENT_ACCEPT = "image/jpeg,image/png,image/webp,application/pdf,.pdf,.eml,.txt,text/plain,message/rfc822";
+
+function keptDocuments(documents: TripFolderDocument[]): TripFolderDocument[] {
+  return documents.filter((doc) => doc.status === "kept" || doc.status === "placed");
+}
 
 export function DocumentsFolder({
   documents,
@@ -21,7 +26,7 @@ export function DocumentsFolder({
   const { requireMember, refresh } = useTrip();
   const [open, setOpen] = useState(false);
   const waiting = documents.filter((doc) => doc.status === "waiting");
-  const kept = documents.filter((doc) => doc.status === "kept");
+  const kept = keptDocuments(documents);
 
   return (
     <section className="mt-4">
@@ -74,7 +79,7 @@ function DocumentsSheet({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const waiting = documents.filter((doc) => doc.status === "waiting");
-  const kept = documents.filter((doc) => doc.status === "kept");
+  const kept = keptDocuments(documents);
 
   if (!open) return null;
 
@@ -138,7 +143,7 @@ function DocumentsSheet({
     <ModalSheet
       open
       title="Documents"
-      subtitle="PDFs, photos, and saved emails for this trip. Review places a booking, or leave the file here."
+      subtitle="PDFs, photos, and saved emails for this trip. Hotel files sit under Stay, flights under Flight, and bookings under Activity."
       onClose={onClose}
     >
       <div className="space-y-3">
@@ -217,7 +222,16 @@ function DocumentsSheet({
         ) : null}
         {err ? <p className="text-sm text-[var(--danger)]">{err}</p> : null}
         <DocumentList title="Waiting for review" documents={waiting} onRemove={remove} />
-        <DocumentList title="In Documents" documents={kept} onRemove={remove} />
+        {DOCUMENT_CATEGORIES.map((category) => (
+          <DocumentList
+            key={category}
+            title={documentCategoryLabel(category)}
+            category={category}
+            documents={kept.filter((doc) => doc.category === category)}
+            onRemove={remove}
+          />
+        ))}
+        <DocumentList title="Other" documents={kept.filter((doc) => !doc.category)} onRemove={remove} />
         {waiting.length === 0 && kept.length === 0 ? (
           <p className="text-sm text-[var(--ink-muted)]">No documents yet. Add a PDF, photo, or email.</p>
         ) : null}
@@ -226,22 +240,37 @@ function DocumentsSheet({
   );
 }
 
+function CategoryIcon({ category }: { category?: DocumentCategory }) {
+  if (category === "stay") return <BedIcon className="h-3.5 w-3.5" />;
+  if (category === "flight") return <PlaneIcon className="h-3.5 w-3.5" />;
+  if (category === "activity") return <PinIcon className="h-3.5 w-3.5" />;
+  return null;
+}
+
 function DocumentList({
   title,
   documents,
   onRemove,
+  category,
 }: {
   title: string;
   documents: TripFolderDocument[];
   onRemove: (id: string) => Promise<void>;
+  category?: DocumentCategory;
 }) {
   if (documents.length === 0) return null;
   return (
     <div>
-      <p className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">{title}</p>
+      <p className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+        <CategoryIcon category={category} />
+        {title}
+      </p>
       <ul className="mt-2 space-y-2">
         {documents.map((doc) => (
           <li key={doc.id} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2">
+            {doc.category ? (
+              <p className="mb-1 text-xs font-semibold text-[var(--ink-muted)]">{documentCategoryLabel(doc.category)}</p>
+            ) : null}
             {doc.imageId && isImageDocument({ id: doc.imageId, name: doc.name, mime: doc.mime }) ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
