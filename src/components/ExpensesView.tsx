@@ -176,7 +176,7 @@ export function ExpensesView() {
   }, [expenses]);
 
   return (
-    <main className="flex-1 safe-x pt-4 pb-10">
+    <main className="flex-1 safe-x pt-4 pb-28">
       <div>
         <h1 className="text-xl font-extrabold tracking-tight text-[var(--ink)]">Expenses</h1>
       </div>
@@ -211,7 +211,7 @@ export function ExpensesView() {
         </div>
       </div>
 
-      <div className="-mx-1 mt-3.5 flex gap-1.5 overflow-x-auto px-1 pb-1 no-scrollbar">
+      <div className="mt-3.5 flex flex-wrap gap-1.5">
         {FILTERS.map((f) => {
           const active = filter === f.key;
           return (

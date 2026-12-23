@@ -249,7 +249,7 @@ export function ChatView() {
                               type="button"
                               disabled={Boolean(done)}
                               onClick={() => void runAction(action)}
-                              className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 text-xs font-bold text-[var(--ink)] disabled:opacity-50"
+                              className="min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 text-xs font-bold text-[var(--ink)] disabled:opacity-50"
                             >
                               {done ?? action.label}
                             </button>

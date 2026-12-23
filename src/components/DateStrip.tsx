@@ -49,7 +49,7 @@ export function DateStrip({
             aria-selected={active}
             aria-label={heading.dateLabel ? `${heading.primary}, ${heading.dateLabel}` : heading.primary}
             onClick={() => onPick(day)}
-            className={`flex min-h-[56px] min-w-[48px] shrink-0 flex-col items-center justify-center rounded-2xl border px-2 py-1.5 ${
+            className={`flex min-h-[56px] min-w-[48px] shrink-0 flex-col items-center justify-center rounded-2xl border px-2 py-1.5 transition active:scale-[0.97] ${
               active
                 ? "border-transparent text-white"
                 : isToday

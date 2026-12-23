@@ -195,7 +195,7 @@ export function ModalSheet({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-[2px] sm:items-center sm:p-4"
+      className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
@@ -208,7 +208,7 @@ export function ModalSheet({
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className="max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-t-3xl border-t border-[var(--border)] bg-[var(--bg)] shadow-2xl focus:outline-none sm:rounded-3xl sm:border safe-bottom"
+        className="sheet-panel max-h-[min(96dvh,calc(100dvh-env(safe-area-inset-top,0px)-8px))] w-full max-w-xl overflow-y-auto rounded-t-3xl border-t border-[var(--border)] bg-[var(--bg)] shadow-2xl focus:outline-none sm:rounded-3xl sm:border safe-bottom"
       >
         <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--bg)]/95 px-5 py-3.5 backdrop-blur-md">
           <div className="min-w-0">
@@ -232,7 +232,7 @@ export function ModalSheet({
             </button>
           ) : null}
         </div>
-        <div className="px-5 py-4">{children}</div>
+        <div className="px-5 py-4 pb-6">{children}</div>
       </div>
     </div>
   );

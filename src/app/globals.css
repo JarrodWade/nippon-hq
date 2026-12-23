@@ -60,6 +60,14 @@ body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overscroll-behavior-y: none;
+  scroll-padding-top: calc(env(safe-area-inset-top, 0px) + 7.25rem);
+}
+
+button,
+a,
+[role="tab"] {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* Keep inputs >= 16px so iOS Safari never auto-zooms on focus */
@@ -102,6 +110,45 @@ select:focus-visible,
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+.sheet-backdrop {
+  animation: sheet-fade 180ms ease-out;
+}
+
+.sheet-panel {
+  animation: sheet-up 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.collapse-panel {
+  display: grid;
+  transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.collapse-panel[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+
+.collapse-panel[data-open="false"] {
+  grid-template-rows: 0fr;
+}
+
+.collapse-panel > div {
+  overflow: hidden;
+}
+
+.collapse-panel[data-open="true"] > div {
+  overflow: visible;
+}
+
+@keyframes sheet-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes sheet-up {
+  from { transform: translateY(18px); opacity: 0.72; }
+  to { transform: translateY(0); opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {

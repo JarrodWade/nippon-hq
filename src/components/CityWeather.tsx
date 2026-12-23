@@ -159,33 +159,37 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
         <p className="text-sm text-[var(--ink-muted)]">Weather unavailable</p>
       ) : null}
 
-      {openDays && shown ? (
-        <div className="mt-1 space-y-2">
-          {shown.days.length > 0 ? (
-            <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 no-scrollbar">
-              {shown.days.slice(0, 7).map((day) => (
-                <div
-                  key={day.date}
-                  className="flex min-w-[64px] shrink-0 flex-col items-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-2 py-2 text-center"
-                >
-                  <span className="text-[11px] font-semibold text-[var(--ink-muted)]">{formatShortDay(day.date)}</span>
-                  <span className="mt-1 text-xs font-bold tabular-nums text-[var(--ink)]">
-                    {formatTemp(day.highC)}
-                    <span className="font-normal text-[var(--ink-muted)]">/{formatTemp(day.lowC)}</span>
-                  </span>
-                  <span className="mt-0.5 text-[10px] text-[var(--ink-muted)]">{describeWmoCode(day.weatherCode)}</span>
-                </div>
-              ))}
-            </div>
-          ) : null}
-          {shown.typical ? (
-            <p className="text-xs text-[var(--ink-muted)]">
-              Average for {shown.typical.monthLabel}: {formatTemp(shown.typical.highC)} / {formatTemp(shown.typical.lowC)}
-              {shown.typical.precipitationMm ? ` · ${Math.round(shown.typical.precipitationMm)} mm rain` : ""}
-            </p>
-          ) : null}
+      {shown ? (
+        <div className="collapse-panel" data-open={openDays ? "true" : "false"}>
+          <div className="mt-1 space-y-2">
+            {shown.days.length > 0 ? (
+              <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 no-scrollbar">
+                {shown.days.slice(0, 7).map((day) => (
+                  <div
+                    key={day.date}
+                    className="flex min-w-[64px] shrink-0 flex-col items-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-2 py-2 text-center"
+                  >
+                    <span className="text-[11px] font-semibold text-[var(--ink-muted)]">{formatShortDay(day.date)}</span>
+                    <span className="mt-1 text-xs font-bold tabular-nums text-[var(--ink)]">
+                      {formatTemp(day.highC)}
+                      <span className="font-normal text-[var(--ink-muted)]">/{formatTemp(day.lowC)}</span>
+                    </span>
+                    <span className="mt-0.5 text-[10px] text-[var(--ink-muted)]">{describeWmoCode(day.weatherCode)}</span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {shown.typical ? (
+              <p className="text-xs text-[var(--ink-muted)]">
+                Average for {shown.typical.monthLabel}: {formatTemp(shown.typical.highC)} / {formatTemp(shown.typical.lowC)}
+                {shown.typical.precipitationMm ? ` · ${Math.round(shown.typical.precipitationMm)} mm rain` : ""}
+              </p>
+            ) : null}
+          </div>
         </div>
-      ) : shown?.typical && !openDays ? (
+      ) : null}
+
+      {shown?.typical && !openDays ? (
         <p className="text-xs text-[var(--ink-muted)]">
           Average for {shown.typical.monthLabel}: {formatTemp(shown.typical.highC)} / {formatTemp(shown.typical.lowC)}
         </p>
@@ -201,7 +205,7 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
           {locating ? "Finding..." : "Where I am"}
         </button>
         <p className="text-[11px] leading-snug text-[var(--ink-muted)]">
-          Your rounded location goes to Open-Meteo for this. It isn&apos;t saved.
+          Location isn&apos;t saved.
         </p>
       </div>
       {hereError ? (

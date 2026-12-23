@@ -13,7 +13,7 @@ type PhotoDraft = {
 };
 
 export function ChatComposer({
-  placeholder = "Ask, plan, or log an expense",
+  placeholder = "Ask or log an expense",
   onSent,
 }: {
   placeholder?: string;
@@ -166,7 +166,7 @@ export function ChatComposer({
               type="button"
               onClick={() => setError(null)}
               aria-label="Dismiss send error"
-              className="shrink-0 px-1.5 font-bold"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center font-bold"
             >
               ×
             </button>

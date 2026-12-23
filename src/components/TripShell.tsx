@@ -509,7 +509,7 @@ export function TripShell({ children }: { children: ReactNode }) {
           role="status"
           aria-live="polite"
           className={`fixed right-4 left-4 z-40 mx-auto max-w-md ${
-            pathname.startsWith("/chat") || pathname.startsWith("/expenses") ? "bottom-24" : "bottom-6"
+            pathname.startsWith("/chat") ? "bottom-24" : "bottom-6"
           }`}
         >
           <div

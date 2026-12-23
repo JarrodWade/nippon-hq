@@ -55,7 +55,12 @@ function demoImport(text: string, cities: City[]): ImportItem[] {
   const items: ImportItem[] = [];
   const hotel = text.match(/(?:hotel|stay|inn)\s*[:\-]?\s*([^\n]+)/i);
   if (hotel?.[1]) {
-    const title = hotel[1].trim().slice(0, 160);
+    const title = hotel[1]
+      .trim()
+      .replace(/,?\s*check-?in\b.*$/i, "")
+      .replace(/,?\s*check-?out\b.*$/i, "")
+      .replace(/[,\s]+$/, "")
+      .slice(0, 160) || hotel[1].trim().slice(0, 160);
     const dates = [...text.matchAll(/\b(20\d{2}-\d{2}-\d{2})\b/g)].map((match) => match[1]!);
     items.push(
       blankItem({
