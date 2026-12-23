@@ -136,17 +136,17 @@ export function formatDayHeading(dayNumber: number, startDate: string | null): {
   primary: string;
   dateLabel: string | null;
 } {
-  const primary = `Day ${dayNumber}`;
+  const dayLabel = `Day ${dayNumber}`;
   const base = parseUtcDate(startDate);
-  if (!base) return { primary, dateLabel: null };
+  if (!base) return { primary: dayLabel, dateLabel: null };
   base.setUTCDate(base.getUTCDate() + (dayNumber - 1));
-  const dateLabel = new Intl.DateTimeFormat("en-US", {
+  const primary = new Intl.DateTimeFormat("en-US", {
     weekday: "short",
     month: "short",
     day: "numeric",
     timeZone: "UTC",
   }).format(base);
-  return { primary, dateLabel };
+  return { primary, dateLabel: dayLabel };
 }
 
 export function formatStationNumber(dayNumber: number): string {

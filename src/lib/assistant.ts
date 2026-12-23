@@ -1,4 +1,6 @@
 import {
+  flightCreateSchema,
+  flightPatchSchema,
   ideaCategorySchema,
   type ChatAction,
   type City,
@@ -8,6 +10,7 @@ import { findCity, noSuchCity } from "./city-match";
 import { demoReply } from "./demo";
 import { buildPayload, createDraft } from "./expenses";
 import { LLM_LIMIT_MESSAGE, reserveLlmCall } from "./llm-budget";
+import { createFlight, deleteFlight, listFlights, updateFlight } from "./flights";
 import {
   createCity,
   createIdea,
@@ -36,6 +39,9 @@ const WRITE_TOOLS = new Set([
   "update_city",
   "add_hotel",
   "update_hotel",
+  "add_flight",
+  "update_flight",
+  "remove_flight",
   "create_expense_draft",
 ]);
 
@@ -43,7 +49,7 @@ const tools: XaiTool[] = [
   {
     type: "function",
     name: "read_trip",
-    description: "Read cities, hotels and ideas. Pass a city name to limit the result.",
+    description: "Read cities, hotels, flights and ideas. Pass a city name to limit the result.",
     parameters: { type: "object", properties: { city: { type: "string" } } },
   },
   {
@@ -165,6 +171,55 @@ const tools: XaiTool[] = [
   },
   {
     type: "function",
+    name: "add_flight",
+    description: "Add a flight to the trip.",
+    parameters: {
+      type: "object",
+      properties: {
+        airline: { type: "string" },
+        flightNumber: { type: "string" },
+        fromPlace: { type: "string" },
+        toPlace: { type: "string" },
+        departAt: { type: "string" },
+        arriveAt: { type: "string" },
+        confirmation: { type: "string" },
+        confirmationUrl: { type: "string" },
+        travelers: { type: "string" },
+        notes: { type: "string" },
+      },
+      required: ["fromPlace", "toPlace"],
+    },
+  },
+  {
+    type: "function",
+    name: "update_flight",
+    description: "Update a flight by id.",
+    parameters: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        airline: { type: "string" },
+        flightNumber: { type: "string" },
+        fromPlace: { type: "string" },
+        toPlace: { type: "string" },
+        departAt: { type: ["string", "null"] },
+        arriveAt: { type: ["string", "null"] },
+        confirmation: { type: "string" },
+        confirmationUrl: { type: ["string", "null"] },
+        travelers: { type: "string" },
+        notes: { type: "string" },
+      },
+      required: ["id"],
+    },
+  },
+  {
+    type: "function",
+    name: "remove_flight",
+    description: "Remove a flight by id.",
+    parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+  },
+  {
+    type: "function",
     name: "create_expense_draft",
     description: "Create an expense draft for a person to confirm. Never send it. Never invent amounts.",
     parameters: {
@@ -230,7 +285,13 @@ async function resolveCity(name: string | undefined, cities: City[]): Promise<Ci
   return city;
 }
 
-function tripSnapshot(cities: City[], hotels: Awaited<ReturnType<typeof listStays>>, ideas: Idea[], city?: City) {
+function tripSnapshot(
+  cities: City[],
+  hotels: Awaited<ReturnType<typeof listStays>>,
+  ideas: Idea[],
+  flights: Awaited<ReturnType<typeof listFlights>>,
+  city?: City,
+) {
   const cityIds = city ? new Set([city.id]) : null;
   return {
     cities: (city ? [city] : cities).map((row) => ({
@@ -252,6 +313,20 @@ function tripSnapshot(cities: City[], hotels: Awaited<ReturnType<typeof listStay
         checkOut: stay.checkOut,
         notes: stay.notes,
       })),
+    flights: city
+      ? []
+      : flights.map((flight) => ({
+          id: flight.id,
+          airline: flight.airline,
+          flightNumber: flight.flightNumber,
+          fromPlace: flight.fromPlace,
+          toPlace: flight.toPlace,
+          departAt: flight.departAt,
+          arriveAt: flight.arriveAt,
+          confirmation: flight.confirmation,
+          travelers: flight.travelers,
+          notes: flight.notes,
+        })),
     ideas: ideas
       .filter((idea) => !cityIds || idea.cityId === city?.id || idea.cityId === null)
       .map((idea) => ({
@@ -283,7 +358,7 @@ async function runTool(
       if (!matched) return { result: { error: noSuchCity(cities, args.city) } };
       city = matched;
     }
-    return { result: tripSnapshot(cities, await listStays(), await listIdeas(null), city) };
+    return { result: tripSnapshot(cities, await listStays(), await listIdeas(null), await listFlights(), city) };
   }
 
   if (name === "read_weather") {
@@ -486,6 +561,82 @@ async function runTool(
     return { result: updated.value, action: undoAction(updated.changeId) };
   }
 
+  if (name === "add_flight") {
+    const args = z
+      .object({
+        airline: z.string().optional(),
+        flightNumber: z.string().optional(),
+        fromPlace: z.string(),
+        toPlace: z.string(),
+        departAt: z.string().optional(),
+        arriveAt: z.string().optional(),
+        confirmation: z.string().optional(),
+        confirmationUrl: z.string().optional(),
+        travelers: z.string().optional(),
+        notes: z.string().optional(),
+      })
+      .parse(raw);
+    const created = await createFlight(
+      flightCreateSchema.parse({
+        airline: args.airline,
+        flightNumber: args.flightNumber,
+        fromPlace: args.fromPlace,
+        toPlace: args.toPlace,
+        departAt: args.departAt ?? null,
+        arriveAt: args.arriveAt ?? null,
+        confirmation: args.confirmation,
+        confirmationUrl: args.confirmationUrl ?? null,
+        travelers: args.travelers,
+        notes: args.notes,
+      }),
+      actor(me),
+    );
+    return { result: created.value, action: undoAction(created.changeId) };
+  }
+
+  if (name === "update_flight") {
+    const args = z
+      .object({
+        id: z.string(),
+        airline: z.string().optional(),
+        flightNumber: z.string().optional(),
+        fromPlace: z.string().optional(),
+        toPlace: z.string().optional(),
+        departAt: z.string().nullable().optional(),
+        arriveAt: z.string().nullable().optional(),
+        confirmation: z.string().optional(),
+        confirmationUrl: z.string().nullable().optional(),
+        travelers: z.string().optional(),
+        notes: z.string().optional(),
+      })
+      .parse(raw);
+    const updated = await updateFlight(
+      args.id,
+      flightPatchSchema.parse({
+        airline: args.airline,
+        flightNumber: args.flightNumber,
+        fromPlace: args.fromPlace,
+        toPlace: args.toPlace,
+        departAt: args.departAt,
+        arriveAt: args.arriveAt,
+        confirmation: args.confirmation,
+        confirmationUrl: args.confirmationUrl,
+        travelers: args.travelers,
+        notes: args.notes,
+      }),
+      actor(me),
+    );
+    if (!updated) return { result: { error: "Flight not found" } };
+    return { result: updated.value, action: undoAction(updated.changeId) };
+  }
+
+  if (name === "remove_flight") {
+    const args = z.object({ id: z.string() }).parse(raw);
+    const gone = await deleteFlight(args.id, actor(me));
+    if (!gone) return { result: { error: "Flight not found" } };
+    return { result: { ok: true }, action: undoAction(gone.changeId) };
+  }
+
   if (name === "create_expense_draft") {
     const args = z
       .object({
@@ -524,7 +675,13 @@ async function runTool(
 }
 
 async function tripBrief(): Promise<string> {
-  const [trip, cities, hotels, ideas] = await Promise.all([getTrip(), listCities(), listStays(), listIdeas(null)]);
+  const [trip, cities, hotels, ideas, flights] = await Promise.all([
+    getTrip(),
+    listCities(),
+    listStays(),
+    listIdeas(null),
+    listFlights(),
+  ]);
   const cityName = (id: string | null) => cities.find((city) => city.id === id)?.name ?? "the whole trip";
   const lines = [
     `Trip: ${trip.name}. ${trip.windowNote}`.trim(),
@@ -541,6 +698,15 @@ async function tripBrief(): Promise<string> {
         .map((stay) => {
           const dates = stay.checkIn ? `${stay.checkIn} to ${stay.checkOut ?? "open"}` : "dates not set";
           return `${stay.name} in ${cityName(stay.cityId)} (${dates})`;
+        })
+        .join("; ") || "none yet"
+    }.`,
+    `Flights: ${
+      flights
+        .map((flight) => {
+          const code = [flight.airline, flight.flightNumber].filter(Boolean).join(" ");
+          const when = flight.departAt ? ` ${flight.departAt}` : "";
+          return `${code ? `${code} ` : ""}${flight.fromPlace} to ${flight.toPlace}${when}`;
         })
         .join("; ") || "none yet"
     }.`,

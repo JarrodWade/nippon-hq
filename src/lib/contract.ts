@@ -60,6 +60,8 @@ export const staySchema = z.object({
   checkOut: z.string().nullable(),
   url: z.string().nullable(),
   mapUrl: z.string().nullable(),
+  confirmationUrl: z.string().nullable(),
+  confirmationImageId: z.string().nullable(),
   notes: z.string(),
   updatedBy: z.string().nullable(),
 });
@@ -83,6 +85,7 @@ export const ideaSchema = z.object({
   mapUrl: z.string().nullable(),
   reservationUrl: z.string().nullable(),
   ticketUrl: z.string().nullable(),
+  confirmationImageId: z.string().nullable(),
   day: z.number().int().nullable(),
   startTime: z.string().nullable(),
   sortOrder: z.number().int(),
@@ -220,6 +223,22 @@ export const appStatusSchema = z.object({
 });
 export type AppStatus = z.infer<typeof appStatusSchema>;
 
+export const flightSchema = z.object({
+  id: z.string(),
+  airline: z.string(),
+  flightNumber: z.string(),
+  fromPlace: z.string(),
+  toPlace: z.string(),
+  departAt: z.string().nullable(),
+  arriveAt: z.string().nullable(),
+  confirmation: z.string(),
+  confirmationUrl: z.string().nullable(),
+  notes: z.string(),
+  travelers: z.string(),
+  updatedBy: z.string().nullable(),
+});
+export type Flight = z.infer<typeof flightSchema>;
+
 export const bootstrapSchema = z.object({
   trip: tripSchema,
   members: z.array(memberSchema),
@@ -227,6 +246,7 @@ export const bootstrapSchema = z.object({
   cities: z.array(citySchema),
   stays: z.array(staySchema),
   ideas: z.array(ideaSchema),
+  flights: z.array(flightSchema),
   status: appStatusSchema,
 });
 export type Bootstrap = z.infer<typeof bootstrapSchema>;
@@ -269,6 +289,8 @@ const stayFields = {
   checkOut: calendarDateSchema.nullable().optional(),
   url: httpUrlSchema.nullable().optional(),
   mapUrl: httpUrlSchema.nullable().optional(),
+  confirmationUrl: httpUrlSchema.nullable().optional(),
+  confirmationImageId: z.string().max(80).nullable().optional(),
   notes: z.string().max(4000).optional(),
 };
 export const stayCreateSchema = z.object(stayFields);
@@ -286,6 +308,7 @@ const ideaFields = {
   mapUrl: httpUrlSchema.nullable().optional(),
   reservationUrl: httpUrlSchema.nullable().optional(),
   ticketUrl: httpUrlSchema.nullable().optional(),
+  confirmationImageId: z.string().max(80).nullable().optional(),
   day: z.number().int().min(1).max(CITY_DAYS_MAX).nullable().optional(),
   startTime: z
     .string()
@@ -298,6 +321,44 @@ export const ideaCreateSchema = z.object(ideaFields);
 export const ideaPatchSchema = z.object(ideaFields).partial();
 export type IdeaCreate = z.infer<typeof ideaCreateSchema>;
 export type IdeaPatch = z.infer<typeof ideaPatchSchema>;
+
+const flightFields = {
+  airline: z.string().max(80).optional(),
+  flightNumber: z.string().max(20).optional(),
+  fromPlace: z.string().trim().min(1).max(80),
+  toPlace: z.string().trim().min(1).max(80),
+  departAt: z.string().max(40).nullable().optional(),
+  arriveAt: z.string().max(40).nullable().optional(),
+  confirmation: z.string().max(80).optional(),
+  confirmationUrl: httpUrlSchema.nullable().optional(),
+  notes: z.string().max(4000).optional(),
+  travelers: z.string().max(200).optional(),
+};
+export const flightCreateSchema = z.object(flightFields);
+export const flightPatchSchema = z.object(flightFields).partial();
+export type FlightCreate = z.infer<typeof flightCreateSchema>;
+export type FlightPatch = z.infer<typeof flightPatchSchema>;
+
+export const importItemSchema = z.object({
+  kind: z.enum(["hotel", "idea", "flight"]),
+  title: z.string(),
+  city: z.string().nullable(),
+  notes: z.string(),
+  url: z.string().nullable(),
+  checkIn: z.string().nullable(),
+  checkOut: z.string().nullable(),
+  category: ideaCategorySchema.nullable(),
+  area: z.string().nullable(),
+  airline: z.string().nullable(),
+  flightNumber: z.string().nullable(),
+  fromPlace: z.string().nullable(),
+  toPlace: z.string().nullable(),
+  departAt: z.string().nullable(),
+  arriveAt: z.string().nullable(),
+  confirmation: z.string().nullable(),
+  travelers: z.string().nullable(),
+});
+export type ImportItem = z.infer<typeof importItemSchema>;
 
 export const voteBodySchema = z.object({
   vote: z.union([z.literal(-1), z.literal(0), z.literal(1)]),

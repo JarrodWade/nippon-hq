@@ -10,7 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { Bootstrap, City, Expense, Idea, Member, Stay, Trip } from "@/lib/contract";
+import type { Bootstrap, City, Expense, Flight, Idea, Member, Stay, Trip } from "@/lib/contract";
 import { ApiClientError, apiJson } from "./api";
 
 export type ToastAction = {

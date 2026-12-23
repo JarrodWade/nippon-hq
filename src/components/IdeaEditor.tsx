@@ -42,6 +42,7 @@ export function IdeaEditor({
   const [mapUrl, setMapUrl] = useState("");
   const [reservationUrl, setReservationUrl] = useState("");
   const [ticketUrl, setTicketUrl] = useState("");
+  const [confirmationImageId, setConfirmationImageId] = useState<string | null>(null);
   const [startTime, setStartTime] = useState("");
   const [day, setDay] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
@@ -66,6 +67,7 @@ export function IdeaEditor({
     setMapUrl(row.mapUrl ?? "");
     setReservationUrl(row.reservationUrl ?? "");
     setTicketUrl(row.ticketUrl ?? "");
+    setConfirmationImageId(row.confirmationImageId);
     setStartTime(row.startTime ?? "");
     setDay(row.day);
     setErr(null);
@@ -121,6 +123,7 @@ export function IdeaEditor({
             mapUrl: safeMap,
             reservationUrl: safeRes,
             ticketUrl: safeTicket,
+            confirmationImageId,
             startTime: time || null,
             day: cityId ? day : null,
           }),
@@ -350,6 +353,30 @@ export function IdeaEditor({
             onChange={(e) => setTicketUrl(e.target.value)}
             className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
           />
+        </div>
+        <div>
+          <label htmlFor="idea-confirm-photo" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+            Confirmation photo
+          </label>
+          <input
+            id="idea-confirm-photo"
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            className="mt-1.5 block w-full text-sm"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              const form = new FormData();
+              form.set("image", file, file.name);
+              void apiJson<{ id: string }>("/api/images", { method: "POST", body: form })
+                .then((res) => setConfirmationImageId(res.id))
+                .catch((error: unknown) => setErr(error instanceof Error ? error.message : "Could not save photo."));
+            }}
+          />
+          {confirmationImageId ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={`/api/images/${encodeURIComponent(confirmationImageId)}`} alt="" className="mt-2 max-h-32 max-w-full rounded-xl object-contain" />
+          ) : null}
         </div>
 
         <div className="flex gap-2.5 pt-1">

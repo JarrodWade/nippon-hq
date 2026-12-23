@@ -82,11 +82,14 @@ type StayRow = {
   check_out: string | null;
   url: string | null;
   map_url: string | null;
+  confirmation_url: string | null;
+  confirmation_image_id: string | null;
   notes: string;
   updated_by: string | null;
 };
 
-const STAYS = `select s.id, s.city_id, s.name, s.check_in::text, s.check_out::text, s.url, s.map_url, s.notes, s.updated_by
+const STAYS = `select s.id, s.city_id, s.name, s.check_in::text, s.check_out::text, s.url, s.map_url,
+    s.confirmation_url, s.confirmation_image_id, s.notes, s.updated_by
   from stays s join cities c on c.id = s.city_id and c.deleted_at is null
   where s.deleted_at is null`;
 
@@ -99,6 +102,8 @@ function mapStay(row: StayRow): Stay {
     checkOut: row.check_out,
     url: row.url,
     mapUrl: row.map_url,
+    confirmationUrl: row.confirmation_url,
+    confirmationImageId: row.confirmation_image_id,
     notes: row.notes,
     updatedBy: row.updated_by,
   };
@@ -124,6 +129,7 @@ type IdeaRow = {
   map_url: string | null;
   reservation_url: string | null;
   ticket_url: string | null;
+  confirmation_image_id: string | null;
   day: number | null;
   start_time: string | null;
   sort_order: number;
@@ -136,7 +142,7 @@ type IdeaRow = {
 
 // A day past the end of the stop can come back through undo; it reads as backlog rather than vanishing.
 const IDEAS = `select i.id, i.city_id, i.category, i.title, i.area, i.notes, i.url, i.map_url, i.reservation_url,
-    i.ticket_url, case when i.day <= c.day_count then i.day end as day, i.start_time, i.sort_order, i.is_sample,
+    i.ticket_url, i.confirmation_image_id, case when i.day <= c.day_count then i.day end as day, i.start_time, i.sort_order, i.is_sample,
     i.created_by, i.updated_by,
     coalesce((select sum(v.vote) from idea_votes v where v.idea_id = i.id), 0) as score,
     coalesce((select v.vote from idea_votes v where v.idea_id = i.id and v.member_id = $1), 0) as my_vote
@@ -156,6 +162,7 @@ function mapIdea(row: IdeaRow): Idea {
     mapUrl: row.map_url,
     reservationUrl: row.reservation_url,
     ticketUrl: row.ticket_url,
+    confirmationImageId: row.confirmation_image_id,
     day: row.day,
     startTime: row.start_time,
     sortOrder: row.sort_order,
@@ -334,6 +341,8 @@ export async function createStay(input: StayCreate, actor: Actor): Promise<Chang
       check_out: input.checkOut ?? null,
       url: input.url ?? null,
       map_url: input.mapUrl ?? null,
+      confirmation_url: input.confirmationUrl ?? null,
+      confirmation_image_id: input.confirmationImageId ?? null,
       notes: input.notes ?? "",
       updated_by: actor.name,
     });
@@ -358,6 +367,8 @@ export async function updateStay(id: string, patch: StayPatch, actor: Actor): Pr
       check_out: patch.checkOut,
       url: patch.url,
       map_url: patch.mapUrl,
+      confirmation_url: patch.confirmationUrl,
+      confirmation_image_id: patch.confirmationImageId,
       notes: patch.notes,
       updated_by: actor.name,
     });
@@ -407,6 +418,7 @@ export async function createIdea(input: IdeaCreate, actor: Actor): Promise<Chang
       map_url: input.mapUrl ?? null,
       reservation_url: input.reservationUrl ?? null,
       ticket_url: input.ticketUrl ?? null,
+      confirmation_image_id: input.confirmationImageId ?? null,
       day,
       start_time: input.startTime ?? null,
       sort_order: input.sortOrder ?? (last[0]?.n ?? 0) + 1,
@@ -445,6 +457,7 @@ export async function updateIdea(
       map_url: patch.mapUrl,
       reservation_url: patch.reservationUrl,
       ticket_url: patch.ticketUrl,
+      confirmation_image_id: patch.confirmationImageId,
       day,
       start_time: patch.startTime,
       sort_order: patch.sortOrder,

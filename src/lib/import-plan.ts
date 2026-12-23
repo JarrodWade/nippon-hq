@@ -1,0 +1,179 @@
+import { z } from "zod";
+import { findCity, mentionedCity } from "./city-match";
+import { ideaCategorySchema, type City, type ImportItem } from "./contract";
+import { LLM_LIMIT_MESSAGE, reserveLlmCall } from "./llm-budget";
+import { listCities } from "./plan";
+import { llmConfigured } from "./store";
+import { xaiRespond } from "./xai";
+
+const itemSchema = z.object({
+  kind: z.enum(["hotel", "idea", "flight"]),
+  title: z.string(),
+  city: z.string().nullable(),
+  notes: z.string(),
+  url: z.string().nullable(),
+  checkIn: z.string().nullable(),
+  checkOut: z.string().nullable(),
+  category: ideaCategorySchema.nullable(),
+  area: z.string().nullable(),
+  airline: z.string().nullable(),
+  flightNumber: z.string().nullable(),
+  fromPlace: z.string().nullable(),
+  toPlace: z.string().nullable(),
+  departAt: z.string().nullable(),
+  arriveAt: z.string().nullable(),
+  confirmation: z.string().nullable(),
+  travelers: z.string().nullable(),
+});
+
+const resultSchema = z.object({ items: z.array(itemSchema).max(20) });
+
+function blankItem(partial: Partial<ImportItem> & Pick<ImportItem, "kind" | "title">): ImportItem {
+  return {
+    city: null,
+    notes: "",
+    url: null,
+    checkIn: null,
+    checkOut: null,
+    category: null,
+    area: null,
+    airline: null,
+    flightNumber: null,
+    fromPlace: null,
+    toPlace: null,
+    departAt: null,
+    arriveAt: null,
+    confirmation: null,
+    travelers: null,
+    ...partial,
+  };
+}
+
+function demoImport(text: string, cities: City[]): ImportItem[] {
+  const items: ImportItem[] = [];
+  const hotel = text.match(/(?:hotel|stay|inn)\s*[:\-]?\s*([^\n]+)/i);
+  if (hotel?.[1]) {
+    const title = hotel[1].trim().slice(0, 160);
+    items.push(blankItem({ kind: "hotel", title, city: mentionedCity(cities, `${title} ${text}`)?.name ?? cities[0]?.name ?? null }));
+  }
+  const flight = text.match(/\b([A-Z]{2})\s?(\d{1,4})\b.*?\b([A-Z]{3})\b.*?\b([A-Z]{3})\b/);
+  if (flight) {
+    items.push(
+      blankItem({
+        kind: "flight",
+        title: `${flight[1]}${flight[2]}`,
+        airline: flight[1] ?? null,
+        flightNumber: flight[2] ?? null,
+        fromPlace: flight[3] ?? null,
+        toPlace: flight[4] ?? null,
+      }),
+    );
+  }
+  if (items.length === 0 && text.trim()) {
+    items.push(
+      blankItem({
+        kind: "idea",
+        title: text.trim().split("\n")[0]!.slice(0, 200),
+        city: mentionedCity(cities, text)?.name ?? cities[0]?.name ?? null,
+        category: "activity",
+        notes: text.trim().slice(0, 4000),
+      }),
+    );
+  }
+  return items;
+}
+
+export async function previewImport(input: {
+  text: string;
+  imageDataUrl: string | null;
+  sessionHash: string;
+}): Promise<{ items: ImportItem[]; demo: boolean }> {
+  const cities = await listCities();
+  if (!llmConfigured()) return { items: demoImport(input.text, cities).map((item) => placeItem(item, cities)), demo: true };
+  if (!(await reserveLlmCall(input.sessionHash))) {
+    throw Object.assign(new Error(LLM_LIMIT_MESSAGE), { status: 429 });
+  }
+  const cityNames = cities.map((city) => city.name).join(", ") || "none yet";
+  const content: ({ type: "input_text"; text: string } | { type: "input_image"; image_url: string; detail: "high" })[] = [
+    {
+      type: "input_text",
+      text: [
+        "Extract trip items from this booking text or screenshot.",
+        "Return hotels, flights, and places or activities.",
+        `Cities already on the trip: ${cityNames}. Use one of those names when it fits.`,
+        "Use null for unknown fields. Do not invent confirmation numbers or prices.",
+        input.text ? `Text:\n${input.text.slice(0, 4000)}` : "No pasted text.",
+      ].join(" "),
+    },
+  ];
+  if (input.imageDataUrl) content.push({ type: "input_image", image_url: input.imageDataUrl, detail: "high" });
+  const result = await xaiRespond({
+    input: [{ role: "user", content }],
+    tools: [],
+    format: {
+      name: "trip_import",
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["items"],
+        properties: {
+          items: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: [
+                "kind",
+                "title",
+                "city",
+                "notes",
+                "url",
+                "checkIn",
+                "checkOut",
+                "category",
+                "area",
+                "airline",
+                "flightNumber",
+                "fromPlace",
+                "toPlace",
+                "departAt",
+                "arriveAt",
+                "confirmation",
+                "travelers",
+              ],
+              properties: {
+                kind: { type: "string", enum: ["hotel", "idea", "flight"] },
+                title: { type: "string" },
+                city: { type: ["string", "null"] },
+                notes: { type: "string" },
+                url: { type: ["string", "null"] },
+                checkIn: { type: ["string", "null"] },
+                checkOut: { type: ["string", "null"] },
+                category: { type: ["string", "null"], enum: ["food", "coffee", "sight", "activity", "travel", "reminder", null] },
+                area: { type: ["string", "null"] },
+                airline: { type: ["string", "null"] },
+                flightNumber: { type: ["string", "null"] },
+                fromPlace: { type: ["string", "null"] },
+                toPlace: { type: ["string", "null"] },
+                departAt: { type: ["string", "null"] },
+                arriveAt: { type: ["string", "null"] },
+                confirmation: { type: ["string", "null"] },
+                travelers: { type: ["string", "null"] },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  const parsed = resultSchema.safeParse(JSON.parse(result.text || "{\"items\":[]}"));
+  if (!parsed.success) throw Object.assign(new Error("Could not read that import"), { status: 502 });
+  return { items: parsed.data.items.map((item) => placeItem(item, cities)), demo: false };
+}
+
+function placeItem(item: ImportItem, cities: City[]): ImportItem {
+  if (item.kind === "flight") return item;
+  if (item.city && findCity(cities, item.city)) return item;
+  const hit = mentionedCity(cities, `${item.title} ${item.notes} ${item.area ?? ""} ${item.city ?? ""}`);
+  return hit ? { ...item, city: hit.name } : item;
+}
