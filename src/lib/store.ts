@@ -419,8 +419,39 @@ export async function insertMessage(input: {
   return mapMessage(rows[0]);
 }
 
+export async function loadWeather() {
+  const { getWeather } = await import("./weather/get-weather");
+  return getWeather();
+}
+
+export function formatWeatherSummary(data: Awaited<ReturnType<typeof loadWeather>>): string {
+  const live = data.cities.filter((city) => city.current || city.days.length > 0);
+  if (live.length === 0) return "Weather unavailable";
+  return data.cities
+    .map((city) => {
+      if (!city.current && city.days.length === 0) {
+        return `${city.city}: Weather unavailable`;
+      }
+      const now = city.current ? `${city.current.tempC}°C` : "no current reading";
+      const stale = city.isStale
+        ? ` Stale, last fetched ${city.fetchedAt ?? "unknown time"}.`
+        : city.fetchedAt
+          ? ` Fetched ${city.fetchedAt}.`
+          : "";
+      const today = city.days[0]
+        ? ` Today ${city.days[0].lowC}–${city.days[0].highC}°C.`
+        : "";
+      return `${city.city}: ${now}.${today}${stale}`;
+    })
+    .join("\n");
+}
+
 export async function knownWeather(): Promise<string | null> {
-  return null;
+  try {
+    return formatWeatherSummary(await loadWeather());
+  } catch {
+    return "Weather unavailable";
+  }
 }
 
 export function llmConfigured(): boolean {

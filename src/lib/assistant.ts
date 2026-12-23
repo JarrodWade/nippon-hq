@@ -11,8 +11,9 @@ import {
   createItem,
   createRecommendation,
   getImage,
-  knownWeather,
+  formatWeatherSummary,
   listItems,
+  loadWeather,
   listMessages,
   listRecommendations,
   llmConfigured,
@@ -177,7 +178,17 @@ async function runTool(
     return { result: args.dayNumber ? items.filter((i) => i.dayNumber === args.dayNumber) : items };
   }
   if (name === "read_weather") {
-    return { result: (await knownWeather()) ?? "Weather unavailable" };
+    try {
+      const weather = await loadWeather();
+      return {
+        result: {
+          summary: formatWeatherSummary(weather),
+          cities: weather.cities,
+        },
+      };
+    } catch {
+      return { result: "Weather unavailable" };
+    }
   }
   if (name === "add_item") {
     const args = itemCreateSchema.parse(raw);
