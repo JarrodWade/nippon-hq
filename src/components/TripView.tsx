@@ -1,9 +1,10 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { City, Flight, Idea, IdeaCategory, Stay } from "@/lib/contract";
 import { googleMapsSearchUrl } from "@/lib/places/links";
+import { cityForDate, dayDate, nearestCity, stayOnDay, todayForTrip } from "@/lib/trip-day";
 import { apiJson } from "./api";
 import {
   IDEA_CATEGORIES,
@@ -14,7 +15,9 @@ import {
   getCityTheme,
 } from "./city-theme";
 import { CityEditor, type CityEditorState } from "./CityEditor";
-import { CityWeather } from "./CityWeather";
+import { CityWeather, dayForecastLabel, useCityForecast } from "./CityWeather";
+import { DateStrip } from "./DateStrip";
+import { locationAlreadyAllowed, requestRoundedLocation } from "./location";
 import { IdeaEditor, type IdeaEditorState } from "./IdeaEditor";
 import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
@@ -194,15 +197,17 @@ function IdeaRow({
     <article className="rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)] p-3">
       <div className="flex items-start gap-2">
         <button type="button" onClick={onOpen} className="min-h-[44px] min-w-0 flex-1 text-left">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {idea.startTime ? (
-              <span className="text-[11px] font-semibold tabular-nums text-[var(--ink)]">{idea.startTime}</span>
-            ) : null}
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[11px] font-semibold text-[var(--ink-muted)]">{categoryLabel(idea.category)}</span>
             {idea.isSample ? (
               <span className="rounded-md border border-[var(--amber-border)] bg-[var(--amber-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--amber-ink)]">
                 Sample
               </span>
+            ) : null}
+            </div>
+            {idea.startTime ? (
+              <span className="shrink-0 text-xs font-bold tabular-nums text-[var(--ink)]">{idea.startTime}</span>
             ) : null}
           </div>
           <h3 className="mt-0.5 text-[15px] font-bold leading-snug text-[var(--ink)]">{idea.title}</h3>
@@ -327,22 +332,27 @@ export function TripView() {
   const ideas = bootstrap?.ideas ?? [];
   const cityParam = searchParams.get("city");
 
+  const today = todayForTrip(cities);
+  const todayCity = cityForDate(cities, today);
+
   const selectedKey = useMemo(() => {
     if (cityParam === WHOLE) return WHOLE;
     if (cityParam && cities.some((c) => c.id === cityParam)) return cityParam;
     if (cities.length === 1) return cities[0]!.id;
+    if (todayCity) return todayCity.id;
     if (cities.length > 1) return cities[0]!.id;
     return null;
-  }, [cityParam, cities]);
+  }, [cityParam, cities, todayCity]);
 
   useEffect(() => {
     if (!bootstrap) return;
     if (cities.length === 1 && cityParam !== cities[0]!.id && cityParam !== WHOLE) {
       router.replace(`/?city=${encodeURIComponent(cities[0]!.id)}`);
     } else if (cities.length > 1 && !cityParam) {
-      router.replace(`/?city=${encodeURIComponent(cities[0]!.id)}`);
+      const pick = todayCity ?? cities[0]!;
+      router.replace(`/?city=${encodeURIComponent(pick.id)}`);
     }
-  }, [bootstrap, cities, cityParam, router]);
+  }, [bootstrap, cities, cityParam, router, todayCity?.id]);
 
   const selectedCity = selectedKey && selectedKey !== WHOLE ? cities.find((c) => c.id === selectedKey) ?? null : null;
   const wholeTrip = selectedKey === WHOLE;
@@ -362,17 +372,32 @@ export function TripView() {
   const [adding, setAdding] = useState(false);
   const [daysOpen, setDaysOpen] = useState(false);
   const [addingDay, setAddingDay] = useState(false);
+  const [activeDay, setActiveDay] = useState<number | null>(null);
+  const locatedRef = useRef(false);
+  const { entry: forecast } = useCityForecast(selectedCity?.id ?? "");
 
   useEffect(() => {
-    setDaysOpen(placedCount > 0);
+    setDaysOpen((selectedCity?.dayCount ?? 0) > 0);
     setCategoryFilter("all");
+    setActiveDay(null);
     // Only reset when the selected city changes, not on every poll.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedKey]);
 
   useEffect(() => {
-    if (placedCount > 0) setDaysOpen(true);
-  }, [placedCount]);
+    if (!bootstrap || cityParam || locatedRef.current || cities.length === 0) return;
+    locatedRef.current = true;
+    void locationAlreadyAllowed().then(async (allowed) => {
+      if (!allowed) return;
+      try {
+        const coords = await requestRoundedLocation();
+        const near = nearestCity(cities, coords);
+        if (near) router.replace(`/?city=${encodeURIComponent(near.id)}`);
+      } catch {
+        // Keep the city already chosen from today's dates.
+      }
+    });
+  }, [bootstrap, cities, cityParam, router]);
 
   const selectCity = (key: string) => {
     router.push(`/?city=${encodeURIComponent(key)}`);
@@ -607,7 +632,22 @@ export function TripView() {
                 </p>
               ) : null}
 
-              <CityWeather cityId={selectedCity.id} />
+              <CityWeather cityId={selectedCity.id} cities={cities} />
+              <DateStrip
+                dayCount={selectedCity.dayCount}
+                startDate={selectedCity.startDate}
+                cityName={selectedCity.name}
+                plannedDays={new Set(cityIdeas.filter((idea) => idea.day !== null).map((idea) => idea.day!))}
+                today={today}
+                activeDay={activeDay}
+                onPick={(day) => {
+                  setDaysOpen(true);
+                  setActiveDay(day);
+                  requestAnimationFrame(() => {
+                    document.getElementById(`day-${day}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  });
+                }}
+              />
 
               <div className="mt-4">
                 <div className="flex items-center justify-between gap-2">
@@ -660,19 +700,34 @@ export function TripView() {
                       Array.from({ length: selectedCity.dayCount }, (_, i) => i + 1).map((n) => {
                         const heading = formatDayHeading(n, selectedCity.startDate);
                         const dayIdeas = cityIdeas.filter((idea) => idea.day === n);
+                        const date = dayDate(selectedCity.startDate, n);
+                        const hotel = stayOnDay(cityStays, selectedCity.id, date);
+                        const weatherLine = dayForecastLabel(forecast, date);
                         return (
-                          <div key={n} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3">
+                          <div
+                            key={n}
+                            id={`day-${n}`}
+                            className={`scroll-mt-28 rounded-2xl border bg-[var(--surface)] p-3 ${
+                              activeDay === n || date === today ? "border-[var(--tokyo)]" : "border-[var(--border)]"
+                            }`}
+                          >
                             <div className="flex items-center gap-2.5">
                               {theme ? (
                                 <DayStationBadge dayNumber={n} cityCode={theme.code} colorVar={theme.cssVar} />
                               ) : null}
-                              <div>
+                              <div className="min-w-0 flex-1">
                                 <p className="text-sm font-bold text-[var(--ink)]">{heading.primary}</p>
                                 {heading.dateLabel ? (
                                   <p className="text-xs text-[var(--ink-muted)]">{heading.dateLabel}</p>
                                 ) : null}
                               </div>
+                              {weatherLine ? (
+                                <p className="shrink-0 text-right text-[11px] font-semibold text-[var(--ink-muted)]">{weatherLine}</p>
+                              ) : null}
                             </div>
+                            {hotel ? (
+                              <p className="mt-2 text-xs font-semibold text-[var(--ink-muted)]">Staying at {hotel.name}</p>
+                            ) : null}
                             {dayIdeas.length > 0 ? (
                               <div className="mt-2 space-y-2">
                                 {dayIdeas.map((idea, index) => {

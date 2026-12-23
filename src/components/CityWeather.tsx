@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { WeatherCity, WeatherResponse } from "@/lib/contract";
+import type { City, WeatherCity, WeatherResponse } from "@/lib/contract";
+import { nearestCity } from "@/lib/trip-day";
 import { apiJson } from "./api";
-import { locationErrorMessage, requestRoundedLocation } from "./location";
+import { locationAlreadyAllowed, locationErrorMessage, requestRoundedLocation } from "./location";
 
-function describeWmoCode(code: number): string {
+export function describeWmoCode(code: number): string {
   if (code === 0) return "Clear";
   if (code === 1 || code === 2) return "Partly cloudy";
   if (code === 3) return "Overcast";
@@ -28,67 +29,104 @@ function formatShortDay(isoDate: string): string {
   return new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" }).format(d);
 }
 
-export function CityWeather({ cityId }: { cityId: string }) {
+export function dayForecastLabel(entry: WeatherCity | null, date: string | null): string | null {
+  if (!entry) return null;
+  const day = date ? entry.days.find((row) => row.date === date) : entry.days[0];
+  if (day) return `${describeWmoCode(day.weatherCode)} · ${formatTemp(day.highC)}/${formatTemp(day.lowC)}`;
+  if (entry.typical) {
+    return `Typical ${entry.typical.monthLabel}: ${formatTemp(entry.typical.highC)}/${formatTemp(entry.typical.lowC)}`;
+  }
+  return null;
+}
+
+export function useCityForecast(cityId: string) {
   const [entry, setEntry] = useState<WeatherCity | null>(null);
-  const [here, setHere] = useState<WeatherCity | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [unavailable, setUnavailable] = useState(false);
-  const [openDays, setOpenDays] = useState(false);
-  const [locating, setLocating] = useState(false);
-  const [hereError, setHereError] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const data = await apiJson<WeatherResponse>("/api/weather");
-      const match = data.cities.find((c) => c.cityId === cityId) ?? null;
-      setEntry(match);
-      setUnavailable(!match);
+      setEntry(data.cities.find((city) => city.cityId === cityId) ?? null);
     } catch {
       setEntry((prev) => prev);
-      setUnavailable(true);
     } finally {
-      setLoading(false);
+      setReady(true);
     }
   }, [cityId]);
 
   useEffect(() => {
-    setHere(null);
-    setHereError(null);
-    setOpenDays(false);
     setEntry(null);
-    setUnavailable(false);
-    setLoading(true);
+    setReady(false);
     void load();
   }, [load]);
 
-  const requestHere = async () => {
+  return { entry, ready };
+}
+
+export function CityWeather({ cityId, cities }: { cityId: string; cities: City[] }) {
+  const { entry, ready } = useCityForecast(cityId);
+  const [here, setHere] = useState<WeatherCity | null>(null);
+  const [hereLabel, setHereLabel] = useState<string | null>(null);
+  const [openDays, setOpenDays] = useState(true);
+  const [locating, setLocating] = useState(false);
+  const [hereError, setHereError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setHere(null);
+    setHereLabel(null);
     setHereError(null);
-    setLocating(true);
-    try {
-      const coords = await requestRoundedLocation();
-      const data = await apiJson<{ here: WeatherCity }>("/api/weather/here", {
-        method: "POST",
-        body: JSON.stringify(coords),
-      });
-      setHere(data.here);
-    } catch (err) {
-      setHere(null);
-      setHereError(locationErrorMessage(err));
-    } finally {
-      setLocating(false);
-    }
-  };
+    setOpenDays(true);
+  }, [cityId]);
+
+  const loadHere = useCallback(
+    async (mode: "auto" | "tap") => {
+      setHereError(null);
+      setLocating(true);
+      try {
+        const coords = await requestRoundedLocation();
+        const near = nearestCity(cities, coords);
+        if (mode === "auto" && near?.id !== cityId) return;
+        const data = await apiJson<{ here: WeatherCity }>("/api/weather/here", {
+          method: "POST",
+          body: JSON.stringify(coords),
+        });
+        setHere(data.here);
+        setHereLabel(mode === "tap" ? "Where you are" : near?.name ?? "Near you");
+      } catch (err) {
+        if (mode === "tap") {
+          setHere(null);
+          setHereLabel(null);
+          setHereError(locationErrorMessage(err));
+        }
+      } finally {
+        setLocating(false);
+      }
+    },
+    [cities, cityId],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void locationAlreadyAllowed().then((allowed) => {
+      if (!cancelled && allowed) void loadHere("auto");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadHere]);
 
   const shown = here ?? entry;
   const today = shown?.days[0] ?? null;
+  const place = here ? hereLabel : cities.find((city) => city.id === cityId)?.name ?? null;
 
   return (
     <section aria-label="Weather" className="mt-3">
-      {loading && !shown ? (
+      {!ready && !shown ? (
         <div className="h-11 animate-pulse rounded-xl bg-[var(--surface)]" aria-busy="true" />
       ) : shown ? (
         <div className="flex items-center justify-between gap-2">
           <p className="min-w-0 text-sm text-[var(--ink)]">
+            {place ? <span className="font-semibold">{place} · </span> : null}
             {shown.current ? (
               <span className="font-semibold tabular-nums">{formatTemp(shown.current.tempC)}</span>
             ) : (
@@ -117,7 +155,7 @@ export function CityWeather({ cityId }: { cityId: string }) {
             {openDays ? "Hide" : "Next days"}
           </button>
         </div>
-      ) : unavailable && !here ? (
+      ) : !here ? (
         <p className="text-sm text-[var(--ink-muted)]">Weather unavailable</p>
       ) : null}
 
@@ -135,6 +173,7 @@ export function CityWeather({ cityId }: { cityId: string }) {
                     {formatTemp(day.highC)}
                     <span className="font-normal text-[var(--ink-muted)]">/{formatTemp(day.lowC)}</span>
                   </span>
+                  <span className="mt-0.5 text-[10px] text-[var(--ink-muted)]">{describeWmoCode(day.weatherCode)}</span>
                 </div>
               ))}
             </div>
@@ -156,7 +195,7 @@ export function CityWeather({ cityId }: { cityId: string }) {
         <button
           type="button"
           disabled={locating}
-          onClick={() => void requestHere()}
+          onClick={() => void loadHere("tap")}
           className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--border)] px-3 text-xs font-semibold text-[var(--ink)] disabled:opacity-50"
         >
           {locating ? "Finding..." : "Where I am"}
@@ -169,9 +208,6 @@ export function CityWeather({ cityId }: { cityId: string }) {
         <p role="alert" className="mt-1 text-xs text-[var(--danger)]">
           {hereError}
         </p>
-      ) : null}
-      {here ? (
-        <p className="mt-1 text-xs text-[var(--ink-muted)]">Showing weather where you are.</p>
       ) : null}
     </section>
   );

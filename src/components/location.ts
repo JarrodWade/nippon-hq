@@ -14,6 +14,16 @@ export function locationErrorMessage(err: unknown): string {
   return "Could not get location.";
 }
 
+export async function locationAlreadyAllowed(): Promise<boolean> {
+  if (typeof navigator === "undefined" || !navigator.permissions?.query) return false;
+  try {
+    const status = await navigator.permissions.query({ name: "geolocation" });
+    return status.state === "granted";
+  } catch {
+    return false;
+  }
+}
+
 export function requestRoundedLocation(
   timeout = 12000,
   maximumAge = 0,
