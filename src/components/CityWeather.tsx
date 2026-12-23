@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { City, WeatherCity, WeatherResponse } from "@/lib/contract";
 import { nearestCity } from "@/lib/trip-day";
 import { apiJson } from "./api";
-import { locationAlreadyAllowed, locationErrorMessage, requestRoundedLocation } from "./location";
+import { requestRoundedLocationWhenPossible } from "./location";
 
 export function describeWmoCode(code: number): string {
   if (code === 0) return "Clear";
@@ -68,52 +68,36 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
   const [here, setHere] = useState<WeatherCity | null>(null);
   const [hereLabel, setHereLabel] = useState<string | null>(null);
   const [openDays, setOpenDays] = useState(false);
-  const [locating, setLocating] = useState(false);
-  const [hereError, setHereError] = useState<string | null>(null);
 
   useEffect(() => {
     setHere(null);
     setHereLabel(null);
-    setHereError(null);
     setOpenDays(false);
   }, [cityId]);
 
-  const loadHere = useCallback(
-    async (mode: "auto" | "tap") => {
-      setHereError(null);
-      setLocating(true);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
       try {
-        const coords = await requestRoundedLocation();
+        const coords = await requestRoundedLocationWhenPossible();
+        if (cancelled) return;
         const near = nearestCity(cities, coords);
-        if (mode === "auto" && near?.id !== cityId) return;
+        if (near?.id !== cityId) return;
         const data = await apiJson<{ here: WeatherCity }>("/api/weather/here", {
           method: "POST",
           body: JSON.stringify(coords),
         });
+        if (cancelled) return;
         setHere(data.here);
-        setHereLabel(mode === "tap" ? "Where you are" : near?.name ?? "Near you");
-      } catch (err) {
-        if (mode === "tap") {
-          setHere(null);
-          setHereLabel(null);
-          setHereError(locationErrorMessage(err));
-        }
-      } finally {
-        setLocating(false);
+        setHereLabel(near.name);
+      } catch {
+        // Keep the selected city's forecast when location is off or unavailable.
       }
-    },
-    [cities, cityId],
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    void locationAlreadyAllowed().then((allowed) => {
-      if (!cancelled && allowed) void loadHere("auto");
-    });
+    })();
     return () => {
       cancelled = true;
     };
-  }, [loadHere]);
+  }, [cities, cityId]);
 
   const shown = here ?? entry;
   const today = shown?.days[0] ?? null;
@@ -192,25 +176,6 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
       {shown?.typical && !openDays ? (
         <p className="text-xs text-[var(--ink-muted)]">
           Average for {shown.typical.monthLabel}: {formatTemp(shown.typical.highC)} / {formatTemp(shown.typical.lowC)}
-        </p>
-      ) : null}
-
-      <div className="mt-1 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          disabled={locating}
-          onClick={() => void loadHere("tap")}
-          className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--border)] px-3 text-xs font-semibold text-[var(--ink)] disabled:opacity-50"
-        >
-          {locating ? "Finding..." : "Where I am"}
-        </button>
-        <p className="text-[11px] leading-snug text-[var(--ink-muted)]">
-          Location isn&apos;t saved.
-        </p>
-      </div>
-      {hereError ? (
-        <p role="alert" className="mt-1 text-xs text-[var(--danger)]">
-          {hereError}
         </p>
       ) : null}
     </section>
