@@ -33,6 +33,14 @@ export function parseNoteDate(text: string): string | null {
   return null;
 }
 
+/** Keep a booking date only when it is already a calendar day, or starts with one. */
+export function normalizeImportDate(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const iso = value.trim().match(/(20\d{2}-\d{2}-\d{2})/);
+  if (iso && isCalendarDate(iso[1]!)) return iso[1]!;
+  return null;
+}
+
 function utcDay(value: string): number {
   const [year, month, day] = value.split("-").map(Number);
   return Date.UTC(year!, month! - 1, day!) / 86_400_000;

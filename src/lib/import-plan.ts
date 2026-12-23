@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { findCity, mentionedCity } from "./city-match";
 import { ideaCategorySchema, type City, type ImportItem } from "./contract";
+import { normalizeImportDate, parseNoteDate } from "./dates";
 import { LLM_LIMIT_MESSAGE, reserveLlmCall } from "./llm-budget";
 import { listCities } from "./plan";
 import { llmConfigured } from "./store";
@@ -54,18 +55,27 @@ function demoImport(text: string, cities: City[]): ImportItem[] {
   const hotel = text.match(/(?:hotel|stay|inn)\s*[:\-]?\s*([^\n]+)/i);
   if (hotel?.[1]) {
     const title = hotel[1].trim().slice(0, 160);
-    items.push(blankItem({ kind: "hotel", title, city: mentionedCity(cities, `${title} ${text}`)?.name ?? cities[0]?.name ?? null }));
+    const dates = [...text.matchAll(/\b(20\d{2}-\d{2}-\d{2})\b/g)].map((match) => match[1]!);
+    items.push(
+      blankItem({
+        kind: "hotel",
+        title,
+        city: mentionedCity(cities, `${title} ${text}`)?.name ?? cities[0]?.name ?? null,
+        checkIn: dates[0] ?? parseNoteDate(text),
+        checkOut: dates[1] ?? null,
+      }),
+    );
   }
-  const flight = text.match(/\b([A-Z]{2})\s?(\d{1,4})\b.*?\b([A-Z]{3})\b.*?\b([A-Z]{3})\b/);
+  const flight = text.match(/\b([A-Za-z]{2})\s?(\d{1,4})\b.*?\b([A-Za-z]{3})\b.*?\b([A-Za-z]{3})\b/);
   if (flight) {
     items.push(
       blankItem({
         kind: "flight",
-        title: `${flight[1]}${flight[2]}`,
-        airline: flight[1] ?? null,
+        title: `${flight[1]!.toUpperCase()}${flight[2]}`,
+        airline: flight[1]!.toUpperCase(),
         flightNumber: flight[2] ?? null,
-        fromPlace: flight[3] ?? null,
-        toPlace: flight[4] ?? null,
+        fromPlace: flight[3]!.toUpperCase(),
+        toPlace: flight[4]!.toUpperCase(),
       }),
     );
   }
@@ -89,7 +99,12 @@ export async function previewImport(input: {
   sessionHash: string;
 }): Promise<{ items: ImportItem[]; demo: boolean }> {
   const cities = await listCities();
-  if (!llmConfigured()) return { items: demoImport(input.text, cities).map((item) => placeItem(item, cities)), demo: true };
+  if (!llmConfigured()) {
+    if (!input.text.trim() && input.imageDataUrl) {
+      throw Object.assign(new Error("Paste the confirmation text for now. Screenshot reading needs the trip assistant."), { status: 400 });
+    }
+    return { items: demoImport(input.text, cities).map((item) => placeItem(item, cities)), demo: true };
+  }
   if (!(await reserveLlmCall(input.sessionHash))) {
     throw Object.assign(new Error(LLM_LIMIT_MESSAGE), { status: 429 });
   }
@@ -172,8 +187,13 @@ export async function previewImport(input: {
 }
 
 function placeItem(item: ImportItem, cities: City[]): ImportItem {
-  if (item.kind === "flight") return item;
-  if (item.city && findCity(cities, item.city)) return item;
-  const hit = mentionedCity(cities, `${item.title} ${item.notes} ${item.area ?? ""} ${item.city ?? ""}`);
-  return hit ? { ...item, city: hit.name } : item;
+  const dated = {
+    ...item,
+    checkIn: normalizeImportDate(item.checkIn),
+    checkOut: normalizeImportDate(item.checkOut),
+  };
+  if (dated.kind === "flight") return dated;
+  if (dated.city && findCity(cities, dated.city)) return dated;
+  const hit = mentionedCity(cities, `${dated.title} ${dated.notes} ${dated.area ?? ""} ${dated.city ?? ""}`);
+  return hit ? { ...dated, city: hit.name } : dated;
 }

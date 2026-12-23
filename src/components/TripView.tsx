@@ -473,8 +473,8 @@ export function TripView() {
         </div>
       ) : (
         <>
-          <div className="flex items-center gap-2">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+          <div className="space-y-2">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
               {cities.map((city) => {
                 const t = getCityTheme(city.name);
                 const active = selectedKey === city.id;
@@ -500,26 +500,28 @@ export function TripView() {
                 );
               })}
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                if (!requireMember()) return;
-                setCityEditor({ open: true, mode: "create" });
-              }}
-              className="inline-flex min-h-[44px] shrink-0 items-center rounded-full bg-[var(--ink)] px-3.5 text-sm font-bold text-[var(--bg)]"
-            >
-              Add city
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (!requireMember()) return;
-                setImportOpen(true);
-              }}
-              className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-[var(--border)] px-3 text-sm font-bold text-[var(--ink)]"
-            >
-              Import
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!requireMember()) return;
+                  setCityEditor({ open: true, mode: "create" });
+                }}
+                className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--ink)] px-3.5 text-sm font-bold text-[var(--bg)]"
+              >
+                Add city
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!requireMember()) return;
+                  setImportOpen(true);
+                }}
+                className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--border)] px-3 text-sm font-bold text-[var(--ink)]"
+              >
+                Import
+              </button>
+            </div>
           </div>
           <button
             type="button"

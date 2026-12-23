@@ -1,11 +1,17 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import type { City, ImportItem } from "@/lib/contract";
 import { findCity, mentionedCity } from "@/lib/city-match";
+import { isCalendarDate } from "@/lib/dates";
 import { apiJson } from "./api";
+import { prepareReceiptPhoto } from "./photo";
 import { ModalSheet } from "./StationBadge";
 import { useTrip } from "./TripProvider";
+
+function calendarOrNull(value: string | null): string | null {
+  return value && isCalendarDate(value) ? value : null;
+}
 
 export function ImportSheet({
   open,
@@ -17,18 +23,77 @@ export function ImportSheet({
   onClose: () => void;
 }) {
   const { bootstrap, requireMember, toastUndo, refresh } = useTrip();
+  const fileRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [items, setItems] = useState<ImportItem[] | null>(null);
   const [picked, setPicked] = useState<boolean[]>([]);
   const [busy, setBusy] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  const reset = () => {
+    setText("");
+    setFile(null);
+    setPreviewUrl((current) => {
+      if (current) URL.revokeObjectURL(current);
+      return null;
+    });
+    setItems(null);
+    setPicked([]);
+    setBusy(false);
+    setPreparing(false);
+    setErr(null);
+    if (fileRef.current) fileRef.current.value = "";
+  };
+
+  useEffect(() => {
+    if (open) reset();
+    // Reset only when the sheet opens, so a previous empty review cannot hide the inputs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
   if (!open) return null;
+
+  const attach = async (next: File | null) => {
+    if (!next) return;
+    setPreparing(true);
+    setErr(null);
+    try {
+      const prepared = await prepareReceiptPhoto(next);
+      setFile(prepared);
+      setPreviewUrl((current) => {
+        if (current) URL.revokeObjectURL(current);
+        return URL.createObjectURL(prepared);
+      });
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Could not read that screenshot.");
+    } finally {
+      setPreparing(false);
+    }
+  };
+
+  const onPaste = (event: ClipboardEvent) => {
+    const image = Array.from(event.clipboardData.files).find((entry) => entry.type.startsWith("image/"));
+    if (!image) return;
+    event.preventDefault();
+    void attach(image);
+  };
 
   const preview = async (e: FormEvent) => {
     e.preventDefault();
     if (!requireMember()) return;
+    if (!text.trim() && !file) {
+      setErr("Paste a confirmation or add a screenshot.");
+      return;
+    }
     setBusy(true);
     setErr(null);
     try {
@@ -105,9 +170,9 @@ export function ImportSheet({
             method: "POST",
             body: JSON.stringify({
               cityId: city.id,
-              name: item.title,
-              checkIn: item.checkIn,
-              checkOut: item.checkOut,
+              name: item.title.slice(0, 160),
+              checkIn: calendarOrNull(item.checkIn),
+              checkOut: calendarOrNull(item.checkOut),
               url: item.url && /^https?:\/\//i.test(item.url) ? item.url : null,
               confirmationUrl: item.url && /^https?:\/\//i.test(item.url) ? item.url : null,
               notes: item.notes,
@@ -124,7 +189,7 @@ export function ImportSheet({
             body: JSON.stringify({
               cityId: city?.id ?? null,
               category: item.category ?? "activity",
-              title: item.title,
+              title: item.title.slice(0, 200),
               area: item.area ?? "",
               notes: item.notes,
               url: item.url && /^https?:\/\//i.test(item.url) ? item.url : null,
@@ -134,9 +199,7 @@ export function ImportSheet({
         }
       }
       toastUndo("Imported", lastChange);
-      setText("");
-      setFile(null);
-      setItems(null);
+      reset();
       onClose();
       void refresh();
     } catch (error) {
@@ -149,7 +212,7 @@ export function ImportSheet({
   return (
     <ModalSheet open title="Import" subtitle="Paste a confirmation or add a screenshot, then review before saving." onClose={onClose}>
       {!items ? (
-        <form onSubmit={(e) => void preview(e)} className="space-y-3">
+        <form onSubmit={(e) => void preview(e)} onPaste={onPaste} className="space-y-3">
           <textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -157,9 +220,32 @@ export function ImportSheet({
             placeholder="Hotel confirmation, flight, or a list of places"
             className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base"
           />
-          <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => void attach(e.target.files?.[0] ?? null)}
+          />
+          <button
+            type="button"
+            disabled={preparing || busy}
+            onClick={() => fileRef.current?.click()}
+            className="flex min-h-[48px] w-full items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-bold text-[var(--ink)] disabled:opacity-50"
+          >
+            {preparing ? "Preparing screenshot..." : file ? "Replace screenshot" : "Add a screenshot"}
+          </button>
+          {previewUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={previewUrl} alt="Selected screenshot" className="max-h-48 w-full rounded-xl object-contain" />
+          ) : (
+            <p className="text-xs text-[var(--ink-muted)]">You can also paste a screenshot into this sheet.</p>
+          )}
+          {bootstrap?.status.llm === "demo" ? (
+            <p className="text-xs text-[var(--ink-muted)]">Paste the confirmation text. Screenshot reading needs the trip assistant.</p>
+          ) : null}
           {err ? <p className="text-sm text-[var(--danger)]">{err}</p> : null}
-          <button type="submit" disabled={busy} className="min-h-[44px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-white">
+          <button type="submit" disabled={busy || preparing} className="min-h-[44px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-white disabled:opacity-50">
             {busy ? "Reading..." : "Review"}
           </button>
         </form>
@@ -177,17 +263,38 @@ export function ImportSheet({
               <span>
                 <span className="block text-xs font-semibold uppercase text-[var(--ink-muted)]">{item.kind}</span>
                 <span className="block text-sm font-bold text-[var(--ink)]">{item.title}</span>
-                {item.city || item.fromPlace ? (
+                {item.kind === "flight" ? (
                   <span className="block text-xs text-[var(--ink-muted)]">
-                    {item.kind === "flight" ? `${item.fromPlace ?? ""} to ${item.toPlace ?? ""}` : item.city}
+                    {[item.fromPlace, item.toPlace].filter(Boolean).join(" to ")}
+                    {item.departAt ? ` · ${item.departAt}` : ""}
                   </span>
-                ) : null}
+                ) : (
+                  <span className="block text-xs text-[var(--ink-muted)]">
+                    {[item.city, item.checkIn && item.checkOut ? `${item.checkIn} to ${item.checkOut}` : item.checkIn]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                )}
               </span>
             </label>
           ))}
           {err ? <p className="text-sm text-[var(--danger)]">{err}</p> : null}
-          <button type="button" disabled={busy} onClick={() => void save()} className="min-h-[44px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-white">
-            {busy ? "Saving..." : "Save selected"}
+          {items.length > 0 ? (
+            <button type="button" disabled={busy} onClick={() => void save()} className="min-h-[44px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-white disabled:opacity-50">
+              {busy ? "Saving..." : "Save selected"}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setItems(null);
+              setPicked([]);
+              setErr(null);
+            }}
+            className="min-h-[44px] w-full rounded-xl border border-[var(--border)] text-sm font-bold text-[var(--ink)]"
+          >
+            Try another confirmation
           </button>
         </div>
       )}
