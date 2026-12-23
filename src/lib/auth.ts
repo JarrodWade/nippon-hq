@@ -6,9 +6,9 @@ import type { Member } from "./contract";
 export const SESSION_COOKIE = "nhq_session";
 const SESSION_DAYS = 180;
 const WINDOW_MS = 15 * 60 * 1000;
-const PER_CLIENT_FAILS = 20;
 const GLOBAL_FAILS = 1000;
 const UNLOCK_LOCK = 87231401;
+const ATTEMPT_KEY = "global";
 
 export type Session = {
   tokenHash: string;
@@ -31,28 +31,6 @@ export function passwordsMatch(given: string, expected: string): boolean {
   const a = createHash("sha256").update(given).digest();
   const b = createHash("sha256").update(expected).digest();
   return timingSafeEqual(a, b);
-}
-
-export function groupClientAddress(raw: string): string {
-  const value = raw.trim().replace(/^\[|\]$/g, "").split("%")[0] ?? "";
-  if (!value) return "local";
-  if (value.includes(":")) {
-    const halves = value.split("::");
-    const head = halves[0] ? halves[0].split(":") : [];
-    const tail = halves[1] ? halves[1].split(":") : [];
-    const filled = [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill("0"), ...tail]
-      .slice(0, 8)
-      .map((part) => part.padStart(4, "0").toLowerCase());
-    return `${filled.slice(0, 4).join(":")}::/64`;
-  }
-  return value;
-}
-
-export function clientKey(request: Request): string {
-  // Host docs at https://docs.grok.com/llms.txt do not name a trusted client-IP header
-  // for published apps. Do not use X-Forwarded-For or X-Real-IP.
-  void request;
-  return "local";
 }
 
 export function readCookie(request: Request, name: string): string | null {
@@ -97,37 +75,51 @@ export function assertSameSite(request: Request): void {
   }
 }
 
-async function failureCounts(key: string): Promise<{ client: number; global: number }> {
+async function globalFailures(): Promise<number> {
   const since = new Date(Date.now() - WINDOW_MS).toISOString();
-  const client = await sql<{ n: string }>(
-    "select count(*)::text as n from unlock_attempts where success = false and client_key = $1 and attempted_at > $2",
-    [key, since],
-  );
   const global = await sql<{ n: string }>(
     "select count(*)::text as n from unlock_attempts where success = false and attempted_at > $1",
     [since],
   );
-  return { client: Number(client[0]?.n ?? 0), global: Number(global[0]?.n ?? 0) };
+  return Number(global[0]?.n ?? 0);
 }
 
-export async function reserveUnlockAttempt(key: string): Promise<string | null> {
-  await sql("select pg_advisory_lock($1)", [UNLOCK_LOCK]);
+const lockState = globalThis as unknown as { unlockGate?: Promise<void> };
+
+async function withUnlockGate<T>(fn: () => Promise<T>): Promise<T> {
+  let release: () => void = () => undefined;
+  const next = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const previous = lockState.unlockGate ?? Promise.resolve();
+  lockState.unlockGate = previous.then(() => next);
+  await previous;
   try {
-    const inserted = await sql<{ id: string }>(
-      "insert into unlock_attempts (client_key, success) values ($1, false) returning id::text",
-      [key],
-    );
-    const id = inserted[0]?.id;
-    if (!id) return null;
-    const counts = await failureCounts(key);
-    if (counts.client > PER_CLIENT_FAILS || counts.global > GLOBAL_FAILS) {
-      await sql("delete from unlock_attempts where id = $1", [id]);
-      return null;
-    }
-    return id;
+    return await fn();
   } finally {
-    await sql("select pg_advisory_unlock($1)", [UNLOCK_LOCK]);
+    release();
   }
+}
+
+export async function reserveUnlockAttempt(): Promise<string | null> {
+  return withUnlockGate(async () => {
+    await sql("select pg_advisory_lock($1)", [UNLOCK_LOCK]);
+    try {
+      const inserted = await sql<{ id: string }>(
+        "insert into unlock_attempts (client_key, success) values ($1, false) returning id::text",
+        [ATTEMPT_KEY],
+      );
+      const id = inserted[0]?.id;
+      if (!id) return null;
+      if ((await globalFailures()) > GLOBAL_FAILS) {
+        await sql("delete from unlock_attempts where id = $1", [id]);
+        return null;
+      }
+      return id;
+    } finally {
+      await sql("select pg_advisory_unlock($1)", [UNLOCK_LOCK]);
+    }
+  });
 }
 
 export async function markUnlockSuccess(id: string): Promise<void> {

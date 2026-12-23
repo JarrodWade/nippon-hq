@@ -1,5 +1,4 @@
 import {
-  clientKey,
   createSession,
   markUnlockSuccess,
   passwordConfigured,
@@ -17,7 +16,7 @@ export async function POST(request: Request) {
     if (!passwordConfigured()) {
       return error("Setup isn't finished", 503);
     }
-    const reserved = await reserveUnlockAttempt(clientKey(request));
+    const reserved = await reserveUnlockAttempt();
     if (!reserved) {
       return error("Too many attempts. Try again later.", 429);
     }
