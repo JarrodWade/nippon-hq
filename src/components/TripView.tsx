@@ -18,6 +18,7 @@ import { CityWeather } from "./CityWeather";
 import { IdeaEditor, type IdeaEditorState } from "./IdeaEditor";
 import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
+import { CityPhoto } from "./CityPhoto";
 import { DayStationBadge, SafeLinkedText } from "./StationBadge";
 import { StayEditor, type StayEditorState } from "./StayEditor";
 import { SafariHomeScreenHint } from "./TripShell";
@@ -414,14 +415,17 @@ export function TripView() {
                     key={city.id}
                     type="button"
                     onClick={() => selectCity(city.id)}
-                    className={`inline-flex min-h-[44px] shrink-0 flex-col items-start justify-center rounded-2xl border px-3 py-1.5 text-left ${
+                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-2xl border px-2.5 py-1.5 text-left ${
                       active ? "border-transparent text-white" : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
                     }`}
                     style={active ? { background: t.cssVar } : undefined}
                   >
+                    <CityPhoto name={city.name} size={32} />
+                    <span className="flex flex-col">
                     <span className="text-sm font-bold">{city.name}</span>
                     <span className={`text-[11px] ${active ? "text-white/85" : "text-[var(--ink-muted)]"}`}>
                       {dates ?? "Dates not set"}
+                    </span>
                     </span>
                   </button>
                 );
@@ -467,10 +471,14 @@ export function TripView() {
           {selectedCity ? (
             <section className="mt-4">
               <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <h1 className="text-2xl font-extrabold tracking-tight text-[var(--ink)]">{selectedCity.name}</h1>
-                  <p className="mt-0.5 text-sm text-[var(--ink-muted)]">{formatCityDateSubtitle(selectedCity)}</p>
-                  {selectedCity.region ? <p className="text-xs text-[var(--ink-muted)]">{selectedCity.region}</p> : null}
+                <div className="flex min-w-0 items-start gap-3">
+                  <CityPhoto name={selectedCity.name} size={52} />
+                  <div className="min-w-0">
+                    <h1 className="text-2xl font-extrabold tracking-tight text-[var(--ink)]">{selectedCity.name}</h1>
+                    <p className="mt-0.5 text-sm text-[var(--ink-muted)]">{formatCityDateSubtitle(selectedCity)}</p>
+                    {selectedCity.region ? <p className="text-xs text-[var(--ink-muted)]">{selectedCity.region}</p> : null}
+                    <p className="text-[11px] text-[var(--ink-muted)]">Photo from Wikipedia</p>
+                  </div>
                 </div>
                 <button
                   type="button"
