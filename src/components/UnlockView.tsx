@@ -133,7 +133,7 @@ export function UnlockView({
   };
 
   return (
-    <main className="flex min-h-dvh flex-col justify-between bg-[var(--bg)] text-[var(--ink)] safe-top safe-bottom">
+    <main className="flex min-h-dvh flex-col justify-between bg-[var(--bg)] pt-[max(12px,var(--app-safe-top))] text-[var(--ink)] safe-bottom">
       <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-6 py-10">
         <div className="mb-8 flex flex-col items-center text-center">
           <NipponLogoBadge size={76} />

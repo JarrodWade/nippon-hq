@@ -423,7 +423,8 @@ export function ChatView() {
             type="button"
             onClick={() => setLightboxUrl(null)}
             aria-label="Close photo preview"
-            className="fixed top-4 right-4 inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-xl font-bold text-white safe-top"
+            className="fixed right-4 inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-xl font-bold text-white"
+            style={{ top: "calc(1rem + var(--app-safe-top))" }}
           >
             ×
           </button>

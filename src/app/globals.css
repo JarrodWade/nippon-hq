@@ -4,6 +4,7 @@
   --app-header-h: 6.6rem;
   --app-toast-h: 0px;
   --app-strip-h: 0px;
+  --app-safe-top: env(safe-area-inset-top, 0px);
   --bg: #ffffff;
   --surface: #f5f6f8;
   --surface-elevated: #ffffff;
@@ -65,15 +66,18 @@ body {
   overscroll-behavior-y: none;
 }
 
+html {
+  scroll-padding-top: calc(var(--app-header-h) + var(--app-toast-h) + var(--app-strip-h));
+}
+
 #app-scroll {
   scroll-padding-top: 0;
-  overscroll-behavior-y: contain;
   scroll-snap-type: y proximity;
 }
 
 #app-scroll [data-snap-start] {
   scroll-snap-align: start;
-  scroll-margin-top: 0;
+  scroll-margin-top: calc(var(--app-header-h) + var(--app-toast-h) + var(--app-strip-h));
 }
 
 #date-strip-dock:empty {
@@ -109,11 +113,31 @@ select:focus-visible,
 }
 
 .safe-top {
-  padding-top: env(safe-area-inset-top, 0px);
+  padding-top: var(--app-safe-top);
 }
 
 .safe-bottom {
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.app-status-fill {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 45;
+  height: max(12px, var(--app-safe-top));
+  background: var(--bg);
+  pointer-events: none;
+}
+
+.app-top-bar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  width: 100%;
+  background: var(--bg);
+  padding-top: max(12px, var(--app-safe-top));
 }
 
 .safe-x {

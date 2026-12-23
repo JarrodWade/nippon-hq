@@ -490,10 +490,10 @@ export function TripShell({ children }: { children: ReactNode }) {
   }, [toast]);
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
+    <div className="flex min-h-dvh flex-col bg-[var(--bg)] text-[var(--ink)]">
       <header
         ref={headerRef}
-        className="z-30 shrink-0 border-b border-[var(--border)] bg-[var(--bg)] safe-top"
+        className="app-top-bar shrink-0 border-b border-[var(--border)] bg-[var(--bg)]"
       >
         <div className="mx-auto max-w-lg safe-x">
           <div className="flex h-14 items-center justify-between gap-2">
@@ -564,7 +564,8 @@ export function TripShell({ children }: { children: ReactNode }) {
           ref={toastRef}
           role="status"
           aria-live="polite"
-          className="z-40 shrink-0 border-b border-[var(--border)] bg-[var(--bg)]"
+          className="sticky z-40 shrink-0 border-b border-[var(--border)] bg-[var(--bg)]"
+          style={{ top: "var(--app-header-h)" }}
         >
           <div className="mx-auto max-w-lg safe-x py-2">
             <div
@@ -601,11 +602,14 @@ export function TripShell({ children }: { children: ReactNode }) {
         </div>
       ) : null}
 
-      <div className="mx-auto w-full max-w-lg shrink-0 safe-x">
+      <div
+        className="sticky z-20 mx-auto w-full max-w-lg shrink-0 bg-[var(--bg)] safe-x"
+        style={{ top: "calc(var(--app-header-h) + var(--app-toast-h))" }}
+      >
         <div id="date-strip-dock" />
       </div>
 
-      <div id="app-scroll" className="min-h-0 flex-1 overflow-y-auto">
+      <div id="app-scroll" className="flex-1">
         <div className="mx-auto flex min-h-full w-full max-w-lg flex-col">
           {children}
         </div>

@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import { SafeAreaInsets } from "@/components/SafeAreaInsets";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -42,7 +43,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <meta property="og:image:height" content="630" />
         <meta name="twitter:card" content="summary_large_image" />
       </head>
-      <body>{children}</body>
+      <body>
+        <SafeAreaInsets />
+        {children}
+      </body>
     </html>
   );
 }

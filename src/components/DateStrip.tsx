@@ -33,9 +33,14 @@ export function DateStrip({
   }, []);
 
   useLayoutEffect(() => {
-    const scroller = document.getElementById("app-scroll");
     const anchor = anchorRef.current;
-    if (!scroller || !anchor || dayCount <= 0) return;
+    if (!anchor || dayCount <= 0) return;
+
+    const stickLine = () => {
+      const header = document.querySelector("header.app-top-bar");
+      const toast = document.querySelector("[role='status']");
+      return (header?.getBoundingClientRect().bottom ?? 0) + (toast?.getBoundingClientRect().height ?? 0);
+    };
 
     const measure = () => {
       const height = stripRef.current?.offsetHeight ?? 0;
@@ -44,27 +49,27 @@ export function DateStrip({
     };
 
     const syncDock = () => {
-      const scrollerTop = scroller.getBoundingClientRect().top;
       const anchorTop = anchor.getBoundingClientRect().top;
+      const line = stickLine();
       setDocked((wasDocked) => {
-        if (!wasDocked && anchorTop <= scrollerTop + 1) return true;
-        if (wasDocked && anchorTop > scrollerTop + 1) return false;
+        if (!wasDocked && anchorTop <= line + 1) return true;
+        if (wasDocked && anchorTop > line + 1) return false;
         return wasDocked;
       });
     };
 
     measure();
     syncDock();
-    scroller.addEventListener("scroll", syncDock, { passive: true });
+    window.addEventListener("scroll", syncDock, { passive: true });
     window.addEventListener("resize", measure);
     const observer = new ResizeObserver(() => {
       measure();
       syncDock();
     });
     if (stripRef.current) observer.observe(stripRef.current);
-    observer.observe(scroller);
+    observer.observe(document.documentElement);
     return () => {
-      scroller.removeEventListener("scroll", syncDock);
+      window.removeEventListener("scroll", syncDock);
       window.removeEventListener("resize", measure);
       observer.disconnect();
       document.documentElement.style.setProperty("--app-strip-h", "0px");

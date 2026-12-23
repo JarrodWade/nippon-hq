@@ -35,7 +35,7 @@ export function ResetView({ token }: { token: string }) {
   };
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center px-6 py-10 text-[var(--ink)]">
+    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center px-6 pb-10 pt-[max(2.5rem,calc(var(--app-safe-top)+1.5rem))] text-[var(--ink)] safe-bottom">
       <div className="mb-8 flex flex-col items-center text-center">
         <NipponLogoBadge size={64} />
         <h1 className="mt-4 text-2xl font-extrabold">Nippon HQ</h1>

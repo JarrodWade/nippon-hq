@@ -52,22 +52,21 @@ function CollapsePanel({ open, children }: { open: boolean; children: ReactNode 
 
 function scrollDayIntoPlace(day: number) {
   const el = document.getElementById(`day-${day}`);
-  const scroller = document.getElementById("app-scroll");
   const anchor = document.getElementById("date-strip-anchor");
   if (!el) return;
-  if (!scroller) {
-    el.scrollIntoView({ behavior: "smooth", block: "start" });
-    return;
-  }
+  const header = document.querySelector("header.app-top-bar");
+  const toast = document.querySelector("[role='status']");
+  const stickLine = (header?.getBoundingClientRect().bottom ?? 0) + (toast?.getBoundingClientRect().height ?? 0);
   if (anchor) {
-    const stickAt = scroller.scrollTop + (anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top);
-    if (stickAt > scroller.scrollTop) scroller.scrollTop = stickAt;
+    const stickAt = window.scrollY + (anchor.getBoundingClientRect().top - stickLine);
+    if (stickAt > window.scrollY) window.scrollTo({ top: stickAt });
   }
   requestAnimationFrame(() => {
     const dayEl = document.getElementById(`day-${day}`);
     if (!dayEl) return;
-    const top = dayEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-    scroller.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+    const stripH = document.getElementById("date-strip")?.offsetHeight ?? 0;
+    const top = dayEl.getBoundingClientRect().top + window.scrollY - stickLine - stripH;
+    window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
   });
 }
 

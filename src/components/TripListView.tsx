@@ -59,19 +59,22 @@ export function TripListView() {
   };
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-lg flex-col bg-[var(--bg)] px-4 py-6 text-[var(--ink)] safe-top safe-bottom">
-      <header className="mb-6 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <NipponLogoBadge size={40} />
-          <div>
-            <h1 className="text-xl font-extrabold tracking-tight">Nippon HQ</h1>
-            <p className="text-sm text-[var(--ink-muted)]">{me ? me.name : "Your trips"}</p>
+    <main className="flex min-h-dvh w-full flex-col bg-[var(--bg)] pb-6 text-[var(--ink)] safe-bottom">
+      <header className="app-top-bar mb-6 border-b border-[var(--border)] pb-3">
+        <div className="mx-auto flex w-full max-w-lg items-center justify-between gap-3 px-4 pt-3">
+          <div className="flex items-center gap-3">
+            <NipponLogoBadge size={40} />
+            <div>
+              <h1 className="text-xl font-extrabold tracking-tight">Nippon HQ</h1>
+              <p className="text-sm text-[var(--ink-muted)]">{me ? me.name : "Your trips"}</p>
+            </div>
           </div>
+          <button type="button" onClick={() => void lock()} className="min-h-[44px] rounded-full border border-[var(--border)] px-3 text-sm font-semibold">
+            Sign out
+          </button>
         </div>
-        <button type="button" onClick={() => void lock()} className="min-h-[44px] rounded-full border border-[var(--border)] px-3 text-sm font-semibold">
-          Sign out
-        </button>
       </header>
+      <div className="mx-auto flex w-full max-w-lg flex-1 flex-col px-4">
 
       {error ? (
         <div role="alert" className="mb-4 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]">
@@ -124,6 +127,7 @@ export function TripListView() {
           {creating ? "Creating..." : "Create trip"}
         </button>
       </form>
+      </div>
     </main>
   );
 }
