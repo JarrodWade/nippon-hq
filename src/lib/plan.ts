@@ -209,6 +209,14 @@ function cityName(row: Row | null): string {
   return typeof row?.name === "string" ? row.name : "the city";
 }
 
+async function assertCityNameFree(w: ChangeWriter, name: string, exceptId?: string): Promise<void> {
+  const taken = await w.q<{ id: string }>(
+    "select id from cities where deleted_at is null and lower(name) = lower($1) and ($2::text is null or id <> $2) limit 1",
+    [name, exceptId ?? null],
+  );
+  if (taken[0]) throw badRequest(`${name} is already on the trip`);
+}
+
 async function liveCity(w: ChangeWriter, id: string): Promise<Row> {
   const row = await w.read("city", id);
   if (!row || row.deleted_at) throw badRequest("That city is no longer on the trip");
@@ -221,6 +229,7 @@ export async function createCity(input: CityCreate, actor: Actor): Promise<Chang
   if (!start && input.endDate) throw badRequest("Set a start date too");
   const dayCount = start && input.endDate ? spanDays(start, input.endDate) : (input.dayCount ?? (start ? 1 : 0));
   const { changeId } = await change(actor, "plan", async (w) => {
+    await assertCityNameFree(w, input.name);
     const last = await w.q<{ n: number | null }>("select max(sort_order) as n from cities where deleted_at is null");
     await w.insert("city", id, {
       name: input.name,
@@ -248,6 +257,7 @@ export async function updateCity(id: string, patch: CityPatch, actor: Actor): Pr
   const { result, changeId } = await change(actor, "plan", async (w) => {
     const before = await w.read("city", id);
     if (!before || before.deleted_at) return { summary: "", result: false };
+    if (patch.name) await assertCityNameFree(w, patch.name, id);
     const oldStart = (before.start_date as string | null) ?? null;
     const oldDays = Number(before.day_count);
     const start = patch.startDate === undefined ? oldStart : patch.startDate;

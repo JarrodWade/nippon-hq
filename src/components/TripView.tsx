@@ -135,7 +135,7 @@ function PlaceControl({
         <div
           role="listbox"
           aria-label={`Place ${idea.title}`}
-          className="absolute right-0 z-20 mt-1 w-48 rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-1 shadow-lg"
+          className="absolute left-0 z-20 mt-1 w-56 max-w-[calc(100vw-3rem)] rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-1 shadow-lg"
         >
           {Array.from({ length: city.dayCount }, (_, i) => i + 1).map((n) => {
             const heading = formatDayHeading(n, city.startDate);

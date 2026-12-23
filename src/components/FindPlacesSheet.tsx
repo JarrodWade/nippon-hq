@@ -451,7 +451,11 @@ export function FindPlacesSheet() {
 
       {result ? (
         <div className="mt-4 space-y-3">
-          {result.isDemo ? <p className="text-xs font-semibold text-[var(--ink-muted)]">These are samples.</p> : null}
+          {result.isDemo ? (
+            <p className="text-xs font-semibold text-[var(--ink-muted)]">
+              {result.message || "These are samples."}
+            </p>
+          ) : null}
           {result.places.length === 0 ? (
             <p className="text-sm text-[var(--ink-muted)]">{result.message || "No places found."}</p>
           ) : (

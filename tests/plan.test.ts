@@ -49,6 +49,12 @@ describe("cities, days and the backlog", () => {
     expect([...new Set(days)]).toEqual([1, 2, 3]);
   });
 
+  it("refuses a second city with the same name", async () => {
+    await expect(createCity({ name: "sapporo" }, joel)).rejects.toThrow("sapporo is already on the trip");
+    const city = await otaru();
+    await expect(updateCity(city.id, { name: "Tokyo" }, joel)).rejects.toThrow("Tokyo is already on the trip");
+  });
+
   it("derives the end date and refuses a day the city does not have", async () => {
     const city = await otaru();
     expect(city.endDate).toBe("2027-07-13");
