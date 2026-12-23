@@ -1,0 +1,929 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Expense, ExpensePayload } from "@/lib/contract";
+import { apiJson } from "./api";
+import { useTrip } from "./TripProvider";
+
+function formatJpy(amount: number): string {
+  return `¥${Math.trunc(amount).toLocaleString("en-US")}`;
+}
+
+function formatUsd(amount: number): string {
+  return `$${amount.toFixed(2)}`;
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fall through
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+type LineItemDraft = {
+  original: string;
+  translated: string;
+  quantity: string;
+  amountJpy: string;
+};
+
+type SplitDraft = {
+  name: string;
+  jpy: string;
+};
+
+function statusBadge(status: Expense["status"]): {
+  label: string;
+  className: string;
+} {
+  switch (status) {
+    case "draft":
+      return {
+        label: "Draft · Review",
+        className: "border-[var(--amber-border)] bg-[var(--amber-bg)] text-[var(--amber-ink)]",
+      };
+    case "sending":
+      return {
+        label: "Sending...",
+        className: "border-[var(--osaka)]/30 bg-[var(--osaka)]/10 text-[var(--osaka)]",
+      };
+    case "sent":
+      return {
+        label: "Sent to tracker",
+        className: "border-[var(--success)]/30 bg-[var(--success-bg)] text-[var(--success)]",
+      };
+    case "logged":
+      return {
+        label: "Logged in test mode (not sent)",
+        className: "border-[var(--success)]/30 bg-[var(--success-bg)] text-[var(--success)]",
+      };
+    case "failed":
+      return {
+        label: "Send failed",
+        className: "border-[var(--danger)]/40 bg-[var(--danger-bg)] text-[var(--danger)]",
+      };
+    case "discarded":
+      return {
+        label: "Discarded",
+        className: "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)]",
+      };
+  }
+}
+
+export function ExpenseCard({
+  expense: initialExpense,
+  expenseId,
+  onChange,
+}: {
+  expense?: Expense;
+  expenseId?: string;
+  onChange?: (updated: Expense) => void;
+}) {
+  const { bootstrap, upsertExpenseLocal, showToast } = useTrip();
+  const [expense, setExpense] = useState<Expense | null>(initialExpense ?? null);
+  const [loading, setLoading] = useState(!initialExpense && Boolean(expenseId));
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const confirmGuardRef = useRef(false);
+
+  // Edit draft state
+  const [description, setDescription] = useState("");
+  const [merchantName, setMerchantName] = useState("");
+  const [merchantOriginal, setMerchantOriginal] = useState("");
+  const [date, setDate] = useState("");
+  const [paidBy, setPaidBy] = useState("");
+  const [participants, setParticipants] = useState<string[]>([]);
+  const [customParticipant, setCustomParticipant] = useState("");
+  const [totalJpy, setTotalJpy] = useState("0");
+  const [taxJpy, setTaxJpy] = useState("0");
+  const [notes, setNotes] = useState("");
+  const [lineItems, setLineItems] = useState<LineItemDraft[]>([]);
+  const [customSplitsMode, setCustomSplitsMode] = useState(false);
+  const [splitDrafts, setSplitDrafts] = useState<SplitDraft[]>([]);
+
+  useEffect(() => {
+    if (initialExpense) {
+      setExpense(initialExpense);
+      setLoading(false);
+      setLoadError(null);
+    }
+  }, [initialExpense]);
+
+  const fetchExpense = useCallback(async (id: string) => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const res = await apiJson<{ expense: Expense }>(`/api/expenses/${encodeURIComponent(id)}`);
+      setExpense(res.expense);
+      upsertExpenseLocal(res.expense);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Could not load expense.");
+    } finally {
+      setLoading(false);
+    }
+  }, [upsertExpenseLocal]);
+
+  useEffect(() => {
+    if (!initialExpense && expenseId) {
+      void fetchExpense(expenseId);
+    }
+  }, [initialExpense, expenseId, fetchExpense]);
+
+  const startEditing = () => {
+    if (!expense) return;
+    const p = expense.payload;
+    setDescription(p.description);
+    setMerchantName(p.merchant.name);
+    setMerchantOriginal(p.merchant.originalName);
+    setDate(p.date);
+    setPaidBy(p.paidBy);
+    setParticipants(p.participants);
+    setCustomParticipant("");
+    setTotalJpy(String(p.totalJpy));
+    setTaxJpy(String(p.taxJpy));
+    setNotes(p.notes);
+    setLineItems(
+      p.lineItems.map((li) => ({
+        original: li.original,
+        translated: li.translated,
+        quantity: String(li.quantity),
+        amountJpy: String(li.amountJpy),
+      })),
+    );
+    setSplitDrafts(p.splits.map((s) => ({ name: s.name, jpy: String(s.jpy) })));
+    setCustomSplitsMode(false);
+    setActionError(null);
+    setEditing(true);
+  };
+
+  const applyUpdated = (updated: Expense) => {
+    setExpense(updated);
+    upsertExpenseLocal(updated);
+    onChange?.(updated);
+  };
+
+  const handleSaveEdit = async () => {
+    if (!expense || saving) return;
+    const parsedTotal = Math.max(0, Math.trunc(Number(totalJpy) || 0));
+    const parsedTax = Math.max(0, Math.trunc(Number(taxJpy) || 0));
+    const cleanParticipants = participants.filter((n) => n.trim().length > 0);
+    if (cleanParticipants.length === 0) {
+      setActionError("Select at least one person in the split.");
+      return;
+    }
+
+    const cleanLineItems: ExpensePayload["lineItems"] = lineItems
+      .filter((li) => li.original.trim() || li.translated.trim() || Number(li.amountJpy) > 0)
+      .map((li) => ({
+        original: li.original.trim(),
+        translated: li.translated.trim(),
+        quantity: Math.max(1, Number(li.quantity) || 1),
+        amountJpy: Math.trunc(Number(li.amountJpy) || 0),
+      }));
+
+    setSaving(true);
+    setActionError(null);
+    try {
+      const baseFields = {
+        description: description.trim() || "Expense",
+        merchant: {
+          name: merchantName.trim(),
+          originalName: merchantOriginal.trim(),
+        },
+        date: date.trim(),
+        paidBy: paidBy.trim() || cleanParticipants[0],
+        taxJpy: parsedTax,
+        lineItems: cleanLineItems,
+        notes: notes.trim(),
+      };
+
+      if (customSplitsMode) {
+        const usdPerJpy = expense.payload.fx.rate > 0 ? expense.payload.fx.rate : 1 / 150;
+        const jpyList = cleanParticipants.map((name) => {
+          const match = splitDrafts.find((s) => s.name === name);
+          return Math.max(0, Math.trunc(Number(match?.jpy) || 0));
+        });
+        const customTotalJpy = jpyList.reduce((sum, n) => sum + n, 0);
+        const customTotalUsd = Math.round(customTotalJpy * usdPerJpy * 100) / 100;
+        const usdList = jpyList.map((jpy) =>
+          customTotalJpy > 0
+            ? Math.round((jpy / customTotalJpy) * customTotalUsd * 100) / 100
+            : 0,
+        );
+        if (usdList.length > 0) {
+          const drift =
+            Math.round((customTotalUsd - usdList.reduce((sum, n) => sum + n, 0)) * 100) / 100;
+          usdList[usdList.length - 1] =
+            Math.round((usdList[usdList.length - 1] + drift) * 100) / 100;
+        }
+        const customSplits = cleanParticipants.map((name, i) => ({
+          name,
+          jpy: jpyList[i] ?? 0,
+          usd: usdList[i] ?? 0,
+        }));
+
+        // Update participant list first if it changed, then save custom splits without totalJpy/participants
+        const participantsChanged =
+          cleanParticipants.length !== expense.payload.participants.length ||
+          cleanParticipants.some((n, i) => expense.payload.participants[i] !== n);
+        if (participantsChanged) {
+          await apiJson<{ expense: Expense }>(`/api/expenses/${encodeURIComponent(expense.id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              payload: { ...baseFields, participants: cleanParticipants, totalJpy: parsedTotal },
+            }),
+          });
+        }
+
+        const res = await apiJson<{ expense: Expense }>(
+          `/api/expenses/${encodeURIComponent(expense.id)}`,
+          {
+            method: "PATCH",
+            body: JSON.stringify({
+              payload: { ...baseFields, splits: customSplits },
+            }),
+          },
+        );
+        applyUpdated(res.expense);
+      } else {
+        const res = await apiJson<{ expense: Expense }>(
+          `/api/expenses/${encodeURIComponent(expense.id)}`,
+          {
+            method: "PATCH",
+            body: JSON.stringify({
+              payload: {
+                ...baseFields,
+                participants: cleanParticipants,
+                totalJpy: parsedTotal,
+              },
+            }),
+          },
+        );
+        applyUpdated(res.expense);
+      }
+
+      setEditing(false);
+      showToast("Expense draft saved");
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not save draft.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleConfirm = async () => {
+    if (!expense || confirmGuardRef.current || confirming) return;
+    confirmGuardRef.current = true;
+    setConfirming(true);
+    setActionError(null);
+    try {
+      const res = await apiJson<{ expense: Expense }>(
+        `/api/expenses/${encodeURIComponent(expense.id)}/confirm`,
+        { method: "POST" },
+      );
+      applyUpdated(res.expense);
+      if (res.expense.status === "logged") {
+        showToast("Logged in test mode (not sent to tracker)");
+      } else if (res.expense.status === "sent") {
+        showToast("Expense sent to tracker");
+      } else if (res.expense.status === "failed") {
+        setActionError(res.expense.error ?? "Tracker request failed.");
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not confirm expense.");
+    } finally {
+      setConfirming(false);
+      confirmGuardRef.current = false;
+    }
+  };
+
+  const handleDiscard = async () => {
+    if (!expense || discarding) return;
+    setDiscarding(true);
+    setActionError(null);
+    try {
+      const res = await apiJson<{ expense: Expense }>(
+        `/api/expenses/${encodeURIComponent(expense.id)}/discard`,
+        { method: "POST" },
+      );
+      applyUpdated(res.expense);
+      setEditing(false);
+      showToast("Expense discarded");
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not discard expense.");
+    } finally {
+      setDiscarding(false);
+    }
+  };
+
+  const handleCopyJson = async () => {
+    if (!expense) return;
+    const ok = await copyText(JSON.stringify(expense.payload, null, 2));
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } else {
+      showToast("Could not copy JSON to clipboard", { tone: "error" });
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4" aria-busy="true">
+        <div className="h-4 w-32 animate-pulse rounded bg-[var(--border)]" />
+        <div className="mt-2.5 h-8 w-44 animate-pulse rounded bg-[var(--border)]" />
+        <div className="mt-3 h-10 w-full animate-pulse rounded-xl bg-[var(--border)]" />
+      </div>
+    );
+  }
+
+  if (loadError || !expense) {
+    return (
+      <div className="rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] p-3.5 text-sm text-[var(--danger)]">
+        <p className="font-semibold">Expense unavailable</p>
+        <p className="mt-0.5 text-xs">{loadError ?? "Expense not found."}</p>
+        {expenseId ? (
+          <button
+            type="button"
+            onClick={() => void fetchExpense(expenseId)}
+            className="mt-2 min-h-[38px] rounded-xl border border-[var(--danger)]/40 px-3 text-xs font-bold"
+          >
+            Retry
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
+  const p = expense.payload;
+  const badge = statusBadge(expense.status);
+  const memberNames = Array.from(
+    new Set([...(bootstrap?.members.map((m) => m.name) ?? []), ...p.participants, p.paidBy].filter(Boolean)),
+  );
+
+  // Line-items sum check (both in view mode and edit mode)
+  const itemsSum = p.lineItems.reduce((sum, li) => sum + li.amountJpy, 0);
+  const hasLineMismatch =
+    p.lineItems.length > 0 &&
+    itemsSum !== p.totalJpy &&
+    itemsSum + p.taxJpy !== p.totalJpy;
+
+  const editItemsSum = lineItems.reduce((sum, li) => sum + Math.trunc(Number(li.amountJpy) || 0), 0);
+  const editTotalNum = Math.trunc(Number(totalJpy) || 0);
+  const editTaxNum = Math.trunc(Number(taxJpy) || 0);
+  const editLineMismatch =
+    lineItems.length > 0 &&
+    editItemsSum !== editTotalNum &&
+    editItemsSum + editTaxNum !== editTotalNum;
+
+  const editCustomSplitsSum = participants.reduce((sum, name) => {
+    const match = splitDrafts.find((s) => s.name === name);
+    return sum + Math.max(0, Math.trunc(Number(match?.jpy) || 0));
+  }, 0);
+
+  const canConfirm = expense.status === "draft" || expense.status === "failed";
+  const canEdit = expense.status === "draft";
+  const canDiscard = expense.status === "draft" || expense.status === "failed";
+
+  return (
+    <article className="rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)] p-4 shadow-xs">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${badge.className}`}
+            >
+              {badge.label}
+            </span>
+            {p.fx.isFallback ? (
+              <span className="inline-flex items-center rounded-full border border-[var(--amber-border)] bg-[var(--amber-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--amber-ink)]">
+                Fallback FX
+              </span>
+            ) : null}
+          </div>
+          <h3 className="mt-1.5 text-base font-bold leading-snug text-[var(--ink)] break-words">
+            {p.description || "Expense draft"}
+          </h3>
+          {p.merchant.name || p.merchant.originalName ? (
+            <p className="mt-0.5 text-xs text-[var(--ink-muted)] break-words">
+              {p.merchant.name}
+              {p.merchant.originalName && p.merchant.originalName !== p.merchant.name
+                ? ` (${p.merchant.originalName})`
+                : ""}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="shrink-0 text-right">
+          <p className="text-xl font-extrabold tracking-tight tabular-nums text-[var(--ink)]">
+            {formatJpy(p.totalJpy)}
+          </p>
+          <p className="text-xs font-semibold tabular-nums text-[var(--ink-muted)]">
+            {formatUsd(p.totalUsd)}
+          </p>
+        </div>
+      </div>
+
+      {expense.status === "failed" && expense.error ? (
+        <div
+          role="alert"
+          className="mt-3 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-3 py-2 text-xs font-medium text-[var(--danger)]"
+        >
+          {expense.error}
+        </div>
+      ) : null}
+
+      {actionError ? (
+        <div
+          role="alert"
+          className="mt-3 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-3 py-2 text-xs font-medium text-[var(--danger)]"
+        >
+          {actionError}
+        </div>
+      ) : null}
+
+      {!editing ? (
+        <>
+          {hasLineMismatch ? (
+            <div
+              role="alert"
+              className="mt-3 rounded-xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3 py-2 text-xs font-medium text-[var(--amber-ink)]"
+            >
+              Line items add up to {formatJpy(itemsSum)}
+              {p.taxJpy > 0 ? ` (+ ${formatJpy(p.taxJpy)} tax)` : ""}, which does not match the {formatJpy(p.totalJpy)} total. Check before confirming.
+            </div>
+          ) : null}
+
+          <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-[var(--surface)] px-3 py-2.5 text-xs">
+            <div>
+              <span className="text-[var(--ink-muted)]">Paid by</span>
+              <p className="mt-0.5 font-semibold text-[var(--ink)]">{p.paidBy || "—"}</p>
+            </div>
+            <div>
+              <span className="text-[var(--ink-muted)]">Date</span>
+              <p className="mt-0.5 font-semibold tabular-nums text-[var(--ink)]">
+                {p.date || "Not set"}
+              </p>
+            </div>
+          </div>
+
+          {p.splits.length > 0 ? (
+            <div className="mt-3">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                Split ({p.splits.length})
+              </p>
+              <ul className="mt-1.5 divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--bg)]">
+                {p.splits.map((s) => (
+                  <li
+                    key={s.name}
+                    className="flex items-center justify-between px-3 py-2 text-sm"
+                  >
+                    <span className="font-medium text-[var(--ink)]">{s.name}</span>
+                    <span className="tabular-nums text-[var(--ink)]">
+                      <span className="font-bold">{formatJpy(s.jpy)}</span>
+                      <span className="ml-1.5 text-xs text-[var(--ink-muted)]">
+                        {formatUsd(s.usd)}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {p.lineItems.length > 0 ? (
+            <div className="mt-3">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                Line items
+              </p>
+              <ul className="mt-1.5 space-y-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs">
+                {p.lineItems.map((li, idx) => (
+                  <li key={idx} className="flex items-start justify-between gap-2">
+                    <span className="min-w-0 flex-1 break-words text-[var(--ink)]">
+                      {li.quantity > 1 ? `${li.quantity}× ` : ""}
+                      {li.translated || li.original}
+                      {li.original && li.translated && li.original !== li.translated ? (
+                        <span className="ml-1 text-[var(--ink-muted)]">({li.original})</span>
+                      ) : null}
+                    </span>
+                    <span className="shrink-0 font-semibold tabular-nums text-[var(--ink)]">
+                      {formatJpy(li.amountJpy)}
+                    </span>
+                  </li>
+                ))}
+                {p.taxJpy > 0 ? (
+                  <li className="flex items-center justify-between border-t border-[var(--border)] pt-1 text-[var(--ink-muted)]">
+                    <span>Tax</span>
+                    <span className="tabular-nums">{formatJpy(p.taxJpy)}</span>
+                  </li>
+                ) : null}
+              </ul>
+            </div>
+          ) : null}
+
+          {p.notes ? (
+            <p className="mt-2.5 text-xs leading-relaxed text-[var(--ink-muted)] whitespace-pre-wrap break-words">
+              {p.notes}
+            </p>
+          ) : null}
+
+          <p className="mt-2.5 text-[11px] tabular-nums text-[var(--ink-muted)]">
+            FX: ¥{p.fx.rate > 0 ? (1 / p.fx.rate).toFixed(2) : "—"} / $1 ({p.fx.source}
+            {p.fx.asOf ? ` · ${p.fx.asOf}` : ""})
+          </p>
+
+          <div className="mt-3.5 flex flex-wrap gap-2">
+            {canConfirm ? (
+              <button
+                type="button"
+                disabled={confirming || discarding}
+                onClick={() => void handleConfirm()}
+                className="min-h-[44px] flex-1 rounded-xl bg-[var(--tokyo)] px-3.5 text-sm font-bold text-white transition active:scale-[0.98] disabled:opacity-50"
+              >
+                {confirming
+                  ? "Confirming..."
+                  : expense.status === "failed"
+                    ? "Retry Confirm"
+                    : "Confirm"}
+              </button>
+            ) : null}
+
+            {canEdit ? (
+              <button
+                type="button"
+                disabled={confirming || discarding}
+                onClick={startEditing}
+                className="min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-sm font-semibold text-[var(--ink)] active:scale-[0.98]"
+              >
+                Edit
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              onClick={() => void handleCopyJson()}
+              className="min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-xs font-semibold text-[var(--ink)] active:scale-[0.98]"
+            >
+              {copied ? "Copied" : "Copy JSON"}
+            </button>
+
+            {canDiscard ? (
+              <button
+                type="button"
+                disabled={confirming || discarding}
+                onClick={() => void handleDiscard()}
+                className="min-h-[44px] rounded-xl border border-[var(--border)] px-3 text-xs font-semibold text-[var(--danger)] active:scale-[0.98]"
+              >
+                {discarding ? "..." : "Discard"}
+              </button>
+            ) : null}
+          </div>
+        </>
+      ) : (
+        <div className="mt-3.5 space-y-3 border-t border-[var(--border)] pt-3">
+          {editLineMismatch ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3 py-2 text-xs font-medium text-[var(--amber-ink)]"
+            >
+              Line items sum to {formatJpy(editItemsSum)}
+              {editTaxNum > 0 ? ` (+ ${formatJpy(editTaxNum)} tax)` : ""}, vs total {formatJpy(editTotalNum)}.
+            </div>
+          ) : null}
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+              Description
+            </label>
+            <input
+              type="text"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base text-[var(--ink)]"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                Total (JPY)
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                step={1}
+                value={totalJpy}
+                onChange={(e) => setTotalJpy(e.target.value)}
+                disabled={customSplitsMode}
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base tabular-nums text-[var(--ink)] disabled:opacity-60"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                Tax (JPY)
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                step={1}
+                value={taxJpy}
+                onChange={(e) => setTaxJpy(e.target.value)}
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base tabular-nums text-[var(--ink)]"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                Merchant
+              </label>
+              <input
+                type="text"
+                value={merchantName}
+                onChange={(e) => setMerchantName(e.target.value)}
+                placeholder="Shop name"
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base text-[var(--ink)]"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                Date
+              </label>
+              <input
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base text-[var(--ink)]"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+              Paid by
+            </label>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {memberNames.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  onClick={() => setPaidBy(name)}
+                  className={`min-h-[38px] rounded-full border px-3 text-xs font-bold ${
+                    paidBy === name
+                      ? "border-transparent bg-[var(--ink)] text-[var(--bg)]"
+                      : "border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]"
+                  }`}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+              Split between
+            </label>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {Array.from(new Set([...memberNames, ...participants])).map((name) => {
+                const included = participants.includes(name);
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    onClick={() => {
+                      const next = included
+                        ? participants.filter((n) => n !== name)
+                        : [...participants, name];
+                      setParticipants(next);
+                      if (!included && !splitDrafts.some((s) => s.name === name)) {
+                        setSplitDrafts((prev) => [...prev, { name, jpy: "0" }]);
+                      }
+                    }}
+                    className={`min-h-[38px] rounded-full border px-3 text-xs font-bold ${
+                      included
+                        ? "border-transparent bg-[var(--tokyo)] text-white"
+                        : "border-[var(--border)] bg-[var(--bg)] text-[var(--ink-muted)]"
+                    }`}
+                  >
+                    {included ? "✓ " : "+ "}
+                    {name}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-2 flex gap-2">
+              <input
+                type="text"
+                value={customParticipant}
+                onChange={(e) => setCustomParticipant(e.target.value)}
+                placeholder="Add person to split"
+                className="min-h-[42px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base text-[var(--ink)]"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const trimmed = customParticipant.trim();
+                  if (!trimmed) return;
+                  if (!participants.includes(trimmed)) {
+                    setParticipants((prev) => [...prev, trimmed]);
+                    setSplitDrafts((prev) => [...prev, { name: trimmed, jpy: "0" }]);
+                  }
+                  setCustomParticipant("");
+                }}
+                className="min-h-[42px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)]"
+              >
+                Add
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-[var(--ink)]">Custom per-person splits</span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!customSplitsMode) {
+                    const equal = participants.length
+                      ? Math.floor(editTotalNum / participants.length)
+                      : 0;
+                    const rem = participants.length
+                      ? editTotalNum - equal * participants.length
+                      : 0;
+                    setSplitDrafts(
+                      participants.map((name, i) => ({
+                        name,
+                        jpy: String(equal + (i < rem ? 1 : 0)),
+                      })),
+                    );
+                  }
+                  setCustomSplitsMode((v) => !v);
+                }}
+                className="min-h-[34px] rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-semibold text-[var(--ink)]"
+              >
+                {customSplitsMode ? "Use equal split" : "Edit splits"}
+              </button>
+            </div>
+            {customSplitsMode ? (
+              <div className="mt-2.5 space-y-2">
+                {participants.map((name) => {
+                  const val = splitDrafts.find((s) => s.name === name)?.jpy ?? "0";
+                  return (
+                    <div key={name} className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-medium text-[var(--ink)]">{name}</span>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        step={1}
+                        value={val}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setSplitDrafts((prev) =>
+                            prev.some((s) => s.name === name)
+                              ? prev.map((s) => (s.name === name ? { ...s, jpy: v } : s))
+                              : [...prev, { name, jpy: v }],
+                          );
+                        }}
+                        className="min-h-[42px] w-32 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-right text-base tabular-nums text-[var(--ink)]"
+                      />
+                    </div>
+                  );
+                })}
+                <p className="text-right text-xs font-semibold tabular-nums text-[var(--ink-muted)]">
+                  Custom split total: {formatJpy(editCustomSplitsSum)}
+                </p>
+              </div>
+            ) : null}
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                Line items
+              </label>
+              <button
+                type="button"
+                onClick={() =>
+                  setLineItems((prev) => [
+                    ...prev,
+                    { original: "", translated: "", quantity: "1", amountJpy: "0" },
+                  ])
+                }
+                className="min-h-[34px] rounded-lg px-2 text-xs font-bold text-[var(--osaka)]"
+              >
+                + Add item
+              </button>
+            </div>
+            {lineItems.length > 0 ? (
+              <div className="mt-1.5 space-y-2">
+                {lineItems.map((li, idx) => (
+                  <div
+                    key={idx}
+                    className="grid grid-cols-[1fr_88px_36px] items-center gap-1.5"
+                  >
+                    <input
+                      type="text"
+                      value={li.translated || li.original}
+                      onChange={(e) =>
+                        setLineItems((prev) =>
+                          prev.map((row, i) =>
+                            i === idx ? { ...row, translated: e.target.value } : row,
+                          ),
+                        )
+                      }
+                      placeholder="Item name"
+                      className="min-h-[42px] rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2.5 text-base text-[var(--ink)]"
+                    />
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      value={li.amountJpy}
+                      onChange={(e) =>
+                        setLineItems((prev) =>
+                          prev.map((row, i) =>
+                            i === idx ? { ...row, amountJpy: e.target.value } : row,
+                          ),
+                        )
+                      }
+                      placeholder="¥"
+                      className="min-h-[42px] rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2 text-right text-base tabular-nums text-[var(--ink)]"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Remove line item"
+                      onClick={() => setLineItems((prev) => prev.filter((_, i) => i !== idx))}
+                      className="inline-flex h-10 w-9 items-center justify-center rounded-lg text-[var(--danger)]"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+              Notes
+            </label>
+            <textarea
+              rows={2}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-base text-[var(--ink)]"
+            />
+          </div>
+
+          <div className="flex gap-2 pt-1">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                setEditing(false);
+                setActionError(null);
+              }}
+              className="min-h-[44px] flex-1 rounded-xl border border-[var(--border)] text-sm font-semibold text-[var(--ink)]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleSaveEdit()}
+              className="min-h-[44px] flex-1 rounded-xl bg-[var(--ink)] text-sm font-bold text-[var(--bg)] disabled:opacity-50"
+            >
+              {saving ? "Saving..." : "Save draft"}
+            </button>
+          </div>
+        </div>
+      )}
+    </article>
+  );
+}
