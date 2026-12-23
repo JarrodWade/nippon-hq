@@ -1,5 +1,5 @@
 import { assistantTurn } from "@/lib/assistant";
-import { messageTextSchema } from "@/lib/contract";
+import { coordinatesSchema, messageTextSchema } from "@/lib/contract";
 import { resolveTimeZone } from "@/lib/dates";
 import { error, json, withSession } from "@/lib/http";
 import { assertImage } from "@/lib/photos";
@@ -29,6 +29,13 @@ export async function POST(request: Request) {
     }
     if (!text && !imageId) return error("Message is empty", 400);
     const timeZone = resolveTimeZone(String(form.get("timeZone") ?? ""));
+    const lat = form.get("latitude");
+    const lon = form.get("longitude");
+    const hereParsed =
+      typeof lat === "string" && typeof lon === "string" && lat !== "" && lon !== ""
+        ? coordinatesSchema.safeParse({ latitude: Number(lat), longitude: Number(lon) })
+        : null;
+    const here = hereParsed?.success ? hereParsed.data : null;
 
     const user = await insertMessage({
       authorId: session.member.id,
@@ -45,6 +52,7 @@ export async function POST(request: Request) {
       imageId,
       imageMime,
       timeZone,
+      here,
     });
     const assistant = await insertMessage({
       authorId: null,

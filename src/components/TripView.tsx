@@ -15,6 +15,7 @@ import {
 import { CityEditor, type CityEditorState } from "./CityEditor";
 import { CityWeather } from "./CityWeather";
 import { IdeaEditor, type IdeaEditorState } from "./IdeaEditor";
+import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
 import { DayStationBadge, SafeLinkedText } from "./StationBadge";
 import { StayEditor, type StayEditorState } from "./StayEditor";
@@ -221,6 +222,7 @@ function IdeaRow({
 
 function StayBlock({ stay, onEdit }: { stay: Stay; onEdit: () => void }) {
   const href = safeHttpUrl(stay.url);
+  const mapsHref = safeHttpUrl(stay.mapUrl) ?? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stay.name)}`;
   const range = formatDateRange(stay.checkIn, stay.checkOut);
   return (
     <button
@@ -232,19 +234,30 @@ function StayBlock({ stay, onEdit }: { stay: Stay; onEdit: () => void }) {
         <span className="block text-sm font-semibold text-[var(--ink)]">{stay.name}</span>
         {range ? <span className="block text-xs text-[var(--ink-muted)]">{range}</span> : null}
       </span>
-      {href ? (
+      <span className="flex shrink-0 items-center gap-2">
         <a
-          href={href}
+          href={mapsHref}
           target="_blank"
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
-          className="inline-flex min-h-[44px] shrink-0 items-center text-xs font-semibold text-[var(--osaka)]"
+          className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--osaka)]"
         >
-          Link
+          Map
         </a>
-      ) : (
-        <span className="text-xs font-semibold text-[var(--ink-muted)]">Edit</span>
-      )}
+        {href ? (
+          <a
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--osaka)]"
+          >
+            Link
+          </a>
+        ) : (
+          <span className="text-xs font-semibold text-[var(--ink-muted)]">Edit</span>
+        )}
+      </span>
     </button>
   );
 }
@@ -321,10 +334,10 @@ export function TripView() {
 
   const filteredBacklog = categoryFilter === "all" ? backlog : backlog.filter((idea) => idea.category === categoryFilter);
 
-  const quickAdd = async (e: FormEvent) => {
+  const quickAdd = async (e: FormEvent, picked?: { title: string; area: string; mapUrl: string }) => {
     e.preventDefault();
     if (!requireMember()) return;
-    const title = quickTitle.trim();
+    const title = (picked?.title ?? quickTitle).trim();
     if (!title) return;
     setAdding(true);
     try {
@@ -334,6 +347,8 @@ export function TripView() {
           cityId: wholeTrip ? null : selectedCity?.id ?? null,
           category: quickCategory,
           title,
+          area: picked?.area ?? "",
+          mapUrl: picked?.mapUrl ?? null,
         }),
       });
       upsertIdeaLocal(res.idea);
@@ -615,6 +630,7 @@ export function TripView() {
                     value={quickTitle}
                     onChange={(e) => setQuickTitle(e.target.value)}
                     placeholder="Add an idea"
+                    autoComplete="off"
                     className="min-h-[46px] min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
                   />
                   <button
@@ -625,6 +641,18 @@ export function TripView() {
                     Add
                   </button>
                 </div>
+                <PlaceSuggest
+                  query={quickTitle}
+                  city={wholeTrip ? null : selectedCity?.name}
+                  onPick={(hit) => {
+                    setQuickTitle(hit.name);
+                    void quickAdd({ preventDefault() {} } as FormEvent, {
+                      title: hit.name,
+                      area: hit.area,
+                      mapUrl: hit.mapsUrl,
+                    });
+                  }}
+                />
                 <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Category for the new idea">
                   {IDEA_CATEGORIES.map((cat) => (
                     <button

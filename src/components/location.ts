@@ -14,7 +14,10 @@ export function locationErrorMessage(err: unknown): string {
   return "Could not get location.";
 }
 
-export function requestRoundedLocation(): Promise<{ latitude: number; longitude: number }> {
+export function requestRoundedLocation(
+  timeout = 12000,
+  maximumAge = 0,
+): Promise<{ latitude: number; longitude: number }> {
   return new Promise((resolve, reject) => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
       reject(new Error("Location is unavailable."));
@@ -28,7 +31,7 @@ export function requestRoundedLocation(): Promise<{ latitude: number; longitude:
         });
       },
       (err) => reject(err),
-      { enableHighAccuracy: false, timeout: 12000, maximumAge: 0 },
+      { enableHighAccuracy: false, timeout, maximumAge },
     );
   });
 }
