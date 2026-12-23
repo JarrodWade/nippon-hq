@@ -1,0 +1,22 @@
+@import "tailwindcss";
+
+:root {
+  --ink: #16181d;
+  --tokyo: #e4432d;
+  --kyoto: #6b4fa0;
+  --osaka: #1f6fb8;
+}
+
+html,
+body {
+  background: #fff;
+  color: var(--ink);
+}
+
+@media (prefers-color-scheme: dark) {
+  html,
+  body {
+    background: #16181d;
+    color: #f4f4f5;
+  }
+}
