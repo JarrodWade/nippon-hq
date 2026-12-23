@@ -1,0 +1,150 @@
+import { expensePayloadSchema, type Expense, type ExpensePayload } from "./contract";
+import { sql } from "./db";
+import { getFxQuote } from "./fx";
+import { newId } from "./ids";
+import { splitEqual, splitUsd, usdFromJpy } from "./money";
+import { getTrip, listMembers } from "./store";
+import { sendToTracker, trackerLive } from "./tracker";
+
+type ExpenseRow = {
+  id: string;
+  status: Expense["status"];
+  payload: ExpensePayload | string;
+  error: string | null;
+};
+
+function mapExpense(row: ExpenseRow): Expense {
+  const payload = typeof row.payload === "string" ? (JSON.parse(row.payload) as ExpensePayload) : row.payload;
+  return { id: row.id, status: row.status, payload, error: row.error };
+}
+
+export async function getExpense(id: string): Promise<Expense | null> {
+  const rows = await sql<ExpenseRow>("select id, status, payload, error from expenses where id = $1", [id]);
+  return rows[0] ? mapExpense(rows[0]) : null;
+}
+
+export async function listExpenses(): Promise<Expense[]> {
+  const rows = await sql<ExpenseRow>(
+    "select id, status, payload, error from expenses order by created_at desc, id desc",
+  );
+  return rows.map(mapExpense);
+}
+
+export async function buildPayload(input: {
+  description: string;
+  merchantName?: string;
+  merchantOriginal?: string;
+  date?: string;
+  paidBy: string;
+  participants: string[];
+  totalJpy: number;
+  taxJpy?: number;
+  lineItems?: ExpensePayload["lineItems"];
+  notes?: string;
+  submittedBy: string;
+}): Promise<ExpensePayload> {
+  const trip = await getTrip();
+  const fx = await getFxQuote();
+  const totalJpy = Math.trunc(input.totalJpy);
+  const names = input.participants.length > 0 ? input.participants : [input.paidBy];
+  const jpyParts = splitEqual(totalJpy, names.length);
+  const totalUsd = usdFromJpy(totalJpy, fx.rate);
+  const usdParts = splitUsd(jpyParts, totalUsd);
+  const id = newId();
+  return {
+    schema: "nippon-hq.expense.v1",
+    id,
+    trip: trip.name,
+    description: input.description,
+    merchant: { name: input.merchantName ?? "", originalName: input.merchantOriginal ?? "" },
+    date: input.date ?? "",
+    paidBy: input.paidBy,
+    participants: names,
+    splits: names.map((name, i) => ({ name, jpy: jpyParts[i] ?? 0, usd: usdParts[i] ?? 0 })),
+    lineItems: input.lineItems ?? [],
+    taxJpy: Math.trunc(input.taxJpy ?? 0),
+    totalJpy,
+    totalUsd,
+    fx,
+    notes: input.notes ?? "",
+    submittedBy: input.submittedBy,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+export async function createDraft(payload: ExpensePayload): Promise<Expense> {
+  await sql("insert into expenses (id, status, payload) values ($1, 'draft', $2::jsonb)", [
+    payload.id,
+    JSON.stringify(payload),
+  ]);
+  return (await getExpense(payload.id))!;
+}
+
+export async function patchExpense(id: string, patch: Partial<ExpensePayload>): Promise<Expense | null> {
+  const current = await getExpense(id);
+  if (!current || current.status !== "draft") return current;
+  const merged = expensePayloadSchema.parse({ ...current.payload, ...patch, id: current.id, schema: "nippon-hq.expense.v1" });
+  if (patch.totalJpy !== undefined || patch.participants !== undefined || patch.splits === undefined) {
+    const names = merged.participants;
+    const jpyParts = splitEqual(merged.totalJpy, names.length);
+    const totalUsd = usdFromJpy(merged.totalJpy, merged.fx.rate);
+    const usdParts = splitUsd(jpyParts, totalUsd);
+    merged.totalUsd = totalUsd;
+    merged.splits = names.map((name, i) => ({ name, jpy: jpyParts[i] ?? 0, usd: usdParts[i] ?? 0 }));
+  } else if (patch.splits) {
+    merged.splits = patch.splits;
+    merged.totalJpy = patch.splits.reduce((sum, s) => sum + s.jpy, 0);
+    merged.totalUsd = Math.round(patch.splits.reduce((sum, s) => sum + s.usd, 0) * 100) / 100;
+  }
+  await sql("update expenses set payload = $2::jsonb, updated_at = now() where id = $1 and status = 'draft'", [
+    id,
+    JSON.stringify(merged),
+  ]);
+  return getExpense(id);
+}
+
+export async function discardExpense(id: string): Promise<Expense | null> {
+  const rows = await sql<ExpenseRow>(
+    `update expenses set status = 'discarded', updated_at = now()
+     where id = $1 and status in ('draft', 'failed')
+     returning id, status, payload, error`,
+    [id],
+  );
+  return rows[0] ? mapExpense(rows[0]) : getExpense(id);
+}
+
+export async function confirmExpense(id: string): Promise<Expense | null> {
+  const live = trackerLive();
+  const nextStatus = live ? "sending" : "logged";
+  const claimed = await sql<ExpenseRow>(
+    `update expenses set status = $2, error = null, updated_at = now()
+     where id = $1 and status in ('draft', 'failed')
+     returning id, status, payload, error`,
+    [id, nextStatus],
+  );
+  if (!claimed[0]) return getExpense(id);
+  if (!live) return mapExpense(claimed[0]);
+
+  const expense = mapExpense(claimed[0]);
+  try {
+    await sendToTracker(expense.payload);
+    const sent = await sql<ExpenseRow>(
+      `update expenses set status = 'sent', error = null, updated_at = now()
+       where id = $1 returning id, status, payload, error`,
+      [id],
+    );
+    return sent[0] ? mapExpense(sent[0]) : expense;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Tracker send failed";
+    const failed = await sql<ExpenseRow>(
+      `update expenses set status = 'failed', error = $2, updated_at = now()
+       where id = $1 returning id, status, payload, error`,
+      [id, message],
+    );
+    return failed[0] ? mapExpense(failed[0]) : expense;
+  }
+}
+
+export async function knownNames(): Promise<string[]> {
+  return (await listMembers()).map((m) => m.name);
+}

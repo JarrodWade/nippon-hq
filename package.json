@@ -7,7 +7,7 @@
     "build": "next build && node scripts/migrate.mjs",
     "start": "next start --port 3000",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "env -u DATABASE_URL vitest run",
     "lint": "next lint"
   },
   "dependencies": {

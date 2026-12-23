@@ -1,0 +1,67 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import { POST as unlock } from "../src/app/api/unlock/route";
+import { GET as bootstrap } from "../src/app/api/bootstrap/route";
+import { GET as expenses } from "../src/app/api/expenses/route";
+import { cookieFrom, mutateHeaders, TEST_PASSWORD } from "./helpers";
+
+describe("password gate", () => {
+  beforeAll(() => {
+    process.env.ADMIN_PASSWORD = TEST_PASSWORD;
+    process.env.VITEST = "true";
+    process.env.PGLITE_MEMORY = "1";
+  });
+
+  it("stays locked without a session", async () => {
+    const response = await bootstrap(new Request("http://local/api/bootstrap"));
+    expect(response.status).toBe(401);
+    const body = await response.json();
+    expect(body).toEqual({ error: "Locked" });
+  });
+
+  it("rejects a wrong password and accepts the real one", async () => {
+    const bad = await unlock(
+      new Request("http://local/api/unlock", {
+        method: "POST",
+        headers: mutateHeaders(),
+        body: JSON.stringify({ password: "nope" }),
+      }),
+    );
+    expect(bad.status).toBe(401);
+
+    const good = await unlock(
+      new Request("http://local/api/unlock", {
+        method: "POST",
+        headers: mutateHeaders(),
+        body: JSON.stringify({ password: TEST_PASSWORD }),
+      }),
+    );
+    expect(good.status).toBe(200);
+    const cookie = cookieFrom(good);
+    expect(cookie.startsWith("nhq_session=")).toBe(true);
+
+    const open = await bootstrap(
+      new Request("http://local/api/bootstrap", { headers: { cookie } }),
+    );
+    expect(open.status).toBe(200);
+
+    const list = await expenses(new Request("http://local/api/expenses", { headers: { cookie } }));
+    expect(list.status).toBe(200);
+    const listed = await list.json();
+    expect(Array.isArray(listed.expenses)).toBe(true);
+  });
+
+  it("refuses unlock when setup is unfinished", async () => {
+    const previous = process.env.ADMIN_PASSWORD;
+    delete process.env.ADMIN_PASSWORD;
+    const response = await unlock(
+      new Request("http://local/api/unlock", {
+        method: "POST",
+        headers: mutateHeaders(),
+        body: JSON.stringify({ password: "anything" }),
+      }),
+    );
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "Setup isn't finished" });
+    process.env.ADMIN_PASSWORD = previous;
+  });
+});

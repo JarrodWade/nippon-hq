@@ -1,10 +1,25 @@
-import { json } from "@/lib/http";
-import { stubExpense } from "@/lib/stub";
+import { expensePayloadSchema } from "@/lib/contract";
+import { getExpense, patchExpense } from "@/lib/expenses";
+import { error, json, readJson, withSession } from "@/lib/http";
 
-export async function GET() {
-  return json({ expense: stubExpense });
+export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }) {
+  return withSession(request, {}, async () => {
+    const { id } = await ctx.params;
+    const expense = await getExpense(id);
+    if (!expense) return error("Expense not found", 404);
+    return json({ expense });
+  });
 }
 
-export async function PATCH() {
-  return json({ expense: stubExpense });
+export async function PATCH(request: Request, ctx: { params: Promise<{ id: string }> }) {
+  return withSession(request, { mutate: true }, async () => {
+    const { id } = await ctx.params;
+    const body = (await readJson(request)) as { payload?: unknown };
+    const parsed = expensePayloadSchema.partial().safeParse(body.payload ?? body);
+    if (!parsed.success) return error("Invalid expense", 400);
+    const expense = await patchExpense(id, parsed.data);
+    if (!expense) return error("Expense not found", 404);
+    if (expense.status !== "draft") return error("Only a draft can be edited", 409);
+    return json({ expense });
+  });
 }

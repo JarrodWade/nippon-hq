@@ -1,10 +1,53 @@
-import { json } from "@/lib/http";
-import { stubMessages } from "@/lib/stub";
+import { assistantTurn } from "@/lib/assistant";
+import { error, json, withSession } from "@/lib/http";
+import { assertImage } from "@/lib/photos";
+import { insertMessage, listMembers, listMessages, saveImage } from "@/lib/store";
 
-export async function GET() {
-  return json({ messages: stubMessages });
+export async function GET(request: Request) {
+  return withSession(request, {}, async () => {
+    const after = new URL(request.url).searchParams.get("after");
+    return json({ messages: await listMessages(after) });
+  });
 }
 
-export async function POST() {
-  return json({ messages: stubMessages });
+export async function POST(request: Request) {
+  return withSession(request, { mutate: true }, async (session) => {
+    if (!session.member) return error("Pick a display name first", 400);
+    const form = await request.formData();
+    const text = String(form.get("text") ?? "").trim();
+    const file = form.get("image");
+    let imageId: string | null = null;
+    let imageMime: string | null = null;
+    if (file instanceof File && file.size > 0) {
+      const bytes = Buffer.from(await file.arrayBuffer());
+      imageMime = assertImage(bytes);
+      imageId = await saveImage(imageMime, bytes);
+    }
+    if (!text && !imageId) return error("Message is empty", 400);
+
+    const user = await insertMessage({
+      authorId: session.member.id,
+      role: "user",
+      text,
+      imageId,
+    });
+    const members = (await listMembers()).map((m) => m.name);
+    const reply = await assistantTurn({
+      text,
+      me: session.member.name,
+      members,
+      sessionHash: session.tokenHash,
+      imageId,
+      imageMime,
+    });
+    const assistant = await insertMessage({
+      authorId: null,
+      role: "assistant",
+      text: reply.text,
+      expenseId: reply.expenseId,
+      actions: reply.actions,
+      isDemo: reply.isDemo,
+    });
+    return json({ messages: [user, assistant] });
+  });
 }

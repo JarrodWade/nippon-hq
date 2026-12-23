@@ -1,6 +1,12 @@
-import { json } from "@/lib/http";
-import { stubExpense } from "@/lib/stub";
+import { discardExpense, getExpense } from "@/lib/expenses";
+import { error, json, withSession } from "@/lib/http";
 
-export async function POST() {
-  return json({ expense: { ...stubExpense, status: "discarded" } });
+export async function POST(request: Request, ctx: { params: Promise<{ id: string }> }) {
+  return withSession(request, { mutate: true }, async () => {
+    const { id } = await ctx.params;
+    const before = await getExpense(id);
+    if (!before) return error("Expense not found", 404);
+    const expense = await discardExpense(id);
+    return json({ expense });
+  });
 }
