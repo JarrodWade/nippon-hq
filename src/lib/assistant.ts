@@ -789,6 +789,7 @@ export async function assistantTurn(input: {
   me: string;
   members: string[];
   sessionHash: string;
+  userId?: string | null;
   imageId: string | null;
   imageMime: string | null;
   timeZone?: string;
@@ -850,7 +851,7 @@ export async function assistantTurn(input: {
 
     let searched = false;
     for (let step = 0; step < 6; step += 1) {
-      if (!(await reserveLlmCall(input.sessionHash))) {
+      if (!(await reserveLlmCall(input.sessionHash, input.userId))) {
         return { text: LLM_LIMIT_MESSAGE, expenseId, actions, isDemo: false };
       }
       const result = await xaiRespond({ input: items, tools });

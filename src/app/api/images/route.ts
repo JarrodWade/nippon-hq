@@ -16,6 +16,7 @@ export async function POST(request: Request) {
     const form = await request.formData();
     const files = filesFrom(form);
     if (files.length === 0) return error("Photo is required", 400);
+    if (files.length > 12) return error("Add up to 12 files at a time", 400);
     const saved: { id: string; name: string; mime: string }[] = [];
     for (const file of files) {
       const bytes = Buffer.from(await file.arrayBuffer());

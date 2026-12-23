@@ -11,6 +11,9 @@ export async function POST(request: Request) {
       parsed.data.memberId,
     ]);
     if (!rows[0]) return error("Unknown member", 404);
+    if (!session.member || session.member.id !== rows[0].id) {
+      return error("Sign in as that person to use this name", 403);
+    }
     await setSessionMember(session.tokenHash, rows[0].id);
     return json({ me: rows[0] });
   });

@@ -102,13 +102,16 @@ function mapPlace(raw: Record<string, unknown>): GooglePlace | null {
   };
 }
 
-export async function lookupGooglePlace(input: {
-  name: string;
-  area?: string;
-  cityId?: string | null;
-}): Promise<{ status: number; body: { place: GooglePlace | null } | { error: string } }> {
+export async function lookupGooglePlace(
+  input: {
+    name: string;
+    area?: string;
+    cityId?: string | null;
+  },
+  userId?: string | null,
+): Promise<{ status: number; body: { place: GooglePlace | null } | { error: string } }> {
   if (!googleConfigured()) return { status: 404, body: { error: "Not found" } };
-  if (!(await reserveGoogleCall())) return { status: 429, body: { error: GOOGLE_LIMIT_MESSAGE } };
+  if (!(await reserveGoogleCall(userId))) return { status: 429, body: { error: GOOGLE_LIMIT_MESSAGE } };
 
   const key = process.env.GOOGLE_PLACES_API_KEY?.trim() ?? "";
   const query = [input.name, input.area].map((part) => part?.trim()).filter(Boolean).join(" ");

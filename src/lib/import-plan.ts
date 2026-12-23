@@ -138,6 +138,7 @@ export async function previewImport(input: {
   imageDataUrl?: string | null;
   imageDataUrls?: string[];
   sessionHash: string;
+  userId?: string | null;
   filename?: string;
 }): Promise<{ items: ImportItem[]; demo: boolean; whatsapp: boolean; truncated: boolean }> {
   const cities = await listCities();
@@ -159,7 +160,7 @@ export async function previewImport(input: {
       truncated: prepared.truncated,
     };
   }
-  if (!(await reserveLlmCall(input.sessionHash))) {
+  if (!(await reserveLlmCall(input.sessionHash, input.userId))) {
     throw Object.assign(new Error(LLM_LIMIT_MESSAGE), { status: 429 });
   }
   const memberNames = members.map((member) => member.name).join(", ") || "none yet";

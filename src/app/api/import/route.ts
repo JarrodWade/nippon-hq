@@ -21,9 +21,10 @@ function importFiles(form: FormData): File[] {
       /\.(jpe?g|png|webp|pdf)$/i.test(name)
     ) {
       files.push(value);
+      if (files.length >= IMPORT_FILE_MAX) break;
     }
   }
-  return files.slice(0, IMPORT_FILE_MAX);
+  return files;
 }
 
 function documentIds(form: FormData): string[] {
@@ -75,7 +76,13 @@ export async function POST(request: Request) {
       }
       return error("Paste a confirmation, add a WhatsApp export, add a PDF, or add a screenshot", 400);
     }
-    const preview = await previewImport({ text, imageDataUrls, sessionHash: session.tokenHash, filename });
+    const preview = await previewImport({
+      text,
+      imageDataUrls,
+      sessionHash: session.tokenHash,
+      userId: session.member.id,
+      filename,
+    });
     return json({ ...preview, documents });
   });
 }

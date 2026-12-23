@@ -84,6 +84,7 @@ export async function POST(request: Request) {
       me: session.member.name,
       members,
       sessionHash: session.tokenHash,
+      userId: session.member.id,
       imageId,
       imageMime,
       timeZone,

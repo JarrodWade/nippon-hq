@@ -8,6 +8,7 @@ export type AssistantTurnInput = {
   me: string;
   members: string[];
   sessionHash: string;
+  userId?: string | null;
   imageId: string | null;
   imageMime: string | null;
   timeZone?: string;

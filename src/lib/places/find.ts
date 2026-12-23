@@ -171,7 +171,7 @@ function locationPrompt(city: City | null, here: { latitude: number; longitude: 
   return bits.join(" ");
 }
 
-export async function findPlaces(body: PlaceFindBody, sessionHash: string): Promise<PlaceFindResponse> {
+export async function findPlaces(body: PlaceFindBody, sessionHash: string, userId?: string | null): Promise<PlaceFindResponse> {
   if (!llmConfigured()) {
     return { places: demoPlaces(), message: "Demo samples for Sapporo. Not a live search.", isDemo: true };
   }
@@ -188,7 +188,7 @@ export async function findPlaces(body: PlaceFindBody, sessionHash: string): Prom
     ? { latitude: roundCoord(body.here.latitude), longitude: roundCoord(body.here.longitude) }
     : null;
 
-  if (!(await reserveLlmCall(sessionHash))) {
+  if (!(await reserveLlmCall(sessionHash, userId))) {
     return { places: [], message: LLM_LIMIT_MESSAGE, isDemo: false };
   }
 

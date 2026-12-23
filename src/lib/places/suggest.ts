@@ -34,9 +34,14 @@ function queryWithCity(query: string, city?: string): string {
   return `${query} ${place}`;
 }
 
-async function googleSuggest(query: string, city: string | undefined, fetchImpl: Fetch): Promise<PlaceSuggestHit[] | null> {
+async function googleSuggest(
+  query: string,
+  city: string | undefined,
+  fetchImpl: Fetch,
+  userId?: string | null,
+): Promise<PlaceSuggestHit[] | null> {
   if (!googleConfigured()) return null;
-  if (!(await reserveGoogleSuggestCall())) return null;
+  if (!(await reserveGoogleSuggestCall(userId))) return null;
   const key = process.env.GOOGLE_PLACES_API_KEY?.trim() ?? "";
   try {
     const response = await fetchImpl(autocompleteUrl(), {
@@ -117,8 +122,9 @@ export async function suggestPlaces(
   query: string,
   city?: string,
   fetchImpl: Fetch = fetch,
+  userId?: string | null,
 ): Promise<PlaceSuggestResponse> {
-  const google = await googleSuggest(query, city, fetchImpl);
+  const google = await googleSuggest(query, city, fetchImpl, userId);
   if (google) return { results: google, source: "google" };
   return { results: await osmSuggest(query, city, fetchImpl), source: "openstreetmap" };
 }

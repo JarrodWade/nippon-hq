@@ -58,6 +58,10 @@ export async function createTrip(
   if (name.length > 80) throw badRequest("Trip name is too long");
   const month = input.month ?? null;
   if (month !== null && (month < 1 || month > 12)) throw badRequest("Month must be 1 to 12");
+  const owned = await sql<{ n: string }>("select count(*)::text as n from trips where owner_id = $1", [owner.id]);
+  if (Number(owned[0]?.n ?? 0) >= 8) {
+    throw Object.assign(new Error("You already have as many trips as this app allows"), { status: 429 });
+  }
   const id = newId();
   await transaction(async (q) => {
     await q("insert into trips (id, name, window_note, month, owner_id) values ($1, $2, $3, $4, $5)", [

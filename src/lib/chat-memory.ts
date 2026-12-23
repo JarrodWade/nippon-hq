@@ -96,7 +96,7 @@ function fallbackSummary(previous: string, lines: string[]): string {
 
 async function summarizeOlderTurns(previous: string, lines: string[], sessionHash: string): Promise<string> {
   if (!llmConfigured() || lines.length === 0) return fallbackSummary(previous, lines);
-  if (!(await reserveLlmCall(sessionHash))) return fallbackSummary(previous, lines);
+  if (!(await reserveLlmCall(sessionHash, currentUser().id))) return fallbackSummary(previous, lines);
   try {
     const result = await xaiRespond({
       input: [

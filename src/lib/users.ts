@@ -35,6 +35,8 @@ export async function getUser(id: string): Promise<User | null> {
   return row ? { id: row.id, name: row.name, claimed: Boolean(row.pin_hash) } : null;
 }
 
+const USER_CAP = 40;
+
 export async function createUser(name: string, pin: string): Promise<Member> {
   const trimmed = name.trim();
   if (!trimmed) throw badRequest("Name is required");
@@ -42,6 +44,10 @@ export async function createUser(name: string, pin: string): Promise<Member> {
   if (!isPin(pin)) throw badRequest("PIN must be 8 digits");
   const existing = await findUserByName(trimmed);
   if (existing) throw badRequest("That name is already taken");
+  const count = await sql<{ n: string }>("select count(*)::text as n from users");
+  if (Number(count[0]?.n ?? 0) >= USER_CAP) {
+    throw Object.assign(new Error("This trip app is not taking new accounts right now"), { status: 429 });
+  }
   const user = { id: newId(), name: trimmed };
   await sql("insert into users (id, name, pin_hash) values ($1, $2, $3)", [user.id, user.name, hashPin(pin)]);
   return user;

@@ -9,7 +9,7 @@ import { GET as sessionGet } from "../src/app/api/session/route";
 import { GET as messagesGet, POST as messagesPost } from "../src/app/api/messages/route";
 import { GET as getToken, PUT as putToken } from "../src/app/api/tracker-token/route";
 import { POST as unlock } from "../src/app/api/unlock/route";
-import { cookieFrom, mutateHeaders, openTestSession } from "./helpers";
+import { cookieFrom, mutateHeaders, openTestSession, TEST_PIN } from "./helpers";
 
 describe("PIN reset", () => {
   beforeAll(() => {
@@ -167,6 +167,68 @@ describe("PIN reset", () => {
       new Request(`http://local/api/pin-reset?token=${encodeURIComponent(resetToken)}`),
     );
     expect(reusedView.status).toBe(404);
+  });
+
+  it("refuses a reset when that person also belongs to a trip this owner does not own", async () => {
+    const jarrod = await openTestSession("Jarrod");
+    const joel = await openTestSession("Joel");
+
+    const strangerTrip = await createTrip(
+      new Request("http://local/api/trips", {
+        method: "POST",
+        headers: mutateHeaders(joel),
+        body: JSON.stringify({ name: "Joel trip", month: 6 }),
+      }),
+    );
+    expect(strangerTrip.status).toBe(200);
+    const joelTrip = (await strangerTrip.json()).trip as { id: string };
+
+    const ownerTrip = await createTrip(
+      new Request("http://local/api/trips", {
+        method: "POST",
+        headers: mutateHeaders(jarrod),
+        body: JSON.stringify({ name: "Invite trip", month: 7 }),
+      }),
+    );
+    expect(ownerTrip.status).toBe(200);
+    const trip = (await ownerTrip.json()).trip as { id: string };
+
+    const invite = await createInvite(
+      new Request(`http://local/api/trips/${trip.id}/invites`, {
+        method: "POST",
+        headers: mutateHeaders(jarrod, trip.id),
+      }),
+      { params: Promise.resolve({ id: trip.id }) },
+    );
+    const inviteToken = (await invite.json()).token as string;
+    const joined = await acceptInvite(
+      new Request(`http://local/api/invites/${inviteToken}`, { method: "POST", headers: mutateHeaders(joel) }),
+      { params: Promise.resolve({ token: inviteToken }) },
+    );
+    expect(joined.status).toBe(200);
+
+    const listed = await sessionGet(new Request("http://local/api/session", { headers: { cookie: joel } }));
+    const joelId = ((await listed.json()) as { me: { id: string } }).me.id;
+
+    const issued = await resetPin(
+      new Request(`http://local/api/trips/${trip.id}/invites`, {
+        method: "PUT",
+        headers: mutateHeaders(jarrod, trip.id),
+        body: JSON.stringify({ userId: joelId }),
+      }),
+      { params: Promise.resolve({ id: trip.id }) },
+    );
+    expect(issued.status).toBe(403);
+
+    const stillJoel = await unlock(
+      new Request("http://local/api/unlock", {
+        method: "POST",
+        headers: mutateHeaders(),
+        body: JSON.stringify({ name: "Joel", pin: TEST_PIN }),
+      }),
+    );
+    expect(stillJoel.status).toBe(200);
+    expect(joelTrip.id).toBeTruthy();
   });
 
   it("lets only one overlapping submit use a reset link", async () => {

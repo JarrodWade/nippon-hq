@@ -22,9 +22,10 @@ export async function POST(request: Request) {
     if (pasted && ![...form.values()].some((value) => value instanceof File && value.size > 0)) {
       return json({ document: await addTripEmail({ text: pasted, name: String(form.get("name") ?? "") || undefined }) });
     }
+    const files = [...form.values()].filter((value): value is File => value instanceof File && value.size > 0);
+    if (files.length > 12) return error("Add up to 12 files at a time", 400);
     const saved = [];
-    for (const [, value] of form.entries()) {
-      if (!(value instanceof File) || value.size === 0) continue;
+    for (const value of files) {
       const bytes = Buffer.from(await value.arrayBuffer());
       const filename = value.name?.trim() || "Document";
       if (looksLikeEmailFile(filename, value.type)) {

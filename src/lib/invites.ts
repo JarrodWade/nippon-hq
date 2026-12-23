@@ -84,6 +84,21 @@ export async function acceptInvite(token: string, user: Member): Promise<{ tripI
   return { tripId: row.trip_id };
 }
 
+async function pinResetAllowed(tripId: string, ownerId: string, userId: string): Promise<boolean> {
+  const membership = await getTripMembership(tripId, ownerId);
+  if (!membership || membership.role !== "owner") return false;
+  const target = await getTripMembership(tripId, userId);
+  if (!target) return false;
+  const foreign = await sql<{ n: string }>(
+    `select count(*)::text as n
+     from trip_members m
+     join trips t on t.id = m.trip_id
+     where m.user_id = $1 and t.owner_id <> $2`,
+    [userId, ownerId],
+  );
+  return Number(foreign[0]?.n ?? 0) === 0;
+}
+
 export async function createPinReset(tripId: string, owner: Member, userId: string): Promise<{ token: string; expiresAt: string }> {
   const membership = await getTripMembership(tripId, owner.id);
   if (!membership || membership.role !== "owner") {
@@ -91,6 +106,11 @@ export async function createPinReset(tripId: string, owner: Member, userId: stri
   }
   const target = await getTripMembership(tripId, userId);
   if (!target) throw badRequest("That person is not on this trip");
+  if (!(await pinResetAllowed(tripId, owner.id, userId))) {
+    throw Object.assign(new Error("That person's PIN can only be reset by an owner of every trip they belong to"), {
+      status: 403,
+    });
+  }
   const token = newToken();
   const expires = new Date(Date.now() + INVITE_DAYS * 24 * 60 * 60 * 1000).toISOString();
   await sql(
@@ -102,8 +122,16 @@ export async function createPinReset(tripId: string, owner: Member, userId: stri
 }
 
 export async function readPinReset(token: string): Promise<{ userId: string; name: string } | null> {
-  const rows = await sql<{ user_id: string; name: string; expires_at: string; used_at: string | null; revoked_at: string | null }>(
-    `select r.user_id, u.name, r.expires_at::text, r.used_at::text, r.revoked_at::text
+  const rows = await sql<{
+    user_id: string;
+    name: string;
+    trip_id: string;
+    created_by: string;
+    expires_at: string;
+    used_at: string | null;
+    revoked_at: string | null;
+  }>(
+    `select r.user_id, u.name, r.trip_id, r.created_by, r.expires_at::text, r.used_at::text, r.revoked_at::text
      from pin_resets r join users u on u.id = r.user_id
      where r.token_hash = $1`,
     [sha256(token)],
@@ -111,6 +139,7 @@ export async function readPinReset(token: string): Promise<{ userId: string; nam
   const row = rows[0];
   if (!row || row.used_at || row.revoked_at) return null;
   if (new Date(row.expires_at).getTime() <= Date.now()) return null;
+  if (!(await pinResetAllowed(row.trip_id, row.created_by, row.user_id))) return null;
   return { userId: row.user_id, name: row.name };
 }
 

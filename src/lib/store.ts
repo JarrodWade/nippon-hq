@@ -37,11 +37,16 @@ export async function addMember(name: string): Promise<Member> {
 }
 
 const IMAGE_CAP = 1000;
+const APP_IMAGE_CAP = 4000;
 
 export async function saveImage(mime: string, bytes: Buffer, filename?: string | null): Promise<string> {
   const tripId = currentTripId();
   const rows = await sql<{ n: string }>("select count(*)::text as n from images where trip_id = $1", [tripId]);
   if (Number(rows[0]?.n ?? 0) >= IMAGE_CAP) {
+    throw Object.assign(new Error("Photo storage is full"), { status: 429 });
+  }
+  const total = await sql<{ n: string }>("select count(*)::text as n from images");
+  if (Number(total[0]?.n ?? 0) >= APP_IMAGE_CAP) {
     throw Object.assign(new Error("Photo storage is full"), { status: 429 });
   }
   const id = newId();
