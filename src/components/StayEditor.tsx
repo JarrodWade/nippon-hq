@@ -2,9 +2,11 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { City, Stay, TripDocument } from "@/lib/contract";
+import { monthHintDate } from "@/lib/date-range";
 import { googleMapsSearchUrl } from "@/lib/places/links";
 import { cityPickerLabel } from "./city-theme";
 import { apiJson } from "./api";
+import { DateRangeField } from "./DateRangeField";
 import { DocumentAttach, firstImageId } from "./DocumentAttach";
 import { FormActions, FormGroup, FormInput, FormRow, FormSelect, FormStack, FormTextarea, iosField } from "./FormBits";
 import { PlaceSuggest } from "./PlaceSuggest";
@@ -230,12 +232,19 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
           </FormRow>
         </FormGroup>
         <FormGroup title="Dates" icon={<BedIcon className="h-3.5 w-3.5" />}>
-          <FormRow label="Check-in" htmlFor="stay-in">
-            <FormInput id="stay-in" {...iosField.date} value={checkIn} onChange={(e) => setCheckIn(e.target.value)} />
-          </FormRow>
-          <FormRow label="Check-out" htmlFor="stay-out">
-            <FormInput id="stay-out" {...iosField.date} value={checkOut} onChange={(e) => setCheckOut(e.target.value)} />
-          </FormRow>
+          <DateRangeField
+            id="stay-dates"
+            label="Stay"
+            start={checkIn}
+            end={checkOut}
+            startLabel="Check-in"
+            endLabel="Check-out"
+            hintDate={city?.startDate ?? monthHintDate(bootstrap?.trip.month)}
+            onChange={({ start, end }) => {
+              setCheckIn(start);
+              setCheckOut(end);
+            }}
+          />
         </FormGroup>
         <FormGroup title="Links" icon={<BedIcon className="h-3.5 w-3.5" />}>
           <FormRow label="Link" htmlFor="stay-url">

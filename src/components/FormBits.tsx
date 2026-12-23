@@ -3,7 +3,7 @@
 import type { InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
 
 export const formControlClass =
-  "apple-form-control w-full bg-transparent text-right text-base text-[var(--ink)] outline-none placeholder:text-[var(--ink-muted)]";
+  "apple-form-control w-full bg-transparent text-left text-base text-[var(--ink)] outline-none placeholder:text-[var(--ink-muted)]";
 
 /** Keyboard and capitalization hints that match iPhone field types. */
 export const iosField = {

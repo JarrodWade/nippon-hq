@@ -120,7 +120,7 @@ input[type="time"].apple-form-control {
 
 input[type="date"].apple-form-control::-webkit-date-and-time-value,
 input[type="time"].apple-form-control::-webkit-date-and-time-value {
-  text-align: right;
+  text-align: left;
 }
 
 .tabular-nums {

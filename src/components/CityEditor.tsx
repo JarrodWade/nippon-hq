@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { City, GeocodeResult } from "@/lib/contract";
-import { calendarDateInZone } from "@/lib/dates";
+import { monthHintDate } from "@/lib/date-range";
 import { apiJson } from "./api";
 import { countSpanDays } from "./city-theme";
+import { DateRangeField } from "./DateRangeField";
 import { FormActions, FormGroup, FormInput, FormRow, FormStack, FormTextarea, iosField } from "./FormBits";
 import { CityLineMark, ModalSheet } from "./StationBadge";
 import { TrainIcon } from "./TripIcons";
@@ -283,32 +284,27 @@ export function CityEditor({
         </FormGroup>
 
         <FormGroup title="Dates" icon={<TrainIcon className="h-3.5 w-3.5" />}>
-          <FormRow label="Start" htmlFor="city-start">
-            <FormInput id="city-start" {...iosField.date} value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-          </FormRow>
-          <FormRow label="End" htmlFor="city-end">
-            <FormInput
-              id="city-end"
-              {...iosField.date}
-              min={startDate || undefined}
-              value={endDate}
-              onChange={(e) => {
-                const next = e.target.value;
-                const today = calendarDateInZone(timeZone || "Asia/Tokyo");
-                const tripStart = (bootstrap?.cities ?? [])
-                  .map((row) => row.startDate)
-                  .filter((value): value is string => Boolean(value))
-                  .sort()[0];
-                const beforeTrip = Boolean((startDate && today < startDate) || (!startDate && tripStart && today < tripStart));
-                if (!endChosen.current && next === today && beforeTrip) {
-                  setEndDate("");
-                  return;
-                }
-                endChosen.current = Boolean(next);
-                setEndDate(next);
-              }}
-            />
-          </FormRow>
+          <DateRangeField
+            id="city-dates"
+            label="Dates"
+            start={startDate}
+            end={endDate}
+            hintDate={
+              (bootstrap?.cities ?? [])
+                .map((row) => row.startDate)
+                .filter((value): value is string => Boolean(value))
+                .sort()[0] ?? monthHintDate(bootstrap?.trip.month)
+            }
+            onChange={({ start, end }) => {
+              setStartDate(start);
+              setEndDate(end);
+              endChosen.current = Boolean(end);
+              if (start && end) {
+                const span = countSpanDays(start, end);
+                if (span && span > 0) setDayCount(String(span));
+              }
+            }}
+          />
           <FormRow label="Days" htmlFor="city-days">
             <FormInput
               id="city-days"
