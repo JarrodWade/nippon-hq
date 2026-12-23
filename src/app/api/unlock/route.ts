@@ -6,6 +6,7 @@ import {
   reserveUnlockAttempt,
   sessionCookie,
   assertSameSite,
+  unlockIsPin,
 } from "@/lib/auth";
 import { error, handleError, json, readJson } from "@/lib/http";
 import { unlockBodySchema } from "@/lib/contract";
@@ -24,7 +25,7 @@ export async function POST(request: Request) {
     const given = body.success ? body.data.password : "";
     const expected = process.env.ADMIN_PASSWORD ?? "";
     const ok = passwordsMatch(given, expected);
-    if (!ok) return error("Wrong password", 401);
+    if (!ok) return error(unlockIsPin() ? "Wrong PIN" : "Wrong password", 401);
     await markUnlockSuccess(reserved);
     const token = await createSession();
     return json({ ok: true }, 200, { "Set-Cookie": sessionCookie(token, request) });

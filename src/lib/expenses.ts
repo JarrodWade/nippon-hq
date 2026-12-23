@@ -4,7 +4,9 @@ import { sql } from "./db";
 import { getFxQuote } from "./fx";
 import { newId } from "./ids";
 import { splitEqual, splitUsd, usdFromJpy } from "./money";
-import { getTrip, listMembers } from "./store";
+import { logOnly, type Actor } from "./changes";
+import { getTrip } from "./plan";
+import { listMembers } from "./store";
 import { sendToTracker, trackerLive } from "./tracker";
 
 type ExpenseRow = {
@@ -76,15 +78,24 @@ export async function buildPayload(input: {
   };
 }
 
-export async function createDraft(payload: ExpensePayload): Promise<Expense> {
+function label(payload: ExpensePayload): string {
+  return `${payload.description || "an expense"} (¥${payload.totalJpy.toLocaleString("en-US")})`;
+}
+
+export async function createDraft(payload: ExpensePayload, via: Actor["via"] = "assistant"): Promise<Expense> {
   await sql("insert into expenses (id, status, payload) values ($1, 'draft', $2::jsonb)", [
     payload.id,
     JSON.stringify(payload),
   ]);
+  await logOnly({ name: payload.submittedBy, via }, "expense", `Drafted ${label(payload)}`);
   return (await getExpense(payload.id))!;
 }
 
-export async function patchExpense(id: string, patch: Partial<ExpensePayload>): Promise<Expense | null> {
+export async function patchExpense(
+  id: string,
+  patch: Partial<ExpensePayload>,
+  name: string | null = null,
+): Promise<Expense | null> {
   const current = await getExpense(id);
   if (!current || current.status !== "draft") return current;
   const merged = expensePayloadSchema.parse({ ...current.payload, ...patch, id: current.id, schema: "nippon-hq.expense.v1" });
@@ -112,20 +123,26 @@ export async function patchExpense(id: string, patch: Partial<ExpensePayload>): 
     id,
     JSON.stringify(merged),
   ]);
+  if (JSON.stringify(merged) !== JSON.stringify(current.payload)) {
+    await logOnly({ name, via: "app" }, "expense", `Edited the draft for ${label(merged)}`);
+  }
   return getExpense(id);
 }
 
-export async function discardExpense(id: string): Promise<Expense | null> {
+export async function discardExpense(id: string, name: string | null = null): Promise<Expense | null> {
   const rows = await sql<ExpenseRow>(
     `update expenses set status = 'discarded', updated_at = now()
      where id = $1 and status in ('draft', 'failed')
      returning id, status, payload, error`,
     [id],
   );
-  return rows[0] ? mapExpense(rows[0]) : getExpense(id);
+  if (!rows[0]) return getExpense(id);
+  const expense = mapExpense(rows[0]);
+  await logOnly({ name, via: "app" }, "expense", `Discarded ${label(expense.payload)}`);
+  return expense;
 }
 
-export async function confirmExpense(id: string): Promise<Expense | null> {
+export async function confirmExpense(id: string, name: string | null = null): Promise<Expense | null> {
   const current = await getExpense(id);
   if (!current) return null;
   if (current.status === "draft" || current.status === "failed") {
@@ -142,9 +159,10 @@ export async function confirmExpense(id: string): Promise<Expense | null> {
     [id, nextStatus],
   );
   if (!claimed[0]) return getExpense(id);
-  if (!live) return mapExpense(claimed[0]);
-
   const expense = mapExpense(claimed[0]);
+  await logOnly({ name, via: "app" }, "expense", `Confirmed ${label(expense.payload)}`);
+  if (!live) return expense;
+
   try {
     await sendToTracker(expense.payload);
     const sent = await sql<ExpenseRow>(

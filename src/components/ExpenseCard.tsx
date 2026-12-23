@@ -124,12 +124,12 @@ export function ExpenseCard({
   const [splitDrafts, setSplitDrafts] = useState<SplitDraft[]>([]);
 
   useEffect(() => {
-    if (initialExpense) {
+    if (initialExpense && !editing) {
       setExpense(initialExpense);
       setLoading(false);
       setLoadError(null);
     }
-  }, [initialExpense]);
+  }, [initialExpense, editing]);
 
   const fetchExpense = useCallback(async (id: string) => {
     setLoading(true);

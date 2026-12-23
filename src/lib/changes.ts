@@ -1,0 +1,331 @@
+import type { Change, ChangeKind, ChangesResponse, ChangeVia, RestorePreview } from "./contract";
+import { sql, transaction, type Query } from "./db";
+
+export type Entity = "trip" | "city" | "stay" | "idea" | "vote";
+type Row = Record<string, unknown>;
+
+export type Actor = { name: string | null; via: ChangeVia };
+
+const COMMON = ["updated_by", "deleted_at"];
+const TABLES: Record<Entity, { table: string; columns: string[] }> = {
+  trip: { table: "trip", columns: ["name", "window_note", "month"] },
+  city: {
+    table: "cities",
+    columns: [
+      "name", "region", "latitude", "longitude", "time_zone", "start_date", "day_count", "notes", "sort_order",
+      "is_sample", ...COMMON,
+    ],
+  },
+  stay: {
+    table: "stays",
+    columns: ["city_id", "name", "check_in", "check_out", "url", "map_url", "notes", ...COMMON],
+  },
+  idea: {
+    table: "ideas",
+    columns: [
+      "city_id", "category", "title", "area", "notes", "url", "map_url", "reservation_url", "ticket_url", "day",
+      "start_time", "sort_order", "is_sample", "created_by", ...COMMON,
+    ],
+  },
+  vote: { table: "idea_votes", columns: ["idea_id", "member_id", "vote"] },
+};
+
+/** Who touched a row last is bookkeeping, so it never makes an undo conflict. */
+const IGNORED_IN_DIFF = new Set(["updated_by", "updated_at", "created_at"]);
+
+// Writers queue here, so change ids follow commit order and "restore to this point" has no gaps.
+const CHANGE_LOCK = 87231403;
+
+const NOUN: Record<Entity, string> = { trip: "trip", city: "city", stay: "hotel", idea: "idea", vote: "vote" };
+
+function same(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+export class ChangeConflict extends Error {
+  status = 409;
+  constructor(readonly names: string[]) {
+    super(`Changed again since then: ${names.join(", ")}`);
+  }
+}
+
+async function readRow(q: Query, entity: Entity, id: string): Promise<Row | null> {
+  const { table } = TABLES[entity];
+  const rows = await q<{ row: Row | string }>(`select to_jsonb(t) as row from ${table} t where t.id::text = $1`, [id]);
+  const row = rows[0]?.row;
+  if (!row) return null;
+  return typeof row === "string" ? (JSON.parse(row) as Row) : row;
+}
+
+function labelOf(entity: Entity, row: Row | null): string {
+  const text = row?.title ?? row?.name;
+  return typeof text === "string" && text !== "" ? text : NOUN[entity];
+}
+
+export class ChangeWriter {
+  readonly rows: { entity: Entity; id: string; before: Row | null; after: Row }[] = [];
+  constructor(
+    readonly q: Query,
+    readonly actor: Actor,
+  ) {}
+
+  read(entity: Entity, id: string): Promise<Row | null> {
+    return readRow(this.q, entity, id);
+  }
+
+  async insert(entity: Entity, id: string, values: Row): Promise<Row> {
+    const { table, columns } = TABLES[entity];
+    const used = columns.filter((c) => values[c] !== undefined);
+    await this.q(
+      `insert into ${table} (id, ${used.join(", ")})
+       select $1, ${used.map((c) => `r.${c}`).join(", ")} from jsonb_populate_record(null::${table}, $2::jsonb) r`,
+      [id, JSON.stringify(values)],
+    );
+    const after = (await this.read(entity, id))!;
+    this.rows.push({ entity, id, before: null, after });
+    return after;
+  }
+
+  async update(entity: Entity, id: string, patch: Row): Promise<Row | null> {
+    const before = await this.read(entity, id);
+    if (!before) return null;
+    const { table, columns } = TABLES[entity];
+    const used = columns.filter((c) => patch[c] !== undefined && !same(patch[c], before[c]));
+    if (!used.some((c) => !IGNORED_IN_DIFF.has(c))) return before;
+    const touch = "updated_at" in before ? ", updated_at = now()" : "";
+    await this.q(
+      `update ${table} as t set ${used.map((c) => `${c} = r.${c}`).join(", ")}${touch}
+       from jsonb_populate_record(null::${table}, $2::jsonb) r where t.id::text = $1`,
+      [id, JSON.stringify(patch)],
+    );
+    const after = (await this.read(entity, id))!;
+    this.rows.push({ entity, id, before, after });
+    return after;
+  }
+}
+
+/**
+ * The only way plan rows are written. `run` makes its writes through the writer and returns the
+ * sentence shown in History. Nothing is logged when nothing changed.
+ */
+export async function change<R>(
+  actor: Actor,
+  kind: ChangeKind,
+  run: (w: ChangeWriter) => Promise<{ summary: string; result: R; undoes?: number }>,
+): Promise<{ result: R; changeId: number | null }> {
+  return transaction(async (q) => {
+    await q("select pg_advisory_xact_lock($1)", [CHANGE_LOCK]);
+    const writer = new ChangeWriter(q, actor);
+    const { summary, result, undoes } = await run(writer);
+    if (writer.rows.length === 0) return { result, changeId: null };
+    return { result, changeId: await save(q, actor, kind, summary, writer.rows, undoes) };
+  });
+}
+
+async function save(
+  q: Query,
+  actor: Actor,
+  kind: ChangeKind,
+  summary: string,
+  rows: ChangeWriter["rows"],
+  undoes?: number,
+): Promise<number> {
+  const made = await q<{ id: string }>(
+    "insert into change_sets (actor, via, kind, summary, undoes) values ($1, $2, $3, $4, $5) returning id::text",
+    [actor.name, actor.via, kind, summary, undoes ?? null],
+  );
+  const setId = Number(made[0]!.id);
+  for (const row of rows) {
+    await q(
+      "insert into change_rows (set_id, entity, entity_id, before, after) values ($1, $2, $3, $4::jsonb, $5::jsonb)",
+      [setId, row.entity, row.id, row.before === null ? null : JSON.stringify(row.before), JSON.stringify(row.after)],
+    );
+  }
+  return setId;
+}
+
+/** For things History should show but cannot take back, such as an expense already sent. */
+export async function logOnly(actor: Actor, kind: ChangeKind, summary: string): Promise<void> {
+  await transaction(async (q) => {
+    await q("select pg_advisory_xact_lock($1)", [CHANGE_LOCK]);
+    await save(q, actor, kind, summary, []);
+  });
+}
+
+type SetRow = {
+  id: string;
+  at: string;
+  actor: string | null;
+  via: ChangeVia;
+  kind: ChangeKind;
+  summary: string;
+  undone_by: string | null;
+  rows: { entity: Entity; before: Row | null; after: Row }[] | string | null;
+};
+
+const LABELS: Record<string, string> = {
+  title: "Title", name: "Name", area: "Area", notes: "Notes", category: "Type", day: "Day", start_time: "Time",
+  url: "Link", map_url: "Map link", reservation_url: "Reservation link", ticket_url: "Ticket link",
+  start_date: "Start", day_count: "Days", check_in: "Check-in", check_out: "Check-out", window_note: "When",
+  region: "Region", month: "Month",
+};
+
+function show(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "none";
+  const text = String(value);
+  return text.length > 80 ? `${text.slice(0, 77)}...` : text;
+}
+
+function detailsOf(rows: { entity: Entity; before: Row | null; after: Row }[]): string[] {
+  const lines: string[] = [];
+  for (const row of rows) {
+    if (!row.before || !same(row.before.deleted_at, row.after.deleted_at)) continue;
+    const prefix = rows.length > 1 ? `${labelOf(row.entity, row.after)}: ` : "";
+    for (const [key, label] of Object.entries(LABELS)) {
+      if (!(key in row.after) || same(row.before[key], row.after[key])) continue;
+      const from = key === "day" && row.before[key] == null ? "backlog" : show(row.before[key]);
+      const to = key === "day" && row.after[key] == null ? "backlog" : show(row.after[key]);
+      lines.push(`${prefix}${label}: ${from} → ${to}`);
+    }
+  }
+  return lines;
+}
+
+function mapSet(row: SetRow): Change {
+  const rows = typeof row.rows === "string" ? (JSON.parse(row.rows) as Exclude<SetRow["rows"], string>) : row.rows;
+  return {
+    id: Number(row.id),
+    at: new Date(row.at).toISOString(),
+    actor: row.actor,
+    via: row.via,
+    kind: row.kind,
+    summary: row.summary,
+    details: detailsOf(rows ?? []),
+    undoable: (rows ?? []).length > 0,
+    undoneBy: row.undone_by === null ? null : Number(row.undone_by),
+  };
+}
+
+export async function listChanges(input: { before?: number | null; limit?: number }): Promise<ChangesResponse> {
+  const limit = Math.min(Math.max(input.limit ?? 50, 1), 100);
+  const rows = await sql<SetRow>(
+    `select s.id::text, s.at::text, s.actor, s.via, s.kind, s.summary,
+            (select max(u.id)::text from change_sets u where u.undoes = s.id) as undone_by,
+            (select jsonb_agg(jsonb_build_object('entity', r.entity, 'before', r.before, 'after', r.after) order by r.id)
+             from change_rows r where r.set_id = s.id) as rows
+     from change_sets s
+     where ($1::bigint is null or s.id < $1::bigint)
+     order by s.id desc
+     limit $2`,
+    [input.before ?? null, limit + 1],
+  );
+  const page = rows.slice(0, limit).map(mapSet);
+  return { changes: page, nextBefore: rows.length > limit ? (page.at(-1)?.id ?? null) : null };
+}
+
+type StoredRow = { entity: Entity; entity_id: string; before: Row | string | null; after: Row | string };
+
+function parse<T>(value: T | string): T {
+  return typeof value === "string" ? (JSON.parse(value) as T) : value;
+}
+
+/** Rows are never hard-deleted, so "did not exist yet" means hidden again. */
+function hidden(entity: Entity): Row {
+  return entity === "vote" ? { vote: 0 } : { deleted_at: new Date().toISOString() };
+}
+
+function revertPatch(entity: Entity, before: Row | null): Row {
+  if (before === null) return hidden(entity);
+  return Object.fromEntries(TABLES[entity].columns.map((c) => [c, before[c] ?? null]));
+}
+
+/**
+ * Takes back one change and leaves later work alone: only the fields it changed go back.
+ * If someone has since changed those same fields, it stops unless `force` is set.
+ */
+export async function undoChange(id: number, name: string | null, force = false): Promise<number | null> {
+  const done = await change({ name, via: "undo" }, "plan", async (w) => {
+    const sets = await w.q<{ summary: string }>("select summary from change_sets where id = $1", [id]);
+    if (!sets[0]) throw Object.assign(new Error("Change not found"), { status: 404 });
+    const rows = await w.q<StoredRow>(
+      "select entity, entity_id, before, after from change_rows where set_id = $1 order by id desc",
+      [id],
+    );
+    if (rows.length === 0) throw Object.assign(new Error("This one can't be undone"), { status: 400 });
+    const conflicts: string[] = [];
+    for (const row of rows) {
+      const before = row.before === null ? null : parse<Row>(row.before);
+      const after = parse<Row>(row.after);
+      const current = await w.read(row.entity, row.entity_id);
+      if (!current) continue;
+      const changed = TABLES[row.entity].columns.filter(
+        (c) => !IGNORED_IN_DIFF.has(c) && (before === null || !same(before[c], after[c])),
+      );
+      const patch: Row =
+        before === null ? hidden(row.entity) : Object.fromEntries(changed.map((c) => [c, before[c] ?? null]));
+      const alreadyBack = Object.keys(patch).every((c) => (c === "deleted_at" ? !patch[c] === !current[c] : same(patch[c], current[c])));
+      if (alreadyBack) continue;
+      if (!force && changed.some((c) => !same(current[c], after[c]))) {
+        conflicts.push(labelOf(row.entity, current));
+        continue;
+      }
+      await w.update(row.entity, row.entity_id, { ...patch, updated_by: name });
+    }
+    if (conflicts.length > 0) throw new ChangeConflict([...new Set(conflicts)]);
+    return { summary: `Undid: ${sets[0].summary}`, result: null, undoes: id };
+  });
+  return done.changeId;
+}
+
+async function firstRowsAfter(q: Query, to: number): Promise<StoredRow[]> {
+  return q<StoredRow>(
+    `select distinct on (entity, entity_id) entity, entity_id, before, after
+     from change_rows where set_id > $1
+     order by entity, entity_id, set_id, id`,
+    [to],
+  );
+}
+
+export async function previewRestore(to: number): Promise<RestorePreview> {
+  const sets = await sql<{ summary: string }>(
+    `select s.summary from change_sets s
+     where s.id > $1 and exists (select 1 from change_rows r where r.set_id = s.id)
+     order by s.id desc`,
+    [to],
+  );
+  const rows = await firstRowsAfter(sql, to);
+  let rowCount = 0;
+  for (const row of rows) {
+    const current = await readRow(sql, row.entity, row.entity_id);
+    if (!current) continue;
+    const patch = revertPatch(row.entity, row.before === null ? null : parse<Row>(row.before));
+    const differs = Object.keys(patch).some((c) => {
+      if (IGNORED_IN_DIFF.has(c)) return false;
+      return c === "deleted_at" ? !patch[c] !== !current[c] : !same(patch[c], current[c]);
+    });
+    if (differs) rowCount += 1;
+  }
+  return { to, changeCount: sets.length, rowCount, summaries: sets.slice(0, 20).map((s) => s.summary) };
+}
+
+/** Puts every plan row back to how it stood right after change `to`. The restore is itself one undoable change. */
+export async function restoreTo(to: number, name: string | null): Promise<number | null> {
+  const done = await change({ name, via: "restore" }, "plan", async (w) => {
+    let when = "the start";
+    if (to > 0) {
+      const sets = await w.q<{ summary: string }>("select summary from change_sets where id = $1", [to]);
+      if (!sets[0]) throw Object.assign(new Error("Change not found"), { status: 404 });
+      when = `just after "${sets[0].summary}"`;
+    }
+    for (const row of await firstRowsAfter(w.q, to)) {
+      const before = row.before === null ? null : parse<Row>(row.before);
+      const current = await w.read(row.entity, row.entity_id);
+      if (!current) continue;
+      const patch = revertPatch(row.entity, before);
+      if (patch.deleted_at && current.deleted_at) delete patch.deleted_at;
+      await w.update(row.entity, row.entity_id, patch);
+    }
+    return { summary: `Restored the trip to ${when}`, result: null };
+  });
+  return done.changeId;
+}

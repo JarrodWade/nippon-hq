@@ -30,7 +30,7 @@ function mergeMessages(prev: ChatMessage[], incoming: ChatMessage[]): ChatMessag
 }
 
 export function ChatView() {
-  const { bootstrap, expenses, refresh, showToast } = useTrip();
+  const { bootstrap, expenses, refresh, showToast, openFindPlaces, requireMember, undoChange } = useTrip();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -103,18 +103,25 @@ export function ChatView() {
   const runAction = async (action: ChatAction) => {
     const key = `${action.kind}:${action.itemId}`;
     try {
-      if (action.kind === "restore") {
-        await apiJson(`/api/items/${encodeURIComponent(action.itemId)}/restore`, {
+      if (action.kind === "undo-change") {
+        const changeId = Number(action.itemId);
+        if (!Number.isSafeInteger(changeId) || changeId < 1) {
+          throw new Error("That change is no longer available.");
+        }
+        await undoChange(changeId);
+        setDoneActions((prev) => ({ ...prev, [key]: "Undone" }));
+      } else if (action.kind === "restore") {
+        await apiJson(`/api/ideas/${encodeURIComponent(action.itemId)}/restore`, {
           method: "POST",
         });
         setDoneActions((prev) => ({ ...prev, [key]: "Restored" }));
-        showToast("Restored itinerary stop");
+        showToast("Restored");
       } else if (action.kind === "undo-add") {
-        await apiJson(`/api/items/${encodeURIComponent(action.itemId)}`, {
+        await apiJson(`/api/ideas/${encodeURIComponent(action.itemId)}`, {
           method: "DELETE",
         });
         setDoneActions((prev) => ({ ...prev, [key]: "Undone" }));
-        showToast("Removed itinerary stop");
+        showToast("Removed");
       }
       void refresh();
     } catch (err) {
@@ -130,11 +137,25 @@ export function ChatView() {
   return (
     <>
       <main className="flex flex-1 flex-col safe-x pt-3 pb-28">
-        {bootstrap?.status.llm === "demo" ? (
-          <div className="mb-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs text-[var(--ink-muted)]">
-            <span className="font-bold text-[var(--ink)]">Demo assistant</span> · Answers day &amp; weather questions, adds/removes stops, saves ideas, and drafts expenses from notes. Photos open a blank draft.
-          </div>
-        ) : null}
+        <div className="mb-3 flex items-center justify-between gap-2">
+          {bootstrap?.status.llm === "demo" ? (
+            <div className="min-w-0 flex-1 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs text-[var(--ink-muted)]">
+              <span className="font-bold text-[var(--ink)]">Demo assistant</span> · Answers questions about cities, adds ideas, and drafts expenses from notes. Photos open a blank draft.
+            </div>
+          ) : (
+            <span />
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (!requireMember()) return;
+              openFindPlaces(bootstrap?.cities[0]?.id ?? null);
+            }}
+            className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-[var(--border)] px-3 text-xs font-semibold text-[var(--ink)]"
+          >
+            Find places
+          </button>
+        </div>
 
         {loading && messages.length === 0 ? (
           <div className="space-y-3" aria-busy="true">
@@ -169,7 +190,7 @@ export function ChatView() {
           <div className="my-auto rounded-3xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)] px-5 py-8 text-center">
             <p className="text-base font-bold text-[var(--ink)]">No messages yet</p>
             <p className="mt-1 text-sm text-[var(--ink-muted)]">
-              Ask about Day 1, upload a receipt photo, or log a split expense below.
+              Ask about a city, add an idea, or log an expense below.
             </p>
           </div>
         ) : (

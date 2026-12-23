@@ -2,20 +2,38 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Member, Trip } from "@/lib/contract";
 import { apiJson } from "./api";
+import { monthLabel } from "./city-theme";
+import { FindPlacesSheet } from "./FindPlacesSheet";
+import { HistorySheet } from "./HistorySheet";
 import { ModalSheet, NipponLogoBadge } from "./StationBadge";
 import { useTrip } from "./TripProvider";
 
 const NAV_TABS = [
-  { href: "/", label: "Plan", match: (p: string) => p === "/" },
+  { href: "/", label: "Trip", match: (p: string) => p === "/" },
   { href: "/chat", label: "Chat", match: (p: string) => p.startsWith("/chat") },
-  { href: "/ideas", label: "Ideas", match: (p: string) => p.startsWith("/ideas") },
   { href: "/expenses", label: "Expenses", match: (p: string) => p.startsWith("/expenses") },
 ] as const;
 
 const A2HS_STORAGE_KEY = "nippon-hq:a2hs-dismissed";
+
+const MONTHS = [
+  { value: "", label: "Not set" },
+  { value: "1", label: "January" },
+  { value: "2", label: "February" },
+  { value: "3", label: "March" },
+  { value: "4", label: "April" },
+  { value: "5", label: "May" },
+  { value: "6", label: "June" },
+  { value: "7", label: "July" },
+  { value: "8", label: "August" },
+  { value: "9", label: "September" },
+  { value: "10", label: "October" },
+  { value: "11", label: "November" },
+  { value: "12", label: "December" },
+];
 
 export function SafariHomeScreenHint() {
   const [visible, setVisible] = useState(false);
@@ -156,7 +174,6 @@ function NamePickerModal() {
     <ModalSheet
       open={namePickerOpen}
       title={me ? "Who's using this phone?" : "Pick your name"}
-      subtitle="Used for chat messages, itinerary edits, votes, and expense splits."
       onClose={() => setNamePickerOpen(false)}
       dismissible={Boolean(me)}
     >
@@ -213,7 +230,7 @@ function NamePickerModal() {
             maxLength={40}
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            placeholder="e.g. Alex"
+            placeholder="Alex"
             className="min-h-[46px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--tokyo)] focus:outline-none"
           />
           <button
@@ -226,41 +243,80 @@ function NamePickerModal() {
         </div>
       </form>
 
-      <div className="mt-5 flex items-center justify-between border-t border-[var(--border)] pt-4">
-        <p className="text-xs text-[var(--ink-muted)]">Need to lock this device?</p>
+      <div className="mt-5 border-t border-[var(--border)] pt-4">
         <button
           type="button"
           onClick={() => void handleLock()}
           disabled={locking}
-          className="min-h-[44px] rounded-xl border border-[var(--border)] px-3.5 text-sm font-semibold text-[var(--danger)] active:scale-[0.98]"
+          className="min-h-[44px] w-full rounded-xl border border-[var(--border)] text-sm font-semibold text-[var(--danger)] active:scale-[0.98]"
         >
-          {locking ? "Locking..." : "Lock Nippon HQ"}
+          {locking ? "Locking..." : "Lock this device"}
         </button>
       </div>
     </ModalSheet>
   );
 }
 
+function TripMenuSheet() {
+  const { tripMenuOpen, setTripMenuOpen, setTripEditorOpen, setHistoryOpen } = useTrip();
+  return (
+    <ModalSheet open={tripMenuOpen} title="Trip" onClose={() => setTripMenuOpen(false)}>
+      <div className="grid gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            setTripMenuOpen(false);
+            setTripEditorOpen(true);
+          }}
+          className="min-h-[48px] rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
+        >
+          Edit trip
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setTripMenuOpen(false);
+            setHistoryOpen(true);
+          }}
+          className="min-h-[48px] rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
+        >
+          History
+        </button>
+        <a
+          href="/api/export"
+          className="inline-flex min-h-[48px] items-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 text-sm font-semibold text-[var(--ink)]"
+        >
+          Download a copy
+        </a>
+      </div>
+    </ModalSheet>
+  );
+}
+
 function TripEditorModal() {
-  const { bootstrap, tripEditorOpen, setTripEditorOpen, setTripLocal, showToast } = useTrip();
+  const { bootstrap, tripEditorOpen, setTripEditorOpen, setTripLocal, toastUndo, requireMember } = useTrip();
   const trip = bootstrap?.trip;
   const [name, setName] = useState("");
-  const [startDate, setStartDate] = useState("");
   const [windowNote, setWindowNote] = useState("");
+  const [month, setMonth] = useState("");
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const openedRef = useRef(false);
 
   useEffect(() => {
-    if (tripEditorOpen && trip) {
+    if (tripEditorOpen && trip && !openedRef.current) {
+      openedRef.current = true;
       setName(trip.name);
-      setStartDate(trip.startDate ?? "");
       setWindowNote(trip.windowNote);
+      setMonth(trip.month ? String(trip.month) : "");
       setErr(null);
     }
+    if (!tripEditorOpen) openedRef.current = false;
   }, [tripEditorOpen, trip]);
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
+    if (!requireMember()) return;
     const trimmedName = name.trim();
     if (!trimmedName) {
       setErr("Trip name is required.");
@@ -269,17 +325,17 @@ function TripEditorModal() {
     setSaving(true);
     setErr(null);
     try {
-      const res = await apiJson<{ trip: Trip }>("/api/trip", {
+      const res = await apiJson<{ trip: Trip; changeId: number | null }>("/api/trip", {
         method: "PATCH",
         body: JSON.stringify({
           name: trimmedName,
-          startDate: startDate.trim() ? startDate.trim() : null,
           windowNote: windowNote.trim(),
+          month: month ? Number(month) : null,
         }),
       });
       setTripLocal(res.trip);
       setTripEditorOpen(false);
-      showToast("Trip details updated");
+      toastUndo("Trip updated", res.changeId);
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Could not save trip details.");
     } finally {
@@ -288,12 +344,7 @@ function TripEditorModal() {
   };
 
   return (
-    <ModalSheet
-      open={tripEditorOpen}
-      title="Trip details"
-      subtitle="Leave Start date empty to keep days labeled as Day 1, Day 2, etc."
-      onClose={() => setTripEditorOpen(false)}
-    >
+    <ModalSheet open={tripEditorOpen} title="Trip details" onClose={() => setTripEditorOpen(false)}>
       <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
         {err ? (
           <div
@@ -306,7 +357,7 @@ function TripEditorModal() {
 
         <div>
           <label htmlFor="trip-name" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Trip name
+            Name
           </label>
           <input
             id="trip-name"
@@ -320,40 +371,33 @@ function TripEditorModal() {
 
         <div>
           <label htmlFor="trip-window" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Date window note
+            Window note
           </label>
           <input
             id="trip-window"
             type="text"
             value={windowNote}
             onChange={(e) => setWindowNote(e.target.value)}
-            placeholder="May or July, not decided"
             className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)] focus:border-[var(--tokyo)] focus:outline-none"
           />
         </div>
 
         <div>
-          <div className="flex items-center justify-between">
-            <label htmlFor="trip-start-date" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-              Start date (optional)
-            </label>
-            {startDate ? (
-              <button
-                type="button"
-                onClick={() => setStartDate("")}
-                className="text-xs font-semibold text-[var(--tokyo)]"
-              >
-                Clear date
-              </button>
-            ) : null}
-          </div>
-          <input
-            id="trip-start-date"
-            type="date"
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
+          <label htmlFor="trip-month" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+            Month
+          </label>
+          <select
+            id="trip-month"
+            value={month}
+            onChange={(e) => setMonth(e.target.value)}
             className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)] focus:border-[var(--tokyo)] focus:outline-none"
-          />
+          >
+            {MONTHS.map((m) => (
+              <option key={m.value || "none"} value={m.value}>
+                {m.label}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="flex gap-2.5 pt-2">
@@ -383,7 +427,7 @@ export function TripShell({ children }: { children: ReactNode }) {
     bootstrap,
     expenses,
     setNamePickerOpen,
-    setTripEditorOpen,
+    setTripMenuOpen,
     toast,
     dismissToast,
   } = useTrip();
@@ -391,6 +435,8 @@ export function TripShell({ children }: { children: ReactNode }) {
   const trip = bootstrap?.trip;
   const me = bootstrap?.me;
   const pendingDrafts = expenses.filter((e) => e.status === "draft" || e.status === "failed").length;
+  const month = monthLabel(trip?.month ?? null);
+  const subtitle = [trip?.windowNote, month].filter(Boolean).join(" · ") || "Japan trip";
 
   return (
     <div className="min-h-dvh bg-[var(--bg)] text-[var(--ink)] flex flex-col">
@@ -399,9 +445,9 @@ export function TripShell({ children }: { children: ReactNode }) {
           <div className="flex h-14 items-center justify-between gap-2">
             <button
               type="button"
-              onClick={() => setTripEditorOpen(true)}
+              onClick={() => setTripMenuOpen(true)}
               className="flex min-h-[44px] min-w-0 items-center gap-2.5 text-left active:opacity-80"
-              aria-label="Edit trip details"
+              aria-label="Trip menu"
             >
               <NipponLogoBadge size={36} />
               <div className="min-w-0">
@@ -410,11 +456,7 @@ export function TripShell({ children }: { children: ReactNode }) {
                     {trip?.name ?? "Nippon HQ"}
                   </span>
                 </div>
-                <p className="truncate text-xs text-[var(--ink-muted)]">
-                  {trip?.startDate
-                    ? `Starts ${trip.startDate}`
-                    : trip?.windowNote || "Japan Trip Companion"}
-                </p>
+                <p className="truncate text-xs text-[var(--ink-muted)]">{subtitle}</p>
               </div>
             </button>
 
@@ -434,7 +476,7 @@ export function TripShell({ children }: { children: ReactNode }) {
             </button>
           </div>
 
-          <nav aria-label="Primary" className="-mx-1 grid grid-cols-4 gap-1 pb-1">
+          <nav aria-label="Primary" className="-mx-1 grid grid-cols-3 gap-1 pb-1">
             {NAV_TABS.map((tab) => {
               const active = tab.match(pathname);
               const showBadge = tab.href === "/expenses" && pendingDrafts > 0;
@@ -476,7 +518,9 @@ export function TripShell({ children }: { children: ReactNode }) {
         <div
           role="status"
           aria-live="polite"
-          className="fixed right-4 bottom-24 left-4 z-40 mx-auto max-w-md"
+          className={`fixed right-4 left-4 z-40 mx-auto max-w-md ${
+            pathname.startsWith("/chat") || pathname.startsWith("/expenses") ? "bottom-24" : "bottom-6"
+          }`}
         >
           <div
             className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm font-medium shadow-lg ${
@@ -494,7 +538,7 @@ export function TripShell({ children }: { children: ReactNode }) {
                   dismissToast();
                   if (fn) void fn();
                 }}
-                className="min-h-[36px] shrink-0 rounded-lg bg-[var(--tokyo)] px-3 text-xs font-bold text-white"
+                className="min-h-[44px] shrink-0 rounded-lg bg-[var(--tokyo)] px-3 text-xs font-bold text-white"
               >
                 {toast.action.label}
               </button>
@@ -503,7 +547,7 @@ export function TripShell({ children }: { children: ReactNode }) {
               type="button"
               onClick={dismissToast}
               aria-label="Dismiss notification"
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full opacity-75 hover:opacity-100"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full opacity-75 hover:opacity-100"
             >
               ×
             </button>
@@ -512,7 +556,10 @@ export function TripShell({ children }: { children: ReactNode }) {
       ) : null}
 
       <NamePickerModal />
+      <TripMenuSheet />
       <TripEditorModal />
+      <HistorySheet />
+      <FindPlacesSheet />
     </div>
   );
 }

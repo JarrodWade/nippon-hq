@@ -1,0 +1,506 @@
+import { change, type Actor, type ChangeWriter } from "./changes";
+import {
+  CITY_DAYS_MAX,
+  type City,
+  type CityCreate,
+  type CityPatch,
+  type Idea,
+  type IdeaCreate,
+  type IdeaPatch,
+  type Stay,
+  type StayCreate,
+  type StayPatch,
+  type Trip,
+  type TripPatch,
+} from "./contract";
+import { addDays, daysBetween } from "./dates";
+import { sql } from "./db";
+import { newId } from "./ids";
+
+type Row = Record<string, unknown>;
+
+export type Changed<T> = { value: T; changeId: number | null };
+
+function badRequest(message: string): Error {
+  return Object.assign(new Error(message), { status: 400 });
+}
+
+type CityRow = {
+  id: string;
+  name: string;
+  region: string;
+  latitude: number | null;
+  longitude: number | null;
+  time_zone: string;
+  start_date: string | null;
+  day_count: number;
+  notes: string;
+  sort_order: number;
+  is_sample: boolean;
+  updated_by: string | null;
+};
+
+function mapCity(row: CityRow): City {
+  return {
+    id: row.id,
+    name: row.name,
+    region: row.region,
+    latitude: row.latitude,
+    longitude: row.longitude,
+    timeZone: row.time_zone,
+    startDate: row.start_date,
+    endDate: row.start_date && row.day_count > 0 ? addDays(row.start_date, row.day_count - 1) : null,
+    dayCount: row.day_count,
+    notes: row.notes,
+    sortOrder: row.sort_order,
+    isSample: row.is_sample,
+    updatedBy: row.updated_by,
+  };
+}
+
+const CITY_COLUMNS = `id, name, region, latitude, longitude, time_zone, start_date::text, day_count, notes, sort_order,
+  is_sample, updated_by`;
+
+export async function listCities(): Promise<City[]> {
+  const rows = await sql<CityRow>(
+    `select ${CITY_COLUMNS} from cities where deleted_at is null
+     order by start_date nulls last, sort_order, created_at, id`,
+  );
+  return rows.map(mapCity);
+}
+
+export async function getCity(id: string): Promise<City | null> {
+  const rows = await sql<CityRow>(`select ${CITY_COLUMNS} from cities where id = $1 and deleted_at is null`, [id]);
+  return rows[0] ? mapCity(rows[0]) : null;
+}
+
+type StayRow = {
+  id: string;
+  city_id: string;
+  name: string;
+  check_in: string | null;
+  check_out: string | null;
+  url: string | null;
+  map_url: string | null;
+  notes: string;
+  updated_by: string | null;
+};
+
+const STAYS = `select s.id, s.city_id, s.name, s.check_in::text, s.check_out::text, s.url, s.map_url, s.notes, s.updated_by
+  from stays s join cities c on c.id = s.city_id and c.deleted_at is null
+  where s.deleted_at is null`;
+
+function mapStay(row: StayRow): Stay {
+  return {
+    id: row.id,
+    cityId: row.city_id,
+    name: row.name,
+    checkIn: row.check_in,
+    checkOut: row.check_out,
+    url: row.url,
+    mapUrl: row.map_url,
+    notes: row.notes,
+    updatedBy: row.updated_by,
+  };
+}
+
+export async function listStays(): Promise<Stay[]> {
+  return (await sql<StayRow>(`${STAYS} order by s.check_in nulls last, s.created_at, s.id`)).map(mapStay);
+}
+
+async function getStay(id: string): Promise<Stay | null> {
+  const rows = await sql<StayRow>(`${STAYS} and s.id = $1`, [id]);
+  return rows[0] ? mapStay(rows[0]) : null;
+}
+
+type IdeaRow = {
+  id: string;
+  city_id: string | null;
+  category: Idea["category"];
+  title: string;
+  area: string;
+  notes: string;
+  url: string | null;
+  map_url: string | null;
+  reservation_url: string | null;
+  ticket_url: string | null;
+  day: number | null;
+  start_time: string | null;
+  sort_order: number;
+  is_sample: boolean;
+  created_by: string | null;
+  updated_by: string | null;
+  score: string | number;
+  my_vote: string | number;
+};
+
+// A day past the end of the stop can come back through undo; it reads as backlog rather than vanishing.
+const IDEAS = `select i.id, i.city_id, i.category, i.title, i.area, i.notes, i.url, i.map_url, i.reservation_url,
+    i.ticket_url, case when i.day <= c.day_count then i.day end as day, i.start_time, i.sort_order, i.is_sample,
+    i.created_by, i.updated_by,
+    coalesce((select sum(v.vote) from idea_votes v where v.idea_id = i.id), 0) as score,
+    coalesce((select v.vote from idea_votes v where v.idea_id = i.id and v.member_id = $1), 0) as my_vote
+  from ideas i left join cities c on c.id = i.city_id
+  where i.deleted_at is null and (i.city_id is null or c.deleted_at is null)`;
+
+function mapIdea(row: IdeaRow): Idea {
+  const vote = Number(row.my_vote);
+  return {
+    id: row.id,
+    cityId: row.city_id,
+    category: row.category,
+    title: row.title,
+    area: row.area,
+    notes: row.notes,
+    url: row.url,
+    mapUrl: row.map_url,
+    reservationUrl: row.reservation_url,
+    ticketUrl: row.ticket_url,
+    day: row.day,
+    startTime: row.start_time,
+    sortOrder: row.sort_order,
+    score: Number(row.score),
+    myVote: vote === 1 || vote === -1 ? vote : 0,
+    createdBy: row.created_by,
+    updatedBy: row.updated_by,
+    isSample: row.is_sample,
+  };
+}
+
+/** Order inside a city: by day, then by time, then by hand order. The backlog comes last. */
+export async function listIdeas(memberId: string | null): Promise<Idea[]> {
+  const rows = await sql<IdeaRow>(
+    `select * from (${IDEAS}) x
+     order by day nulls last, start_time nulls last, sort_order, score desc, title, id`,
+    [memberId],
+  );
+  return rows.map(mapIdea);
+}
+
+export async function getIdea(id: string, memberId: string | null = null): Promise<Idea | null> {
+  const rows = await sql<IdeaRow>(`${IDEAS} and i.id = $2`, [memberId, id]);
+  return rows[0] ? mapIdea(rows[0]) : null;
+}
+
+export async function getTrip(): Promise<Trip> {
+  const rows = await sql<{ name: string; window_note: string; month: number | null }>(
+    "select name, window_note, month from trip where id = 1",
+  );
+  const row = rows[0];
+  return { name: row?.name ?? "Nippon V3", windowNote: row?.window_note ?? "", month: row?.month ?? null };
+}
+
+export async function patchTrip(patch: TripPatch, actor: Actor): Promise<Changed<Trip>> {
+  const { changeId } = await change(actor, "plan", async (w) => {
+    await w.update("trip", "1", { name: patch.name, window_note: patch.windowNote, month: patch.month });
+    return { summary: "Edited the trip details", result: null };
+  });
+  return { value: await getTrip(), changeId };
+}
+
+function spanDays(start: string, end: string): number {
+  const days = daysBetween(start, end) + 1;
+  if (days < 1) throw badRequest("The end date is before the start date");
+  if (days > CITY_DAYS_MAX) throw badRequest(`A city can be at most ${CITY_DAYS_MAX} days`);
+  return days;
+}
+
+function cityName(row: Row | null): string {
+  return typeof row?.name === "string" ? row.name : "the city";
+}
+
+async function assertCityNameFree(w: ChangeWriter, name: string, exceptId?: string): Promise<void> {
+  const taken = await w.q<{ id: string }>(
+    "select id from cities where deleted_at is null and lower(name) = lower($1) and ($2::text is null or id <> $2) limit 1",
+    [name, exceptId ?? null],
+  );
+  if (taken[0]) throw badRequest(`${name} is already on the trip`);
+}
+
+async function liveCity(w: ChangeWriter, id: string): Promise<Row> {
+  const row = await w.read("city", id);
+  if (!row || row.deleted_at) throw badRequest("That city is no longer on the trip");
+  return row;
+}
+
+export async function createCity(input: CityCreate, actor: Actor): Promise<Changed<City>> {
+  const id = newId();
+  const start = input.startDate ?? null;
+  if (!start && input.endDate) throw badRequest("Set a start date too");
+  const dayCount = start && input.endDate ? spanDays(start, input.endDate) : (input.dayCount ?? (start ? 1 : 0));
+  const { changeId } = await change(actor, "plan", async (w) => {
+    await assertCityNameFree(w, input.name);
+    const last = await w.q<{ n: number | null }>("select max(sort_order) as n from cities where deleted_at is null");
+    await w.insert("city", id, {
+      name: input.name,
+      region: input.region ?? "",
+      latitude: input.latitude ?? null,
+      longitude: input.longitude ?? null,
+      time_zone: input.timeZone || "Asia/Tokyo",
+      start_date: start,
+      day_count: dayCount,
+      notes: input.notes ?? "",
+      sort_order: input.sortOrder ?? (last[0]?.n ?? 0) + 10,
+      is_sample: false,
+      updated_by: actor.name,
+    });
+    return { summary: `Added ${input.name}`, result: null };
+  });
+  return { value: (await getCity(id))!, changeId };
+}
+
+/**
+ * Moving a stop without changing its length carries its days along. Changing its length keeps every
+ * placed idea on the same calendar date, and anything that no longer fits goes back to the backlog.
+ */
+export async function updateCity(id: string, patch: CityPatch, actor: Actor): Promise<Changed<City> | null> {
+  const { result, changeId } = await change(actor, "plan", async (w) => {
+    const before = await w.read("city", id);
+    if (!before || before.deleted_at) return { summary: "", result: false };
+    if (patch.name) await assertCityNameFree(w, patch.name, id);
+    const oldStart = (before.start_date as string | null) ?? null;
+    const oldDays = Number(before.day_count);
+    const start = patch.startDate === undefined ? oldStart : patch.startDate;
+    let days = patch.dayCount ?? oldDays;
+    if (patch.endDate) {
+      if (!start) throw badRequest("Set a start date too");
+      days = spanDays(start, patch.endDate);
+    } else if (start && days === 0) days = 1;
+
+    await w.update("city", id, {
+      name: patch.name,
+      region: patch.region,
+      latitude: patch.latitude,
+      longitude: patch.longitude,
+      time_zone: patch.timeZone,
+      start_date: start,
+      day_count: days,
+      notes: patch.notes,
+      sort_order: patch.sortOrder,
+      is_sample: false,
+      updated_by: actor.name,
+    });
+
+    const shift = oldStart && start && days !== oldDays ? daysBetween(start, oldStart) : 0;
+    let returned = 0;
+    if (days !== oldDays || shift !== 0) {
+      const placed = await w.q<{ id: string; day: number }>(
+        "select id, day from ideas where city_id = $1 and day is not null and deleted_at is null order by id",
+        [id],
+      );
+      for (const idea of placed) {
+        const day = idea.day + shift;
+        const fits = day >= 1 && day <= days;
+        if (!fits) returned += 1;
+        await w.update("idea", idea.id, { day: fits ? day : null, updated_by: actor.name });
+      }
+    }
+    const name = patch.name ?? cityName(before);
+    const datesChanged = start !== oldStart || days !== oldDays;
+    const back = returned > 0 ? `, ${returned} back to the backlog` : "";
+    return { summary: `${datesChanged ? "Changed the dates for" : "Edited"} ${name}${back}`, result: true };
+  });
+  if (!result) return null;
+  const city = await getCity(id);
+  return city ? { value: city, changeId } : null;
+}
+
+/** Its hotels and ideas stay attached and hidden, so undoing this brings the whole city back. */
+export async function deleteCity(id: string, actor: Actor): Promise<{ changeId: number | null } | null> {
+  const { result, changeId } = await change(actor, "plan", async (w) => {
+    const row = await w.read("city", id);
+    if (!row || row.deleted_at) return { summary: "", result: false };
+    await w.update("city", id, { deleted_at: new Date().toISOString(), updated_by: actor.name });
+    return { summary: `Removed ${cityName(row)} and everything in it`, result: true };
+  });
+  return result ? { changeId } : null;
+}
+
+function checkStayDates(checkIn: unknown, checkOut: unknown): void {
+  if (typeof checkIn === "string" && typeof checkOut === "string" && daysBetween(checkIn, checkOut) < 0) {
+    throw badRequest("Check-out is before check-in");
+  }
+}
+
+export async function createStay(input: StayCreate, actor: Actor): Promise<Changed<Stay>> {
+  const id = newId();
+  checkStayDates(input.checkIn, input.checkOut);
+  const { changeId } = await change(actor, "plan", async (w) => {
+    const city = await liveCity(w, input.cityId);
+    await w.insert("stay", id, {
+      city_id: input.cityId,
+      name: input.name,
+      check_in: input.checkIn ?? null,
+      check_out: input.checkOut ?? null,
+      url: input.url ?? null,
+      map_url: input.mapUrl ?? null,
+      notes: input.notes ?? "",
+      updated_by: actor.name,
+    });
+    return { summary: `Added hotel ${input.name} to ${cityName(city)}`, result: null };
+  });
+  return { value: (await getStay(id))!, changeId };
+}
+
+export async function updateStay(id: string, patch: StayPatch, actor: Actor): Promise<Changed<Stay> | null> {
+  const { result, changeId } = await change(actor, "plan", async (w) => {
+    const before = await w.read("stay", id);
+    if (!before || before.deleted_at) return { summary: "", result: false };
+    if (patch.cityId) await liveCity(w, patch.cityId);
+    checkStayDates(
+      patch.checkIn === undefined ? before.check_in : patch.checkIn,
+      patch.checkOut === undefined ? before.check_out : patch.checkOut,
+    );
+    await w.update("stay", id, {
+      city_id: patch.cityId,
+      name: patch.name,
+      check_in: patch.checkIn,
+      check_out: patch.checkOut,
+      url: patch.url,
+      map_url: patch.mapUrl,
+      notes: patch.notes,
+      updated_by: actor.name,
+    });
+    return { summary: `Edited hotel ${patch.name ?? String(before.name)}`, result: true };
+  });
+  if (!result) return null;
+  const stay = await getStay(id);
+  return stay ? { value: stay, changeId } : null;
+}
+
+export async function deleteStay(id: string, actor: Actor): Promise<{ changeId: number | null } | null> {
+  const { result, changeId } = await change(actor, "plan", async (w) => {
+    const row = await w.read("stay", id);
+    if (!row || row.deleted_at) return { summary: "", result: false };
+    await w.update("stay", id, { deleted_at: new Date().toISOString(), updated_by: actor.name });
+    return { summary: `Removed hotel ${String(row.name)}`, result: true };
+  });
+  return result ? { changeId } : null;
+}
+
+async function checkDay(w: ChangeWriter, cityId: string | null, day: number | null): Promise<Row | null> {
+  if (!cityId) {
+    if (day !== null) throw badRequest("Pick a city before placing this on a day");
+    return null;
+  }
+  const city = await liveCity(w, cityId);
+  if (day !== null && day > Number(city.day_count)) throw badRequest(`${cityName(city)} has no Day ${day} yet`);
+  return city;
+}
+
+export async function createIdea(input: IdeaCreate, actor: Actor): Promise<Changed<Idea>> {
+  const id = newId();
+  const day = input.day ?? null;
+  const { changeId } = await change(actor, "plan", async (w) => {
+    const city = await checkDay(w, input.cityId, day);
+    const last = await w.q<{ n: number | null }>(
+      "select max(sort_order) as n from ideas where city_id is not distinct from $1::text and deleted_at is null",
+      [input.cityId],
+    );
+    await w.insert("idea", id, {
+      city_id: input.cityId,
+      category: input.category,
+      title: input.title,
+      area: input.area ?? "",
+      notes: input.notes ?? "",
+      url: input.url ?? null,
+      map_url: input.mapUrl ?? null,
+      reservation_url: input.reservationUrl ?? null,
+      ticket_url: input.ticketUrl ?? null,
+      day,
+      start_time: input.startTime ?? null,
+      sort_order: input.sortOrder ?? (last[0]?.n ?? 0) + 1,
+      is_sample: false,
+      created_by: actor.name,
+      updated_by: actor.name,
+    });
+    const place = city ? cityName(city) : "the whole trip";
+    return { summary: `Added ${input.title} to ${place}${day ? `, Day ${day}` : ""}`, result: null };
+  });
+  return { value: (await getIdea(id))!, changeId };
+}
+
+export async function updateIdea(
+  id: string,
+  patch: IdeaPatch,
+  actor: Actor,
+  memberId: string | null = null,
+): Promise<Changed<Idea> | null> {
+  const { result, changeId } = await change(actor, "plan", async (w) => {
+    const before = await w.read("idea", id);
+    if (!before || before.deleted_at) return { summary: "", result: false };
+    const oldCity = (before.city_id as string | null) ?? null;
+    const cityId = patch.cityId === undefined ? oldCity : patch.cityId;
+    const movedCity = cityId !== oldCity;
+    let day = patch.day === undefined ? ((before.day as number | null) ?? null) : patch.day;
+    if (movedCity && patch.day === undefined) day = null;
+    const city = movedCity || patch.day ? await checkDay(w, cityId, day) : null;
+    await w.update("idea", id, {
+      city_id: cityId,
+      category: patch.category,
+      title: patch.title,
+      area: patch.area,
+      notes: patch.notes,
+      url: patch.url,
+      map_url: patch.mapUrl,
+      reservation_url: patch.reservationUrl,
+      ticket_url: patch.ticketUrl,
+      day,
+      start_time: patch.startTime,
+      sort_order: patch.sortOrder,
+      is_sample: false,
+      updated_by: actor.name,
+    });
+    const title = patch.title ?? String(before.title);
+    const movedDay = day !== ((before.day as number | null) ?? null);
+    let summary = `Edited ${title}`;
+    if (movedCity) summary = `Moved ${title} to ${city ? cityName(city) : "the whole trip"}`;
+    else if (movedDay) summary = day === null ? `Moved ${title} to the backlog` : `Put ${title} on Day ${day}`;
+    return { summary, result: true };
+  });
+  if (!result) return null;
+  const idea = await getIdea(id, memberId);
+  return idea ? { value: idea, changeId } : null;
+}
+
+export async function deleteIdea(id: string, actor: Actor): Promise<{ title: string; changeId: number | null } | null> {
+  const { result, changeId } = await change(actor, "plan", async (w) => {
+    const row = await w.read("idea", id);
+    if (!row || row.deleted_at) return { summary: "", result: null };
+    await w.update("idea", id, { deleted_at: new Date().toISOString(), updated_by: actor.name });
+    return { summary: `Removed ${String(row.title)}`, result: String(row.title) };
+  });
+  return result === null ? null : { title: result, changeId };
+}
+
+/** Undo buttons saved in older chat messages point at an idea, not at a change. */
+export async function restoreIdea(id: string, actor: Actor): Promise<Changed<Idea> | null> {
+  const { changeId } = await change(actor, "plan", async (w) => {
+    const row = await w.read("idea", id);
+    if (!row || !row.deleted_at) return { summary: "", result: null };
+    await w.update("idea", id, { deleted_at: null, updated_by: actor.name });
+    return { summary: `Brought back ${String(row.title)}`, result: null };
+  });
+  const idea = await getIdea(id);
+  return idea ? { value: idea, changeId } : null;
+}
+
+export async function voteIdea(
+  id: string,
+  member: { id: string; name: string },
+  vote: -1 | 0 | 1,
+): Promise<Changed<Idea> | null> {
+  const { result, changeId } = await change({ name: member.name, via: "app" }, "vote", async (w) => {
+    const idea = await w.read("idea", id);
+    if (!idea || idea.deleted_at) return { summary: "", result: false };
+    const voteId = `${id}:${member.id}`;
+    const existing = await w.read("vote", voteId);
+    if (existing) await w.update("vote", voteId, { vote });
+    else if (vote !== 0) await w.insert("vote", voteId, { idea_id: id, member_id: member.id, vote });
+    const verb = vote === 1 ? "Voted for" : vote === -1 ? "Voted against" : "Cleared a vote on";
+    return { summary: `${verb} ${String(idea.title)}`, result: true };
+  });
+  if (!result) return null;
+  const idea = await getIdea(id, member.id);
+  return idea ? { value: idea, changeId } : null;
+}

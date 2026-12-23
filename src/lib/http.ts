@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import type { ZodError } from "zod";
 import { assertSameSite, requireSession, type Session } from "./auth";
 
 export function json(data: unknown, status = 200, headers?: HeadersInit) {
@@ -7,6 +8,13 @@ export function json(data: unknown, status = 200, headers?: HeadersInit) {
 
 export function error(message: string, status: number) {
   return NextResponse.json({ error: message }, { status });
+}
+
+export function issue(err: ZodError): string {
+  const first = err.issues[0];
+  if (!first) return "Invalid request";
+  const field = first.path.join(".");
+  return field ? `${field}: ${first.message}` : first.message;
 }
 
 export function handleError(err: unknown) {

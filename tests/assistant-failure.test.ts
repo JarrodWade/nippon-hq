@@ -1,10 +1,10 @@
-import { createServer } from "node:http";
 import { beforeAll, describe, expect, it } from "vitest";
 import { POST as unlock } from "../src/app/api/unlock/route";
 import { POST as me } from "../src/app/api/me/route";
 import { GET as members } from "../src/app/api/members/route";
 import { POST as messages } from "../src/app/api/messages/route";
 import { cookieFrom, mutateHeaders, TEST_PASSWORD } from "./helpers";
+import { closeServer, completed, functionCall, json, listen, messageOutput, reasoningItem } from "./stub";
 
 describe("assistant failure after a tool", () => {
   beforeAll(() => {
@@ -14,62 +14,31 @@ describe("assistant failure after a tool", () => {
   });
 
   it("keeps Undo and the draft link when xAI fails after a tool", async () => {
-    const server = createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on("data", (chunk) => chunks.push(chunk as Buffer));
-      req.on("end", () => {
-        const body = Buffer.concat(chunks).toString("utf8");
-        if (body.includes('"role":"tool"') || body.includes("tool_call_id")) {
-          res.writeHead(500, { "content-type": "application/json" });
-          res.end(JSON.stringify({ error: "nope" }));
-          return;
-        }
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(
-          JSON.stringify({
-            choices: [
-              {
-                message: {
-                  content: null,
-                  tool_calls: [
-                    {
-                      id: "call-1",
-                      type: "function",
-                      function: {
-                        name: "add_item",
-                        arguments: JSON.stringify({
-                          dayNumber: 1,
-                          city: "Tokyo",
-                          title: "Night walk",
-                          category: "sight",
-                        }),
-                      },
-                    },
-                    {
-                      id: "call-2",
-                      type: "function",
-                      function: {
-                        name: "create_expense_draft",
-                        arguments: JSON.stringify({
-                          description: "Ramen",
-                          totalJpy: 9600,
-                          participants: ["Jarrod", "Joel", "Robby"],
-                        }),
-                      },
-                    },
-                  ],
-                },
-              },
-            ],
+    const stub = await listen((_req, res, body) => {
+      if (body.includes("function_call_output")) {
+        json(res, 500, { error: "nope" });
+        return;
+      }
+      json(
+        res,
+        200,
+        completed([
+          reasoningItem(),
+          functionCall("call-1", "add_idea", {
+            city: "Sapporo",
+            title: "Night walk",
+            category: "sight",
           }),
-        );
-      });
+          functionCall("call-2", "create_expense_draft", {
+            description: "Ramen",
+            totalJpy: 9600,
+            participants: ["Jarrod", "Joel", "Robby"],
+          }),
+        ]),
+      );
     });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("no port");
     process.env.XAI_API_KEY = "test-xai-key";
-    process.env.XAI_BASE_URL = `http://127.0.0.1:${address.port}`;
+    process.env.XAI_BASE_URL = stub.url;
 
     const unlocked = await unlock(
       new Request("http://local/api/unlock", {
@@ -101,9 +70,9 @@ describe("assistant failure after a tool", () => {
     const assistant = (await response.json()).messages[1];
     expect(assistant.text).toContain("couldn't reach Grok");
     expect(assistant.expenseId).toBeTruthy();
-    expect(assistant.actions.some((a: { kind: string }) => a.kind === "undo-add")).toBe(true);
+    expect(assistant.actions.some((a: { kind: string }) => a.kind === "undo-change")).toBe(true);
 
-    await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+    await closeServer(stub.server);
     delete process.env.XAI_API_KEY;
     delete process.env.XAI_BASE_URL;
   });

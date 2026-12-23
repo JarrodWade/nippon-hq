@@ -32,3 +32,16 @@ export function parseNoteDate(text: string): string | null {
   if (iso && isCalendarDate(iso[1])) return iso[1];
   return null;
 }
+
+function utcDay(value: string): number {
+  const [year, month, day] = value.split("-").map(Number);
+  return Date.UTC(year!, month! - 1, day!) / 86_400_000;
+}
+
+export function daysBetween(from: string, to: string): number {
+  return utcDay(to) - utcDay(from);
+}
+
+export function addDays(value: string, days: number): string {
+  return new Date((utcDay(value) + days) * 86_400_000).toISOString().slice(0, 10);
+}

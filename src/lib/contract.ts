@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isCalendarDate } from "./dates";
 
 export const errorSchema = z.object({ error: z.string() });
 export type ApiError = z.infer<typeof errorSchema>;
@@ -11,13 +12,11 @@ export type Member = z.infer<typeof memberSchema>;
 
 export const tripSchema = z.object({
   name: z.string(),
-  startDate: z.string().nullable(),
   windowNote: z.string(),
+  /** Expected month, 1 to 12. Cities without dates use it for their typical weather. */
+  month: z.number().int().nullable(),
 });
 export type Trip = z.infer<typeof tripSchema>;
-
-export const itemCategorySchema = z.enum(["food", "sight", "travel", "stay", "activity"]);
-export type ItemCategory = z.infer<typeof itemCategorySchema>;
 
 export const httpUrlSchema = z
   .string()
@@ -30,39 +29,104 @@ export const httpUrlSchema = z
     }
   }, "URL must be http or https");
 
-export const itineraryItemSchema = z.object({
+export const calendarDateSchema = z.string().refine(isCalendarDate, "Date must be YYYY-MM-DD");
+
+/**
+ * A city stop. `dayCount` always covers the stop, dated or not. `endDate` is derived:
+ * startDate + dayCount - 1. Days are numbered from 1 inside each city.
+ */
+export const citySchema = z.object({
   id: z.string(),
-  dayNumber: z.number().int(),
-  city: z.string(),
-  startTime: z.string().nullable(),
-  title: z.string(),
+  name: z.string(),
+  region: z.string(),
+  latitude: z.number().nullable(),
+  longitude: z.number().nullable(),
+  timeZone: z.string(),
+  startDate: z.string().nullable(),
+  endDate: z.string().nullable(),
+  dayCount: z.number().int(),
   notes: z.string(),
-  category: itemCategorySchema,
-  mapUrl: z.string().nullable(),
-  reservationUrl: z.string().nullable(),
-  ticketUrl: z.string().nullable(),
   sortOrder: z.number().int(),
   isSample: z.boolean(),
   updatedBy: z.string().nullable(),
 });
-export type ItineraryItem = z.infer<typeof itineraryItemSchema>;
+export type City = z.infer<typeof citySchema>;
 
-export const recommendationKindSchema = z.enum(["restaurant", "spot", "activity"]);
-export type RecommendationKind = z.infer<typeof recommendationKindSchema>;
-
-export const recommendationSchema = z.object({
+export const staySchema = z.object({
   id: z.string(),
-  title: z.string(),
-  kind: recommendationKindSchema,
-  city: z.string(),
-  note: z.string(),
+  cityId: z.string(),
+  name: z.string(),
+  checkIn: z.string().nullable(),
+  checkOut: z.string().nullable(),
   url: z.string().nullable(),
-  createdBy: z.string().nullable(),
+  mapUrl: z.string().nullable(),
+  notes: z.string(),
+  updatedBy: z.string().nullable(),
+});
+export type Stay = z.infer<typeof staySchema>;
+
+export const ideaCategorySchema = z.enum(["food", "coffee", "sight", "activity", "travel", "reminder"]);
+export type IdeaCategory = z.infer<typeof ideaCategorySchema>;
+
+/**
+ * Everything that goes in a city. `day` null means it sits in the city's backlog.
+ * `cityId` null means it belongs to the whole trip, and then `day` is always null.
+ */
+export const ideaSchema = z.object({
+  id: z.string(),
+  cityId: z.string().nullable(),
+  category: ideaCategorySchema,
+  title: z.string(),
+  area: z.string(),
+  notes: z.string(),
+  url: z.string().nullable(),
+  mapUrl: z.string().nullable(),
+  reservationUrl: z.string().nullable(),
+  ticketUrl: z.string().nullable(),
+  day: z.number().int().nullable(),
+  startTime: z.string().nullable(),
+  sortOrder: z.number().int(),
   score: z.number().int(),
   myVote: z.union([z.literal(-1), z.literal(0), z.literal(1)]),
+  createdBy: z.string().nullable(),
+  updatedBy: z.string().nullable(),
   isSample: z.boolean(),
 });
-export type Recommendation = z.infer<typeof recommendationSchema>;
+export type Idea = z.infer<typeof ideaSchema>;
+
+export const changeKindSchema = z.enum(["plan", "vote", "expense", "member"]);
+export type ChangeKind = z.infer<typeof changeKindSchema>;
+export const changeViaSchema = z.enum(["app", "assistant", "undo", "restore", "system"]);
+export type ChangeVia = z.infer<typeof changeViaSchema>;
+
+/** One thing a person did. It can touch several rows, and undo reverts all of them together. */
+export const changeSchema = z.object({
+  id: z.number().int(),
+  at: z.string(),
+  actor: z.string().nullable(),
+  via: changeViaSchema,
+  kind: changeKindSchema,
+  summary: z.string(),
+  details: z.array(z.string()),
+  undoable: z.boolean(),
+  undoneBy: z.number().int().nullable(),
+});
+export type Change = z.infer<typeof changeSchema>;
+export const changesResponseSchema = z.object({
+  changes: z.array(changeSchema),
+  nextBefore: z.number().int().nullable(),
+});
+export type ChangesResponse = z.infer<typeof changesResponseSchema>;
+export const undoBodySchema = z.object({ force: z.boolean().optional() });
+export const restoreBodySchema = z.object({ to: z.number().int().min(0) });
+/** What restoring to just after change `to` would revert. */
+export const restorePreviewSchema = z.object({
+  to: z.number().int(),
+  changeCount: z.number().int(),
+  rowCount: z.number().int(),
+  summaries: z.array(z.string()),
+});
+export type RestorePreview = z.infer<typeof restorePreviewSchema>;
 
 export const chatActionSchema = z.object({
   kind: z.string(),
@@ -152,6 +216,7 @@ export type ExpensesResponse = z.infer<typeof expensesResponseSchema>;
 export const appStatusSchema = z.object({
   llm: z.enum(["live", "demo"]),
   tracker: z.enum(["live", "test"]),
+  google: z.enum(["live", "off"]),
 });
 export type AppStatus = z.infer<typeof appStatusSchema>;
 
@@ -159,8 +224,9 @@ export const bootstrapSchema = z.object({
   trip: tripSchema,
   members: z.array(memberSchema),
   me: memberSchema.nullable(),
-  items: z.array(itineraryItemSchema),
-  recommendations: z.array(recommendationSchema),
+  cities: z.array(citySchema),
+  stays: z.array(staySchema),
+  ideas: z.array(ideaSchema),
   status: appStatusSchema,
 });
 export type Bootstrap = z.infer<typeof bootstrapSchema>;
@@ -171,40 +237,74 @@ export const unlockBodySchema = z.object({ password: z.string() });
 export const memberCreateSchema = z.object({ name: z.string().min(1).max(40) });
 export const meBodySchema = z.object({ memberId: z.string() });
 export const tripPatchSchema = z.object({
-  name: z.string().min(1).optional(),
-  startDate: z.string().nullable().optional(),
-  windowNote: z.string().optional(),
+  name: z.string().trim().min(1).max(80).optional(),
+  windowNote: z.string().max(200).optional(),
+  month: z.number().int().min(1).max(12).nullable().optional(),
 });
-export const itemCreateSchema = z.object({
-  dayNumber: z.number().int().min(1),
-  city: z.string().min(1),
-  startTime: z.string().nullable().optional(),
-  title: z.string().min(1),
-  notes: z.string().optional(),
-  category: itemCategorySchema,
+export type TripPatch = z.infer<typeof tripPatchSchema>;
+
+export const CITY_DAYS_MAX = 60;
+const cityFields = {
+  name: z.string().trim().min(1).max(80),
+  region: z.string().max(120).optional(),
+  latitude: z.number().min(-90).max(90).nullable().optional(),
+  longitude: z.number().min(-180).max(180).nullable().optional(),
+  timeZone: z.string().max(64).optional(),
+  startDate: calendarDateSchema.nullable().optional(),
+  endDate: calendarDateSchema.nullable().optional(),
+  dayCount: z.number().int().min(0).max(CITY_DAYS_MAX).optional(),
+  notes: z.string().max(4000).optional(),
+  sortOrder: z.number().int().optional(),
+};
+/** Send startDate with endDate, or startDate with dayCount. endDate wins over dayCount. */
+export const cityCreateSchema = z.object(cityFields);
+export const cityPatchSchema = z.object(cityFields).partial();
+export type CityCreate = z.infer<typeof cityCreateSchema>;
+export type CityPatch = z.infer<typeof cityPatchSchema>;
+
+const stayFields = {
+  cityId: z.string().min(1),
+  name: z.string().trim().min(1).max(160),
+  checkIn: calendarDateSchema.nullable().optional(),
+  checkOut: calendarDateSchema.nullable().optional(),
+  url: httpUrlSchema.nullable().optional(),
+  mapUrl: httpUrlSchema.nullable().optional(),
+  notes: z.string().max(4000).optional(),
+};
+export const stayCreateSchema = z.object(stayFields);
+export const stayPatchSchema = z.object(stayFields).partial();
+export type StayCreate = z.infer<typeof stayCreateSchema>;
+export type StayPatch = z.infer<typeof stayPatchSchema>;
+
+const ideaFields = {
+  cityId: z.string().nullable(),
+  category: ideaCategorySchema,
+  title: z.string().trim().min(1).max(200),
+  area: z.string().max(120).optional(),
+  notes: z.string().max(4000).optional(),
+  url: httpUrlSchema.nullable().optional(),
   mapUrl: httpUrlSchema.nullable().optional(),
   reservationUrl: httpUrlSchema.nullable().optional(),
   ticketUrl: httpUrlSchema.nullable().optional(),
+  day: z.number().int().min(1).max(CITY_DAYS_MAX).nullable().optional(),
+  startTime: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Time must be HH:MM")
+    .nullable()
+    .optional(),
   sortOrder: z.number().int().optional(),
-});
-export const itemPatchSchema = itemCreateSchema.partial();
-export const recommendationCreateSchema = z.object({
-  title: z.string().min(1),
-  kind: recommendationKindSchema,
-  city: z.string().min(1),
-  note: z.string().optional(),
-  url: httpUrlSchema.nullable().optional(),
-});
-export const recommendationPatchSchema = recommendationCreateSchema.partial();
+};
+export const ideaCreateSchema = z.object(ideaFields);
+export const ideaPatchSchema = z.object(ideaFields).partial();
+export type IdeaCreate = z.infer<typeof ideaCreateSchema>;
+export type IdeaPatch = z.infer<typeof ideaPatchSchema>;
+
 export const voteBodySchema = z.object({
   vote: z.union([z.literal(-1), z.literal(0), z.literal(1)]),
 });
 export const expensePatchSchema = z.object({
   payload: expensePayloadSchema.partial().optional(),
 });
-
-export const weatherCityNameSchema = z.enum(["Tokyo", "Kyoto", "Osaka"]);
-export type WeatherCityName = z.infer<typeof weatherCityNameSchema>;
 
 export const weatherCurrentSchema = z.object({
   tempC: z.number(),
@@ -223,22 +323,28 @@ export const weatherDaySchema = z.object({
   precipitationChance: z.number().nullable(),
 });
 
+/** Past averages for the month of the stop, or the trip's expected month when the city has no dates. */
 export const weatherTypicalSchema = z.object({
-  month: z.enum(["May", "July"]),
+  monthLabel: z.string(),
   highC: z.number(),
   lowC: z.number(),
-  rainfallMm: z.number(),
+  precipitationMm: z.number(),
+  snowfallCm: z.number(),
   fromYear: z.number().int(),
   toYear: z.number().int(),
 });
+export type WeatherTypical = z.infer<typeof weatherTypicalSchema>;
 
+/** `cityId` is null for the live-location reading. */
 export const weatherCitySchema = z.object({
-  city: weatherCityNameSchema,
+  cityId: z.string().nullable(),
+  city: z.string(),
+  timeZone: z.string(),
   current: weatherCurrentSchema.nullable(),
   days: z.array(weatherDaySchema),
   fetchedAt: z.string().nullable(),
   isStale: z.boolean(),
-  typical: z.array(weatherTypicalSchema),
+  typical: weatherTypicalSchema.nullable(),
 });
 export type WeatherCity = z.infer<typeof weatherCitySchema>;
 
@@ -246,3 +352,91 @@ export const weatherResponseSchema = z.object({
   cities: z.array(weatherCitySchema),
 });
 export type WeatherResponse = z.infer<typeof weatherResponseSchema>;
+
+/** Sent in a POST body, never a URL, and rounded to 2 decimals before leaving the browser. */
+export const coordinatesSchema = z.object({
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+});
+export type Coordinates = z.infer<typeof coordinatesSchema>;
+export const weatherHereResponseSchema = z.object({ here: weatherCitySchema });
+
+export const geocodeResultSchema = z.object({
+  name: z.string(),
+  region: z.string(),
+  country: z.string(),
+  latitude: z.number(),
+  longitude: z.number(),
+  timeZone: z.string(),
+});
+export type GeocodeResult = z.infer<typeof geocodeResultSchema>;
+export const geocodeResponseSchema = z.object({ results: z.array(geocodeResultSchema) });
+
+export const partySchema = z.enum(["solo", "group"]);
+export type Party = z.infer<typeof partySchema>;
+export const placeFindBodySchema = z.object({
+  query: z.string().trim().min(1).max(200),
+  cityId: z.string().nullable().optional(),
+  here: coordinatesSchema.nullable().optional(),
+  party: partySchema.nullable().optional(),
+});
+export type PlaceFindBody = z.infer<typeof placeFindBodySchema>;
+
+/**
+ * `basis` says where the verdict came from: "stated" when a source says it outright,
+ * "inferred" when Grok read it out of review text, "none" when nothing supports one.
+ */
+export const partyFitSchema = z.object({
+  verdict: z.enum(["good", "mixed", "poor", "unknown"]),
+  basis: z.enum(["stated", "inferred", "none"]),
+  note: z.string(),
+});
+export type PartyFit = z.infer<typeof partyFitSchema>;
+
+export const placeSuggestionSchema = z.object({
+  name: z.string(),
+  localName: z.string().nullable(),
+  area: z.string(),
+  category: ideaCategorySchema,
+  why: z.string(),
+  solo: partyFitSchema,
+  group: partyFitSchema,
+  sources: z.array(z.object({ title: z.string(), url: httpUrlSchema })),
+  googleMapsUrl: httpUrlSchema,
+  tabelogUrl: httpUrlSchema.nullable(),
+});
+export type PlaceSuggestion = z.infer<typeof placeSuggestionSchema>;
+export const placeFindResponseSchema = z.object({
+  places: z.array(placeSuggestionSchema),
+  message: z.string().nullable(),
+  isDemo: z.boolean(),
+});
+export type PlaceFindResponse = z.infer<typeof placeFindResponseSchema>;
+
+export const googlePlaceBodySchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  area: z.string().max(200).optional(),
+  cityId: z.string().nullable().optional(),
+});
+/** Live from Google Places. Terms forbid storing it or passing it to a model, so it is display only. */
+export const googlePlaceSchema = z.object({
+  placeId: z.string(),
+  name: z.string(),
+  mapsUrl: httpUrlSchema,
+  rating: z.number().nullable(),
+  ratingCount: z.number().int().nullable(),
+  priceRange: z.string().nullable(),
+  openNow: z.boolean().nullable(),
+  goodForGroups: z.boolean().nullable(),
+  reservable: z.boolean().nullable(),
+  reviewSummary: z
+    .object({
+      text: z.string(),
+      disclosure: z.string(),
+      reviewsUrl: httpUrlSchema,
+      reportUrl: httpUrlSchema.nullable(),
+    })
+    .nullable(),
+});
+export type GooglePlace = z.infer<typeof googlePlaceSchema>;
+export const googlePlaceResponseSchema = z.object({ place: googlePlaceSchema.nullable() });

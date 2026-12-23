@@ -1,0 +1,48 @@
+import { transaction } from "./db";
+
+const SESSION_HOURLY_CAP = 30;
+const APP_DAILY_CAP = 400;
+const LLM_LOCK = 87231402;
+
+/** Google checks share the table under this name, and are left out of the Grok count. */
+const GOOGLE_ROWS = "google-places";
+/** 30 a day stays inside the 1,000 free Text Search calls a month. */
+const GOOGLE_DAILY_CAP = 30;
+
+export const LLM_LIMIT_MESSAGE = "The assistant is at its call limit for now. Try again later.";
+export const GOOGLE_LIMIT_MESSAGE = "Google checks are used up for today.";
+
+function ago(hours: number): string {
+  return new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
+}
+
+/** Every paid xAI request takes one unit first. False means the cap is reached and the call must not happen. */
+export async function reserveLlmCall(sessionHash: string): Promise<boolean> {
+  return transaction(async (q) => {
+    await q("select pg_advisory_xact_lock($1)", [LLM_LOCK]);
+    const session = await q<{ n: string }>(
+      "select count(*)::text as n from llm_usage where session_hash = $1 and used_at > $2",
+      [sessionHash, ago(1)],
+    );
+    const app = await q<{ n: string }>(
+      "select count(*)::text as n from llm_usage where session_hash <> $1 and used_at > $2",
+      [GOOGLE_ROWS, ago(24)],
+    );
+    if (Number(session[0]?.n ?? 0) >= SESSION_HOURLY_CAP || Number(app[0]?.n ?? 0) >= APP_DAILY_CAP) return false;
+    await q("insert into llm_usage (session_hash) values ($1)", [sessionHash]);
+    return true;
+  });
+}
+
+export async function reserveGoogleCall(): Promise<boolean> {
+  return transaction(async (q) => {
+    await q("select pg_advisory_xact_lock($1)", [LLM_LOCK]);
+    const used = await q<{ n: string }>(
+      "select count(*)::text as n from llm_usage where session_hash = $1 and used_at > $2",
+      [GOOGLE_ROWS, ago(24)],
+    );
+    if (Number(used[0]?.n ?? 0) >= GOOGLE_DAILY_CAP) return false;
+    await q("insert into llm_usage (session_hash) values ($1)", [GOOGLE_ROWS]);
+    return true;
+  });
+}

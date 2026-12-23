@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { sql } from "./db";
+import { sql, transaction, type Query } from "./db";
 import { newToken } from "./ids";
 import type { Member } from "./contract";
 
@@ -17,6 +17,11 @@ export type Session = {
 
 export function passwordConfigured(): boolean {
   return (process.env.ADMIN_PASSWORD ?? "").length > 0;
+}
+
+/** The unlock page shows a number pad when the secret is 8 digits, and a password field otherwise. */
+export function unlockIsPin(): boolean {
+  return /^\d{8}$/.test(process.env.ADMIN_PASSWORD ?? "");
 }
 
 export function passwordFingerprint(): string {
@@ -84,50 +89,24 @@ export function assertSameSite(request: Request): void {
   }
 }
 
-async function globalFailures(): Promise<number> {
+async function globalFailures(q: Query): Promise<number> {
   const since = new Date(Date.now() - WINDOW_MS).toISOString();
-  const global = await sql<{ n: string }>(
+  const global = await q<{ n: string }>(
     "select count(*)::text as n from unlock_attempts where success = false and attempted_at > $1",
     [since],
   );
   return Number(global[0]?.n ?? 0);
 }
 
-const lockState = globalThis as unknown as { unlockGate?: Promise<void> };
-
-async function withUnlockGate<T>(fn: () => Promise<T>): Promise<T> {
-  let release: () => void = () => undefined;
-  const next = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const previous = lockState.unlockGate ?? Promise.resolve();
-  lockState.unlockGate = previous.then(() => next);
-  await previous;
-  try {
-    return await fn();
-  } finally {
-    release();
-  }
-}
-
 export async function reserveUnlockAttempt(): Promise<string | null> {
-  return withUnlockGate(async () => {
-    await sql("select pg_advisory_lock($1)", [UNLOCK_LOCK]);
-    try {
-      const inserted = await sql<{ id: string }>(
-        "insert into unlock_attempts (client_key, success) values ($1, false) returning id::text",
-        [ATTEMPT_KEY],
-      );
-      const id = inserted[0]?.id;
-      if (!id) return null;
-      if ((await globalFailures()) > GLOBAL_FAILS) {
-        await sql("delete from unlock_attempts where id = $1", [id]);
-        return null;
-      }
-      return id;
-    } finally {
-      await sql("select pg_advisory_unlock($1)", [UNLOCK_LOCK]);
-    }
+  return transaction(async (q) => {
+    await q("select pg_advisory_xact_lock($1)", [UNLOCK_LOCK]);
+    if ((await globalFailures(q)) >= GLOBAL_FAILS) return null;
+    const inserted = await q<{ id: string }>(
+      "insert into unlock_attempts (client_key, success) values ($1, false) returning id::text",
+      [ATTEMPT_KEY],
+    );
+    return inserted[0]?.id ?? null;
   });
 }
 
