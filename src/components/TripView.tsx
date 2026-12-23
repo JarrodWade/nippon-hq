@@ -25,6 +25,7 @@ import { IdeaEditor, type IdeaEditorState } from "./IdeaEditor";
 import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
 import { CityPhoto } from "./CityPhoto";
+import { DocumentThumbs } from "./DocumentAttach";
 import { FlightEditor, type FlightEditorState } from "./FlightEditor";
 import { MemberAvatar } from "./MemberAvatar";
 import { HopLine } from "./HopLine";
@@ -154,6 +155,7 @@ function FlightCard({
           </a>
         ) : null}
       </div>
+      <DocumentThumbs documents={flight.documents ?? []} />
     </div>
   );
 }
@@ -363,10 +365,7 @@ function IdeaRow({
           </a>
         ) : null}
       </div>
-      {idea.confirmationImageId ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={`/api/images/${encodeURIComponent(idea.confirmationImageId)}`} alt="" className="mt-2 max-h-40 max-w-full rounded-xl object-contain" />
-      ) : null}
+      <DocumentThumbs documents={idea.documents ?? []} />
     </article>
   );
 }
@@ -440,14 +439,7 @@ function StayBlock({ stay, onEdit }: { stay: Stay; onEdit: () => void }) {
       ) : (
         <span className="text-xs text-[var(--ink-muted)]">Stay dates not set</span>
       )}
-      {stay.confirmationImageId ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={`/api/images/${encodeURIComponent(stay.confirmationImageId)}`}
-          alt=""
-          className="max-h-40 max-w-full rounded-xl object-contain"
-        />
-      ) : null}
+      <DocumentThumbs documents={stay.documents ?? []} compact />
     </button>
   );
 }

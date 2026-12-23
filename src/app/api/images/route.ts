@@ -1,16 +1,30 @@
 import { error, json, withTrip } from "@/lib/http";
-import { assertImage } from "@/lib/photos";
+import { assertDocument } from "@/lib/photos";
 import { saveImage } from "@/lib/store";
+
+function filesFrom(form: FormData): File[] {
+  const files: File[] = [];
+  for (const [, value] of form.entries()) {
+    if (value instanceof File && value.size > 0) files.push(value);
+  }
+  return files;
+}
 
 export async function POST(request: Request) {
   return withTrip(request, { mutate: true }, async (session) => {
     if (!session.member) return error("Pick a display name first", 400);
     const form = await request.formData();
-    const file = form.get("image");
-    if (!(file instanceof File) || file.size === 0) return error("Photo is required", 400);
-    const bytes = Buffer.from(await file.arrayBuffer());
-    const mime = assertImage(bytes);
-    const id = await saveImage(mime, bytes);
-    return json({ id });
+    const files = filesFrom(form);
+    if (files.length === 0) return error("Photo is required", 400);
+    const saved: { id: string; name: string; mime: string }[] = [];
+    for (const file of files) {
+      const bytes = Buffer.from(await file.arrayBuffer());
+      const mime = assertDocument(bytes);
+      const name = file.name?.trim() || (mime === "application/pdf" ? "Document.pdf" : "Photo");
+      const id = await saveImage(mime, bytes, name);
+      saved.push({ id, name, mime });
+    }
+    const first = saved[0]!;
+    return json({ id: first.id, name: first.name, mime: first.mime, files: saved });
   });
 }

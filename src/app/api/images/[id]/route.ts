@@ -10,9 +10,11 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
     if (!image) return error("Image not found", 404);
     const membership = await getTripMembership(image.tripId, session.member.id);
     if (!membership) return error("Image not found", 404);
+    const filename = image.filename?.replace(/["\r\n]/g, "") || (image.mime === "application/pdf" ? "document.pdf" : "photo");
     return new Response(new Uint8Array(image.bytes), {
       headers: {
         "content-type": image.mime,
+        "content-disposition": `inline; filename="${filename}"`,
         "cache-control": "private, max-age=3600",
       },
     });

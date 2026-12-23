@@ -21,21 +21,21 @@ const TABLES: Record<Entity, { table: string; columns: string[] }> = {
     table: "stays",
     columns: [
       "trip_id", "city_id", "name", "check_in", "check_out", "url", "map_url", "confirmation_url", "confirmation_image_id",
-      "notes", ...COMMON,
+      "documents", "notes", ...COMMON,
     ],
   },
   idea: {
     table: "ideas",
     columns: [
       "trip_id", "city_id", "category", "title", "area", "notes", "url", "map_url", "reservation_url", "ticket_url",
-      "confirmation_image_id", "day", "start_time", "sort_order", "is_sample", "created_by", ...COMMON,
+      "confirmation_image_id", "documents", "day", "start_time", "sort_order", "is_sample", "created_by", ...COMMON,
     ],
   },
   flight: {
     table: "flights",
     columns: [
       "trip_id", "airline", "flight_number", "from_place", "to_place", "depart_at", "arrive_at", "confirmation",
-      "confirmation_url", "notes", "travelers", ...COMMON,
+      "confirmation_url", "documents", "notes", "travelers", ...COMMON,
     ],
   },
   vote: { table: "idea_votes", columns: ["idea_id", "member_id", "vote"] },
@@ -209,11 +209,12 @@ const LABELS: Record<string, string> = {
   start_date: "Start", day_count: "Days", check_in: "Check-in", check_out: "Check-out", window_note: "When",
   region: "Region", month: "Month", confirmation_url: "Confirmation", confirmation: "Confirmation",
   airline: "Airline", flight_number: "Flight", from_place: "From", to_place: "To", depart_at: "Departs",
-  arrive_at: "Arrives", travelers: "Travelers",
+  arrive_at: "Arrives", travelers: "Travelers", documents: "Documents",
 };
 
 function show(value: unknown): string {
   if (value === null || value === undefined || value === "") return "none";
+  if (Array.isArray(value)) return value.length === 0 ? "none" : `${value.length}`;
   const text = String(value);
   return text.length > 80 ? `${text.slice(0, 77)}...` : text;
 }

@@ -63,6 +63,15 @@ function canvasToJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob>
 }
 
 export async function prepareReceiptPhoto(file: File): Promise<File> {
+  return prepareTripPhoto(file, "receipt");
+}
+
+export function isPdfFile(file: File): boolean {
+  return file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+}
+
+export async function prepareTripPhoto(file: File, fallbackName = "photo"): Promise<File> {
+  if (isPdfFile(file)) return file;
   const canvas = await decodeToCanvas(file);
   let quality = 0.85;
   let blob = await canvasToJpeg(canvas, quality);
@@ -73,6 +82,6 @@ export async function prepareReceiptPhoto(file: File): Promise<File> {
   if (blob.size > 3_000_000) {
     throw new Error("Photo is still larger than 3 MB after scaling.");
   }
-  const baseName = file.name.replace(/\.[^.]+$/, "") || "receipt";
+  const baseName = file.name.replace(/\.[^.]+$/, "") || fallbackName;
   return new File([blob], `${baseName}.jpg`, { type: "image/jpeg" });
 }

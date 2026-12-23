@@ -30,27 +30,36 @@ export async function addMember(name: string): Promise<Member> {
   throw Object.assign(new Error("Invite people to this trip instead"), { status: 400 });
 }
 
-const IMAGE_CAP = 250;
+const IMAGE_CAP = 1000;
 
-export async function saveImage(mime: string, bytes: Buffer): Promise<string> {
+export async function saveImage(mime: string, bytes: Buffer, filename?: string | null): Promise<string> {
   const tripId = currentTripId();
   const rows = await sql<{ n: string }>("select count(*)::text as n from images where trip_id = $1", [tripId]);
   if (Number(rows[0]?.n ?? 0) >= IMAGE_CAP) {
     throw Object.assign(new Error("Photo storage is full"), { status: 429 });
   }
   const id = newId();
-  await sql("insert into images (id, trip_id, mime, bytes) values ($1, $2, $3, $4)", [id, tripId, mime, bytes]);
+  const name = filename?.trim() ? filename.trim().slice(0, 160) : null;
+  await sql("insert into images (id, trip_id, mime, bytes, filename) values ($1, $2, $3, $4, $5)", [
+    id,
+    tripId,
+    mime,
+    bytes,
+    name,
+  ]);
   return id;
 }
 
-export async function getImage(id: string): Promise<{ mime: string; bytes: Buffer; tripId: string } | null> {
-  const rows = await sql<{ mime: string; bytes: Buffer | Uint8Array; trip_id: string }>(
-    "select mime, bytes, trip_id from images where id = $1",
+export async function getImage(
+  id: string,
+): Promise<{ mime: string; bytes: Buffer; tripId: string; filename: string | null } | null> {
+  const rows = await sql<{ mime: string; bytes: Buffer | Uint8Array; trip_id: string; filename: string | null }>(
+    "select mime, bytes, trip_id, filename from images where id = $1",
     [id],
   );
   const row = rows[0];
   if (!row) return null;
-  return { mime: row.mime, bytes: Buffer.from(row.bytes), tripId: row.trip_id };
+  return { mime: row.mime, bytes: Buffer.from(row.bytes), tripId: row.trip_id, filename: row.filename };
 }
 
 type MessageRow = {

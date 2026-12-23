@@ -1,4 +1,5 @@
-const MAX_BYTES = 3 * 1024 * 1024;
+const IMAGE_MAX_BYTES = 3 * 1024 * 1024;
+const PDF_MAX_BYTES = 8 * 1024 * 1024;
 
 export function sniffImage(bytes: Buffer): "image/jpeg" | "image/png" | "image/webp" | null {
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
@@ -25,8 +26,12 @@ export function sniffImage(bytes: Buffer): "image/jpeg" | "image/png" | "image/w
   return null;
 }
 
+export function sniffPdf(bytes: Buffer): boolean {
+  return bytes.length >= 5 && bytes.toString("ascii", 0, 5) === "%PDF-";
+}
+
 export function assertImage(bytes: Buffer): "image/jpeg" | "image/png" | "image/webp" {
-  if (bytes.length === 0 || bytes.length > MAX_BYTES) {
+  if (bytes.length === 0 || bytes.length > IMAGE_MAX_BYTES) {
     throw Object.assign(new Error("Photo must be a JPEG, PNG or WebP up to 3 MB"), { status: 400 });
   }
   const mime = sniffImage(bytes);
@@ -34,4 +39,14 @@ export function assertImage(bytes: Buffer): "image/jpeg" | "image/png" | "image/
     throw Object.assign(new Error("Photo must be a JPEG, PNG or WebP up to 3 MB"), { status: 400 });
   }
   return mime;
+}
+
+export function assertDocument(bytes: Buffer): "image/jpeg" | "image/png" | "image/webp" | "application/pdf" {
+  if (sniffPdf(bytes)) {
+    if (bytes.length === 0 || bytes.length > PDF_MAX_BYTES) {
+      throw Object.assign(new Error("Document must be a PDF up to 8 MB"), { status: 400 });
+    }
+    return "application/pdf";
+  }
+  return assertImage(bytes);
 }

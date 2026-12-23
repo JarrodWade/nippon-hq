@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { City, Stay } from "@/lib/contract";
+import type { City, Stay, TripDocument } from "@/lib/contract";
 import { googleMapsSearchUrl } from "@/lib/places/links";
 import { apiJson } from "./api";
+import { DocumentAttach, firstImageId } from "./DocumentAttach";
 import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
 import { ModalSheet } from "./StationBadge";
@@ -25,7 +26,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
   const [url, setUrl] = useState("");
   const [mapUrl, setMapUrl] = useState("");
   const [confirmationUrl, setConfirmationUrl] = useState("");
-  const [confirmationImageId, setConfirmationImageId] = useState<string | null>(null);
+  const [documents, setDocuments] = useState<TripDocument[]>([]);
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -49,7 +50,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
       setUrl(stay.url ?? "");
       setMapUrl(stay.mapUrl ?? "");
       setConfirmationUrl(stay.confirmationUrl ?? "");
-      setConfirmationImageId(stay.confirmationImageId);
+      setDocuments(stay.documents ?? []);
       setNotes(stay.notes);
     } else {
       setName("");
@@ -58,7 +59,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
       setUrl("");
       setMapUrl("");
       setConfirmationUrl("");
-      setConfirmationImageId(null);
+      setDocuments([]);
       setNotes("");
     }
     setErr(null);
@@ -103,7 +104,8 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
         url: safeUrl,
         mapUrl: safeMap,
         confirmationUrl: confirmationUrl.trim() ? safeHttpUrl(confirmationUrl.trim()) : null,
-        confirmationImageId,
+        confirmationImageId: firstImageId(documents),
+        documents,
         notes: notes.trim(),
       };
       if (state.mode === "edit") {
@@ -232,33 +234,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
             className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
           />
         </div>
-        <div>
-          <label htmlFor="stay-confirm-photo" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Confirmation photo
-          </label>
-          <label className="mt-1.5 flex min-h-[46px] cursor-pointer items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-semibold text-[var(--ink)]">
-            {confirmationImageId ? "Replace confirmation photo" : "Add a confirmation photo"}
-            <input
-              id="stay-confirm-photo"
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              className="sr-only"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                const form = new FormData();
-                form.set("image", file, file.name);
-                void apiJson<{ id: string }>("/api/images", { method: "POST", body: form })
-                  .then((res) => setConfirmationImageId(res.id))
-                  .catch((error: unknown) => setErr(error instanceof Error ? error.message : "Could not save photo."));
-              }}
-            />
-          </label>
-          {confirmationImageId ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={`/api/images/${encodeURIComponent(confirmationImageId)}`} alt="" className="mt-2 max-h-32 max-w-full rounded-xl object-contain" />
-          ) : null}
-        </div>
+        <DocumentAttach documents={documents} onChange={setDocuments} onError={setErr} linkFieldId="stay-confirm" />
         <div>
           <label htmlFor="stay-map" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
             Map link

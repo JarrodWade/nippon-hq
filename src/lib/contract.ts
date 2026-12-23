@@ -29,6 +29,14 @@ export const httpUrlSchema = z
     }
   }, "URL must be http or https");
 
+export const tripDocumentSchema = z.object({
+  id: z.string().min(1).max(80),
+  name: z.string().trim().min(1).max(160),
+  mime: z.string().trim().min(1).max(80),
+});
+export type TripDocument = z.infer<typeof tripDocumentSchema>;
+export const tripDocumentsSchema = z.array(tripDocumentSchema).max(30);
+
 export const calendarDateSchema = z.string().refine(isCalendarDate, "Date must be YYYY-MM-DD");
 
 /**
@@ -62,6 +70,7 @@ export const staySchema = z.object({
   mapUrl: z.string().nullable(),
   confirmationUrl: z.string().nullable(),
   confirmationImageId: z.string().nullable(),
+  documents: tripDocumentsSchema,
   notes: z.string(),
   updatedBy: z.string().nullable(),
 });
@@ -86,6 +95,7 @@ export const ideaSchema = z.object({
   reservationUrl: z.string().nullable(),
   ticketUrl: z.string().nullable(),
   confirmationImageId: z.string().nullable(),
+  documents: tripDocumentsSchema,
   day: z.number().int().nullable(),
   startTime: z.string().nullable(),
   sortOrder: z.number().int(),
@@ -233,6 +243,7 @@ export const flightSchema = z.object({
   arriveAt: z.string().nullable(),
   confirmation: z.string(),
   confirmationUrl: z.string().nullable(),
+  documents: tripDocumentsSchema,
   notes: z.string(),
   travelers: z.string(),
   updatedBy: z.string().nullable(),
@@ -314,6 +325,7 @@ const stayFields = {
   mapUrl: httpUrlSchema.nullable().optional(),
   confirmationUrl: httpUrlSchema.nullable().optional(),
   confirmationImageId: z.string().max(80).nullable().optional(),
+  documents: tripDocumentsSchema.optional(),
   notes: z.string().max(4000).optional(),
 };
 export const stayCreateSchema = z.object(stayFields);
@@ -332,6 +344,7 @@ const ideaFields = {
   reservationUrl: httpUrlSchema.nullable().optional(),
   ticketUrl: httpUrlSchema.nullable().optional(),
   confirmationImageId: z.string().max(80).nullable().optional(),
+  documents: tripDocumentsSchema.optional(),
   day: z.number().int().min(1).max(CITY_DAYS_MAX).nullable().optional(),
   startTime: z
     .string()
@@ -354,6 +367,7 @@ const flightFields = {
   arriveAt: z.string().max(40).nullable().optional(),
   confirmation: z.string().max(80).optional(),
   confirmationUrl: httpUrlSchema.nullable().optional(),
+  documents: tripDocumentsSchema.optional(),
   notes: z.string().max(4000).optional(),
   travelers: z.string().max(200).optional(),
 };

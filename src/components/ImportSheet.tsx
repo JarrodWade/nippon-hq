@@ -194,6 +194,7 @@ export function ImportSheet({
             arriveAt: item.arriveAt,
             confirmation: item.confirmation ?? "",
             confirmationUrl: null,
+            documents: [],
             notes: item.notes,
             travelers: item.travelers ?? "",
             updatedBy: null,

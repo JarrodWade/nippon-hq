@@ -1,6 +1,7 @@
 import { change, type Actor } from "./changes";
 import type { Flight, FlightCreate, FlightPatch } from "./contract";
 import { sql } from "./db";
+import { documentsFromInput, parseDocuments } from "./documents";
 import { newId } from "./ids";
 import type { Changed } from "./plan";
 import { currentTripId } from "./trip-context";
@@ -15,13 +16,14 @@ type FlightRow = {
   arrive_at: string | null;
   confirmation: string;
   confirmation_url: string | null;
+  documents: unknown;
   notes: string;
   travelers: string;
   updated_by: string | null;
 };
 
 const FLIGHTS = `select id, airline, flight_number, from_place, to_place, depart_at, arrive_at, confirmation,
-  confirmation_url, notes, travelers, updated_by from flights where deleted_at is null and trip_id = $1`;
+  confirmation_url, documents, notes, travelers, updated_by from flights where deleted_at is null and trip_id = $1`;
 
 function mapFlight(row: FlightRow): Flight {
   return {
@@ -34,6 +36,7 @@ function mapFlight(row: FlightRow): Flight {
     arriveAt: row.arrive_at,
     confirmation: row.confirmation,
     confirmationUrl: row.confirmation_url,
+    documents: parseDocuments(row.documents),
     notes: row.notes,
     travelers: row.travelers,
     updatedBy: row.updated_by,
@@ -68,6 +71,7 @@ export async function createFlight(input: FlightCreate, actor: Actor): Promise<C
       arrive_at: input.arriveAt ?? null,
       confirmation: input.confirmation ?? "",
       confirmation_url: input.confirmationUrl ?? null,
+      documents: documentsFromInput(input.documents, null),
       notes: input.notes ?? "",
       travelers: input.travelers ?? "",
       updated_by: actor.name,
@@ -98,6 +102,7 @@ export async function updateFlight(id: string, patch: FlightPatch, actor: Actor)
       arrive_at: patch.arriveAt,
       confirmation: patch.confirmation,
       confirmation_url: patch.confirmationUrl,
+      documents: patch.documents,
       notes: patch.notes,
       travelers: patch.travelers,
       updated_by: actor.name,

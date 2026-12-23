@@ -18,6 +18,7 @@ function flight(id: string, travelers: string): Flight {
     arriveAt: null,
     confirmation: "",
     confirmationUrl: null,
+    documents: [],
     notes: "",
     travelers,
     updatedBy: null,

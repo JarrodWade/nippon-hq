@@ -15,6 +15,7 @@ import {
 } from "./contract";
 import { addDays, daysBetween } from "./dates";
 import { sql } from "./db";
+import { documentsFromInput, firstImageId, parseDocuments, type TripDocument } from "./documents";
 import { newId } from "./ids";
 import { currentTripId } from "./trip-context";
 
@@ -89,12 +90,13 @@ type StayRow = {
   map_url: string | null;
   confirmation_url: string | null;
   confirmation_image_id: string | null;
+  documents: unknown;
   notes: string;
   updated_by: string | null;
 };
 
 const STAYS = `select s.id, s.city_id, s.name, s.check_in::text, s.check_out::text, s.url, s.map_url,
-    s.confirmation_url, s.confirmation_image_id, s.notes, s.updated_by
+    s.confirmation_url, s.confirmation_image_id, s.documents, s.notes, s.updated_by
   from stays s join cities c on c.id = s.city_id and c.deleted_at is null
   where s.deleted_at is null and s.trip_id = $1`;
 
@@ -109,6 +111,7 @@ function mapStay(row: StayRow): Stay {
     mapUrl: row.map_url,
     confirmationUrl: row.confirmation_url,
     confirmationImageId: row.confirmation_image_id,
+    documents: parseDocuments(row.documents, row.confirmation_image_id),
     notes: row.notes,
     updatedBy: row.updated_by,
   };
@@ -135,6 +138,7 @@ type IdeaRow = {
   reservation_url: string | null;
   ticket_url: string | null;
   confirmation_image_id: string | null;
+  documents: unknown;
   day: number | null;
   start_time: string | null;
   sort_order: number;
@@ -147,7 +151,7 @@ type IdeaRow = {
 
 // A day past the end of the stop can come back through undo; it reads as backlog rather than vanishing.
 const IDEAS = `select i.id, i.city_id, i.category, i.title, i.area, i.notes, i.url, i.map_url, i.reservation_url,
-    i.ticket_url, i.confirmation_image_id, case when i.day <= c.day_count then i.day end as day, i.start_time, i.sort_order, i.is_sample,
+    i.ticket_url, i.confirmation_image_id, i.documents, case when i.day <= c.day_count then i.day end as day, i.start_time, i.sort_order, i.is_sample,
     i.created_by, i.updated_by,
     coalesce((select sum(v.vote) from idea_votes v where v.idea_id = i.id), 0) as score,
     coalesce((select v.vote from idea_votes v where v.idea_id = i.id and v.member_id = $1), 0) as my_vote
@@ -168,6 +172,7 @@ function mapIdea(row: IdeaRow): Idea {
     reservationUrl: row.reservation_url,
     ticketUrl: row.ticket_url,
     confirmationImageId: row.confirmation_image_id,
+    documents: parseDocuments(row.documents, row.confirmation_image_id),
     day: row.day,
     startTime: row.start_time,
     sortOrder: row.sort_order,
@@ -339,11 +344,20 @@ function checkStayDates(checkIn: unknown, checkOut: unknown): void {
   }
 }
 
+function stayDocuments(input: { documents?: TripDocument[]; confirmationImageId?: string | null }): {
+  documents: TripDocument[];
+  confirmation_image_id: string | null;
+} {
+  const documents = documentsFromInput(input.documents, input.confirmationImageId);
+  return { documents, confirmation_image_id: firstImageId(documents) };
+}
+
 export async function createStay(input: StayCreate, actor: Actor): Promise<Changed<Stay>> {
   const id = newId();
   checkStayDates(input.checkIn, input.checkOut);
   const { changeId } = await change(actor, "plan", async (w) => {
     const city = await liveCity(w, input.cityId);
+    const attached = stayDocuments(input);
     await w.insert("stay", id, {
       trip_id: currentTripId(),
       city_id: input.cityId,
@@ -353,7 +367,8 @@ export async function createStay(input: StayCreate, actor: Actor): Promise<Chang
       url: input.url ?? null,
       map_url: input.mapUrl ?? null,
       confirmation_url: input.confirmationUrl ?? null,
-      confirmation_image_id: input.confirmationImageId ?? null,
+      confirmation_image_id: attached.confirmation_image_id,
+      documents: attached.documents,
       notes: input.notes ?? "",
       updated_by: actor.name,
     });
@@ -371,6 +386,16 @@ export async function updateStay(id: string, patch: StayPatch, actor: Actor): Pr
       patch.checkIn === undefined ? before.check_in : patch.checkIn,
       patch.checkOut === undefined ? before.check_out : patch.checkOut,
     );
+    const attached =
+      patch.documents !== undefined || patch.confirmationImageId !== undefined
+        ? stayDocuments({
+            documents: patch.documents,
+            confirmationImageId:
+              patch.confirmationImageId !== undefined
+                ? patch.confirmationImageId
+                : ((before.confirmation_image_id as string | null) ?? null),
+          })
+        : null;
     await w.update("stay", id, {
       city_id: patch.cityId,
       name: patch.name,
@@ -379,7 +404,8 @@ export async function updateStay(id: string, patch: StayPatch, actor: Actor): Pr
       url: patch.url,
       map_url: patch.mapUrl,
       confirmation_url: patch.confirmationUrl,
-      confirmation_image_id: patch.confirmationImageId,
+      confirmation_image_id: attached ? attached.confirmation_image_id : patch.confirmationImageId,
+      documents: attached?.documents,
       notes: patch.notes,
       updated_by: actor.name,
     });
@@ -419,6 +445,7 @@ export async function createIdea(input: IdeaCreate, actor: Actor): Promise<Chang
       "select max(sort_order) as n from ideas where trip_id = $2 and city_id is not distinct from $1::text and deleted_at is null",
       [input.cityId, currentTripId()],
     );
+    const attached = stayDocuments(input);
     await w.insert("idea", id, {
       trip_id: currentTripId(),
       city_id: input.cityId,
@@ -430,7 +457,8 @@ export async function createIdea(input: IdeaCreate, actor: Actor): Promise<Chang
       map_url: input.mapUrl ?? null,
       reservation_url: input.reservationUrl ?? null,
       ticket_url: input.ticketUrl ?? null,
-      confirmation_image_id: input.confirmationImageId ?? null,
+      confirmation_image_id: attached.confirmation_image_id,
+      documents: attached.documents,
       day,
       start_time: input.startTime ?? null,
       sort_order: input.sortOrder ?? (last[0]?.n ?? 0) + 1,
@@ -459,6 +487,16 @@ export async function updateIdea(
     let day = patch.day === undefined ? ((before.day as number | null) ?? null) : patch.day;
     if (movedCity && patch.day === undefined) day = null;
     const city = movedCity || patch.day ? await checkDay(w, cityId, day) : null;
+    const attached =
+      patch.documents !== undefined || patch.confirmationImageId !== undefined
+        ? stayDocuments({
+            documents: patch.documents,
+            confirmationImageId:
+              patch.confirmationImageId !== undefined
+                ? patch.confirmationImageId
+                : ((before.confirmation_image_id as string | null) ?? null),
+          })
+        : null;
     await w.update("idea", id, {
       city_id: cityId,
       category: patch.category,
@@ -469,7 +507,8 @@ export async function updateIdea(
       map_url: patch.mapUrl,
       reservation_url: patch.reservationUrl,
       ticket_url: patch.ticketUrl,
-      confirmation_image_id: patch.confirmationImageId,
+      confirmation_image_id: attached ? attached.confirmation_image_id : patch.confirmationImageId,
+      documents: attached?.documents,
       day,
       start_time: patch.startTime,
       sort_order: patch.sortOrder,

@@ -45,6 +45,7 @@ describe("flights, confirmations, hops and import", () => {
     expect((await listStays()).find((row) => row.id === stay.value.id)).toMatchObject({
       confirmationUrl: "https://example.com/hotel",
       confirmationImageId: "img-hotel",
+      documents: [{ id: "img-hotel", name: "Confirmation photo", mime: "image/jpeg" }],
     });
     await updateStay(stay.value.id, { confirmationUrl: "https://example.com/hotel-2" }, joel);
     expect((await listStays()).find((row) => row.id === stay.value.id)?.confirmationUrl).toBe(
@@ -59,7 +60,37 @@ describe("flights, confirmations, hops and import", () => {
     expect((await listIdeas(null)).find((row) => row.id === idea.value.id)).toMatchObject({
       ticketUrl: "https://example.com/ticket",
       confirmationImageId: "img-idea",
+      documents: [{ id: "img-idea", name: "Confirmation photo", mime: "image/jpeg" }],
     });
+  });
+
+  it("keeps several files and photos on a hotel, idea, and flight", async () => {
+    const tokyo = (await listCities()).find((city) => city.name === "Tokyo")!;
+    const hotelDocs = [
+      { id: "img-a", name: "booking-1.jpg", mime: "image/jpeg" },
+      { id: "img-b", name: "booking-2.jpg", mime: "image/jpeg" },
+      { id: "pdf-a", name: "folio.pdf", mime: "application/pdf" },
+    ];
+    const stay = await createStay({ cityId: tokyo.id, name: "Park Hotel", documents: hotelDocs }, joel);
+    expect((await listStays()).find((row) => row.id === stay.value.id)?.documents).toEqual(hotelDocs);
+    expect((await listStays()).find((row) => row.id === stay.value.id)?.confirmationImageId).toBe("img-a");
+
+    const ideaDocs = [
+      { id: "img-c", name: "ticket-front.jpg", mime: "image/jpeg" },
+      { id: "img-d", name: "ticket-back.jpg", mime: "image/jpeg" },
+    ];
+    const idea = await createIdea({ cityId: tokyo.id, category: "activity", title: "TeamLab" }, joel);
+    await updateIdea(idea.value.id, { documents: ideaDocs }, joel);
+    expect((await listIdeas(null)).find((row) => row.id === idea.value.id)?.documents).toEqual(ideaDocs);
+
+    const flightDocs = [
+      { id: "img-e", name: "boarding-pass.jpg", mime: "image/jpeg" },
+      { id: "pdf-b", name: "eticket.pdf", mime: "application/pdf" },
+    ];
+    const flight = await createFlight({ fromPlace: "HND", toPlace: "CTS", documents: flightDocs }, joel);
+    expect((await listFlights()).find((row) => row.id === flight.value.id)?.documents).toEqual(flightDocs);
+    await updateFlight(flight.value.id, { documents: flightDocs.slice(0, 1) }, joel);
+    expect((await listFlights()).find((row) => row.id === flight.value.id)?.documents).toEqual(flightDocs.slice(0, 1));
   });
 
   it("always returns a Maps transit link, and drive time when routing works", async () => {

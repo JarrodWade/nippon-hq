@@ -27,6 +27,7 @@ function stay(partial: Partial<Stay> & Pick<Stay, "id" | "cityId" | "name">): St
     mapUrl: null,
     confirmationUrl: null,
     confirmationImageId: null,
+    documents: [],
     notes: "",
     updatedBy: null,
     ...partial,

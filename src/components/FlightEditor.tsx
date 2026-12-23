@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import type { Flight } from "@/lib/contract";
+import type { Flight, TripDocument } from "@/lib/contract";
 import { assignedNames, formatTravelers } from "@/lib/flight-people";
 import { apiJson } from "./api";
+import { DocumentAttach } from "./DocumentAttach";
 import { MemberAvatar } from "./MemberAvatar";
 import { safeHttpUrl } from "./safe-url";
 import { ModalSheet } from "./StationBadge";
@@ -23,6 +24,7 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
   const [arriveAt, setArriveAt] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [confirmationUrl, setConfirmationUrl] = useState("");
+  const [documents, setDocuments] = useState<TripDocument[]>([]);
   const [assigned, setAssigned] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
@@ -38,6 +40,7 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
     setArriveAt(flight?.arriveAt ?? "");
     setConfirmation(flight?.confirmation ?? "");
     setConfirmationUrl(flight?.confirmationUrl ?? "");
+    setDocuments(flight?.documents ?? []);
     setAssigned(assignedNames(flight?.travelers ?? "", bootstrap?.members ?? []));
     setNotes(flight?.notes ?? "");
     setErr(null);
@@ -74,6 +77,7 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
         arriveAt: arriveAt.trim() || null,
         confirmation: confirmation.trim(),
         confirmationUrl: safeUrl,
+        documents,
         travelers: formatTravelers(assigned),
         notes: notes.trim(),
       };
@@ -155,7 +159,8 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
           </div>
         </div>
         <input value={confirmation} onChange={(e) => setConfirmation(e.target.value)} placeholder="Confirmation" className="min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-base" />
-        <input value={confirmationUrl} onChange={(e) => setConfirmationUrl(e.target.value)} placeholder="Confirmation link" className="min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-base" />
+        <input id="flight-confirm" value={confirmationUrl} onChange={(e) => setConfirmationUrl(e.target.value)} placeholder="Confirmation link" className="min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-base" />
+        <DocumentAttach documents={documents} onChange={setDocuments} onError={setErr} linkFieldId="flight-confirm" />
         <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notes" rows={3} className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base" />
         {err ? <p className="text-sm text-[var(--danger)]">{err}</p> : null}
         <div className="flex gap-2">
