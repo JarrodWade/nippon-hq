@@ -24,6 +24,7 @@ export function CityEditor({
   const { bootstrap, requireMember, upsertCityLocal, removeCityLocal, toastUndo, showToast, refresh } = useTrip();
   const city = state.open && state.mode === "edit" ? state.city : null;
   const [name, setName] = useState("");
+  const [nameEdited, setNameEdited] = useState(false);
   const [region, setRegion] = useState("");
   const [latitude, setLatitude] = useState<number | null>(null);
   const [longitude, setLongitude] = useState<number | null>(null);
@@ -47,6 +48,7 @@ export function CityEditor({
     }
     if (seededRef.current) return;
     seededRef.current = true;
+    setNameEdited(false);
     if (city) {
       setName(city.name);
       setRegion(city.region);
@@ -76,7 +78,7 @@ export function CityEditor({
   useEffect(() => {
     if (!state.open) return;
     const q = name.trim();
-    if (q.length < 2) {
+    if (!nameEdited || q.length < 2) {
       setSuggestions([]);
       return;
     }
@@ -89,12 +91,13 @@ export function CityEditor({
     return () => {
       if (geocodeTimer.current) clearTimeout(geocodeTimer.current);
     };
-  }, [name, state.open]);
+  }, [name, nameEdited, state.open]);
 
   if (!state.open) return null;
 
   const pickSuggestion = (hit: GeocodeResult) => {
     setName(hit.name);
+    setNameEdited(false);
     setRegion(hit.region);
     setLatitude(hit.latitude);
     setLongitude(hit.longitude);
@@ -242,7 +245,10 @@ export function CityEditor({
             required
             autoComplete="off"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setName(e.target.value);
+              setNameEdited(true);
+            }}
             className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
           />
           {suggestions.length > 0 ? (

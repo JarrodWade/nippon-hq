@@ -19,6 +19,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
   const stay = state.open && state.mode === "edit" ? state.stay : null;
   const city = state.open ? state.city : null;
   const [name, setName] = useState("");
+  const [nameEdited, setNameEdited] = useState(false);
   const [checkIn, setCheckIn] = useState("");
   const [checkOut, setCheckOut] = useState("");
   const [url, setUrl] = useState("");
@@ -38,6 +39,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
     }
     if (seededRef.current) return;
     seededRef.current = true;
+    setNameEdited(false);
     if (stay) {
       setName(stay.name);
       setCheckIn(stay.checkIn ?? "");
@@ -161,12 +163,15 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
             type="text"
             required
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setName(e.target.value);
+              setNameEdited(true);
+            }}
             autoComplete="off"
             className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
           />
           <PlaceSuggest
-            query={name}
+            query={nameEdited ? name : ""}
             city={state.city.name}
             onPick={(hit) => {
               setName(hit.name);
@@ -228,21 +233,24 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
           <label htmlFor="stay-confirm-photo" className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
             Confirmation photo
           </label>
-          <input
-            id="stay-confirm-photo"
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            className="mt-1.5 block w-full text-sm"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              const form = new FormData();
-              form.set("image", file, file.name);
-              void apiJson<{ id: string }>("/api/images", { method: "POST", body: form })
-                .then((res) => setConfirmationImageId(res.id))
-                .catch((error: unknown) => setErr(error instanceof Error ? error.message : "Could not save photo."));
-            }}
-          />
+          <label className="mt-1.5 flex min-h-[46px] cursor-pointer items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-semibold text-[var(--ink)]">
+            {confirmationImageId ? "Replace confirmation photo" : "Add a confirmation photo"}
+            <input
+              id="stay-confirm-photo"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="sr-only"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const form = new FormData();
+                form.set("image", file, file.name);
+                void apiJson<{ id: string }>("/api/images", { method: "POST", body: form })
+                  .then((res) => setConfirmationImageId(res.id))
+                  .catch((error: unknown) => setErr(error instanceof Error ? error.message : "Could not save photo."));
+              }}
+            />
+          </label>
           {confirmationImageId ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={`/api/images/${encodeURIComponent(confirmationImageId)}`} alt="" className="mt-2 max-h-32 max-w-full rounded-xl object-contain" />

@@ -139,9 +139,9 @@ export function ChatView() {
     <>
       <main className="flex flex-1 flex-col safe-x pt-3 pb-28">
         {bootstrap?.status.llm === "demo" ? (
-          <div className="mb-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs text-[var(--ink-muted)]">
-            <span className="font-bold text-[var(--ink)]">Demo assistant</span> · Answers questions about cities, adds ideas, and drafts expenses from notes. Photos open a blank draft.
-          </div>
+          <p className="mb-2 truncate text-xs text-[var(--ink-muted)]">
+            <span className="font-bold text-[var(--ink)]">Demo assistant</span> · Ask about the trip or draft an expense.
+          </p>
         ) : null}
 
         {loading && messages.length === 0 ? (
@@ -249,7 +249,7 @@ export function ChatView() {
                               type="button"
                               disabled={Boolean(done)}
                               onClick={() => void runAction(action)}
-                              className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 text-xs font-bold text-[var(--ink)] disabled:opacity-50"
+                              className="min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 text-xs font-bold text-[var(--ink)] disabled:opacity-50"
                             >
                               {done ?? action.label}
                             </button>

@@ -1,5 +1,7 @@
 "use client";
 
+import { useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { formatDayHeading, getCityTheme } from "./city-theme";
 import { dayDate } from "@/lib/trip-day";
 
@@ -20,11 +22,69 @@ export function DateStrip({
   activeDay: number | null;
   onPick: (day: number) => void;
 }) {
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const anchorRef = useRef<HTMLDivElement | null>(null);
+  const [docked, setDocked] = useState(false);
+  const [stripHeight, setStripHeight] = useState(0);
+  const [dockNode, setDockNode] = useState<HTMLElement | null>(null);
+
+  useLayoutEffect(() => {
+    setDockNode(document.getElementById("date-strip-dock"));
+  }, []);
+
+  useLayoutEffect(() => {
+    const scroller = document.getElementById("app-scroll");
+    const anchor = anchorRef.current;
+    if (!scroller || !anchor || dayCount <= 0) return;
+
+    const measure = () => {
+      const height = stripRef.current?.offsetHeight ?? 0;
+      if (height > 0) setStripHeight(height);
+      document.documentElement.style.setProperty("--app-strip-h", `${height}px`);
+    };
+
+    const syncDock = () => {
+      const scrollerTop = scroller.getBoundingClientRect().top;
+      const anchorTop = anchor.getBoundingClientRect().top;
+      setDocked((wasDocked) => {
+        if (!wasDocked && anchorTop <= scrollerTop + 1) return true;
+        if (wasDocked && anchorTop > scrollerTop + 1) return false;
+        return wasDocked;
+      });
+    };
+
+    measure();
+    syncDock();
+    scroller.addEventListener("scroll", syncDock, { passive: true });
+    window.addEventListener("resize", measure);
+    const observer = new ResizeObserver(() => {
+      measure();
+      syncDock();
+    });
+    if (stripRef.current) observer.observe(stripRef.current);
+    observer.observe(scroller);
+    return () => {
+      scroller.removeEventListener("scroll", syncDock);
+      window.removeEventListener("resize", measure);
+      observer.disconnect();
+      document.documentElement.style.setProperty("--app-strip-h", "0px");
+    };
+  }, [dayCount, docked]);
+
   if (dayCount <= 0) return null;
   const theme = getCityTheme(cityName);
 
-  return (
-    <div className="-mx-1 mt-3 flex gap-1.5 overflow-x-auto px-1 pb-1 no-scrollbar" role="tablist" aria-label="Trip days">
+  const strip = (
+    <div
+      ref={stripRef}
+      id="date-strip"
+      data-docked={docked ? "true" : "false"}
+      className={`z-20 flex gap-1.5 overflow-x-auto border-b border-[var(--border)] bg-[var(--bg)] py-1.5 no-scrollbar ${
+        docked ? "px-0 pb-2" : "-mx-4 mt-3 px-4"
+      }`}
+      role="tablist"
+      aria-label="Trip days"
+    >
       {Array.from({ length: dayCount }, (_, i) => i + 1).map((day) => {
         const heading = formatDayHeading(day, startDate);
         const date = dayDate(startDate, day);
@@ -44,7 +104,7 @@ export function DateStrip({
             aria-selected={active}
             aria-label={heading.dateLabel ? `${heading.primary}, ${heading.dateLabel}` : heading.primary}
             onClick={() => onPick(day)}
-            className={`flex min-h-[56px] min-w-[48px] shrink-0 flex-col items-center justify-center rounded-2xl border px-2 py-1.5 ${
+            className={`flex min-h-[56px] min-w-[48px] shrink-0 flex-col items-center justify-center rounded-2xl border px-2 py-1.5 transition active:scale-[0.97] ${
               active
                 ? "border-transparent text-white"
                 : isToday
@@ -68,5 +128,17 @@ export function DateStrip({
         );
       })}
     </div>
+  );
+
+  return (
+    <>
+      <div
+        ref={anchorRef}
+        id="date-strip-anchor"
+        aria-hidden="true"
+        style={{ height: docked ? stripHeight : 0 }}
+      />
+      {docked && dockNode ? createPortal(strip, dockNode) : strip}
+    </>
   );
 }

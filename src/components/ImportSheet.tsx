@@ -6,6 +6,7 @@ import { findCity, mentionedCity } from "@/lib/city-match";
 import { isCalendarDate } from "@/lib/dates";
 import { apiJson } from "./api";
 import { prepareReceiptPhoto } from "./photo";
+import { BedIcon, PinIcon, PlaneIcon } from "./TripIcons";
 import { ModalSheet } from "./StationBadge";
 import { useTrip } from "./TripProvider";
 
@@ -261,8 +262,17 @@ export function ImportSheet({
                 className="mt-1"
               />
               <span>
-                <span className="block text-xs font-semibold uppercase text-[var(--ink-muted)]">{item.kind}</span>
-                <span className="block text-sm font-bold text-[var(--ink)]">{item.title}</span>
+                <span className="inline-flex items-center gap-1 text-xs font-semibold uppercase text-[var(--ink-muted)]">
+                  {item.kind === "flight" ? (
+                    <PlaneIcon className="h-3.5 w-3.5" />
+                  ) : item.kind === "hotel" ? (
+                    <BedIcon className="h-3.5 w-3.5" />
+                  ) : (
+                    <PinIcon className="h-3.5 w-3.5" />
+                  )}
+                  {item.kind}
+                </span>
+                <span className="block text-sm font-bold break-words text-[var(--ink)]">{item.title}</span>
                 {item.kind === "flight" ? (
                   <span className="block text-xs text-[var(--ink-muted)]">
                     {[item.fromPlace, item.toPlace].filter(Boolean).join(" to ")}

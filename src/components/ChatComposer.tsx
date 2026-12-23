@@ -13,7 +13,7 @@ type PhotoDraft = {
 };
 
 export function ChatComposer({
-  placeholder = "Ask, plan, or log an expense",
+  placeholder = "Ask or log an expense",
   onSent,
 }: {
   placeholder?: string;
@@ -166,7 +166,7 @@ export function ChatComposer({
               type="button"
               onClick={() => setError(null)}
               aria-label="Dismiss send error"
-              className="shrink-0 px-1.5 font-bold"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center font-bold"
             >
               ×
             </button>
@@ -201,8 +201,8 @@ export function ChatComposer({
           </div>
         ) : null}
 
-        <p className="mb-1.5 px-1 text-[11px] leading-snug text-[var(--ink-muted)]">
-          Sending shares your rounded location with Grok for that message. It isn&apos;t saved or shown to the group.
+        <p className="mb-1.5 truncate px-1 text-[11px] text-[var(--ink-muted)]">
+          Sends a rounded location. It isn&apos;t saved.
         </p>
         <form onSubmit={(e) => void handleSubmit(e)} className="flex items-end gap-2">
           <input

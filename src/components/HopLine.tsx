@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { apiJson } from "./api";
+import { TrainIcon } from "./TripIcons";
 
 export function HopLine({ from, to, toLabel }: { from: string; to: string; toLabel?: string }) {
   const [label, setLabel] = useState("Route");
@@ -30,8 +31,9 @@ export function HopLine({ from, to, toLabel }: { from: string; to: string; toLab
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="flex min-h-[36px] items-center px-2 text-[11px] font-semibold text-[var(--ink-muted)]"
+      className="flex min-h-[44px] items-center gap-1.5 px-2 text-[11px] font-semibold text-[var(--ink-muted)]"
     >
+      <TrainIcon className="h-3.5 w-3.5" />
       {label} to {toLabel ?? to}
     </a>
   );
