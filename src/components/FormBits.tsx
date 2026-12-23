@@ -68,11 +68,25 @@ export const iosField = {
   },
 };
 
-export function FormGroup({ title, children }: { title?: string; children: ReactNode }) {
+export function FormGroup({
+  title,
+  icon,
+  mark,
+  children,
+}: {
+  title?: string;
+  icon?: ReactNode;
+  mark?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <div>
       {title ? (
-        <p className="mb-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">{title}</p>
+        <p className="mb-1.5 flex items-center gap-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+          {icon ? <span className="inline-flex text-[var(--ink)]">{icon}</span> : null}
+          <span>{title}</span>
+          {mark ? <span className="ml-auto inline-flex">{mark}</span> : null}
+        </p>
       ) : null}
       <div className="overflow-hidden rounded-2xl bg-[var(--surface)] divide-y divide-[var(--border)]">{children}</div>
     </div>

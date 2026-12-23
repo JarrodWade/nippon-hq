@@ -10,6 +10,7 @@ import { FormActions, FormGroup, FormInput, FormRow, FormStack, FormTextarea, io
 import { MemberAvatar } from "./MemberAvatar";
 import { safeHttpUrl } from "./safe-url";
 import { ModalSheet } from "./StationBadge";
+import { PlaneIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
 
 export type FlightEditorState = { open: false } | { open: true; flight?: Flight };
@@ -137,14 +138,19 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
   };
 
   return (
-    <ModalSheet open title={flight ? "Edit flight" : "Add flight"} onClose={onClose}>
+    <ModalSheet
+      open
+      title={flight ? "Edit flight" : "Add flight"}
+      icon={<PlaneIcon className="h-5 w-5 text-[var(--ink)]" />}
+      onClose={onClose}
+    >
       <form onSubmit={(e) => void save(e)} className="space-y-4">
         {err ? (
           <div role="alert" className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]">
             {err}
           </div>
         ) : null}
-        <FormGroup title="Flight">
+        <FormGroup title="Flight" icon={<PlaneIcon className="h-3.5 w-3.5" />}>
           <FormRow label="Airline" htmlFor="flight-airline">
             <FormInput id="flight-airline" {...iosField.words} value={airline} onChange={(e) => setAirline(e.target.value)} placeholder="United" />
           </FormRow>
@@ -158,7 +164,7 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
             />
           </FormRow>
         </FormGroup>
-        <FormGroup title="From">
+        <FormGroup title="From" icon={<PlaneIcon className="h-3.5 w-3.5" />}>
           <FormRow label="Airport" htmlFor="flight-from-code">
             <FormInput
               id="flight-from-code"
@@ -173,7 +179,7 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
             <FormInput id="flight-from-city" {...iosField.words} value={fromCity} onChange={(e) => setFromCity(e.target.value)} placeholder="Phoenix" />
           </FormRow>
         </FormGroup>
-        <FormGroup title="To">
+        <FormGroup title="To" icon={<PlaneIcon className="h-3.5 w-3.5" />}>
           <FormRow label="Airport" htmlFor="flight-to-code">
             <FormInput
               id="flight-to-code"
@@ -205,7 +211,10 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
           </FormRow>
         </FormGroup>
         <div>
-          <p className="mb-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">Who is on this flight</p>
+          <p className="mb-1.5 flex items-center gap-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+            <PlaneIcon className="h-3.5 w-3.5 text-[var(--ink)]" />
+            Who is on this flight
+          </p>
           <p className="mb-2 px-1 text-xs text-[var(--ink-muted)]">Leave everyone unchecked if the flight is for the whole group.</p>
           <div className="flex flex-wrap gap-1.5">
             {members.map((member) => {
@@ -229,7 +238,7 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
             })}
           </div>
         </div>
-        <FormGroup title="Booking">
+        <FormGroup title="Booking" icon={<PlaneIcon className="h-3.5 w-3.5" />}>
           <FormRow label="Confirm" htmlFor="flight-confirm-code">
             <FormInput
               id="flight-confirm-code"

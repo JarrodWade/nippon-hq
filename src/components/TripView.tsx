@@ -29,7 +29,7 @@ import { MemberAvatar } from "./MemberAvatar";
 import { HopLine } from "./HopLine";
 import { ImportSheet } from "./ImportSheet";
 import { DayStationBadge, ModalSheet, SafeLinkedText } from "./StationBadge";
-import { BedIcon, CategoryIcon, PinIcon, SectionLabel } from "./TripIcons";
+import { BedIcon, CategoryIcon, PinIcon, PlaneIcon, PlusIcon, SectionLabel } from "./TripIcons";
 import { StayEditor, type StayEditorState } from "./StayEditor";
 import { CategoryBubbles, type CategoryBubbleId } from "./CategoryBubbles";
 import { SafariHomeScreenHint } from "./TripShell";
@@ -965,7 +965,12 @@ export function TripView() {
       <IdeaEditor state={ideaEditor} cities={cities} onClose={() => setIdeaEditor({ open: false })} />
       <FlightEditor state={flightEditor} onClose={() => setFlightEditor({ open: false })} />
       <ImportSheet open={importOpen} cities={cities} onClose={() => setImportOpen(false)} />
-      <ModalSheet open={addChoiceOpen} title="Add" onClose={() => setAddChoiceOpen(false)}>
+      <ModalSheet
+        open={addChoiceOpen}
+        title="Add"
+        icon={<PlusIcon className="h-5 w-5 text-[var(--ink)]" />}
+        onClose={() => setAddChoiceOpen(false)}
+      >
         <div className="grid gap-2">
           <button
             type="button"
@@ -974,8 +979,9 @@ export function TripView() {
               setAddChoiceOpen(false);
               setFlightEditor({ open: true });
             }}
-            className="min-h-[48px] rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
+            className="flex min-h-[48px] items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
           >
+            <PlaneIcon className="h-4 w-4" />
             Flight
           </button>
           <button
@@ -985,8 +991,9 @@ export function TripView() {
               setAddChoiceOpen(false);
               setStayEditor({ open: true, mode: "create", city: selectedCity });
             }}
-            className="min-h-[48px] rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
+            className="flex min-h-[48px] items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
           >
+            <BedIcon className="h-4 w-4" />
             Hotel
           </button>
           <button
@@ -996,8 +1003,9 @@ export function TripView() {
               setAddChoiceOpen(false);
               setIdeaEditor({ open: true, create: true, cityId: wholeTrip ? null : selectedCity?.id ?? null });
             }}
-            className="min-h-[48px] rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
+            className="flex min-h-[48px] items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
           >
+            <PinIcon className="h-4 w-4" />
             Place
           </button>
         </div>

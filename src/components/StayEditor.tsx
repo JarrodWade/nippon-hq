@@ -8,7 +8,8 @@ import { DocumentAttach, firstImageId } from "./DocumentAttach";
 import { FormActions, FormGroup, FormInput, FormRow, FormSelect, FormStack, FormTextarea, iosField } from "./FormBits";
 import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
-import { ModalSheet } from "./StationBadge";
+import { CityLineMark, ModalSheet } from "./StationBadge";
+import { BedIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
 
 export type StayEditorState =
@@ -163,14 +164,23 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
   };
 
   return (
-    <ModalSheet open={state.open} title={state.mode === "edit" ? "Edit hotel" : "Add a hotel"} onClose={onClose}>
+    <ModalSheet
+      open={state.open}
+      title={state.mode === "edit" ? "Edit hotel" : "Add a hotel"}
+      icon={city ? <CityLineMark name={city.name} size={28} /> : <BedIcon className="h-5 w-5 text-[var(--ink)]" />}
+      onClose={onClose}
+    >
       <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
         {err ? (
           <div role="alert" className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]">
             {err}
           </div>
         ) : null}
-        <FormGroup title="Hotel">
+        <FormGroup
+          title="Hotel"
+          icon={<BedIcon className="h-3.5 w-3.5" />}
+          mark={city ? <CityLineMark name={city.name} /> : undefined}
+        >
           <div>
             <FormRow label="Name" htmlFor="stay-name">
               <FormInput
@@ -218,7 +228,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
             </FormSelect>
           </FormRow>
         </FormGroup>
-        <FormGroup title="Dates">
+        <FormGroup title="Dates" icon={<BedIcon className="h-3.5 w-3.5" />}>
           <FormRow label="Check-in" htmlFor="stay-in">
             <FormInput id="stay-in" {...iosField.date} value={checkIn} onChange={(e) => setCheckIn(e.target.value)} />
           </FormRow>
@@ -226,7 +236,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
             <FormInput id="stay-out" {...iosField.date} value={checkOut} onChange={(e) => setCheckOut(e.target.value)} />
           </FormRow>
         </FormGroup>
-        <FormGroup title="Links">
+        <FormGroup title="Links" icon={<BedIcon className="h-3.5 w-3.5" />}>
           <FormRow label="Link" htmlFor="stay-url">
             <FormInput id="stay-url" {...iosField.url} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />
           </FormRow>

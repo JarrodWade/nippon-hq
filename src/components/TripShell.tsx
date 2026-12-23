@@ -10,6 +10,7 @@ import { FormActions, FormGroup, FormInput, FormRow, FormSelect, iosField } from
 import { HistorySheet } from "./HistorySheet";
 import { MemberAvatar } from "./MemberAvatar";
 import { ModalSheet, NipponLogoBadge } from "./StationBadge";
+import { TrainIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
 
 function navTabs(tripId: string) {
@@ -382,7 +383,12 @@ function TripEditorModal() {
   };
 
   return (
-    <ModalSheet open={tripEditorOpen} title="Trip details" onClose={() => setTripEditorOpen(false)}>
+    <ModalSheet
+      open={tripEditorOpen}
+      title="Trip details"
+      icon={<NipponLogoBadge size={28} />}
+      onClose={() => setTripEditorOpen(false)}
+    >
       <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
         {err ? (
           <div
@@ -393,7 +399,7 @@ function TripEditorModal() {
           </div>
         ) : null}
 
-        <FormGroup title="Trip">
+        <FormGroup title="Trip" icon={<TrainIcon className="h-3.5 w-3.5" />}>
           <FormRow label="Name" htmlFor="trip-name">
             <FormInput id="trip-name" {...iosField.words} required value={name} onChange={(e) => setName(e.target.value)} />
           </FormRow>

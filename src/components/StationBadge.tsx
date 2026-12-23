@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, type ReactNode } from "react";
-import { formatStationNumber } from "./city-theme";
+import { formatStationNumber, getCityTheme } from "./city-theme";
 import { tokenizeTextWithUrls } from "./safe-url";
 
 export function NipponLogoBadge({ size = 36 }: { size?: number }) {
@@ -64,6 +64,26 @@ export function DayStationBadge({
   );
 }
 
+export function CityLineMark({ name, size = 22 }: { name: string; size?: number }) {
+  const theme = getCityTheme(name);
+  return (
+    <span
+      className="inline-flex shrink-0 items-center justify-center rounded-full bg-[var(--surface-elevated)] font-extrabold select-none"
+      style={{
+        width: size,
+        height: size,
+        border: `2px solid ${theme.cssVar}`,
+        color: theme.cssVar,
+        fontSize: Math.max(8, Math.round(size * 0.38)),
+        lineHeight: 1,
+      }}
+      aria-hidden="true"
+    >
+      {theme.code}
+    </span>
+  );
+}
+
 export function SafeLinkedText({
   text,
   className,
@@ -106,6 +126,7 @@ export function ModalSheet({
   open,
   title,
   subtitle,
+  icon,
   onClose,
   dismissible = true,
   children,
@@ -113,6 +134,7 @@ export function ModalSheet({
   open: boolean;
   title: string;
   subtitle?: string;
+  icon?: ReactNode;
   onClose?: () => void;
   dismissible?: boolean;
   children: ReactNode;
@@ -211,13 +233,16 @@ export function ModalSheet({
         className="sheet-panel max-h-[min(96dvh,calc(100dvh-env(safe-area-inset-top,0px)-8px))] w-full max-w-xl overflow-y-auto rounded-t-3xl border-t border-[var(--border)] bg-[var(--bg)] shadow-2xl focus:outline-none sm:rounded-3xl sm:border safe-bottom"
       >
         <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--bg)]/95 px-5 py-3.5 backdrop-blur-md">
-          <div className="min-w-0">
-            <h2 id={titleId} className="truncate text-lg font-bold tracking-tight text-[var(--ink)]">
-              {title}
-            </h2>
-            {subtitle ? (
-              <p className="mt-0.5 text-xs text-[var(--ink-muted)]">{subtitle}</p>
-            ) : null}
+          <div className="flex min-w-0 items-center gap-2.5">
+            {icon ? <span className="inline-flex shrink-0">{icon}</span> : null}
+            <div className="min-w-0">
+              <h2 id={titleId} className="truncate text-lg font-bold tracking-tight text-[var(--ink)]">
+                {title}
+              </h2>
+              {subtitle ? (
+                <p className="mt-0.5 text-xs text-[var(--ink-muted)]">{subtitle}</p>
+              ) : null}
+            </div>
           </div>
           {dismissible && onClose ? (
             <button

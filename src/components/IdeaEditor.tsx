@@ -4,13 +4,13 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { City, Idea, IdeaCategory, TripDocument } from "@/lib/contract";
 import { googleMapsSearchUrl } from "@/lib/places/links";
 import { apiJson } from "./api";
-import { IDEA_CATEGORIES, formatDayHeading } from "./city-theme";
+import { IDEA_CATEGORIES, formatDayHeading, getCityTheme } from "./city-theme";
 import { DocumentAttach, firstImageId } from "./DocumentAttach";
 import { FormActions, FormGroup, FormInput, FormRow, FormSelect, FormStack, FormTextarea, iosField } from "./FormBits";
 import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
-import { ModalSheet } from "./StationBadge";
-import { CategoryIcon } from "./TripIcons";
+import { CityLineMark, DayStationBadge, ModalSheet } from "./StationBadge";
+import { CategoryIcon, PinIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
 
 export type IdeaEditorState =
@@ -105,6 +105,7 @@ export function IdeaEditor({
   if (!creating && !idea) return null;
 
   const city = cities.find((c) => c.id === cityId) ?? null;
+  const cityTheme = city ? getCityTheme(city.name) : null;
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
@@ -197,7 +198,20 @@ export function IdeaEditor({
   };
 
   return (
-    <ModalSheet open={state.open} title={creating ? "Add a place" : "Idea"} onClose={onClose}>
+    <ModalSheet
+      open={state.open}
+      title={creating ? "Add a place" : "Idea"}
+      icon={
+        city && cityTheme && day != null ? (
+          <DayStationBadge dayNumber={day} cityCode={cityTheme.code} colorVar={cityTheme.cssVar} size={36} />
+        ) : city ? (
+          <CityLineMark name={city.name} size={28} />
+        ) : (
+          <PinIcon className="h-5 w-5 text-[var(--ink)]" />
+        )
+      }
+      onClose={onClose}
+    >
       <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
         {err ? (
           <div role="alert" className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]">
@@ -205,7 +219,11 @@ export function IdeaEditor({
           </div>
         ) : null}
 
-        <FormGroup title="Place">
+        <FormGroup
+          title="Place"
+          icon={<PinIcon className="h-3.5 w-3.5" />}
+          mark={city ? <CityLineMark name={city.name} /> : undefined}
+        >
           <div>
             <FormRow label="Title" htmlFor="idea-title">
               <FormInput
@@ -258,7 +276,10 @@ export function IdeaEditor({
         </FormGroup>
 
         <div>
-          <span className="mb-1.5 block px-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">Category</span>
+          <span className="mb-1.5 flex items-center gap-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+            <CategoryIcon category={category} className="h-3.5 w-3.5 text-[var(--ink)]" />
+            Category
+          </span>
           <div className="flex flex-wrap gap-1.5">
             {IDEA_CATEGORIES.map((cat) => (
               <button
@@ -280,7 +301,14 @@ export function IdeaEditor({
 
         {city && city.dayCount > 0 ? (
           <div>
-            <span className="mb-1.5 block px-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">Day</span>
+            <span className="mb-1.5 flex items-center gap-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+              {day != null && cityTheme ? (
+                <DayStationBadge dayNumber={day} cityCode={cityTheme.code} colorVar={cityTheme.cssVar} size={32} />
+              ) : (
+                <CityLineMark name={city.name} size={18} />
+              )}
+              Day
+            </span>
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
@@ -310,7 +338,7 @@ export function IdeaEditor({
           </div>
         ) : null}
 
-        <FormGroup title="Links">
+        <FormGroup title="Links" icon={<PinIcon className="h-3.5 w-3.5" />}>
           <FormRow label="Link" htmlFor="idea-url">
             <FormInput id="idea-url" {...iosField.url} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />
           </FormRow>

@@ -5,7 +5,8 @@ import type { City, GeocodeResult } from "@/lib/contract";
 import { apiJson } from "./api";
 import { countSpanDays } from "./city-theme";
 import { FormActions, FormGroup, FormInput, FormRow, FormStack, FormTextarea, iosField } from "./FormBits";
-import { ModalSheet } from "./StationBadge";
+import { CityLineMark, ModalSheet } from "./StationBadge";
+import { TrainIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
 
 export type CityEditorState =
@@ -230,6 +231,7 @@ export function CityEditor({
     <ModalSheet
       open={state.open}
       title={state.mode === "edit" ? "Edit city" : "Add a city"}
+      icon={name.trim() ? <CityLineMark name={name} size={28} /> : <TrainIcon className="h-5 w-5 text-[var(--ink)]" />}
       onClose={onClose}
     >
       <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
@@ -239,7 +241,11 @@ export function CityEditor({
           </div>
         ) : null}
 
-        <FormGroup title="City">
+        <FormGroup
+          title="City"
+          icon={<TrainIcon className="h-3.5 w-3.5" />}
+          mark={name.trim() ? <CityLineMark name={name} /> : undefined}
+        >
           <FormRow label="Name" htmlFor="city-name">
             <FormInput
               id="city-name"
@@ -272,7 +278,7 @@ export function CityEditor({
           ) : null}
         </FormGroup>
 
-        <FormGroup title="Dates">
+        <FormGroup title="Dates" icon={<TrainIcon className="h-3.5 w-3.5" />}>
           <FormRow label="Start" htmlFor="city-start">
             <FormInput id="city-start" {...iosField.date} value={startDate} onChange={(e) => setStartDate(e.target.value)} />
           </FormRow>
