@@ -2,18 +2,53 @@ import type { Flight, Member } from "./contract";
 
 export const EVERYONE = "Everyone";
 
-/** Names stored on a flight. Empty means the flight is for everyone, the same default Tripsy uses. */
+const TITLE = /^(mr|mrs|ms|miss|mstr|dr)\.?$/i;
+const TITLE_SUFFIX = /(mr|mrs|ms|miss|mstr|dr)$/i;
+
+function words(value: string): string[] {
+  return value
+    .replace(/[^A-Za-z\s'-]/g, " ")
+    .split(/\s+/)
+    .map((word) => word.replace(TITLE_SUFFIX, ""))
+    .filter((word) => word && !TITLE.test(word));
+}
+
+function memberForPassenger(raw: string, members: Member[]): Member | null {
+  const parts = words(raw);
+  if (parts.length === 0) return null;
+  const exact = members.find((member) => member.name.toLowerCase() === parts.join(" ").toLowerCase());
+  if (exact) return exact;
+  const hits = members.filter((member) => parts.some((part) => part.toLowerCase() === member.name.toLowerCase()));
+  return hits.length === 1 ? hits[0]! : null;
+}
+
+/** United and most airlines write one passenger as LAST/FIRST, sometimes with MR stuck on the first name. */
+function passengers(travelers: string): string[] {
+  const found: string[] = [];
+  const airline = /\b([A-Za-z][A-Za-z'-]*)\/([A-Za-z][A-Za-z'-]*)(?:\s*(?:MR|MRS|MS|MISS|MSTR|DR))?/gi;
+  let rest = travelers;
+  for (const match of travelers.matchAll(airline)) {
+    const last = match[1]!;
+    const first = match[2]!.replace(TITLE_SUFFIX, "");
+    found.push(`${first} ${last}`);
+    rest = rest.replace(match[0], " ");
+  }
+  for (const part of rest.split(/[,/]| and /i)) {
+    const trimmed = part.trim();
+    if (trimmed) found.push(trimmed);
+  }
+  return found;
+}
+
+/**
+ * Names stored on a flight. Empty means the flight is for everyone.
+ * Airline last names such as Wade are not treated as a separate person when a trip member matches.
+ */
 export function assignedNames(travelers: string, members: Member[]): string[] {
-  const parts = travelers
-    .split(/[,/]| and /i)
-    .map((part) => part.trim())
-    .filter(Boolean);
-  if (parts.length === 0) return [];
   const names: string[] = [];
-  for (const part of parts) {
-    const member = members.find((row) => row.name.toLowerCase() === part.toLowerCase());
-    const name = member?.name ?? part;
-    if (!names.some((existing) => existing.toLowerCase() === name.toLowerCase())) names.push(name);
+  for (const passenger of passengers(travelers)) {
+    const member = memberForPassenger(passenger, members);
+    if (member && !names.includes(member.name)) names.push(member.name);
   }
   return names;
 }

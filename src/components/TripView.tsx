@@ -79,7 +79,9 @@ function FlightCard({
         </div>
         <div className="flex shrink-0 items-center -space-x-1">
           {people.length === 0 ? (
-            <span className="text-[11px] font-semibold text-[var(--ink-muted)]">Everyone</span>
+            <span className="text-[11px] font-semibold text-[var(--ink-muted)]">
+              {flight.travelers.trim() || "Everyone"}
+            </span>
           ) : (
             people.map((name) => <MemberAvatar key={name} name={name} size={22} />)
           )}

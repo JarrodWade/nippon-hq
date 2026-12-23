@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { findCity, mentionedCity } from "./city-match";
-import { ideaCategorySchema, type City, type ImportItem } from "./contract";
+import { ideaCategorySchema, type City, type ImportItem, type Member } from "./contract";
+import { assignedNames, formatTravelers } from "./flight-people";
 import { normalizeImportDate, parseNoteDate } from "./dates";
 import { LLM_LIMIT_MESSAGE, reserveLlmCall } from "./llm-budget";
 import { listCities } from "./plan";
-import { llmConfigured } from "./store";
+import { listMembers, llmConfigured } from "./store";
 import { xaiRespond } from "./xai";
 
 const itemSchema = z.object({
@@ -99,16 +100,18 @@ export async function previewImport(input: {
   sessionHash: string;
 }): Promise<{ items: ImportItem[]; demo: boolean }> {
   const cities = await listCities();
+  const members = await listMembers();
   if (!llmConfigured()) {
     if (!input.text.trim() && input.imageDataUrl) {
       throw Object.assign(new Error("Paste the confirmation text for now. Screenshot reading needs the trip assistant."), { status: 400 });
     }
-    return { items: demoImport(input.text, cities).map((item) => placeItem(item, cities)), demo: true };
+    return { items: demoImport(input.text, cities).map((item) => placeItem(item, cities, members)), demo: true };
   }
   if (!(await reserveLlmCall(input.sessionHash))) {
     throw Object.assign(new Error(LLM_LIMIT_MESSAGE), { status: 429 });
   }
   const cityNames = cities.map((city) => city.name).join(", ") || "none yet";
+  const memberNames = members.map((member) => member.name).join(", ") || "none yet";
   const content: ({ type: "input_text"; text: string } | { type: "input_image"; image_url: string; detail: "high" })[] = [
     {
       type: "input_text",
@@ -116,6 +119,8 @@ export async function previewImport(input: {
         "Extract trip items from this booking text or screenshot.",
         "Return hotels, flights, and places or activities.",
         `Cities already on the trip: ${cityNames}. Use one of those names when it fits.`,
+        `People on the trip: ${memberNames}. For flight travelers, use those first names.`,
+        "Airline tickets often write one passenger as LAST/FIRST, such as WADE/JARROD. That is one person, not a separate traveler named Wade.",
         "Use null for unknown fields. Do not invent confirmation numbers or prices.",
         input.text ? `Text:\n${input.text.slice(0, 4000)}` : "No pasted text.",
       ].join(" "),
@@ -183,16 +188,19 @@ export async function previewImport(input: {
   });
   const parsed = resultSchema.safeParse(JSON.parse(result.text || "{\"items\":[]}"));
   if (!parsed.success) throw Object.assign(new Error("Could not read that import"), { status: 502 });
-  return { items: parsed.data.items.map((item) => placeItem(item, cities)), demo: false };
+  return { items: parsed.data.items.map((item) => placeItem(item, cities, members)), demo: false };
 }
 
-function placeItem(item: ImportItem, cities: City[]): ImportItem {
+function placeItem(item: ImportItem, cities: City[], members: Member[]): ImportItem {
   const dated = {
     ...item,
     checkIn: normalizeImportDate(item.checkIn),
     checkOut: normalizeImportDate(item.checkOut),
   };
-  if (dated.kind === "flight") return dated;
+  if (dated.kind === "flight") {
+    const matched = assignedNames(dated.travelers ?? "", members);
+    return matched.length > 0 ? { ...dated, travelers: formatTravelers(matched) } : dated;
+  }
   if (dated.city && findCity(cities, dated.city)) return dated;
   const hit = mentionedCity(cities, `${dated.title} ${dated.notes} ${dated.area ?? ""} ${dated.city ?? ""}`);
   return hit ? { ...dated, city: hit.name } : dated;
