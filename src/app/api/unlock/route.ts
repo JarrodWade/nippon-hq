@@ -6,7 +6,6 @@ import {
   reserveUnlockAttempt,
   sessionCookie,
   assertSameSite,
-  unlockClientKey,
   unlockIsPin,
 } from "@/lib/auth";
 import { error, handleError, json, readJson } from "@/lib/http";
@@ -19,7 +18,7 @@ export async function POST(request: Request) {
       return error("Setup isn't finished", 503);
     }
     const body = unlockBodySchema.safeParse(await readJson(request, 2048));
-    const reserved = await reserveUnlockAttempt(unlockClientKey(request));
+    const reserved = await reserveUnlockAttempt();
     if (!reserved) {
       return error("Too many attempts. Try again later.", 429);
     }

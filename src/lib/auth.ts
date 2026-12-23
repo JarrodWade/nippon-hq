@@ -7,8 +7,8 @@ export const SESSION_COOKIE = "nhq_session";
 const SESSION_DAYS = 180;
 const WINDOW_MS = 15 * 60 * 1000;
 const GLOBAL_FAILS = 1000;
-const CLIENT_FAILS = 80;
 const UNLOCK_LOCK = 87231401;
+const ATTEMPT_KEY = "global";
 
 export type Session = {
   tokenHash: string;
@@ -89,36 +89,22 @@ export function assertSameSite(request: Request): void {
   }
 }
 
-/** Hash the caller so one visitor cannot spend the whole group's unlock budget. The raw address is not stored. */
-export function unlockClientKey(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "";
-  const realIp = request.headers.get("x-real-ip")?.trim() ?? "";
-  const raw = forwarded || realIp || "unknown";
-  return sha256(raw).slice(0, 32);
-}
-
-async function failureCount(q: Query, clientKey?: string): Promise<number> {
+async function globalFailures(q: Query): Promise<number> {
   const since = new Date(Date.now() - WINDOW_MS).toISOString();
-  const rows = clientKey
-    ? await q<{ n: string }>(
-        "select count(*)::text as n from unlock_attempts where success = false and attempted_at > $1 and client_key = $2",
-        [since, clientKey],
-      )
-    : await q<{ n: string }>(
-        "select count(*)::text as n from unlock_attempts where success = false and attempted_at > $1",
-        [since],
-      );
-  return Number(rows[0]?.n ?? 0);
+  const global = await q<{ n: string }>(
+    "select count(*)::text as n from unlock_attempts where success = false and attempted_at > $1",
+    [since],
+  );
+  return Number(global[0]?.n ?? 0);
 }
 
-export async function reserveUnlockAttempt(clientKey: string): Promise<string | null> {
+export async function reserveUnlockAttempt(): Promise<string | null> {
   return transaction(async (q) => {
     await q("select pg_advisory_xact_lock($1)", [UNLOCK_LOCK]);
-    if ((await failureCount(q)) >= GLOBAL_FAILS) return null;
-    if ((await failureCount(q, clientKey)) >= CLIENT_FAILS) return null;
+    if ((await globalFailures(q)) >= GLOBAL_FAILS) return null;
     const inserted = await q<{ id: string }>(
       "insert into unlock_attempts (client_key, success) values ($1, false) returning id::text",
-      [clientKey],
+      [ATTEMPT_KEY],
     );
     return inserted[0]?.id ?? null;
   });
