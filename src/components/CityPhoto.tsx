@@ -72,7 +72,7 @@ export function CityPhoto({
       </button>
       <ModalSheet open={open} title="Photo" onClose={() => setOpen(false)}>
         {info ? (
-          <div className="space-y-1 text-sm text-[var(--ink)]">
+          <div className="space-y-1 pb-8 text-sm text-[var(--ink)]">
             <p>{info.author}</p>
             <p>
               {info.licenseUrl ? (
