@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { City, Stay } from "../src/lib/contract";
-import { cityForDate, dayDate, nearestCity, stayOnDay } from "../src/lib/trip-day";
+import { cityForDate, dayDate, nearestCity, stayOnDay, staysOnDay } from "../src/lib/trip-day";
 
 function city(partial: Partial<City> & Pick<City, "id" | "name">): City {
   return {
@@ -58,6 +58,29 @@ describe("trip days", () => {
     expect(stayOnDay(stays, "t", "2027-05-12")?.name).toBe("Park Hotel");
     expect(stayOnDay(stays, "t", "2027-05-14")?.name).toBe("Park Hotel");
     expect(stayOnDay(stays, "t", "2027-05-15")).toBeNull();
+  });
+
+  it("keeps both hotels on a same-day checkout and check-in", () => {
+    const stays = [
+      stay({ id: "a", cityId: "t", name: "Park Hotel", checkIn: "2027-05-12", checkOut: "2027-05-14" }),
+      stay({ id: "b", cityId: "t", name: "Station Hotel", checkIn: "2027-05-14", checkOut: "2027-05-16" }),
+    ];
+    const transfer = staysOnDay(stays, "t", "2027-05-14");
+    expect(transfer.map((entry) => [entry.stay.name, entry.leaving, entry.arriving])).toEqual([
+      ["Park Hotel", true, false],
+      ["Station Hotel", false, true],
+    ]);
+    expect(stayOnDay(stays, "t", "2027-05-14")?.name).toBe("Station Hotel");
+    expect(staysOnDay(stays, "t", "2027-05-13").map((entry) => entry.stay.name)).toEqual(["Park Hotel"]);
+  });
+
+  it("picks the arriving city when two stops share a transfer date", () => {
+    const cities = [
+      city({ id: "s", name: "Sapporo", startDate: "2027-05-08", endDate: "2027-05-12" }),
+      city({ id: "t", name: "Tokyo", startDate: "2027-05-12", endDate: "2027-05-16" }),
+    ];
+    expect(cityForDate(cities, "2027-05-12")?.name).toBe("Tokyo");
+    expect(cityForDate(cities, "2027-05-11")?.name).toBe("Sapporo");
   });
 
   it("matches a nearby city and ignores a far one", () => {

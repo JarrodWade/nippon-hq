@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import type { City, Flight, Idea, IdeaCategory, Member, Stay } from "@/lib/contract";
 import { assignedNames, groupFlightsByPerson } from "@/lib/flight-people";
 import { googleMapsSearchUrl } from "@/lib/places/links";
-import { cityForDate, dayDate, nearestCity, stayOnDay, todayForTrip } from "@/lib/trip-day";
+import { cityForDate, dayDate, nearestCity, staysOnDay, todayForTrip } from "@/lib/trip-day";
 import { apiJson } from "./api";
 import {
   IDEA_CATEGORIES,
@@ -973,7 +973,8 @@ export function TripView() {
                       const heading = formatDayHeading(n, selectedCity.startDate);
                       const dayIdeas = cityIdeas.filter((idea) => idea.day === n);
                       const date = dayDate(selectedCity.startDate, n);
-                      const hotel = stayOnDay(cityStays, selectedCity.id, date);
+                      const hotels = staysOnDay(cityStays, selectedCity.id, date);
+                      const transfer = hotels.some((entry) => entry.leaving) && hotels.some((entry) => entry.arriving);
                       const weatherLine = dayForecastLabel(forecast, date);
                       const open = !collapsedDays.has(n);
                       return (
@@ -1018,11 +1019,22 @@ export function TripView() {
                             <Chevron open={open} />
                           </button>
                           <CollapsePanel open={open}>
-                            {hotel ? (
-                              <p className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-muted)]">
-                                <BedIcon className="h-3.5 w-3.5" />
-                                Staying at {hotel.name}
-                              </p>
+                            {hotels.length > 0 ? (
+                              <div className="mt-2 space-y-1">
+                                {hotels.map((entry) => (
+                                  <p
+                                    key={entry.stay.id}
+                                    className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-muted)]"
+                                  >
+                                    <BedIcon className="h-3.5 w-3.5" />
+                                    {entry.leaving && !entry.arriving
+                                      ? `Checking out of ${entry.stay.name}`
+                                      : transfer && entry.arriving
+                                        ? `Checking into ${entry.stay.name}`
+                                        : `Staying at ${entry.stay.name}`}
+                                  </p>
+                                ))}
+                              </div>
                             ) : null}
                             {dayIdeas.length > 0 ? (
                               <div className="mt-2 space-y-2">

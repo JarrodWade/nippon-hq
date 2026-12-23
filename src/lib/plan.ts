@@ -13,6 +13,7 @@ import {
   type Trip,
   type TripPatch,
 } from "./contract";
+import { cityForHotel, type HotelPlace } from "./city-match";
 import { addDays, daysBetween } from "./dates";
 import { sql } from "./db";
 import { documentsFromInput, firstImageId, parseDocuments, type TripDocument } from "./documents";
@@ -241,6 +242,84 @@ async function liveCity(w: ChangeWriter, id: string): Promise<Row> {
   return row;
 }
 
+function cityFromRow(row: Row): City {
+  return mapCity({
+    id: String(row.id),
+    name: String(row.name),
+    region: String(row.region ?? ""),
+    latitude: (row.latitude as number | null) ?? null,
+    longitude: (row.longitude as number | null) ?? null,
+    time_zone: String(row.time_zone ?? "Asia/Tokyo"),
+    start_date: (row.start_date as string | null) ?? null,
+    day_count: Number(row.day_count ?? 0),
+    notes: String(row.notes ?? ""),
+    sort_order: Number(row.sort_order ?? 0),
+    is_sample: Boolean(row.is_sample),
+    updated_by: (row.updated_by as string | null) ?? null,
+  });
+}
+
+async function liveCities(w: ChangeWriter): Promise<City[]> {
+  const rows = await w.q<Row>(
+    `select ${CITY_COLUMNS} from cities where trip_id = $1 and deleted_at is null
+     order by start_date nulls last, sort_order, created_at, id`,
+    [currentTripId()],
+  );
+  return rows.map(cityFromRow);
+}
+
+function hotelFromStay(row: {
+  name: string;
+  notes?: string | null;
+  map_url?: string | null;
+  url?: string | null;
+  check_in?: string | null;
+  check_out?: string | null;
+}): HotelPlace {
+  return {
+    name: row.name,
+    notes: row.notes ?? "",
+    mapUrl: row.map_url ?? null,
+    url: row.url ?? null,
+    checkIn: row.check_in ?? null,
+    checkOut: row.check_out ?? null,
+  };
+}
+
+async function rehomeStays(w: ChangeWriter, actor: Actor): Promise<number> {
+  const cities = await liveCities(w);
+  if (cities.length === 0) return 0;
+  const stays = await w.q<{
+    id: string;
+    city_id: string;
+    name: string;
+    notes: string;
+    map_url: string | null;
+    url: string | null;
+    check_in: string | null;
+    check_out: string | null;
+  }>(
+    `select s.id, s.city_id, s.name, s.notes, s.map_url, s.url, s.check_in::text, s.check_out::text
+     from stays s join cities c on c.id = s.city_id and c.deleted_at is null
+     where s.deleted_at is null and s.trip_id = $1
+     order by s.id`,
+    [currentTripId()],
+  );
+  let moved = 0;
+  for (const stay of stays) {
+    const next = cityForHotel(cities, hotelFromStay(stay), stay.city_id, { explicit: true });
+    if (next === stay.city_id) continue;
+    await w.update("stay", stay.id, { city_id: next, updated_by: actor.name });
+    moved += 1;
+  }
+  return moved;
+}
+
+function movedHotelsNote(moved: number): string {
+  if (moved <= 0) return "";
+  return moved === 1 ? ", moved 1 hotel" : `, moved ${moved} hotels`;
+}
+
 export async function createCity(input: CityCreate, actor: Actor): Promise<Changed<City>> {
   const id = newId();
   const start = input.startDate ?? null;
@@ -266,7 +345,8 @@ export async function createCity(input: CityCreate, actor: Actor): Promise<Chang
       is_sample: false,
       updated_by: actor.name,
     });
-    return { summary: `Added ${input.name}`, result: null };
+    const moved = await rehomeStays(w, actor);
+    return { summary: `Added ${input.name}${movedHotelsNote(moved)}`, result: null };
   });
   return { value: (await getCity(id))!, changeId };
 }
@@ -319,8 +399,10 @@ export async function updateCity(id: string, patch: CityPatch, actor: Actor): Pr
     }
     const name = patch.name ?? cityName(before);
     const datesChanged = start !== oldStart || days !== oldDays;
+    const placeChanged = Boolean(patch.name || patch.region !== undefined || datesChanged);
+    const moved = placeChanged ? await rehomeStays(w, actor) : 0;
     const back = returned > 0 ? `, ${returned} back to the backlog` : "";
-    return { summary: `${datesChanged ? "Changed the dates for" : "Edited"} ${name}${back}`, result: true };
+    return { summary: `${datesChanged ? "Changed the dates for" : "Edited"} ${name}${back}${movedHotelsNote(moved)}`, result: true };
   });
   if (!result) return null;
   const city = await getCity(id);
@@ -356,11 +438,26 @@ export async function createStay(input: StayCreate, actor: Actor): Promise<Chang
   const id = newId();
   checkStayDates(input.checkIn, input.checkOut);
   const { changeId } = await change(actor, "plan", async (w) => {
-    const city = await liveCity(w, input.cityId);
+    await liveCity(w, input.cityId);
+    const cities = await liveCities(w);
+    const cityId = cityForHotel(
+      cities,
+      {
+        name: input.name,
+        notes: input.notes ?? "",
+        mapUrl: input.mapUrl ?? null,
+        url: input.url ?? null,
+        checkIn: input.checkIn ?? null,
+        checkOut: input.checkOut ?? null,
+      },
+      input.cityId,
+      { explicit: true },
+    );
+    const city = await liveCity(w, cityId);
     const attached = stayDocuments(input);
     await w.insert("stay", id, {
       trip_id: currentTripId(),
-      city_id: input.cityId,
+      city_id: cityId,
       name: input.name,
       check_in: input.checkIn ?? null,
       check_out: input.checkOut ?? null,
@@ -386,6 +483,21 @@ export async function updateStay(id: string, patch: StayPatch, actor: Actor): Pr
       patch.checkIn === undefined ? before.check_in : patch.checkIn,
       patch.checkOut === undefined ? before.check_out : patch.checkOut,
     );
+    const assignedCityId = patch.cityId ?? String(before.city_id);
+    const cities = await liveCities(w);
+    const cityId = cityForHotel(
+      cities,
+      {
+        name: patch.name ?? String(before.name),
+        notes: patch.notes ?? String(before.notes ?? ""),
+        mapUrl: patch.mapUrl === undefined ? ((before.map_url as string | null) ?? null) : patch.mapUrl,
+        url: patch.url === undefined ? ((before.url as string | null) ?? null) : patch.url,
+        checkIn: patch.checkIn === undefined ? ((before.check_in as string | null) ?? null) : patch.checkIn,
+        checkOut: patch.checkOut === undefined ? ((before.check_out as string | null) ?? null) : patch.checkOut,
+      },
+      assignedCityId,
+      { explicit: true },
+    );
     const attached =
       patch.documents !== undefined || patch.confirmationImageId !== undefined
         ? stayDocuments({
@@ -397,7 +509,7 @@ export async function updateStay(id: string, patch: StayPatch, actor: Actor): Pr
           })
         : null;
     await w.update("stay", id, {
-      city_id: patch.cityId,
+      city_id: cityId,
       name: patch.name,
       check_in: patch.checkIn,
       check_out: patch.checkOut,
@@ -409,7 +521,13 @@ export async function updateStay(id: string, patch: StayPatch, actor: Actor): Pr
       notes: patch.notes,
       updated_by: actor.name,
     });
-    return { summary: `Edited hotel ${patch.name ?? String(before.name)}`, result: true };
+    const moved = cityId !== String(before.city_id);
+    const hotelName = patch.name ?? String(before.name);
+    const city = moved ? cities.find((entry) => entry.id === cityId) : null;
+    return {
+      summary: moved && city ? `Moved hotel ${hotelName} to ${city.name}` : `Edited hotel ${hotelName}`,
+      result: true,
+    };
   });
   if (!result) return null;
   const stay = await getStay(id);

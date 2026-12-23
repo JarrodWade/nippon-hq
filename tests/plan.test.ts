@@ -16,6 +16,7 @@ import {
   updateCity,
   patchTrip,
   updateIdea,
+  updateStay,
   voteIdea,
 } from "../src/lib/plan";
 
@@ -81,6 +82,32 @@ describe("cities, days and the backlog", () => {
     await undoChange((await last()).id, "Robby");
     expect((await getIdea(lastDay.id))!.day).toBe(5);
     expect((await getCity(city.id))!.endDate).toBe("2027-07-23");
+  });
+
+  it("places hotels on the matching city, including after that city is added", async () => {
+    const sapporo = (await listCities()).find((c) => c.name === "Sapporo")!;
+    await deleteCity(sapporo.id, joel);
+    const tokyo = (await listCities()).find((c) => c.name === "Tokyo")!;
+    await createStay({ cityId: tokyo.id, name: "Park Hotel Tokyo" }, joel);
+    const misplaced = await createStay(
+      { cityId: tokyo.id, name: "Sapporo Grand Hotel", checkIn: "2027-05-08", checkOut: "2027-05-12" },
+      joel,
+    );
+    expect(misplaced.value.cityId).toBe(tokyo.id);
+
+    const added = await createCity({ name: "Sapporo", startDate: "2027-05-08", endDate: "2027-05-12" }, joel);
+    const stays = await listStays();
+    expect(stays.find((stay) => stay.name === "Sapporo Grand Hotel")!.cityId).toBe(added.value.id);
+    expect(stays.find((stay) => stay.name === "Park Hotel Tokyo")!.cityId).toBe(tokyo.id);
+    expect((await last()).summary).toBe("Added Sapporo, moved 1 hotel");
+
+    const again = await createStay({ cityId: tokyo.id, name: "Sapporo Grand Hotel" }, joel);
+    expect(again.value.cityId).toBe(added.value.id);
+
+    const kept = await createStay({ cityId: tokyo.id, name: "Park Hotel" }, joel);
+    expect(kept.value.cityId).toBe(tokyo.id);
+    const edited = await updateStay(kept.value.id, { notes: "Near the station" }, joel);
+    expect(edited!.value.cityId).toBe(tokyo.id);
   });
 
   it("sends an idea to the backlog when it changes city", async () => {
