@@ -1,21 +1,37 @@
+export type ApiErrorBody = {
+  error?: string;
+  conflict?: boolean;
+  names?: string[];
+};
+
 export class ApiClientError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  data: ApiErrorBody | null;
+
+  constructor(message: string, status: number, data: ApiErrorBody | null = null) {
     super(message);
     this.status = status;
+    this.data = data;
   }
 }
 
-async function parseErrorMessage(res: Response): Promise<string> {
+async function parseErrorBody(res: Response): Promise<{ message: string; data: ApiErrorBody | null }> {
   try {
-    const data = (await res.json()) as { error?: unknown };
-    if (typeof data?.error === "string" && data.error.trim()) {
-      return data.error;
+    const raw = (await res.json()) as Record<string, unknown>;
+    const data: ApiErrorBody = {
+      error: typeof raw?.error === "string" ? raw.error : undefined,
+      conflict: raw?.conflict === true,
+      names: Array.isArray(raw?.names)
+        ? raw.names.filter((n): n is string => typeof n === "string")
+        : undefined,
+    };
+    if (data.error && data.error.trim()) {
+      return { message: data.error, data };
     }
+    return { message: res.statusText || `Request failed (${res.status})`, data };
   } catch {
-    // ignore non-json error body
+    return { message: res.statusText || `Request failed (${res.status})`, data: null };
   }
-  return res.statusText || `Request failed (${res.status})`;
 }
 
 function redirectToUnlockIfLocked(status: number) {
@@ -36,7 +52,8 @@ export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     redirectToUnlockIfLocked(res.status);
-    throw new ApiClientError(await parseErrorMessage(res), res.status);
+    const { message, data } = await parseErrorBody(res);
+    throw new ApiClientError(message, res.status, data);
   }
   return (await res.json()) as T;
 }

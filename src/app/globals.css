@@ -11,6 +11,10 @@
   --tokyo: #e4432d;
   --kyoto: #6b4fa0;
   --osaka: #1f6fb8;
+  --rail-green: #1b8a5a;
+  --rail-amber: #c26d18;
+  --rail-teal: #0f7b8a;
+  --rail-pink: #b83b6e;
   --rail-default: #4b5563;
   --amber-bg: #fff8e6;
   --amber-ink: #8a5300;
@@ -33,6 +37,10 @@
     --tokyo: #f05a46;
     --kyoto: #9478cf;
     --osaka: #4a98e0;
+    --rail-green: #34b37a;
+    --rail-amber: #e5963e;
+    --rail-teal: #2ea7b8;
+    --rail-pink: #de6394;
     --rail-default: #8b94a6;
     --amber-bg: #2e2514;
     --amber-ink: #f6c967;
@@ -61,6 +69,16 @@ select {
   font-size: 16px;
 }
 
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--tokyo);
+  outline-offset: 2px;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
@@ -84,4 +102,15 @@ select {
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
