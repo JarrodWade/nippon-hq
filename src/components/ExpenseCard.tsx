@@ -66,7 +66,7 @@ function statusBadge(status: Expense["status"]): {
       };
     case "sent":
       return {
-        label: "Sent to tracker",
+        label: "Draft waiting for review",
         className: "border-[var(--success)]/30 bg-[var(--success-bg)] text-[var(--success)]",
       };
     case "logged":
@@ -307,7 +307,7 @@ export function ExpenseCard({
       if (res.expense.status === "logged") {
         showToast("Logged in test mode (not sent to tracker)");
       } else if (res.expense.status === "sent") {
-        showToast("Expense sent to tracker");
+        showToast("A draft is waiting for review in the payment tracker");
       } else if (res.expense.status === "failed") {
         setActionError(res.expense.error ?? "Tracker request failed.");
       }

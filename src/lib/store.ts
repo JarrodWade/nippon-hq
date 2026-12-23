@@ -2,6 +2,7 @@ import { logOnly } from "./changes";
 import type { ChatAction, ChatMessage, Member } from "./contract";
 import { sql } from "./db";
 import { newId } from "./ids";
+import { memberHasNotesToken } from "./notes-tokens";
 
 export async function ensureWelcome(): Promise<void> {
   const rows = await sql<{ n: string }>("select count(*)::text as n from chat_messages");
@@ -138,8 +139,9 @@ export function llmConfigured(): boolean {
   return (process.env.XAI_API_KEY ?? "").trim() !== "";
 }
 
-export function trackerConfigured(): boolean {
-  return (process.env.TRACKER_URL ?? "").trim() !== "";
+export async function trackerConfigured(memberId: string | null): Promise<boolean> {
+  if (!memberId) return false;
+  return memberHasNotesToken(memberId);
 }
 
 export function googleConfigured(): boolean {
