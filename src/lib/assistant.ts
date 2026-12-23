@@ -152,19 +152,31 @@ const tools: XaiTool[] = [
   },
 ];
 
-async function capped(sessionHash: string): Promise<boolean> {
-  const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-  const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-  const session = await sql<{ n: string }>(
-    "select count(*)::text as n from llm_usage where session_hash = $1 and used_at > $2",
-    [sessionHash, hourAgo],
-  );
-  const app = await sql<{ n: string }>("select count(*)::text as n from llm_usage where used_at > $1", [dayAgo]);
-  return Number(session[0]?.n ?? 0) >= SESSION_HOURLY_CAP || Number(app[0]?.n ?? 0) >= APP_DAILY_CAP;
-}
+const LLM_LOCK = 87231402;
 
-async function recordUse(sessionHash: string): Promise<void> {
-  await sql("insert into llm_usage (session_hash) values ($1)", [sessionHash]);
+async function reserveUse(sessionHash: string): Promise<boolean> {
+  await sql("select pg_advisory_lock($1)", [LLM_LOCK]);
+  try {
+    const inserted = await sql<{ id: string }>(
+      "insert into llm_usage (session_hash) values ($1) returning id::text",
+      [sessionHash],
+    );
+    const id = inserted[0]?.id;
+    const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const session = await sql<{ n: string }>(
+      "select count(*)::text as n from llm_usage where session_hash = $1 and used_at > $2",
+      [sessionHash, hourAgo],
+    );
+    const app = await sql<{ n: string }>("select count(*)::text as n from llm_usage where used_at > $1", [dayAgo]);
+    if (Number(session[0]?.n ?? 0) > SESSION_HOURLY_CAP || Number(app[0]?.n ?? 0) > APP_DAILY_CAP) {
+      if (id) await sql("delete from llm_usage where id = $1", [id]);
+      return false;
+    }
+    return true;
+  } finally {
+    await sql("select pg_advisory_unlock($1)", [LLM_LOCK]);
+  }
 }
 
 async function runTool(
@@ -268,17 +280,9 @@ export async function assistantTurn(input: {
     return { ...demo, isDemo: true };
   }
 
-  if (await capped(input.sessionHash)) {
-    return {
-      text: "The assistant is at its call limit for now. Try again later.",
-      expenseId: null,
-      actions: [],
-      isDemo: false,
-    };
-  }
-
+  const actions: ChatAction[] = [];
+  let expenseId: string | null = null;
   try {
-    await recordUse(input.sessionHash);
     const history = (await listMessages()).slice(-30);
     if (history.at(-1)?.role === "user") history.pop();
     const messages: XaiMessage[] = [
@@ -311,9 +315,15 @@ export async function assistantTurn(input: {
       messages.push({ role: "user", content: input.text });
     }
 
-    const actions: ChatAction[] = [];
-    let expenseId: string | null = null;
     for (let step = 0; step < 6; step += 1) {
+      if (!(await reserveUse(input.sessionHash))) {
+        return {
+          text: "The assistant is at its call limit for now. Try again later.",
+          expenseId,
+          actions,
+          isDemo: false,
+        };
+      }
       const result = await xaiChat({ messages, tools });
       if (result.toolCalls.length === 0) {
         return {
@@ -351,8 +361,8 @@ export async function assistantTurn(input: {
   } catch {
     return {
       text: "The assistant couldn't reach Grok. Try again in a moment.",
-      expenseId: null,
-      actions: [],
+      expenseId,
+      actions,
       isDemo: false,
     };
   }

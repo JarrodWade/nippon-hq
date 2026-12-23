@@ -1,4 +1,5 @@
 import { assistantTurn } from "@/lib/assistant";
+import { messageTextSchema } from "@/lib/contract";
 import { error, json, withSession } from "@/lib/http";
 import { assertImage } from "@/lib/photos";
 import { insertMessage, listMembers, listMessages, saveImage } from "@/lib/store";
@@ -14,7 +15,9 @@ export async function POST(request: Request) {
   return withSession(request, { mutate: true }, async (session) => {
     if (!session.member) return error("Pick a display name first", 400);
     const form = await request.formData();
-    const text = String(form.get("text") ?? "").trim();
+    const parsedText = messageTextSchema.safeParse(String(form.get("text") ?? "").trim());
+    if (!parsedText.success) return error("Message is too long", 400);
+    const text = parsedText.data;
     const file = form.get("image");
     let imageId: string | null = null;
     let imageMime: string | null = null;

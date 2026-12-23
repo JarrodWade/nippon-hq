@@ -165,6 +165,8 @@ export const bootstrapSchema = z.object({
 });
 export type Bootstrap = z.infer<typeof bootstrapSchema>;
 
+export const MESSAGE_TEXT_MAX = 4000;
+export const messageTextSchema = z.string().max(MESSAGE_TEXT_MAX);
 export const unlockBodySchema = z.object({ password: z.string() });
 export const memberCreateSchema = z.object({ name: z.string().min(1).max(40) });
 export const meBodySchema = z.object({ memberId: z.string() });

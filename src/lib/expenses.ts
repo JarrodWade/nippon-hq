@@ -84,17 +84,25 @@ export async function patchExpense(id: string, patch: Partial<ExpensePayload>): 
   const current = await getExpense(id);
   if (!current || current.status !== "draft") return current;
   const merged = expensePayloadSchema.parse({ ...current.payload, ...patch, id: current.id, schema: "nippon-hq.expense.v1" });
-  if (patch.totalJpy !== undefined || patch.participants !== undefined || patch.splits === undefined) {
+  const totalChanged = patch.totalJpy !== undefined && patch.totalJpy !== current.payload.totalJpy;
+  const participantsChanged =
+    patch.participants !== undefined &&
+    JSON.stringify(patch.participants) !== JSON.stringify(current.payload.participants);
+  if (patch.splits) {
+    merged.splits = patch.splits;
+    merged.totalJpy = patch.splits.reduce((sum, s) => sum + s.jpy, 0);
+    merged.totalUsd = Math.round(patch.splits.reduce((sum, s) => sum + s.usd, 0) * 100) / 100;
+  } else if (totalChanged || participantsChanged) {
     const names = merged.participants;
     const jpyParts = splitEqual(merged.totalJpy, names.length);
     const totalUsd = usdFromJpy(merged.totalJpy, merged.fx.rate);
     const usdParts = splitUsd(jpyParts, totalUsd);
     merged.totalUsd = totalUsd;
     merged.splits = names.map((name, i) => ({ name, jpy: jpyParts[i] ?? 0, usd: usdParts[i] ?? 0 }));
-  } else if (patch.splits) {
-    merged.splits = patch.splits;
-    merged.totalJpy = patch.splits.reduce((sum, s) => sum + s.jpy, 0);
-    merged.totalUsd = Math.round(patch.splits.reduce((sum, s) => sum + s.usd, 0) * 100) / 100;
+  } else {
+    merged.splits = current.payload.splits;
+    merged.totalJpy = current.payload.totalJpy;
+    merged.totalUsd = current.payload.totalUsd;
   }
   await sql("update expenses set payload = $2::jsonb, updated_at = now() where id = $1 and status = 'draft'", [
     id,
@@ -135,7 +143,7 @@ export async function confirmExpense(id: string): Promise<Expense | null> {
     );
     return sent[0] ? mapExpense(sent[0]) : expense;
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Tracker send failed";
+    const message = trackerFailureMessage(err);
     const failed = await sql<ExpenseRow>(
       `update expenses set status = 'failed', error = $2, updated_at = now()
        where id = $1 returning id, status, payload, error`,
@@ -143,6 +151,14 @@ export async function confirmExpense(id: string): Promise<Expense | null> {
     );
     return failed[0] ? mapExpense(failed[0]) : expense;
   }
+}
+
+export function trackerFailureMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : "";
+  if (raw.includes("timed out")) return "The tracker timed out and may have received this expense";
+  if (raw.includes("redirect")) return "The tracker redirected; the expense was not confirmed as sent";
+  if (/^Tracker returned \d+$/.test(raw)) return "The tracker could not record this expense";
+  return "The tracker send failed";
 }
 
 export async function knownNames(): Promise<string[]> {
