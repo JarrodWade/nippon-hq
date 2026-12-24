@@ -1,7 +1,6 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { ShinkansenIcon } from "./icons/JapanUIElements";
 import { PlusIcon } from "./TripIcons";
 
 export type CategoryBubbleId = "flights" | "stays" | "places" | "days" | "add";
@@ -10,7 +9,7 @@ const BUBBLES: { id: CategoryBubbleId; label: string; icon: ReactNode }[] = [
   { id: "flights", label: "Flights", icon: <img src="/images/icon-flights.png" alt="Flights" className="w-6 h-6 object-contain mix-blend-lighten select-none pointer-events-none" /> },
   { id: "stays", label: "Stays", icon: <img src="/images/icon-stays.png" alt="Stays" className="w-6 h-6 object-contain mix-blend-lighten select-none pointer-events-none" /> },
   { id: "places", label: "Activities", icon: <img src="/images/icon-activities.png" alt="Activities" className="w-6 h-6 object-contain mix-blend-lighten select-none pointer-events-none" /> },
-  { id: "days", label: "Days", icon: <ShinkansenIcon className="h-5 w-7" /> },
+  { id: "days", label: "Days", icon: <img src="/images/icon-days.png" alt="Days" className="w-6 h-6 object-contain mix-blend-lighten select-none pointer-events-none" /> },
   { id: "add", label: "Add", icon: <PlusIcon className="h-6 w-6" /> },
 ];
 
