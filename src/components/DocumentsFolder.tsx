@@ -7,7 +7,7 @@ import { isImageDocument } from "@/lib/documents";
 import { apiJson } from "./api";
 import { isPdfFile, prepareTripPhoto } from "./photo";
 import { ModalSheet } from "./StationBadge";
-import { BedIcon, FolderIcon, PinIcon, PlaneIcon, SectionLabel } from "./TripIcons";
+import { BedIcon, FolderIcon, PinIcon, PlaneIcon, SectionLabel, TrainIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
 
 const DOCUMENT_ACCEPT = "image/jpeg,image/png,image/webp,application/pdf,.pdf,.eml,.txt,text/plain,message/rfc822";
@@ -143,7 +143,7 @@ function DocumentsSheet({
     <ModalSheet
       open
       title="Documents"
-      subtitle="PDFs, photos, and saved emails for this trip. Hotel files sit under Stay, flights under Flight, and bookings under Activity."
+      subtitle="PDFs, photos, and saved emails for this trip. Hotel files sit under Stay, flights under Flight, trains under Train, and bookings under Activity."
       onClose={onClose}
     >
       <div className="space-y-3">
@@ -243,6 +243,7 @@ function DocumentsSheet({
 function CategoryIcon({ category }: { category?: DocumentCategory }) {
   if (category === "stay") return <BedIcon className="h-3.5 w-3.5" />;
   if (category === "flight") return <PlaneIcon className="h-3.5 w-3.5" />;
+  if (category === "train") return <TrainIcon className="h-3.5 w-3.5" />;
   if (category === "activity") return <PinIcon className="h-3.5 w-3.5" />;
   return null;
 }

@@ -2,7 +2,7 @@ import type { Change, ChangeKind, ChangesResponse, ChangeVia, RestorePreview } f
 import { sql, transaction, type Query } from "./db";
 import { currentTripId } from "./trip-context";
 
-export type Entity = "trip" | "city" | "stay" | "idea" | "vote" | "flight";
+export type Entity = "trip" | "city" | "stay" | "idea" | "vote" | "flight" | "train";
 type Row = Record<string, unknown>;
 
 export type Actor = { name: string | null; via: ChangeVia };
@@ -38,6 +38,14 @@ const TABLES: Record<Entity, { table: string; columns: string[] }> = {
       "confirmation_url", "documents", "notes", "travelers", ...COMMON,
     ],
   },
+  train: {
+    table: "trains",
+    columns: [
+      "trip_id", "origin", "destination", "ride_date", "depart_time", "arrive_time", "arrive_date", "seat",
+      "train_name", "train_number", "car", "confirmation", "confirmation_url", "documents", "notes", "travelers",
+      ...COMMON,
+    ],
+  },
   vote: { table: "idea_votes", columns: ["idea_id", "member_id", "vote"] },
 };
 
@@ -54,6 +62,7 @@ const NOUN: Record<Entity, string> = {
   idea: "activity",
   vote: "vote",
   flight: "flight",
+  train: "train",
 };
 
 function same(a: unknown, b: unknown): boolean {
@@ -90,7 +99,14 @@ async function readRow(q: Query, entity: Entity, id: string): Promise<Row | null
 }
 
 function labelOf(entity: Entity, row: Row | null): string {
-  const text = row?.title ?? row?.name ?? (row?.from_place && row?.to_place ? `${row.from_place} to ${row.to_place}` : null);
+  const text =
+    row?.title ??
+    row?.name ??
+    (row?.from_place && row?.to_place
+      ? `${row.from_place} to ${row.to_place}`
+      : row?.origin && row?.destination
+        ? `${row.origin} to ${row.destination}`
+        : null);
   return typeof text === "string" && text !== "" ? text : NOUN[entity];
 }
 

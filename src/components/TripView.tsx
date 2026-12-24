@@ -2,8 +2,9 @@
 
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { City, Idea, IdeaCategory, Stay } from "@/lib/contract";
+import type { City, Idea, IdeaCategory, Stay, Train } from "@/lib/contract";
 import { googleMapsSearchUrl } from "@/lib/places/links";
+import { formatTrainLeg, trainsOnDay } from "@/lib/train-display";
 import { cityForDate, dayDate, nearestCity, stayOnDay, staysOnDay, todayForTrip } from "@/lib/trip-day";
 import { apiJson } from "./api";
 import {
@@ -27,11 +28,12 @@ import { CityPhoto } from "./CityPhoto";
 import { DocumentThumbs } from "./DocumentAttach";
 import { DocumentsFolder } from "./DocumentsFolder";
 import { FlightEditor, type FlightEditorState } from "./FlightEditor";
+import { TrainEditor, type TrainEditorState } from "./TrainEditor";
 import { MemberAvatar } from "./MemberAvatar";
 import { HopLine } from "./HopLine";
 import { ImportSheet } from "./ImportSheet";
 import { DayStationBadge, ModalSheet, SafeLinkedText } from "./StationBadge";
-import { BedIcon, CategoryIcon, PinIcon, PlaneIcon, PlusIcon, SectionLabel } from "./TripIcons";
+import { BedIcon, CategoryIcon, PinIcon, PlaneIcon, PlusIcon, SectionLabel, TrainIcon } from "./TripIcons";
 import { StayEditor, type StayEditorState } from "./StayEditor";
 import { CategoryBubbles, type CategoryBubbleId } from "./CategoryBubbles";
 import { SafariHomeScreenHint } from "./TripShell";
@@ -286,6 +288,36 @@ function DayHotelLine({
   );
 }
 
+function DayTrainLine({
+  train,
+  colorVar,
+  onOpen,
+}: {
+  train: Train;
+  colorVar?: string;
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="w-full rounded-xl border px-2.5 py-2 text-left"
+      style={{
+        borderColor: colorVar ?? "var(--rail-teal)",
+        background: "color-mix(in srgb, var(--rail-teal) 14%, var(--surface))",
+      }}
+    >
+      <p className="text-[11px] font-extrabold uppercase tracking-wide" style={{ color: colorVar ?? "var(--rail-teal)" }}>
+        Train
+      </p>
+      <p className="mt-0.5 flex items-center gap-1.5 text-sm font-extrabold text-[var(--ink)]">
+        <TrainIcon className="h-3.5 w-3.5" />
+        {formatTrainLeg(train)}
+      </p>
+    </button>
+  );
+}
+
 export function TripView() {
   const params = useParams<{ tripId: string }>();
   const tripId = params.tripId;
@@ -307,6 +339,7 @@ export function TripView() {
   const stays = bootstrap?.stays ?? [];
   const members = bootstrap?.members ?? [];
   const ideas = bootstrap?.ideas ?? [];
+  const trains = bootstrap?.trains ?? [];
   const documents = bootstrap?.documents ?? [];
   const waitingDocuments = documents.filter((doc) => doc.status === "waiting");
   const cityParam = searchParams.get("city");
@@ -344,6 +377,7 @@ export function TripView() {
   const [stayEditor, setStayEditor] = useState<StayEditorState>({ open: false });
   const [ideaEditor, setIdeaEditor] = useState<IdeaEditorState>({ open: false });
   const [flightEditor, setFlightEditor] = useState<FlightEditorState>({ open: false });
+  const [trainEditor, setTrainEditor] = useState<TrainEditorState>({ open: false });
   const [importOpen, setImportOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const reviewPrompted = useRef(false);
@@ -652,6 +686,13 @@ export function TripView() {
               >
                 Import
               </button>
+              <button
+                type="button"
+                onClick={() => router.push(`/trips/${tripId}/trains`)}
+                className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--border)] px-3 text-sm font-bold text-[var(--ink)]"
+              >
+                Trains
+              </button>
             </div>
           </div>
           <div className="mt-1 flex items-center justify-between gap-2">
@@ -776,6 +817,7 @@ export function TripView() {
                       const dayIdeas = cityIdeas.filter((idea) => idea.day === n);
                       const date = dayDate(selectedCity.startDate, n);
                       const hotels = staysOnDay(cityStays, selectedCity.id, date);
+                      const dayTrains = trainsOnDay(trains, selectedCity, date, cities);
                       const transfer = hotels.some((entry) => entry.leaving) && hotels.some((entry) => entry.arriving);
                       const weatherLine = dayForecastLabel(forecast, date);
                       const open = !collapsedDays.has(n);
@@ -811,7 +853,11 @@ export function TripView() {
                               ) : null}
                               {!open ? (
                                 <p className="text-xs text-[var(--ink-muted)]">
-                                  {dayIdeas.length === 0 ? "No stops" : `${dayIdeas.length} ${dayIdeas.length === 1 ? "stop" : "stops"}`}
+                                  {dayTrains.length > 0
+                                    ? dayTrains.map((train) => `${train.origin} to ${train.destination}`).join(" · ")
+                                    : dayIdeas.length === 0
+                                      ? "No stops"
+                                      : `${dayIdeas.length} ${dayIdeas.length === 1 ? "stop" : "stops"}`}
                                 </p>
                               ) : null}
                             </div>
@@ -831,6 +877,21 @@ export function TripView() {
                                     arriving={entry.arriving}
                                     transfer={transfer}
                                     colorVar={theme?.cssVar}
+                                  />
+                                ))}
+                              </div>
+                            ) : null}
+                            {dayTrains.length > 0 ? (
+                              <div className="mt-2 space-y-1.5">
+                                {dayTrains.map((train) => (
+                                  <DayTrainLine
+                                    key={train.id}
+                                    train={train}
+                                    colorVar={theme?.cssVar}
+                                    onOpen={() => {
+                                      if (!requireMember()) return;
+                                      setTrainEditor({ open: true, train });
+                                    }}
                                   />
                                 ))}
                               </div>
@@ -917,6 +978,7 @@ export function TripView() {
       <StayEditor state={stayEditor} onClose={() => setStayEditor({ open: false })} />
       <IdeaEditor state={ideaEditor} cities={cities} onClose={() => setIdeaEditor({ open: false })} />
       <FlightEditor state={flightEditor} onClose={() => setFlightEditor({ open: false })} />
+      <TrainEditor state={trainEditor} onClose={() => setTrainEditor({ open: false })} />
       <ImportSheet open={importOpen} cities={cities} onClose={() => setImportOpen(false)} />
       <ImportSheet
         open={reviewOpen}
@@ -942,6 +1004,18 @@ export function TripView() {
           >
             <PlaneIcon className="h-4 w-4" />
             Flight
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!requireMember()) return;
+              setAddChoiceOpen(false);
+              setTrainEditor({ open: true });
+            }}
+            className="flex min-h-[48px] items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
+          >
+            <TrainIcon className="h-4 w-4" />
+            Train
           </button>
           <button
             type="button"

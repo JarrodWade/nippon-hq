@@ -12,11 +12,13 @@ import {
 import { LLM_LIMIT_MESSAGE, reserveLlmCall } from "./llm-budget";
 import { getTrip, listCities } from "./plan";
 import { listMembers, llmConfigured } from "./store";
+import { looksLikeTrainTicket, parseTrainTicket, trainDateFromWhen, trainTimeFromWhen } from "./train-import";
+import { overnightArriveDate } from "./train-display";
 import { prepareImportText } from "./whatsapp-export";
 import { xaiRespond } from "./xai";
 
 const itemSchema = z.object({
-  kind: z.enum(["hotel", "idea", "flight"]),
+  kind: z.enum(["hotel", "idea", "flight", "train"]),
   title: z.string(),
   city: z.string().nullable(),
   notes: z.string(),
@@ -33,6 +35,10 @@ const itemSchema = z.object({
   arriveAt: z.string().nullable(),
   confirmation: z.string().nullable(),
   travelers: z.string().nullable(),
+  seat: z.string().nullable().optional().default(null),
+  trainName: z.string().nullable().optional().default(null),
+  trainNumber: z.string().nullable().optional().default(null),
+  car: z.string().nullable().optional().default(null),
 });
 
 const resultSchema = z.object({ items: z.array(itemSchema).max(20) });
@@ -54,6 +60,10 @@ function blankItem(partial: Partial<ImportItem> & Pick<ImportItem, "kind" | "tit
     arriveAt: null,
     confirmation: null,
     travelers: null,
+    seat: null,
+    trainName: null,
+    trainNumber: null,
+    car: null,
     ...partial,
   };
 }
@@ -112,6 +122,8 @@ function demoImport(text: string, cities: City[], dates: ImportDateContext): Imp
       }),
     );
   }
+  const train = parseTrainTicket(text, dates);
+  if (train) items.push(train);
   const flight = text.match(/\b([A-Za-z]{2})\s?(\d{1,4})\b.*?\b([A-Za-z]{3})\b.*?\b([A-Za-z]{3})\b/);
   if (flight) {
     items.push(
@@ -191,14 +203,18 @@ export async function previewImport(input: {
       type: "input_text",
       text: [
         "Extract trip items from this booking text, screenshot, or group chat notes.",
-        "Return hotels, flights, and places or activities.",
+        "Return hotels, flights, trains, and places or activities.",
         `Cities already on the trip: ${cityDates}. Use one of those names when it fits. If the trip stops in a city twice, pick the stretch whose dates cover the booking, or write a label such as Tokyo (2).`,
         tripYearHint,
         `People on the trip: ${memberNames}. For flight travelers, use those first names.`,
         "Airline tickets often write one passenger as LAST/FIRST, such as WADE/JARROD. That is one person, not a separate traveler named Wade.",
-        "Chat lines may start with a sender name. Ignore greetings and jokes. Keep hotels, flights, reservations, and places the group wants to visit.",
+        "Chat lines may start with a sender name. Ignore greetings and jokes. Keep hotels, flights, trains, reservations, and places the group wants to visit.",
         "Hotel screenshots often put Check-in and Checkout on the left and the dates on the right, or put the date on the next line. Read both dates.",
         "Return checkIn and checkOut as YYYY-MM-DD. If a stay date has no year, use the trip year.",
+        "A booked train or Shinkansen is kind train, not a flight and not a travel idea. Smart EX, EX App, and JR East Eki-net confirmations are trains.",
+        "For a train, put the origin station in fromPlace and the destination station in toPlace. Keep station names such as Hakata, Shin-Osaka, Odawara, or Kyoto. Do not convert them to airport codes.",
+        "Train departAt and arriveAt use YYYY-MM-DDTHH:MM:00 in Japan time. Put the seat in seat, the car in car, and the train name and number such as Nozomi 23.",
+        "Airport codes such as HND or NRT mean a flight. Station pairs such as Hakata to Shin-Osaka mean a train.",
         "Use null for unknown fields. Do not invent confirmation numbers or prices.",
         prepared.text ? `Text:\n${prepared.text}` : "No pasted text.",
         imageDataUrls.length > 1 ? `There are ${imageDataUrls.length} photos. Read every photo.` : "",
@@ -242,9 +258,13 @@ export async function previewImport(input: {
                 "arriveAt",
                 "confirmation",
                 "travelers",
+                "seat",
+                "trainName",
+                "trainNumber",
+                "car",
               ],
               properties: {
-                kind: { type: "string", enum: ["hotel", "idea", "flight"] },
+                kind: { type: "string", enum: ["hotel", "idea", "flight", "train"] },
                 title: { type: "string" },
                 city: { type: ["string", "null"] },
                 notes: { type: "string" },
@@ -261,6 +281,10 @@ export async function previewImport(input: {
                 arriveAt: { type: ["string", "null"] },
                 confirmation: { type: ["string", "null"] },
                 travelers: { type: ["string", "null"] },
+                seat: { type: ["string", "null"] },
+                trainName: { type: ["string", "null"] },
+                trainNumber: { type: ["string", "null"] },
+                car: { type: ["string", "null"] },
               },
             },
           },
@@ -291,10 +315,13 @@ function placeItem(
     checkIn: normalizeImportDate(item.checkIn, dates) ?? labeled.checkIn,
     checkOut: normalizeImportDate(item.checkOut, dates) ?? labeled.checkOut,
   };
-  if (dated.kind === "flight") {
-    const matched = assignedNames(dated.travelers ?? "", members);
-    return matched.length > 0 ? { ...dated, travelers: formatTravelers(matched) } : dated;
+  const asTrain = classifyTrain(dated, sourceText, dates);
+  if (asTrain.kind === "flight") {
+    const matched = assignedNames(asTrain.travelers ?? "", members);
+    return matched.length > 0 ? { ...asTrain, travelers: formatTravelers(matched) } : asTrain;
   }
+  if (asTrain.kind === "train") return normalizeTrainItem(asTrain, dates);
+
   const when = { start: dated.checkIn, end: dated.checkOut };
   if (dated.city) {
     const found = findCity(cities, dated.city, when);
@@ -302,4 +329,41 @@ function placeItem(
   }
   const hit = mentionedCity(cities, `${dated.title} ${dated.notes} ${dated.area ?? ""} ${dated.city ?? ""}`, when);
   return hit ? { ...dated, city: cityLabel(cities, hit) } : dated;
+}
+
+function classifyTrain(item: ImportItem, sourceText: string, dates: ImportDateContext): ImportItem {
+  if (item.kind === "train") return item;
+  const parsed = parseTrainTicket(`${item.title}\n${item.notes}\n${sourceText}`, dates);
+  const stationPair = Boolean(item.fromPlace && item.toPlace && looksLikeTrainTicket(`${item.fromPlace} ${item.toPlace} ${sourceText}`));
+  if (item.kind === "flight" && (parsed || stationPair) && !/\b[A-Z]{3}\b/.test(`${item.fromPlace ?? ""} ${item.toPlace ?? ""}`)) {
+    return {
+      ...item,
+      kind: "train",
+      fromPlace: item.fromPlace || parsed?.fromPlace || null,
+      toPlace: item.toPlace || parsed?.toPlace || null,
+      seat: item.seat ?? parsed?.seat ?? null,
+      trainName: item.trainName ?? parsed?.trainName ?? null,
+      trainNumber: item.trainNumber ?? parsed?.trainNumber ?? item.flightNumber,
+      car: item.car ?? parsed?.car ?? null,
+    };
+  }
+  if (item.kind === "idea" && parsed) return { ...parsed, notes: item.notes || parsed.notes };
+  return item;
+}
+
+function normalizeTrainItem(item: ImportItem, dates: ImportDateContext): ImportItem {
+  const date = trainDateFromWhen(item.departAt, dates) ?? trainDateFromWhen(item.checkIn, dates);
+  const arriveDate = trainDateFromWhen(item.arriveAt, dates) ?? date;
+  const departTime = trainTimeFromWhen(item.departAt);
+  const arriveTime = trainTimeFromWhen(item.arriveAt);
+  const resolvedArrive = overnightArriveDate(date, departTime, arriveTime) ?? arriveDate;
+  return {
+    ...item,
+    kind: "train",
+    fromPlace: item.fromPlace,
+    toPlace: item.toPlace,
+    departAt: date && departTime ? `${date}T${departTime}:00` : date,
+    arriveAt: resolvedArrive && arriveTime ? `${resolvedArrive}T${arriveTime}:00` : resolvedArrive,
+    title: item.title || [item.trainName, item.trainNumber].filter(Boolean).join(" ") || `${item.fromPlace ?? ""} to ${item.toPlace ?? ""}`.trim(),
+  };
 }

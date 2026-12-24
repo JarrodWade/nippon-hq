@@ -43,7 +43,7 @@ export const tripFolderDocumentSchema = z.object({
   mime: z.string(),
   kind: z.enum(["file", "email"]),
   status: z.enum(["waiting", "kept", "placed"]),
-  category: z.enum(["stay", "flight", "activity"]).nullable(),
+  category: z.enum(["stay", "flight", "activity", "train"]).nullable(),
   imageId: z.string().nullable(),
   body: z.string(),
   createdAt: z.string(),
@@ -286,6 +286,31 @@ export const flightSchema = z.object({
 });
 export type Flight = z.infer<typeof flightSchema>;
 
+const clockTimeSchema = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Time must be HH:MM");
+
+export const trainSchema = z.object({
+  id: z.string(),
+  origin: z.string(),
+  destination: z.string(),
+  date: z.string().nullable(),
+  departTime: z.string().nullable(),
+  arriveTime: z.string().nullable(),
+  arriveDate: z.string().nullable(),
+  seat: z.string(),
+  trainName: z.string(),
+  trainNumber: z.string(),
+  car: z.string(),
+  confirmation: z.string(),
+  confirmationUrl: z.string().nullable(),
+  documents: tripDocumentsSchema,
+  notes: z.string(),
+  travelers: z.string(),
+  updatedBy: z.string().nullable(),
+});
+export type Train = z.infer<typeof trainSchema>;
+
 export const bootstrapSchema = z.object({
   trip: tripSchema,
   members: z.array(memberSchema),
@@ -294,6 +319,7 @@ export const bootstrapSchema = z.object({
   stays: z.array(staySchema),
   ideas: z.array(ideaSchema),
   flights: z.array(flightSchema),
+  trains: z.array(trainSchema),
   documents: z.array(tripFolderDocumentSchema),
   status: appStatusSchema,
 });
@@ -413,8 +439,30 @@ export const flightPatchSchema = z.object(flightFields).partial();
 export type FlightCreate = z.infer<typeof flightCreateSchema>;
 export type FlightPatch = z.infer<typeof flightPatchSchema>;
 
+const trainFields = {
+  origin: z.string().trim().min(1).max(80),
+  destination: z.string().trim().min(1).max(80),
+  date: calendarDateSchema.nullable().optional(),
+  departTime: clockTimeSchema.nullable().optional(),
+  arriveTime: clockTimeSchema.nullable().optional(),
+  arriveDate: calendarDateSchema.nullable().optional(),
+  seat: z.string().max(80).optional(),
+  trainName: z.string().max(80).optional(),
+  trainNumber: z.string().max(20).optional(),
+  car: z.string().max(20).optional(),
+  confirmation: z.string().max(80).optional(),
+  confirmationUrl: httpUrlSchema.nullable().optional(),
+  documents: tripDocumentsSchema.optional(),
+  notes: z.string().max(4000).optional(),
+  travelers: z.string().max(200).optional(),
+};
+export const trainCreateSchema = z.object(trainFields);
+export const trainPatchSchema = z.object(trainFields).partial();
+export type TrainCreate = z.infer<typeof trainCreateSchema>;
+export type TrainPatch = z.infer<typeof trainPatchSchema>;
+
 export const importItemSchema = z.object({
-  kind: z.enum(["hotel", "idea", "flight"]),
+  kind: z.enum(["hotel", "idea", "flight", "train"]),
   title: z.string(),
   city: z.string().nullable(),
   notes: z.string(),
@@ -431,6 +479,10 @@ export const importItemSchema = z.object({
   arriveAt: z.string().nullable(),
   confirmation: z.string().nullable(),
   travelers: z.string().nullable(),
+  seat: z.string().nullable(),
+  trainName: z.string().nullable(),
+  trainNumber: z.string().nullable(),
+  car: z.string().nullable(),
 });
 export type ImportItem = z.infer<typeof importItemSchema>;
 

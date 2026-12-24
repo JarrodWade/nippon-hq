@@ -165,6 +165,9 @@ export async function imageVisibleTo(imageId: string, tripId: string, userId: st
         + (select count(*) from flights f
           where f.trip_id = $2
             and exists (select 1 from jsonb_array_elements(f.documents) d where d->>'id' = $1))
+        + (select count(*) from trains t
+          where t.trip_id = $2
+            and exists (select 1 from jsonb_array_elements(t.documents) d where d->>'id' = $1))
         + (select count(*) from trip_documents d
           where d.trip_id = $2 and d.image_id = $1 and d.deleted_at is null)
       )::text as n`,
