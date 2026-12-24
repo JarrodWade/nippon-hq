@@ -15,6 +15,7 @@ import {
   formatCityDateSubtitle,
   formatDateRange,
   formatDayHeading,
+  formatStationNumber,
   getCityTheme,
 } from "./city-theme";
 import { CityEditor, type CityEditorState } from "./CityEditor";
@@ -33,7 +34,8 @@ import { TrainEditor, type TrainEditorState } from "./TrainEditor";
 import { MemberAvatar } from "./MemberAvatar";
 import { HopLine } from "./HopLine";
 import { ImportSheet } from "./ImportSheet";
-import { DayStationBadge, ModalSheet, SafeLinkedText } from "./StationBadge";
+import { JapanStationBadge, ShinkansenIcon } from "./icons/JapanUIElements";
+import { ModalSheet, SafeLinkedText } from "./StationBadge";
 import { BedIcon, CategoryIcon, PinIcon, PlaneIcon, PlusIcon, SectionLabel, TrainIcon } from "./TripIcons";
 import { StayEditor, type StayEditorState } from "./StayEditor";
 import { CategoryBubbles, type CategoryBubbleId } from "./CategoryBubbles";
@@ -254,6 +256,11 @@ function DayHotelLine({
   transfer: boolean;
   colorVar?: string;
 }) {
+  const station = (
+    <span aria-hidden="true" className="shrink-0">
+      <JapanStationBadge code="G" size={18} />
+    </span>
+  );
   if (leaving && !arriving) {
     return (
       <div
@@ -269,6 +276,7 @@ function DayHotelLine({
         <p className="mt-0.5 flex items-center gap-1.5 text-sm font-extrabold text-[var(--ink)]">
           <BedIcon className="h-3.5 w-3.5" />
           Checking out of {stay.name}
+          {station}
         </p>
       </div>
     );
@@ -278,6 +286,7 @@ function DayHotelLine({
       <p className="flex items-center gap-1.5 text-xs font-bold text-[var(--osaka)]">
         <BedIcon className="h-3.5 w-3.5" />
         Checking into {stay.name}
+        {station}
       </p>
     );
   }
@@ -285,6 +294,7 @@ function DayHotelLine({
     <p className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-muted)]">
       <BedIcon className="h-3.5 w-3.5" />
       Staying at {stay.name}
+      {station}
     </p>
   );
 }
@@ -311,8 +321,8 @@ function DayTrainLine({
       <p className="text-[11px] font-extrabold uppercase tracking-wide" style={{ color: colorVar ?? "var(--rail-teal)" }}>
         Train
       </p>
-      <p className="mt-0.5 flex items-center gap-1.5 text-sm font-extrabold text-[var(--ink)]">
-        <TrainIcon className="h-3.5 w-3.5" />
+      <p className="mt-0.5 flex items-center gap-1.5 text-sm font-extrabold tabular-nums text-[var(--ink)]">
+        <ShinkansenIcon className="h-4 w-5 shrink-0" />
         {formatTrainLeg(train)}
       </p>
     </button>
@@ -650,7 +660,6 @@ export function TripView() {
           <div className="space-y-2">
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
               {cities.map((city) => {
-                const t = getCityTheme(city.name);
                 const active = selectedKey === city.id;
                 const dates = formatDateRange(city.startDate, city.endDate);
                 return (
@@ -659,14 +668,13 @@ export function TripView() {
                     type="button"
                     onClick={() => selectCity(city.id)}
                     className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-2xl border px-2.5 py-1.5 text-left ${
-                      active ? "border-transparent text-white" : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
+                      active ? "border-[#FF453A]/40 bg-[#FF453A]/15 text-white" : "border-white/[0.08] bg-[#1C1C1E] text-[var(--ink)]"
                     }`}
-                    style={active ? { background: t.cssVar } : undefined}
                   >
                     <CityPhoto name={city.name} size={32} />
                     <span className="flex flex-col">
-                    <span className="text-sm font-bold">{city.name}</span>
-                    <span className={`text-[11px] ${active ? "text-white/85" : "text-[var(--ink-muted)]"}`}>
+                    <span className="text-sm font-bold tracking-tight">{city.name}</span>
+                    <span className={`text-[11px] tabular-nums ${active ? "text-white/85" : "text-[var(--ink-muted)]"}`}>
                       {dates ?? cityPickerLabel(city, cities)}
                     </span>
                     </span>
@@ -681,15 +689,17 @@ export function TripView() {
                   if (!requireMember()) return;
                   setCityEditor({ open: true, mode: "create" });
                 }}
-                className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--ink)] px-3.5 text-sm font-bold text-[var(--bg)]"
+                className="group inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-white/[0.09] bg-[#1C1C1E] px-3.5 text-sm font-bold tracking-tight text-white transition-colors hover:bg-[#2C2C2E]"
               >
+                <PlusIcon className="h-4 w-4 text-white/85" />
                 Add city
               </button>
               <button
                 type="button"
                 onClick={() => router.push(`/trips/${tripId}/trains`)}
-                className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--border)] px-3 text-sm font-bold text-[var(--ink)]"
+                className="group inline-flex min-h-[44px] items-center gap-2 rounded-full border border-white/[0.09] bg-[#1C1C1E] px-3.5 text-sm font-bold tracking-tight text-white transition-colors hover:bg-[#2C2C2E]"
               >
+                <img src="/images/icon-trains.png" alt="Trains" className="w-14 h-8 object-contain mix-blend-lighten group-hover:translate-x-0.5 transition-transform select-none pointer-events-none" />
                 Trains
               </button>
             </div>
@@ -705,7 +715,7 @@ export function TripView() {
               Whole trip
             </button>
             <div className="flex min-w-0 items-center gap-2">
-              {tripRange ? <p className="truncate text-xs font-semibold text-[var(--ink-muted)]">{tripRange}</p> : null}
+              {tripRange ? <p className="truncate text-xs font-semibold tabular-nums text-[var(--ink-muted)]">{tripRange}</p> : null}
               {members.length > 0 ? (
                 <div className="flex items-center -space-x-1.5" aria-label="Trip members">
                   {members.map((member) => (
@@ -745,7 +755,7 @@ export function TripView() {
                 <CityPhoto key={selectedCity.id} name={selectedCity.name} size={52} credit />
                   <div className="min-w-0">
                     <h1 className="text-2xl font-extrabold tracking-tight text-[var(--ink)]">{selectedCity.name}</h1>
-                    <p className="mt-0.5 text-sm text-[var(--ink-muted)]">{formatCityDateSubtitle(selectedCity)}</p>
+                    <p className="mt-0.5 text-sm tabular-nums text-[var(--ink-muted)]">{formatCityDateSubtitle(selectedCity)}</p>
                     {selectedCity.region ? <p className="text-xs text-[var(--ink-muted)]">{selectedCity.region}</p> : null}
                   </div>
                 </div>
@@ -825,8 +835,8 @@ export function TripView() {
                           key={n}
                           id={`day-${n}`}
                           data-snap-start=""
-                          className={`scroll-mt-3 rounded-2xl border bg-[var(--surface)] p-3 ${
-                            activeDay === n || date === today ? "border-[var(--tokyo)]" : "border-[var(--border)]"
+                          className={`scroll-mt-3 rounded-2xl border border-white/[0.09] bg-[#1C1C1E] p-4 transition-transform active:scale-[0.99] [--ink:#fff] [--ink-muted:#b9b9c0] [--surface:#1c1c1e] [--surface-elevated:#2c2c2e] [--bg:#1c1c1e] [--border:#ffffff14] [--osaka:#64b5ff] ${
+                            activeDay === n || date === today ? "ring-1 ring-[var(--tokyo)]" : ""
                           }`}
                         >
                           <button
@@ -840,10 +850,16 @@ export function TripView() {
                                 return next;
                               })
                             }
-                            className="flex min-h-[44px] w-full items-center gap-2.5 text-left"
+                            className="flex min-h-[44px] w-full items-center gap-2.5 text-left tabular-nums"
                           >
                             {theme ? (
-                              <DayStationBadge dayNumber={n} cityCode={theme.code} colorVar={theme.cssVar} />
+                              <span aria-hidden="true" className="shrink-0">
+                                <JapanStationBadge
+                                  code={theme.code}
+                                  number={formatStationNumber(n)}
+                                  color={selectedCity.id === cities[0]?.id ? "#E60012" : theme.cssVar}
+                                />
+                              </span>
                             ) : null}
                             <div className="min-w-0 flex-1">
                               <p className="text-sm font-bold text-[var(--ink)]">{heading.primary}</p>
@@ -867,7 +883,7 @@ export function TripView() {
                           </button>
                           <CollapsePanel open={open}>
                             {hotels.length > 0 ? (
-                              <div className="mt-2 space-y-1.5">
+                              <div className="mt-3 space-y-1.5 border-t border-white/[0.06] pt-2.5">
                                 {hotels.map((entry) => (
                                   <DayHotelLine
                                     key={entry.stay.id}
@@ -943,7 +959,7 @@ export function TripView() {
           {wholeTrip ? (
             <section className="mt-4">
               <h1 className="text-2xl font-extrabold tracking-tight text-[var(--ink)]">Whole trip</h1>
-              {tripRange ? <p className="mt-0.5 text-sm text-[var(--ink-muted)]">{tripRange}</p> : null}
+              {tripRange ? <p className="mt-0.5 text-sm tabular-nums text-[var(--ink-muted)]">{tripRange}</p> : null}
               {cities.length > 0 ? (
                 <div className="mt-3 space-y-2">
                   {cities.map((city) => (
@@ -956,7 +972,7 @@ export function TripView() {
                       <CityPhoto name={city.name} size={40} />
                       <span className="min-w-0 flex-1">
                         <span className="block text-sm font-bold text-[var(--ink)]">{city.name}</span>
-                        <span className="block text-xs text-[var(--ink-muted)]">{formatCityDateSubtitle(city)}</span>
+                        <span className="block text-xs tabular-nums text-[var(--ink-muted)]">{formatCityDateSubtitle(city)}</span>
                       </span>
                     </button>
                   ))}

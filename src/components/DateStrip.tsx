@@ -129,23 +129,19 @@ export function DateStrip({
             aria-selected={active}
             aria-label={heading.dateLabel ? `${heading.primary}, ${heading.dateLabel}` : heading.primary}
             onClick={() => onPick(day)}
-            className={`flex min-h-[56px] min-w-[48px] shrink-0 flex-col items-center justify-center rounded-2xl border px-2 py-1.5 transition active:scale-[0.97] ${
+            className={`flex min-h-[56px] min-w-[48px] shrink-0 flex-col items-center justify-center rounded-2xl border px-2 py-1.5 tabular-nums transition active:scale-[0.97] ${
               active
-                ? "border-transparent text-white"
-                : isToday
-                  ? "border-[var(--tokyo)] bg-[var(--surface)] text-[var(--ink)]"
-                  : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
-            }`}
-            style={active ? { background: theme.cssVar } : undefined}
+                ? "border-black/60 bg-[#FFFFFF] font-bold text-[#000000]"
+                : "border-white/[0.08] bg-[#1C1C1E] text-white"
+            } ${isToday && !active ? "ring-1 ring-[var(--tokyo)]" : ""}`}
           >
-            <span className={`text-[10px] font-semibold uppercase ${active ? "text-white/85" : "text-[var(--ink-muted)]"}`}>
+            <span className={`text-[10px] uppercase ${active ? "font-bold" : "font-semibold text-white/70"}`}>
               {weekday}
             </span>
-            <span className="text-sm font-extrabold tabular-nums">{dayNum}</span>
+            <span className="text-sm font-extrabold">{dayNum}</span>
             <span
-              className={`mt-0.5 h-1.5 w-1.5 rounded-full ${
-                plannedDays.has(day) ? (active ? "bg-white" : "bg-[var(--tokyo)]") : "bg-transparent"
-              }`}
+              className="mt-0.5 h-1.5 w-1.5 rounded-full"
+              style={plannedDays.has(day) ? { background: active ? theme.cssVar : "var(--tokyo)" } : undefined}
               aria-hidden="true"
             />
             {isToday ? <span className="sr-only">Today</span> : null}

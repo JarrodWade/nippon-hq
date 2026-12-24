@@ -1,58 +1,40 @@
 @import "tailwindcss";
 
 :root {
-  --app-header-h: 6.6rem;
+  --app-header-h: 8.1rem;
   --app-toast-h: 0px;
   --app-strip-h: 0px;
   --app-safe-top: env(safe-area-inset-top, 0px);
-  --bg: #ffffff;
-  --surface: #f5f6f8;
-  --surface-elevated: #ffffff;
-  --ink: #16181d;
-  --ink-muted: #5a606d;
-  --border: #e3e6ec;
-  --border-strong: #cdd2dc;
-  --tokyo: #e4432d;
-  --kyoto: #6b4fa0;
-  --osaka: #1f6fb8;
-  --rail-green: #1b8a5a;
-  --rail-amber: #c26d18;
-  --rail-teal: #0f7b8a;
-  --rail-pink: #b83b6e;
-  --rail-default: #4b5563;
-  --amber-bg: #fff8e6;
-  --amber-ink: #8a5300;
-  --amber-border: #f3d285;
-  --danger: #c62828;
-  --danger-bg: #fef2f2;
-  --success: #157347;
-  --success-bg: #edf7f1;
+  --bg: #000000;
+  --surface: #1e2128;
+  --surface-elevated: #252932;
+  --ink: #f4f4f5;
+  --ink-muted: #9ca3af;
+  --border: #2e333e;
+  --border-strong: #434a59;
+  --tokyo: #f05a46;
+  --kyoto: #9478cf;
+  --osaka: #4a98e0;
+  --rail-green: #34b37a;
+  --rail-amber: #e5963e;
+  --rail-teal: #2ea7b8;
+  --rail-pink: #de6394;
+  --rail-default: #8b94a6;
+  --amber-bg: #2e2514;
+  --amber-ink: #f6c967;
+  --amber-border: #5a461e;
+  --danger: #f87171;
+  --danger-bg: #321b1e;
+  --success: #4ade80;
+  --success-bg: #152b20;
+  color-scheme: dark;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #16181d;
-    --surface: #1e2128;
-    --surface-elevated: #252932;
-    --ink: #f4f4f5;
-    --ink-muted: #9ca3af;
-    --border: #2e333e;
-    --border-strong: #434a59;
-    --tokyo: #f05a46;
-    --kyoto: #9478cf;
-    --osaka: #4a98e0;
-    --rail-green: #34b37a;
-    --rail-amber: #e5963e;
-    --rail-teal: #2ea7b8;
-    --rail-pink: #de6394;
-    --rail-default: #8b94a6;
-    --amber-bg: #2e2514;
-    --amber-ink: #f6c967;
-    --amber-border: #5a461e;
-    --danger: #f87171;
-    --danger-bg: #321b1e;
-    --success: #4ade80;
-    --success-bg: #152b20;
+@layer base {
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.025em;
   }
 }
 
@@ -60,7 +42,7 @@ html,
 body {
   background: var(--bg);
   color: var(--ink);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Kaku Gothic ProN", "Segoe UI", Roboto, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", Inter, sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overscroll-behavior-y: none;
@@ -115,7 +97,7 @@ select:focus-visible,
 input[type="date"].apple-form-control,
 input[type="time"].apple-form-control {
   min-height: 32px;
-  color-scheme: light dark;
+  color-scheme: dark;
 }
 
 input[type="date"].apple-form-control::-webkit-date-and-time-value,
@@ -173,6 +155,10 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   transform-origin: center;
 }
 
+.petal-drift {
+  animation: petal-drift 9s ease-in-out infinite alternate;
+}
+
 .sheet-backdrop {
   animation: sheet-fade 180ms ease-out;
 }
@@ -200,6 +186,11 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
 
 .collapse-panel[data-open="true"] > div {
   overflow: visible;
+}
+
+@keyframes petal-drift {
+  from { transform: translate(0, -2px) rotate(-8deg); }
+  to { transform: translate(-6px, 5px) rotate(14deg); }
 }
 
 @keyframes sheet-fade {
