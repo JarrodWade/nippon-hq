@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  compareFlightsByDeparture,
   flightRouteTitle,
   joinFlightPlace,
   joinFlightWhen,
   parseFlightPlace,
   parseFlightWhen,
+  sameFlightBooking,
 } from "../src/lib/flight-display";
 
 describe("parseFlightPlace", () => {
@@ -20,6 +22,19 @@ describe("parseFlightPlace", () => {
 
   it("keeps a city-only value", () => {
     expect(parseFlightPlace("Hakone")).toEqual({ code: "", city: "Hakone" });
+  });
+
+  it("reads United-style city strings without treating Los or San as airport codes", () => {
+    expect(parseFlightPlace("Phoenix, AZ, US  (PHX)")).toEqual({ code: "PHX", city: "Phoenix" });
+    expect(parseFlightPlace("Los Angeles, CA, US  (LAX)")).toEqual({ code: "LAX", city: "Los Angeles" });
+    expect(parseFlightPlace("San Francisco, CA, US  (SFO)")).toEqual({ code: "SFO", city: "San Francisco" });
+    expect(parseFlightPlace("Tokyo, JP  (HND)")).toEqual({ code: "HND", city: "Tokyo" });
+    expect(parseFlightPlace("Tokyo, JP  (NRT)")).toEqual({ code: "NRT", city: "Tokyo" });
+    expect(parseFlightPlace("Los Angeles, CA, US")).toEqual({ code: "LAX", city: "Los Angeles" });
+    expect(parseFlightPlace("San Francisco, CA, US")).toEqual({ code: "SFO", city: "San Francisco" });
+    expect(parseFlightPlace("San Diego")).toEqual({ code: "SAN", city: "San Diego" });
+    expect(parseFlightPlace("SAN Francisco")).toEqual({ code: "SFO", city: "San Francisco" });
+    expect(parseFlightPlace("LOS Angeles, CA, US")).toEqual({ code: "LAX", city: "Los Angeles" });
   });
 });
 
@@ -60,5 +75,47 @@ describe("flightRouteTitle", () => {
   it("prefers city names", () => {
     expect(flightRouteTitle("PHX Phoenix", "LAX Los Angeles")).toBe("Phoenix to Los Angeles");
     expect(flightRouteTitle("HND", "CTS")).toBe("Tokyo to Sapporo");
+    expect(flightRouteTitle("Phoenix, AZ, US (PHX)", "Los Angeles, CA, US (LAX)")).toBe("Phoenix to Los Angeles");
+    expect(flightRouteTitle("San Francisco, CA, US (SFO)", "Phoenix, AZ, US (PHX)")).toBe("San Francisco to Phoenix");
+  });
+});
+
+describe("compareFlightsByDeparture", () => {
+  it("orders flights by departure date and time", () => {
+    const flights = [
+      { id: "sfo-phx", departAt: "2027-02-23T18:52:00", fromPlace: "San Francisco, CA, US (SFO)" },
+      { id: "hnd-sfo", departAt: "2027-02-23T22:55:00", fromPlace: "Tokyo, JP (HND)" },
+      { id: "out", departAt: "2027-02-11T06:45:00", fromPlace: "Phoenix, AZ, US (PHX)" },
+      { id: "connect", departAt: "2027-02-11T11:30:00", fromPlace: "Los Angeles, CA, US (LAX)" },
+    ];
+    expect([...flights].sort(compareFlightsByDeparture).map((flight) => flight.id)).toEqual([
+      "out",
+      "connect",
+      "hnd-sfo",
+      "sfo-phx",
+    ]);
+  });
+});
+
+describe("sameFlightBooking", () => {
+  it("treats the same flight number and date as one booking", () => {
+    expect(
+      sameFlightBooking(
+        {
+          flightNumber: "2096",
+          fromPlace: "PHX Phoenix",
+          toPlace: "LAX Los Angeles",
+          departAt: "2027-02-11T06:45:00",
+          confirmation: "HX3780",
+        },
+        {
+          flightNumber: "UA 2096",
+          fromPlace: "Phoenix, AZ, US (PHX)",
+          toPlace: "Los Angeles, CA, US (LAX)",
+          departAt: "2027-02-11T06:45:00",
+          confirmation: "HX3780",
+        },
+      ),
+    ).toBe(true);
   });
 });

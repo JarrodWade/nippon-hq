@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
+import { compareFlightsByDeparture } from "@/lib/flight-display";
 import { groupFlightsByPerson } from "@/lib/flight-people";
 import { FlightCard } from "./FlightCard";
 import { FlightEditor, type FlightEditorState } from "./FlightEditor";
@@ -13,7 +14,7 @@ import { useTrip } from "./TripProvider";
 export function FlightsView() {
   const tripId = useParams<{ tripId: string }>().tripId;
   const { bootstrap, loading, error, refresh, requireMember } = useTrip();
-  const flights = bootstrap?.flights ?? [];
+  const flights = [...(bootstrap?.flights ?? [])].sort(compareFlightsByDeparture);
   const members = bootstrap?.members ?? [];
   const [flightEditor, setFlightEditor] = useState<FlightEditorState>({ open: false });
 

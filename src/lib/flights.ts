@@ -2,6 +2,7 @@ import { change, type Actor } from "./changes";
 import type { Flight, FlightCreate, FlightPatch } from "./contract";
 import { sql } from "./db";
 import { documentsFromInput, parseDocuments } from "./documents";
+import { compareFlightsByDeparture } from "./flight-display";
 import { newId } from "./ids";
 import type { Changed } from "./plan";
 import { currentTripId } from "./trip-context";
@@ -45,7 +46,7 @@ function mapFlight(row: FlightRow): Flight {
 
 export async function listFlights(): Promise<Flight[]> {
   const rows = await sql<FlightRow>(`${FLIGHTS} order by depart_at nulls last, created_at, id`, [currentTripId()]);
-  return rows.map(mapFlight);
+  return rows.map(mapFlight).sort(compareFlightsByDeparture);
 }
 
 async function getFlight(id: string): Promise<Flight | null> {

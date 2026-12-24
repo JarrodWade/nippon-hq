@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import type { City, ImportItem, TripFolderDocument } from "@/lib/contract";
 import { findCity, mentionedCity } from "@/lib/city-match";
+import { sameFlightBooking } from "@/lib/flight-display";
 import { isCalendarDate } from "@/lib/dates";
 import { categoryForImportItems } from "@/lib/document-category";
 import { apiJson } from "./api";
@@ -235,11 +236,14 @@ export function ImportSheet({
           const fromPlace = item.fromPlace || item.title;
           const toPlace = item.toPlace || "TBD";
           const flightNumber = item.flightNumber ?? "";
-          const duplicate = existingFlights.some(
-            (flight) =>
-              flight.fromPlace === fromPlace &&
-              flight.toPlace === toPlace &&
-              (flight.flightNumber === flightNumber || (!flight.flightNumber && !flightNumber)),
+          const duplicate = existingFlights.some((flight) =>
+            sameFlightBooking(flight, {
+              flightNumber,
+              fromPlace,
+              toPlace,
+              departAt: item.departAt,
+              confirmation: item.confirmation,
+            }),
           );
           if (duplicate) continue;
           const res = await apiJson<{ changeId: number | null }>("/api/flights", {
