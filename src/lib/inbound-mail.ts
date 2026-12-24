@@ -163,7 +163,16 @@ function acceptedAttachment(bytes: Buffer): "image/jpeg" | "image/png" | "image/
   const image = sniffImage(bytes);
   if (!image) return null;
   if (bytes.length < TINY_IMAGE_BYTES || bytes.length > IMAGE_MAX_BYTES) return null;
+  if (!completeImage(bytes, image)) return null;
   return image;
+}
+
+function completeImage(bytes: Buffer, mime: "image/jpeg" | "image/png" | "image/webp"): boolean {
+  if (mime === "image/jpeg") return bytes.length >= 4 && bytes[bytes.length - 2] === 0xff && bytes[bytes.length - 1] === 0xd9;
+  if (mime === "image/png") {
+    return bytes.length >= 12 && bytes.toString("ascii", bytes.length - 8, bytes.length - 4) === "IEND";
+  }
+  return bytes.length >= 12;
 }
 
 async function placeOnTrip(

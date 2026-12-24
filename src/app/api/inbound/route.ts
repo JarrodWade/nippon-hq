@@ -1,5 +1,5 @@
 import { assignUnmatchedMail, discardUnmatchedMail, listUnmatchedMail } from "@/lib/inbound-mail";
-import { getForwardingAddress, normalizeEmailAddress, setForwardingAddress } from "@/lib/forward-address";
+import { getForwardingAddress, normalizeEmailAddress } from "@/lib/forward-address";
 import { error, json, readJson, withSession } from "@/lib/http";
 import { getUserEmail, setUserEmail } from "@/lib/users";
 
@@ -21,12 +21,8 @@ export async function POST(request: Request) {
       assignId?: unknown;
       tripId?: unknown;
       discardId?: unknown;
-      forwardingAddress?: unknown;
       memberEmail?: unknown;
     };
-    if (typeof body.forwardingAddress === "string") {
-      return json({ forwardingAddress: await setForwardingAddress(body.forwardingAddress) });
-    }
     if (typeof body.memberEmail === "string") {
       const email = body.memberEmail.trim() ? normalizeEmailAddress(body.memberEmail) : null;
       if (body.memberEmail.trim() && !email) return error("Enter the email you forward from", 400);

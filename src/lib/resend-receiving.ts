@@ -31,6 +31,23 @@ export function resendApiBase(): string {
   throw Object.assign(new Error("RESEND_API_BASE must be the Resend API host"), { status: 500 });
 }
 
+export async function fetchReceivingDomains(): Promise<string[]> {
+  const data = await resendGet("/domains?limit=100");
+  const record = asRecord(data);
+  const list = Array.isArray(record?.data) ? record.data : [];
+  const domains: string[] = [];
+  for (const item of list) {
+    const row = asRecord(item);
+    const name = stringField(row?.name).trim().toLowerCase();
+    if (!name) continue;
+    const capabilities = asRecord(row?.capabilities);
+    const receiving = stringField(capabilities?.receiving);
+    const managed = name.endsWith(".resend.app");
+    if (managed || receiving === "enabled") domains.push(name);
+  }
+  return domains;
+}
+
 export async function fetchReceivedEmail(emailId: string): Promise<ReceivedEmail> {
   const data = await resendGet(`/emails/receiving/${encodeURIComponent(emailId)}`);
   const record = asRecord(data);

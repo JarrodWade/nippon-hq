@@ -1,7 +1,8 @@
-import { sql } from "./db";
+import { fetchReceivingDomains } from "./resend-receiving";
+import { resendApiKey } from "./resend-webhook";
 
-const ADDRESS_KEY = "booking_forward_address";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const SHARED_LOCAL_PART = "bookings";
 
 export function normalizeEmailAddress(value: string): string | null {
   const trimmed = value.trim().toLowerCase();
@@ -14,21 +15,17 @@ export function extractEmailAddress(value: string): string {
   return normalizeEmailAddress(angled?.[1] ?? value) ?? "";
 }
 
-/** Configured shared forwarding address. Never invent one. */
+/** Shared forwarding address from configuration or Resend. Never invent one, and never ask a member to type it. */
 export async function getForwardingAddress(): Promise<string | null> {
   const fromEnv = normalizeEmailAddress(process.env.BOOKING_FORWARD_ADDRESS ?? "");
   if (fromEnv) return fromEnv;
-  const rows = await sql<{ value: string }>("select value from app_kv where key = $1", [ADDRESS_KEY]);
-  return normalizeEmailAddress(rows[0]?.value ?? "");
-}
-
-export async function setForwardingAddress(value: string): Promise<string> {
-  const address = normalizeEmailAddress(value);
-  if (!address) throw Object.assign(new Error("Enter the forwarding email address"), { status: 400 });
-  await sql(
-    `insert into app_kv (key, value) values ($1, $2)
-     on conflict (key) do update set value = excluded.value`,
-    [ADDRESS_KEY, address],
-  );
-  return address;
+  if (!resendApiKey()) return null;
+  try {
+    const domains = await fetchReceivingDomains();
+    const managed = domains.find((domain) => domain.endsWith(".resend.app"));
+    const domain = managed ?? domains[0];
+    return domain ? normalizeEmailAddress(`${SHARED_LOCAL_PART}@${domain}`) : null;
+  } catch {
+    return null;
+  }
 }

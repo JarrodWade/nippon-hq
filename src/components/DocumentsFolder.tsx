@@ -79,7 +79,6 @@ function DocumentsSheet({
 }) {
   const { requireMember, refresh, bootstrap } = useTrip();
   const [emailText, setEmailText] = useState("");
-  const [forwardAddress, setForwardAddress] = useState("");
   const [memberEmail, setMemberEmail] = useState("");
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -171,44 +170,7 @@ function DocumentsSheet({
               {copied ? "Copied" : "Copy address"}
             </button>
           </div>
-        ) : (
-          <div className="space-y-2">
-            <p className="text-sm text-[var(--ink-muted)]">
-              After the shared forwarding address is set up, paste it here so members can copy it.
-            </p>
-            <input
-              value={forwardAddress}
-              onChange={(e) => setForwardAddress(e.target.value)}
-              placeholder="bookings@your-receiving-domain"
-              className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base"
-            />
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                if (!requireMember()) return;
-                if (!forwardAddress.trim()) {
-                  setErr("Paste the forwarding address.");
-                  return;
-                }
-                setBusy(true);
-                setErr(null);
-                void apiJson("/api/inbound", {
-                  method: "POST",
-                  body: JSON.stringify({ forwardingAddress: forwardAddress }),
-                })
-                  .then(() => refresh())
-                  .catch((error: unknown) => {
-                    setErr(error instanceof Error ? error.message : "Could not save that address.");
-                  })
-                  .finally(() => setBusy(false));
-              }}
-              className="min-h-[44px] w-full rounded-xl border border-[var(--border)] text-sm font-bold text-[var(--ink)] disabled:opacity-50"
-            >
-              Save forwarding address
-            </button>
-          </div>
-        )}
+        ) : null}
         <div className="space-y-2">
           <p className="text-sm text-[var(--ink-muted)]">
             Save the email you forward from. If you belong to exactly one trip, the next forward from that address lands there as waiting.
@@ -368,12 +330,15 @@ function DocumentList({
               <p className="mb-1 text-xs font-semibold text-[var(--ink-muted)]">{documentCategoryLabel(doc.category)}</p>
             ) : null}
             {doc.imageId && isImageDocument({ id: doc.imageId, name: doc.name, mime: doc.mime }) ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={`/api/images/${encodeURIComponent(doc.imageId)}`}
-                alt={doc.name}
-                className="max-h-32 max-w-full rounded-xl object-contain"
-              />
+              <>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={`/api/images/${encodeURIComponent(doc.imageId)}`}
+                  alt={doc.name}
+                  className="max-h-32 max-w-full rounded-xl object-contain"
+                />
+                <p className="mt-1 text-sm font-semibold text-[var(--ink)]">{doc.name}</p>
+              </>
             ) : doc.imageId ? (
               <a
                 href={`/api/images/${encodeURIComponent(doc.imageId)}`}

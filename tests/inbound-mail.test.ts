@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { GET as bootstrap } from "../src/app/api/bootstrap/route";
+import { GET as readImage } from "../src/app/api/images/[id]/route";
 import { POST as inboundAction } from "../src/app/api/inbound/route";
 import { POST as resendWebhook } from "../src/app/api/inbound/resend/route";
 import { POST as createTrip } from "../src/app/api/trips/route";
@@ -8,7 +10,8 @@ import { signResendPayload } from "../src/lib/resend-webhook";
 import { mutateHeaders, openTestSession, readHeaders } from "./helpers";
 
 const WEBHOOK_SECRET = `whsec_${Buffer.from("nippon-hq-test-webhook-secret").toString("base64")}`;
-const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x43, 0x00]), Buffer.alloc(1200, 1)]);
+const JPEG = readFileSync(new URL("./fixtures/ticket.jpg", import.meta.url));
+const BROKEN_JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x43, 0x00]), Buffer.alloc(1200, 1)]);
 
 function signedRequest(payload: string, secret = WEBHOOK_SECRET, signature?: string): Request {
   const id = "msg_test_inbound";
@@ -90,9 +93,14 @@ describe("inbound booking mail", () => {
                 download_url: "https://cdn.resend.app/folio.pdf",
               },
               {
-                filename: "logo.png",
-                content_type: "image/png",
-                download_url: "https://cdn.resend.app/logo.png",
+                filename: "ticket.jpg",
+                content_type: "image/jpeg",
+                download_url: "https://cdn.resend.app/ticket.jpg",
+              },
+              {
+                filename: "broken.jpg",
+                content_type: "image/jpeg",
+                download_url: "https://cdn.resend.app/broken.jpg",
               },
               {
                 filename: "notes.zip",
@@ -112,7 +120,8 @@ describe("inbound booking mail", () => {
           });
         }
         if (url.includes("folio.pdf")) return new Response(new Uint8Array(pdf));
-        if (url.includes("logo.png")) return new Response(new Uint8Array(JPEG));
+        if (url.includes("ticket.jpg")) return new Response(new Uint8Array(JPEG));
+        if (url.includes("broken.jpg")) return new Response(new Uint8Array(BROKEN_JPEG));
         if (url.includes("notes.zip")) return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]));
         return new Response("missing", { status: 404 });
       },
@@ -153,7 +162,7 @@ describe("inbound booking mail", () => {
     expect(assigned.status).toBe(200);
     const after = await bootstrap(new Request("http://local/api/bootstrap", { headers: readHeaders(cookie) }));
     const folder = (await after.json()) as {
-      documents: { name: string; kind: string; status: string; body: string; mime: string }[];
+      documents: { name: string; kind: string; status: string; body: string; mime: string; imageId: string | null }[];
       stays: { name: string }[];
       unmatchedMail: unknown[];
     };
@@ -162,7 +171,16 @@ describe("inbound booking mail", () => {
     expect(email?.body).toContain("Check-in 2027-05-12");
     expect(email?.body).not.toContain("tracker.example");
     expect(folder.documents.some((doc) => doc.mime === "application/pdf" && doc.status === "waiting")).toBe(true);
-    expect(folder.documents.some((doc) => doc.mime === "image/jpeg" && doc.status === "waiting")).toBe(true);
+    const photo = folder.documents.find((doc) => doc.mime === "image/jpeg" && doc.status === "waiting");
+    expect(photo?.name).toBe("ticket.jpg");
+    expect(photo?.imageId).toBeTruthy();
+    const image = await readImage(new Request(`http://local/api/images/${photo!.imageId}`, { headers: readHeaders(cookie) }), {
+      params: Promise.resolve({ id: photo!.imageId! }),
+    });
+    expect(image.status).toBe(200);
+    expect(image.headers.get("content-type")).toBe("image/jpeg");
+    expect(Buffer.from(await image.arrayBuffer()).equals(JPEG)).toBe(true);
+    expect(folder.documents.some((doc) => doc.name === "broken.jpg")).toBe(false);
     expect(folder.documents.some((doc) => doc.name === "notes.zip")).toBe(false);
     expect(folder.stays.some((stay) => stay.name === "Park Hyatt Tokyo")).toBe(false);
     expect(folder.unmatchedMail).toEqual([]);
@@ -263,5 +281,31 @@ describe("inbound booking mail", () => {
     const opened = await bootstrap(new Request("http://local/api/bootstrap", { headers: readHeaders(cookie) }));
     const body = (await opened.json()) as { forwardingAddress: string | null };
     expect(body.forwardingAddress).toBe("bookings@abcd.resend.app");
+  });
+
+  it("reads the Resend receiving domain instead of asking a member to type an address", async () => {
+    process.env.RESEND_API_KEY = "re_test_local";
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/domains")) {
+        return Response.json({
+          data: [{ name: "abcd.resend.app", status: "verified", capabilities: { receiving: "enabled" } }],
+        });
+      }
+      return new Response("missing", { status: 404 });
+    });
+    const cookie = await openTestSession("Jarrod");
+    const opened = await bootstrap(new Request("http://local/api/bootstrap", { headers: readHeaders(cookie) }));
+    const body = (await opened.json()) as { forwardingAddress: string | null };
+    expect(body.forwardingAddress).toBe("bookings@abcd.resend.app");
+
+    const typed = await inboundAction(
+      new Request("http://local/api/inbound", {
+        method: "POST",
+        headers: mutateHeaders(cookie),
+        body: JSON.stringify({ forwardingAddress: "made-up@example.com" }),
+      }),
+    );
+    expect(typed.status).toBe(400);
   });
 });
