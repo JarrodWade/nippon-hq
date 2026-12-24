@@ -5,7 +5,7 @@ import { listTrains } from "@/lib/trains";
 import { getTrip, listCities, listIdeas, listStays } from "@/lib/plan";
 import { ensureWelcome, googleConfigured, listMembers, llmConfigured, trackerConfigured } from "@/lib/store";
 import { getForwardingAddress } from "@/lib/forward-address";
-import { listUnmatchedMail } from "@/lib/inbound-mail";
+import { listUnmatchedMailFor } from "@/lib/inbound-mail";
 import { listTripDocuments } from "@/lib/trip-documents";
 import { getUserEmail } from "@/lib/users";
 
@@ -24,7 +24,7 @@ export async function GET(request: Request) {
       documents: await listTripDocuments(),
       forwardingAddress: await getForwardingAddress(),
       memberEmail: session.member ? await getUserEmail(session.member.id) : null,
-      unmatchedMail: await listUnmatchedMail(),
+      unmatchedMail: session.member ? await listUnmatchedMailFor(session.member.id) : [],
       status: {
         llm: llmConfigured() ? "live" : "demo",
         tracker: (await trackerConfigured(session.member?.id ?? null)) ? "live" : "test",

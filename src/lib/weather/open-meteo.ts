@@ -86,6 +86,10 @@ export class BoundedMap<V> {
     if (this.entries.size > this.limit) this.entries.delete(this.entries.keys().next().value!);
   }
 
+  has(key: string): boolean {
+    return this.entries.has(key);
+  }
+
   delete(key: string): void {
     this.entries.delete(key);
   }

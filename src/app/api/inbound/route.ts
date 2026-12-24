@@ -1,4 +1,8 @@
-import { assignUnmatchedMail, discardUnmatchedMail, listUnmatchedMail } from "@/lib/inbound-mail";
+import {
+  assignUnmatchedMailFor,
+  discardUnmatchedMailFor,
+  listUnmatchedMailFor,
+} from "@/lib/inbound-mail";
 import { getForwardingAddress, normalizeEmailAddress } from "@/lib/forward-address";
 import { error, json, readJson, withSession } from "@/lib/http";
 import { getUserEmail, setUserEmail } from "@/lib/users";
@@ -9,7 +13,7 @@ export async function GET(request: Request) {
     return json({
       forwardingAddress: await getForwardingAddress(),
       memberEmail: await getUserEmail(session.member.id),
-      unmatched: await listUnmatchedMail(),
+      unmatched: await listUnmatchedMailFor(session.member.id),
     });
   });
 }
@@ -29,13 +33,13 @@ export async function POST(request: Request) {
       return json({ memberEmail: await setUserEmail(session.member.id, email) });
     }
     if (typeof body.discardId === "string" && body.discardId.trim()) {
-      await discardUnmatchedMail(body.discardId.trim());
-      return json({ ok: true, unmatched: await listUnmatchedMail() });
+      await discardUnmatchedMailFor(body.discardId.trim(), session.member.id);
+      return json({ ok: true, unmatched: await listUnmatchedMailFor(session.member.id) });
     }
     const assignId = typeof body.assignId === "string" ? body.assignId.trim() : "";
     const tripId = typeof body.tripId === "string" ? body.tripId.trim() : "";
     if (!assignId || !tripId) return error("Pick a trip for that email", 400);
-    await assignUnmatchedMail(assignId, tripId, session.member);
-    return json({ ok: true, unmatched: await listUnmatchedMail() });
+    await assignUnmatchedMailFor(assignId, tripId, session.member);
+    return json({ ok: true, unmatched: await listUnmatchedMailFor(session.member.id) });
   });
 }

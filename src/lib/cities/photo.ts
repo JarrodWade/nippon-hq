@@ -1,5 +1,7 @@
+import { BoundedMap } from "../weather/open-meteo";
+
 const TIMEOUT_MS = 8_000;
-const cache = new Map<string, CityPhoto | null>();
+const cache = new BoundedMap<CityPhoto | null>(40);
 
 type Fetch = typeof fetch;
 

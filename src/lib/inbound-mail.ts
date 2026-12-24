@@ -5,7 +5,7 @@ import { extractEmailAddress } from "./forward-address";
 import { newId } from "./ids";
 import { sniffImage, sniffPdf } from "./photos";
 import { fetchReceivedAttachments, fetchReceivedEmail, type ReceivedAttachment } from "./resend-receiving";
-import { runWithTrip } from "./trip-context";
+import { MAY_TRIP_ID, runWithTrip } from "./trip-context";
 import { attachTripDocumentIfClear } from "./document-attach";
 import { addTripEmail, addTripFile, WAITING_DOCUMENT_MAX } from "./trip-documents";
 import { getTripMembership, listTripsForUser } from "./trips";
@@ -72,6 +72,21 @@ export async function receiveResendEmail(emailId: string, webhookFrom = "", webh
   }
 }
 
+export async function canHandleUnmatchedMail(userId: string): Promise<boolean> {
+  const rows = await sql<{ ok: number }>(
+    `select 1 as ok
+     from trip_members mine
+     join trips t on t.id = mine.trip_id
+     join trip_members owner_on_home
+       on owner_on_home.trip_id = $2
+      and owner_on_home.user_id = t.owner_id
+     where mine.user_id = $1
+     limit 1`,
+    [userId, MAY_TRIP_ID],
+  );
+  return Boolean(rows[0]);
+}
+
 export async function listUnmatchedMail(): Promise<UnmatchedMail[]> {
   const rows = await sql<InboundRow>(
     `select id, resend_email_id, from_email, subject, body, trip_id, status, created_at::text
@@ -85,6 +100,17 @@ export async function listUnmatchedMail(): Promise<UnmatchedMail[]> {
     fromEmail: row.from_email,
     createdAt: row.created_at,
   }));
+}
+
+export async function listUnmatchedMailFor(userId: string): Promise<UnmatchedMail[]> {
+  if (!(await canHandleUnmatchedMail(userId))) return [];
+  return listUnmatchedMail();
+}
+
+async function requireUnmatchedMailAccess(userId: string): Promise<void> {
+  if (!(await canHandleUnmatchedMail(userId))) {
+    throw Object.assign(new Error("That email is not waiting"), { status: 404 });
+  }
 }
 
 export async function assignUnmatchedMail(id: string, tripId: string, member: Member): Promise<void> {
@@ -112,6 +138,11 @@ export async function assignUnmatchedMail(id: string, tripId: string, member: Me
   });
 }
 
+export async function assignUnmatchedMailFor(id: string, tripId: string, member: Member): Promise<void> {
+  await requireUnmatchedMailAccess(member.id);
+  await assignUnmatchedMail(id, tripId, member);
+}
+
 export async function discardUnmatchedMail(id: string): Promise<void> {
   const rows = await sql<{ id: string }>(
     "update inbound_mail set status = 'discarded' where id = $1 and status = 'unmatched' returning id",
@@ -119,6 +150,11 @@ export async function discardUnmatchedMail(id: string): Promise<void> {
   );
   if (!rows[0]) throw Object.assign(new Error("That email is not waiting"), { status: 404 });
   await sql("delete from inbound_files where inbound_id = $1", [id]);
+}
+
+export async function discardUnmatchedMailFor(id: string, userId: string): Promise<void> {
+  await requireUnmatchedMailAccess(userId);
+  await discardUnmatchedMail(id);
 }
 
 export async function matchSenderTrip(fromEmail: string): Promise<{ tripId: string; member: Member } | null> {

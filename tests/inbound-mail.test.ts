@@ -2,12 +2,13 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { GET as bootstrap } from "../src/app/api/bootstrap/route";
 import { GET as readImage } from "../src/app/api/images/[id]/route";
-import { POST as inboundAction } from "../src/app/api/inbound/route";
+import { GET as inboundList, POST as inboundAction } from "../src/app/api/inbound/route";
 import { POST as resendWebhook } from "../src/app/api/inbound/resend/route";
+import { POST as register } from "../src/app/api/register/route";
 import { POST as createTrip } from "../src/app/api/trips/route";
 import { pdfWithText } from "../src/lib/pdf-text";
 import { signResendPayload } from "../src/lib/resend-webhook";
-import { mutateHeaders, openTestSession, readHeaders } from "./helpers";
+import { cookieFrom, mutateHeaders, openTestSession, readHeaders } from "./helpers";
 
 const WEBHOOK_SECRET = `whsec_${Buffer.from("nippon-hq-test-webhook-secret").toString("base64")}`;
 const JPEG = readFileSync(new URL("./fixtures/ticket.jpg", import.meta.url));
@@ -307,5 +308,80 @@ describe("inbound booking mail", () => {
       }),
     );
     expect(typed.status).toBe(400);
+  });
+
+  it("hides waiting forwarded mail from a new account that is not on the home trip", async () => {
+    process.env.RESEND_WEBHOOK_SECRET = WEBHOOK_SECRET;
+    process.env.RESEND_API_KEY = "re_test_local";
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/attachments")) return Response.json({ data: [] });
+      if (url.includes("/emails/receiving/email-private")) {
+        return Response.json({
+          id: "email-private",
+          from: "hotel@example.com",
+          subject: "Private folio",
+          text: "Confirmation 123",
+          html: "",
+        });
+      }
+      return new Response("missing", { status: 404 });
+    });
+    const posted = await resendWebhook(signedRequest(receivedEvent("email-private", "hotel@example.com", "Private folio")));
+    expect(posted.status).toBe(200);
+
+    const outsider = await register(
+      new Request("http://local/api/register", {
+        method: "POST",
+        headers: mutateHeaders(),
+        body: JSON.stringify({ name: "Nori", pin: "24681357" }),
+      }),
+    );
+    expect(outsider.status).toBe(200);
+    const cookie = cookieFrom(outsider);
+    const created = await createTrip(
+      new Request("http://local/api/trips", {
+        method: "POST",
+        headers: mutateHeaders(cookie),
+        body: JSON.stringify({ name: "Nori solo", month: 9 }),
+      }),
+    );
+    expect(created.status).toBe(200);
+    const solo = (await created.json()) as { trip: { id: string } };
+
+    const listed = await inboundList(new Request("http://local/api/inbound", { headers: readHeaders(cookie) }));
+    expect(listed.status).toBe(200);
+    expect(((await listed.json()) as { unmatched: unknown[] }).unmatched).toEqual([]);
+
+    const opened = await bootstrap(
+      new Request("http://local/api/bootstrap", { headers: readHeaders(cookie, solo.trip.id) }),
+    );
+    expect(opened.status).toBe(200);
+    expect(((await opened.json()) as { unmatchedMail: unknown[] }).unmatchedMail).toEqual([]);
+
+    const jarrod = await openTestSession("Jarrod");
+    const waiting = await inboundList(new Request("http://local/api/inbound", { headers: readHeaders(jarrod) }));
+    const mail = ((await waiting.json()) as { unmatched: { id: string; subject: string }[] }).unmatched.find(
+      (row) => row.subject === "Private folio",
+    );
+    expect(mail?.id).toBeTruthy();
+
+    const stolen = await inboundAction(
+      new Request("http://local/api/inbound", {
+        method: "POST",
+        headers: mutateHeaders(cookie, solo.trip.id),
+        body: JSON.stringify({ assignId: mail!.id, tripId: solo.trip.id }),
+      }),
+    );
+    expect(stolen.status).toBe(404);
+
+    const discarded = await inboundAction(
+      new Request("http://local/api/inbound", {
+        method: "POST",
+        headers: mutateHeaders(cookie, solo.trip.id),
+        body: JSON.stringify({ discardId: mail!.id }),
+      }),
+    );
+    expect(discarded.status).toBe(404);
   });
 });

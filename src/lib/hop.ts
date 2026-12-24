@@ -1,5 +1,7 @@
+import { BoundedMap } from "./weather/open-meteo";
+
 const TIMEOUT_MS = 6_000;
-const cache = new Map<string, Hop>();
+const cache = new BoundedMap<Hop>(200);
 let queue: Promise<void> = Promise.resolve();
 
 function enqueue<T>(run: () => Promise<T>): Promise<T> {

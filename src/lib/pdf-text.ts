@@ -1,6 +1,8 @@
 import { inflateSync } from "node:zlib";
 
 const TEXT_MAX = 20_000;
+const INFLATE_MAX = 1_000_000;
+const STREAM_MAX = 40;
 
 /** Pull readable text out of a PDF. Booking PDFs with real text work. Scanned pages often return empty. */
 export function extractPdfText(bytes: Buffer): string {
@@ -10,10 +12,14 @@ export function extractPdfText(bytes: Buffer): string {
   collectStrings(raw, chunks);
   const streamRe = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
   let match: RegExpExecArray | null;
+  let streams = 0;
   while ((match = streamRe.exec(raw))) {
+    streams += 1;
+    if (streams > STREAM_MAX) break;
     const payload = Buffer.from(match[1] ?? "", "latin1");
     const inflated = inflateMaybe(payload);
     collectStrings((inflated ?? payload).toString("latin1"), chunks);
+    if (chunks.join(" ").length >= TEXT_MAX) break;
   }
   return chunks
     .join(" ")
@@ -25,10 +31,10 @@ export function extractPdfText(bytes: Buffer): string {
 
 function inflateMaybe(payload: Buffer): Buffer | null {
   try {
-    return inflateSync(payload);
+    return inflateSync(payload, { maxOutputLength: INFLATE_MAX });
   } catch {
     try {
-      return inflateSync(payload.subarray(0, Math.max(0, payload.length - 1)));
+      return inflateSync(payload.subarray(0, Math.max(0, payload.length - 1)), { maxOutputLength: INFLATE_MAX });
     } catch {
       return null;
     }

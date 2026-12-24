@@ -1,3 +1,4 @@
+import { deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { GET as bootstrap } from "../src/app/api/bootstrap/route";
 import { DELETE as removeDocument, PATCH as patchDocument } from "../src/app/api/documents/[id]/route";
@@ -16,6 +17,13 @@ describe("trip documents folder", () => {
   it("reads text from a simple PDF and a saved email", () => {
     const pdf = pdfWithText("Hotel: Park Hyatt Tokyo");
     expect(extractPdfText(pdf)).toContain("Park Hyatt Tokyo");
+    const bomb = deflateSync(Buffer.alloc(2_000_000, 0x41));
+    const packed = Buffer.concat([
+      Buffer.from(`%PDF-1.1\n1 0 obj << /Length ${bomb.length} >> stream\n`),
+      bomb,
+      Buffer.from("\nendstream\nendobj\n"),
+    ]);
+    expect(extractPdfText(packed).length).toBeLessThanOrEqual(20_000);
     expect(parseSavedEmail("Subject: Andaz Tokyo\n\nCheck-in 2027-05-12", "booking.eml")).toEqual({
       name: "Andaz Tokyo",
       body: "Check-in 2027-05-12",
