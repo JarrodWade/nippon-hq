@@ -38,6 +38,7 @@ import { BedIcon, CategoryIcon, PinIcon, PlaneIcon, PlusIcon, SectionLabel, Trai
 import { StayEditor, type StayEditorState } from "./StayEditor";
 import { CategoryBubbles, type CategoryBubbleId } from "./CategoryBubbles";
 import { SafariHomeScreenHint } from "./TripShell";
+import { ShinkansenIcon } from "./icons/JapanUIElements";
 import { useTrip } from "./TripProvider";
 
 const WHOLE = "whole";
@@ -650,7 +651,6 @@ export function TripView() {
           <div className="space-y-2">
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
               {cities.map((city) => {
-                const t = getCityTheme(city.name);
                 const active = selectedKey === city.id;
                 const dates = formatDateRange(city.startDate, city.endDate);
                 return (
@@ -659,14 +659,13 @@ export function TripView() {
                     type="button"
                     onClick={() => selectCity(city.id)}
                     className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-2xl border px-2.5 py-1.5 text-left ${
-                      active ? "border-transparent text-white" : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
+                      active ? "border-[#FF453A]/40 bg-[#FF453A]/15 text-white" : "border-white/[0.08] bg-[#1C1C1E] text-[var(--ink)]"
                     }`}
-                    style={active ? { background: t.cssVar } : undefined}
                   >
                     <CityPhoto name={city.name} size={32} />
                     <span className="flex flex-col">
-                    <span className="text-sm font-bold">{city.name}</span>
-                    <span className={`text-[11px] ${active ? "text-white/85" : "text-[var(--ink-muted)]"}`}>
+                    <span className="text-sm font-bold tracking-tight">{city.name}</span>
+                    <span className={`text-[11px] tabular-nums ${active ? "text-white/85" : "text-[var(--ink-muted)]"}`}>
                       {dates ?? cityPickerLabel(city, cities)}
                     </span>
                     </span>
@@ -681,15 +680,17 @@ export function TripView() {
                   if (!requireMember()) return;
                   setCityEditor({ open: true, mode: "create" });
                 }}
-                className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--ink)] px-3.5 text-sm font-bold text-[var(--bg)]"
+                className="group inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-white/[0.09] bg-[#1C1C1E] px-3.5 text-sm font-bold tracking-tight text-white transition-colors hover:bg-[#2C2C2E]"
               >
+                <PlusIcon className="h-4 w-4 text-white/85" />
                 Add city
               </button>
               <button
                 type="button"
                 onClick={() => router.push(`/trips/${tripId}/trains`)}
-                className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--border)] px-3 text-sm font-bold text-[var(--ink)]"
+                className="group inline-flex min-h-[44px] items-center gap-2 rounded-full border border-white/[0.09] bg-[#1C1C1E] px-3.5 text-sm font-bold tracking-tight text-white transition-colors hover:bg-[#2C2C2E]"
               >
+                <ShinkansenIcon className="w-5 h-4 text-white/85 group-hover:translate-x-0.5 transition-transform" />
                 Trains
               </button>
             </div>
@@ -705,7 +706,7 @@ export function TripView() {
               Whole trip
             </button>
             <div className="flex min-w-0 items-center gap-2">
-              {tripRange ? <p className="truncate text-xs font-semibold text-[var(--ink-muted)]">{tripRange}</p> : null}
+              {tripRange ? <p className="truncate text-xs font-semibold tabular-nums text-[var(--ink-muted)]">{tripRange}</p> : null}
               {members.length > 0 ? (
                 <div className="flex items-center -space-x-1.5" aria-label="Trip members">
                   {members.map((member) => (
@@ -745,7 +746,7 @@ export function TripView() {
                 <CityPhoto key={selectedCity.id} name={selectedCity.name} size={52} credit />
                   <div className="min-w-0">
                     <h1 className="text-2xl font-extrabold tracking-tight text-[var(--ink)]">{selectedCity.name}</h1>
-                    <p className="mt-0.5 text-sm text-[var(--ink-muted)]">{formatCityDateSubtitle(selectedCity)}</p>
+                    <p className="mt-0.5 text-sm tabular-nums text-[var(--ink-muted)]">{formatCityDateSubtitle(selectedCity)}</p>
                     {selectedCity.region ? <p className="text-xs text-[var(--ink-muted)]">{selectedCity.region}</p> : null}
                   </div>
                 </div>
@@ -943,7 +944,7 @@ export function TripView() {
           {wholeTrip ? (
             <section className="mt-4">
               <h1 className="text-2xl font-extrabold tracking-tight text-[var(--ink)]">Whole trip</h1>
-              {tripRange ? <p className="mt-0.5 text-sm text-[var(--ink-muted)]">{tripRange}</p> : null}
+              {tripRange ? <p className="mt-0.5 text-sm tabular-nums text-[var(--ink-muted)]">{tripRange}</p> : null}
               {cities.length > 0 ? (
                 <div className="mt-3 space-y-2">
                   {cities.map((city) => (
@@ -956,7 +957,7 @@ export function TripView() {
                       <CityPhoto name={city.name} size={40} />
                       <span className="min-w-0 flex-1">
                         <span className="block text-sm font-bold text-[var(--ink)]">{city.name}</span>
-                        <span className="block text-xs text-[var(--ink-muted)]">{formatCityDateSubtitle(city)}</span>
+                        <span className="block text-xs tabular-nums text-[var(--ink-muted)]">{formatCityDateSubtitle(city)}</span>
                       </span>
                     </button>
                   ))}

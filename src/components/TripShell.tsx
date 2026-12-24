@@ -8,6 +8,7 @@ import { apiJson } from "./api";
 import { monthLabel } from "./city-theme";
 import { FormActions, FormGroup, FormInput, FormRow, FormSelect, iosField } from "./FormBits";
 import { HistorySheet } from "./HistorySheet";
+import { JapanStationBadge, SakuraIcon, SakuraPetal } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
 import { ModalSheet, NipponLogoBadge } from "./StationBadge";
 import { TrainIcon } from "./TripIcons";
@@ -29,6 +30,31 @@ function navTabs(tripId: string) {
     { href: `${base}/chat`, label: "Chat", match: (p: string) => p.startsWith(`${base}/chat`) },
     { href: `${base}/expenses`, label: "Expenses", match: (p: string) => p.startsWith(`${base}/expenses`) },
   ] as const;
+}
+
+const HEADER_PETALS = [
+  { left: "27%", top: "2%", size: "h-2.5 w-2.5", tilt: 24, delay: "0s" },
+  { left: "43%", top: "66%", size: "h-3 w-3", tilt: -38, delay: "-3s" },
+  { left: "56%", top: "4%", size: "h-3.5 w-3.5", tilt: 62, delay: "-6s" },
+  { left: "57%", top: "60%", size: "h-2.5 w-2.5", tilt: -16, delay: "-4.5s" },
+];
+
+function HeaderPetals() {
+  return (
+    <div className="pointer-events-none absolute inset-0" aria-hidden="true">
+      {HEADER_PETALS.map((petal) => (
+        <span
+          key={petal.left}
+          className="petal-drift absolute opacity-80"
+          style={{ left: petal.left, top: petal.top, animationDelay: petal.delay }}
+        >
+          <span className="block" style={{ transform: `rotate(${petal.tilt}deg)` }}>
+            <SakuraPetal className={petal.size} />
+          </span>
+        </span>
+      ))}
+    </div>
+  );
 }
 
 const A2HS_STORAGE_KEY = "nippon-hq:a2hs-dismissed";
@@ -470,34 +496,40 @@ export function TripShell({ children }: { children: ReactNode }) {
   }, [toast]);
 
   return (
-    <div className="flex min-h-dvh flex-col bg-[var(--bg)] text-[var(--ink)]">
+    <div className="flex min-h-dvh flex-col bg-[#000000] text-[var(--ink)]">
       <header
         ref={headerRef}
-        className="app-top-bar shrink-0 border-b border-[var(--border)] bg-[var(--bg)]"
+        className="app-top-bar shrink-0 border-b border-white/[0.08] bg-[#000000]"
       >
         <div className="mx-auto max-w-lg safe-x">
-          <div className="flex h-14 items-center justify-between gap-2">
+          <div className="relative flex h-14 items-center justify-between gap-2">
+            <HeaderPetals />
             <button
               type="button"
               onClick={() => setTripMenuOpen(true)}
-              className="flex min-h-[44px] min-w-0 items-center gap-2.5 text-left active:opacity-80"
+              className="relative flex min-h-[44px] min-w-0 items-center gap-2.5 text-left active:opacity-80"
               aria-label="Trip menu"
             >
-              <NipponLogoBadge size={36} />
+              <span className="inline-flex shrink-0" aria-hidden="true">
+                <JapanStationBadge code="NV" number="03" color="#E60012" />
+              </span>
               <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center">
                   <span className="truncate text-base font-extrabold tracking-tight text-[var(--ink)]">
                     {trip?.name ?? "Nippon HQ"}
                   </span>
+                  <span className="inline-flex shrink-0" aria-hidden="true">
+                    <SakuraIcon className="w-4 h-4 inline-block ml-1.5" />
+                  </span>
                 </div>
-                <p className="truncate text-xs text-[var(--ink-muted)]">{subtitle}</p>
+                <p className="truncate text-xs tabular-nums text-[var(--ink-muted)]">{subtitle}</p>
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => setNamePickerOpen(true)}
-              className="inline-flex min-h-[44px] max-w-[140px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-sm font-semibold text-[var(--ink)] active:scale-95"
+              className="relative inline-flex min-h-[44px] max-w-[140px] shrink-0 items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#1C1C1E] px-3 text-sm font-semibold text-[var(--ink)] active:scale-95"
               aria-label="Account, invites, or sign out"
             >
               <MemberAvatar name={me?.name} size={22} />
@@ -505,7 +537,7 @@ export function TripShell({ children }: { children: ReactNode }) {
             </button>
           </div>
 
-          <nav aria-label="Primary" className="-mx-1 grid grid-cols-3 gap-1 pb-1">
+          <nav aria-label="Primary" className="mb-2 grid grid-cols-3 gap-1 rounded-xl border border-white/[0.08] bg-[#1C1C1E] p-1">
             {tabs.map((tab) => {
               const active = tab.match(pathname);
               const showBadge = tab.href.endsWith("/expenses") && pendingDrafts > 0;
@@ -514,10 +546,10 @@ export function TripShell({ children }: { children: ReactNode }) {
                   key={tab.href}
                   href={tab.href}
                   aria-current={active ? "page" : undefined}
-                  className={`relative flex min-h-[44px] items-center justify-center gap-1 rounded-xl px-2 text-sm font-semibold transition ${
+                  className={`flex min-h-[44px] items-center justify-center gap-1 rounded-lg px-2 text-sm font-semibold tracking-tight transition-colors ${
                     active
-                      ? "text-[var(--ink)]"
-                      : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                      ? "bg-[#2C2C2E] text-white shadow-sm"
+                      : "text-[var(--ink-muted)] hover:text-white"
                   }`}
                 >
                   <span>{tab.label}</span>
@@ -525,12 +557,6 @@ export function TripShell({ children }: { children: ReactNode }) {
                     <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--tokyo)] px-1.5 text-[11px] font-bold tabular-nums text-white">
                       {pendingDrafts}
                     </span>
-                  ) : null}
-                  {active ? (
-                    <span
-                      className="absolute right-3 bottom-0 left-3 h-[3px] rounded-full bg-[var(--tokyo)]"
-                      aria-hidden="true"
-                    />
                   ) : null}
                 </Link>
               );
