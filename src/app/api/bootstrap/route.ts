@@ -1,6 +1,7 @@
 import type { Bootstrap } from "@/lib/contract";
 import { json, withTrip } from "@/lib/http";
 import { listFlights } from "@/lib/flights";
+import { listTrains } from "@/lib/trains";
 import { getTrip, listCities, listIdeas, listStays } from "@/lib/plan";
 import { ensureWelcome, googleConfigured, listMembers, llmConfigured, trackerConfigured } from "@/lib/store";
 import { getForwardingAddress } from "@/lib/forward-address";
@@ -19,6 +20,7 @@ export async function GET(request: Request) {
       stays: await listStays(),
       ideas: await listIdeas(session.member?.id ?? null),
       flights: await listFlights(),
+      trains: await listTrains(),
       documents: await listTripDocuments(),
       forwardingAddress: await getForwardingAddress(),
       memberEmail: session.member ? await getUserEmail(session.member.id) : null,

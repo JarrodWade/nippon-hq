@@ -8,7 +8,7 @@ export type CategoryBubbleId = "flights" | "stays" | "places" | "days" | "add";
 const BUBBLES: { id: CategoryBubbleId; label: string; icon: ReactNode }[] = [
   { id: "flights", label: "Flights", icon: <PlaneIcon className="h-6 w-6" /> },
   { id: "stays", label: "Stays", icon: <BedIcon className="h-6 w-6" /> },
-  { id: "places", label: "Places", icon: <PinIcon className="h-6 w-6" /> },
+  { id: "places", label: "Activities", icon: <PinIcon className="h-6 w-6" /> },
   { id: "days", label: "Days", icon: <TrainIcon className="h-6 w-6" /> },
   { id: "add", label: "Add", icon: <PlusIcon className="h-6 w-6" /> },
 ];

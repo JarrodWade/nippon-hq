@@ -4,6 +4,7 @@ import {
   type City,
   type CityCreate,
   type CityPatch,
+  normalizeIdeaCategory,
   type Idea,
   type IdeaCreate,
   type IdeaPatch,
@@ -130,7 +131,8 @@ async function getStay(id: string): Promise<Stay | null> {
 type IdeaRow = {
   id: string;
   city_id: string | null;
-  category: Idea["category"];
+  category: string;
+  needs_type_review: boolean;
   title: string;
   area: string;
   notes: string;
@@ -151,7 +153,7 @@ type IdeaRow = {
 };
 
 // A day past the end of the stop can come back through undo; it reads as backlog rather than vanishing.
-const IDEAS = `select i.id, i.city_id, i.category, i.title, i.area, i.notes, i.url, i.map_url, i.reservation_url,
+const IDEAS = `select i.id, i.city_id, i.category, i.needs_type_review, i.title, i.area, i.notes, i.url, i.map_url, i.reservation_url,
     i.ticket_url, i.confirmation_image_id, i.documents, case when i.day <= c.day_count then i.day end as day, i.start_time, i.sort_order, i.is_sample,
     i.created_by, i.updated_by,
     coalesce((select sum(v.vote) from idea_votes v where v.idea_id = i.id), 0) as score,
@@ -161,10 +163,11 @@ const IDEAS = `select i.id, i.city_id, i.category, i.title, i.area, i.notes, i.u
 
 function mapIdea(row: IdeaRow): Idea {
   const vote = Number(row.my_vote);
+  const mapped = normalizeIdeaCategory(row.category);
   return {
     id: row.id,
     cityId: row.city_id,
-    category: row.category,
+    category: mapped.category,
     title: row.title,
     area: row.area,
     notes: row.notes,
@@ -182,6 +185,7 @@ function mapIdea(row: IdeaRow): Idea {
     createdBy: row.created_by,
     updatedBy: row.updated_by,
     isSample: row.is_sample,
+    needsTypeReview: Boolean(row.needs_type_review) || mapped.needsTypeReview,
   };
 }
 
@@ -571,6 +575,7 @@ export async function createIdea(input: IdeaCreate, actor: Actor): Promise<Chang
       start_time: input.startTime ?? null,
       sort_order: input.sortOrder ?? (last[0]?.n ?? 0) + 1,
       is_sample: false,
+      needs_type_review: false,
       created_by: actor.name,
       updated_by: actor.name,
     });
@@ -621,6 +626,7 @@ export async function updateIdea(
       start_time: patch.startTime,
       sort_order: patch.sortOrder,
       is_sample: false,
+      needs_type_review: patch.category !== undefined ? false : Boolean(before.needs_type_review),
       updated_by: actor.name,
     });
     const title = patch.title ?? String(before.title);

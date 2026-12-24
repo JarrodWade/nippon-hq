@@ -53,7 +53,7 @@ describe("flights, confirmations, hops and import", () => {
     );
 
     const idea = await createIdea(
-      { cityId: tokyo.id, category: "activity", title: "TeamLab", ticketUrl: "https://example.com/ticket" },
+      { cityId: tokyo.id, category: "events", title: "TeamLab", ticketUrl: "https://example.com/ticket" },
       joel,
     );
     await updateIdea(idea.value.id, { confirmationImageId: "img-idea" }, joel);
@@ -79,7 +79,7 @@ describe("flights, confirmations, hops and import", () => {
       { id: "img-c", name: "ticket-front.jpg", mime: "image/jpeg" },
       { id: "img-d", name: "ticket-back.jpg", mime: "image/jpeg" },
     ];
-    const idea = await createIdea({ cityId: tokyo.id, category: "activity", title: "TeamLab" }, joel);
+    const idea = await createIdea({ cityId: tokyo.id, category: "events", title: "TeamLab" }, joel);
     await updateIdea(idea.value.id, { documents: ideaDocs }, joel);
     expect((await listIdeas(null)).find((row) => row.id === idea.value.id)?.documents).toEqual(ideaDocs);
 

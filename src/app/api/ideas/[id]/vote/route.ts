@@ -9,7 +9,7 @@ export async function PUT(request: Request, ctx: { params: Promise<{ id: string 
     const parsed = voteBodySchema.safeParse(await readJson(request));
     if (!parsed.success) return error("Invalid vote", 400);
     const done = await voteIdea(id, session.member, parsed.data.vote);
-    if (!done) return error("Idea not found", 404);
+    if (!done) return error("Activity not found", 404);
     return json({ idea: done.value, changeId: done.changeId });
   });
 }

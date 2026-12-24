@@ -20,7 +20,7 @@ export async function PATCH(request: Request, ctx: { params: Promise<{ id: strin
     const category =
       body.category === null ? null : isDocumentCategory(body.category) ? body.category : undefined;
     if (body.status !== undefined && !status) return error("Choose kept, placed, or waiting", 400);
-    if (body.category !== undefined && category === undefined) return error("Choose Stay, Flight, or Activity", 400);
+    if (body.category !== undefined && category === undefined) return error("Choose Stay, Flight, Train, or Activity", 400);
     if (status === undefined && category === undefined) return error("Choose kept, placed, or waiting", 400);
     const document = await updateTripDocument(id, { status, category });
     if (!document) return error("Document not found", 404);

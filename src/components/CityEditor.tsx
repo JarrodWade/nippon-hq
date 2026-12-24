@@ -341,7 +341,7 @@ export function CityEditor({
           <div className="rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] p-3.5">
             <p className="text-sm text-[var(--danger)]">
               Delete {city.name}? {stayCount} {stayCount === 1 ? "hotel" : "hotels"} and {ideaCount}{" "}
-              {ideaCount === 1 ? "idea" : "ideas"} go with it.
+              {ideaCount === 1 ? "activity" : "activities"} go with it.
             </p>
             <div className="mt-3 flex gap-2">
               <button

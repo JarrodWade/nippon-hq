@@ -38,7 +38,7 @@ const FIND_SCHEMA = {
           name: { type: "string" },
           localName: { type: ["string", "null"] },
           area: { type: "string" },
-          category: { type: "string", enum: ["food", "coffee", "sight", "activity", "travel", "reminder"] },
+          category: { type: "string", enum: ["food", "coffee", "sites", "events", "travel"] },
           why: { type: "string" },
           solo: fitJson,
           group: fitJson,
@@ -107,7 +107,7 @@ function demoPlaces(): PlaceSuggestion[] {
       name: "Sample: Odori Park",
       localName: "大通公園",
       area: "Odori",
-      category: "sight" as const,
+      category: "sites" as const,
       why: "Sample listing for demo mode. The park that runs through central Sapporo.",
     },
   ];
