@@ -699,7 +699,7 @@ export function TripView() {
                 onClick={() => router.push(`/trips/${tripId}/trains`)}
                 className="group inline-flex min-h-[44px] items-center gap-2 rounded-full border border-white/[0.09] bg-[#1C1C1E] px-3.5 text-sm font-bold tracking-tight text-white transition-colors hover:bg-[#2C2C2E]"
               >
-                <img src="/images/icon-trains.png" alt="Trains" className="w-6 h-4 object-contain mix-blend-lighten group-hover:translate-x-0.5 transition-transform select-none pointer-events-none" />
+                <img src="/images/icon-trains.png" alt="Trains" className="w-14 h-8 object-contain mix-blend-lighten group-hover:translate-x-0.5 transition-transform select-none pointer-events-none" />
                 Trains
               </button>
             </div>

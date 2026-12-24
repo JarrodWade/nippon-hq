@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import type { City, WeatherCity, WeatherResponse } from "@/lib/contract";
 import { nearestCity } from "@/lib/trip-day";
 import { apiJson } from "./api";
-import { MtFujiWatermark } from "./icons/JapanUIElements";
 import { requestRoundedLocationWhenPossible } from "./location";
 
 export function describeWmoCode(code: number): string {
@@ -109,7 +108,7 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
       aria-label="Weather"
       className="relative mt-3 min-h-20 overflow-hidden rounded-2xl bg-[#1C1C1E] px-3 py-2 tabular-nums [--ink:#fff] [--ink-muted:#c8c8ce] [--surface:#2c2c2e] [--border:#ffffff14]"
     >
-      <MtFujiWatermark className="absolute right-2 bottom-0 w-44 h-20 pointer-events-none select-none" />
+      <img src="/images/icon-fuji.png" alt="Mount Fuji" className="absolute right-0 bottom-0 w-48 h-auto mix-blend-lighten opacity-90 pointer-events-none select-none" />
       {!ready && !shown ? (
         <div className="relative h-11 animate-pulse rounded-xl bg-[var(--surface)]" aria-busy="true" />
       ) : shown ? (
