@@ -23,10 +23,11 @@ export function DocumentsFolder({
   documents: TripFolderDocument[];
   onReview: () => void;
 }) {
-  const { requireMember, refresh } = useTrip();
+  const { requireMember, refresh, bootstrap } = useTrip();
   const [open, setOpen] = useState(false);
   const waiting = documents.filter((doc) => doc.status === "waiting");
   const kept = keptDocuments(documents);
+  const unmatched = bootstrap?.unmatchedMail.length ?? 0;
 
   return (
     <section className="mt-4">
@@ -38,11 +39,13 @@ export function DocumentsFolder({
         >
           <SectionLabel icon={<FolderIcon />}>Documents</SectionLabel>
           <span className="text-xs font-semibold text-[var(--ink-muted)]">
-            {waiting.length > 0
-              ? `${waiting.length} waiting`
-              : kept.length === 0
-                ? "None yet"
-                : `${kept.length} ${kept.length === 1 ? "file" : "files"}`}
+            {unmatched > 0
+              ? `${unmatched} unmatched`
+              : waiting.length > 0
+                ? `${waiting.length} waiting`
+                : kept.length === 0
+                  ? "None yet"
+                  : `${kept.length} ${kept.length === 1 ? "file" : "files"}`}
           </span>
         </button>
         {waiting.length > 0 ? (
@@ -74,12 +77,15 @@ function DocumentsSheet({
   onClose: () => void;
   onReview: () => void;
 }) {
-  const { requireMember, refresh } = useTrip();
+  const { requireMember, refresh, bootstrap } = useTrip();
   const [emailText, setEmailText] = useState("");
+  const [memberEmail, setMemberEmail] = useState("");
+  const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const waiting = documents.filter((doc) => doc.status === "waiting");
   const kept = keptDocuments(documents);
+  const configuredAddress = bootstrap?.forwardingAddress ?? null;
 
   if (!open) return null;
 
@@ -147,6 +153,58 @@ function DocumentsSheet({
       onClose={onClose}
     >
       <div className="space-y-3">
+        {configuredAddress ? (
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">Forward bookings to</p>
+            <p className="mt-1 break-all text-sm font-semibold text-[var(--ink)]">{configuredAddress}</p>
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard.writeText(configuredAddress).then(() => {
+                  setCopied(true);
+                  window.setTimeout(() => setCopied(false), 2000);
+                });
+              }}
+              className="mt-2 inline-flex min-h-[44px] items-center text-sm font-semibold text-[var(--osaka)]"
+            >
+              {copied ? "Copied" : "Copy address"}
+            </button>
+          </div>
+        ) : null}
+        <div className="space-y-2">
+          <p className="text-sm text-[var(--ink-muted)]">
+            Save the email you forward from. If you belong to exactly one trip, the next forward from that address lands there as waiting.
+          </p>
+          <input
+            value={memberEmail || bootstrap?.memberEmail || ""}
+            onChange={(e) => setMemberEmail(e.target.value)}
+            placeholder="Email you forward from"
+            inputMode="email"
+            autoComplete="email"
+            className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base"
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              if (!requireMember()) return;
+              setBusy(true);
+              setErr(null);
+              void apiJson("/api/inbound", {
+                method: "POST",
+                body: JSON.stringify({ memberEmail: memberEmail || bootstrap?.memberEmail || "" }),
+              })
+                .then(() => refresh())
+                .catch((error: unknown) => {
+                  setErr(error instanceof Error ? error.message : "Could not save that email.");
+                })
+                .finally(() => setBusy(false));
+            }}
+            className="min-h-[44px] w-full rounded-xl border border-[var(--border)] text-sm font-bold text-[var(--ink)] disabled:opacity-50"
+          >
+            Save forwarding email
+          </button>
+        </div>
         <label className="relative flex min-h-[48px] w-full cursor-pointer items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-bold text-[var(--ink)]">
           {busy ? "Saving..." : "Import Document"}
           <input
@@ -273,12 +331,15 @@ function DocumentList({
               <p className="mb-1 text-xs font-semibold text-[var(--ink-muted)]">{documentCategoryLabel(doc.category)}</p>
             ) : null}
             {doc.imageId && isImageDocument({ id: doc.imageId, name: doc.name, mime: doc.mime }) ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={`/api/images/${encodeURIComponent(doc.imageId)}`}
-                alt={doc.name}
-                className="max-h-32 max-w-full rounded-xl object-contain"
-              />
+              <>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={`/api/images/${encodeURIComponent(doc.imageId)}`}
+                  alt={doc.name}
+                  className="max-h-32 max-w-full rounded-xl object-contain"
+                />
+                <p className="mt-1 text-sm font-semibold text-[var(--ink)]">{doc.name}</p>
+              </>
             ) : doc.imageId ? (
               <a
                 href={`/api/images/${encodeURIComponent(doc.imageId)}`}

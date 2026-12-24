@@ -286,6 +286,14 @@ export const flightSchema = z.object({
 });
 export type Flight = z.infer<typeof flightSchema>;
 
+export const unmatchedMailSchema = z.object({
+  id: z.string(),
+  subject: z.string(),
+  fromEmail: z.string(),
+  createdAt: z.string(),
+});
+export type UnmatchedMail = z.infer<typeof unmatchedMailSchema>;
+
 const clockTimeSchema = z
   .string()
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Time must be HH:MM");
@@ -321,6 +329,9 @@ export const bootstrapSchema = z.object({
   flights: z.array(flightSchema),
   trains: z.array(trainSchema),
   documents: z.array(tripFolderDocumentSchema),
+  forwardingAddress: z.string().nullable(),
+  memberEmail: z.string().nullable(),
+  unmatchedMail: z.array(unmatchedMailSchema),
   status: appStatusSchema,
 });
 export type Bootstrap = z.infer<typeof bootstrapSchema>;

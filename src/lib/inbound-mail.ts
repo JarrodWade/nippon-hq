@@ -1,0 +1,241 @@
+import type { Member } from "./contract";
+import { sql, transaction } from "./db";
+import { parseSavedEmail } from "./email-text";
+import { extractEmailAddress } from "./forward-address";
+import { newId } from "./ids";
+import { sniffImage, sniffPdf } from "./photos";
+import { fetchReceivedAttachments, fetchReceivedEmail, type ReceivedAttachment } from "./resend-receiving";
+import { runWithTrip } from "./trip-context";
+import { addTripEmail, addTripFile, WAITING_DOCUMENT_MAX } from "./trip-documents";
+import { getTripMembership, listTripsForUser } from "./trips";
+
+export const UNMATCHED_MAIL_MAX = 20;
+const EMAIL_BODY_MAX = 200_000;
+const IMAGE_MAX_BYTES = 3 * 1024 * 1024;
+const PDF_MAX_BYTES = 8 * 1024 * 1024;
+const TINY_IMAGE_BYTES = 1024;
+const ATTACHMENT_MAX = 8;
+
+export type UnmatchedMail = {
+  id: string;
+  subject: string;
+  fromEmail: string;
+  createdAt: string;
+};
+
+type InboundRow = {
+  id: string;
+  resend_email_id: string;
+  from_email: string;
+  subject: string;
+  body: string;
+  trip_id: string | null;
+  status: "unmatched" | "placed" | "discarded";
+  created_at: string;
+};
+
+type InboundFileRow = {
+  id: string;
+  name: string;
+  mime: string;
+  bytes: Buffer | Uint8Array;
+};
+
+export async function receiveResendEmail(emailId: string, webhookFrom = "", webhookSubject = ""): Promise<{ status: "placed" | "unmatched" | "duplicate" }> {
+  const existing = await sql<{ id: string }>("select id from inbound_mail where resend_email_id = $1", [emailId]);
+  if (existing[0]) return { status: "duplicate" };
+
+  const email = await fetchReceivedEmail(emailId);
+  const attachments = await fetchReceivedAttachments(emailId);
+  const fromEmail = extractEmailAddress(email.from || webhookFrom);
+  const parsed = emailBody(email.subject || webhookSubject, email.text, email.html);
+  const files = keptAttachments(attachments);
+  const saved = await rememberInbound({
+    resendEmailId: emailId,
+    fromEmail,
+    subject: parsed.name,
+    body: parsed.body,
+    tripId: null,
+    status: "unmatched",
+    files,
+  });
+  const match = await matchSenderTrip(fromEmail);
+  if (!match) return { status: "unmatched" };
+  try {
+    await assignUnmatchedMail(saved.id, match.tripId, match.member);
+    return { status: "placed" };
+  } catch (error) {
+    const status = typeof error === "object" && error && "status" in error ? Number((error as { status: number }).status) : 500;
+    if (status === 429) return { status: "unmatched" };
+    throw error;
+  }
+}
+
+export async function listUnmatchedMail(): Promise<UnmatchedMail[]> {
+  const rows = await sql<InboundRow>(
+    `select id, resend_email_id, from_email, subject, body, trip_id, status, created_at::text
+     from inbound_mail
+     where status = 'unmatched'
+     order by created_at, id`,
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    subject: row.subject || "Forwarded email",
+    fromEmail: row.from_email,
+    createdAt: row.created_at,
+  }));
+}
+
+export async function assignUnmatchedMail(id: string, tripId: string, member: Member): Promise<void> {
+  const membership = await getTripMembership(tripId, member.id);
+  if (!membership) throw Object.assign(new Error("Trip not found"), { status: 404 });
+  const rows = await sql<InboundRow>(
+    `select id, resend_email_id, from_email, subject, body, trip_id, status, created_at::text
+     from inbound_mail where id = $1`,
+    [id],
+  );
+  const mail = rows[0];
+  if (!mail || mail.status !== "unmatched") throw Object.assign(new Error("That email is not waiting"), { status: 404 });
+  const files = await sql<InboundFileRow>("select id, name, mime, bytes from inbound_files where inbound_id = $1", [id]);
+  const placed = await placeOnTrip(
+    tripId,
+    member,
+    mail.subject,
+    mail.body,
+    files.map((file) => ({ name: file.name, mime: file.mime, bytes: Buffer.from(file.bytes) })),
+  );
+  if (!placed) throw Object.assign(new Error("Review the waiting documents first"), { status: 429 });
+  await transaction(async (q) => {
+    await q("update inbound_mail set status = 'placed', trip_id = $2 where id = $1 and status = 'unmatched'", [id, tripId]);
+    await q("delete from inbound_files where inbound_id = $1", [id]);
+  });
+}
+
+export async function discardUnmatchedMail(id: string): Promise<void> {
+  const rows = await sql<{ id: string }>(
+    "update inbound_mail set status = 'discarded' where id = $1 and status = 'unmatched' returning id",
+    [id],
+  );
+  if (!rows[0]) throw Object.assign(new Error("That email is not waiting"), { status: 404 });
+  await sql("delete from inbound_files where inbound_id = $1", [id]);
+}
+
+export async function matchSenderTrip(fromEmail: string): Promise<{ tripId: string; member: Member } | null> {
+  const email = extractEmailAddress(fromEmail);
+  if (!email) return null;
+  const users = await sql<{ id: string; name: string }>("select id, name from users where lower(email) = $1", [email]);
+  const user = users[0];
+  if (!user) return null;
+  const trips = await listTripsForUser(user.id);
+  if (trips.length !== 1) return null;
+  return { tripId: trips[0]!.id, member: { id: user.id, name: user.name } };
+}
+
+function emailBody(subject: string, text: string, html: string): { name: string; body: string } {
+  const raw = text.trim()
+    ? `Subject: ${subject}\n\n${text}`
+    : html.trim()
+      ? `Subject: ${subject}\nContent-Type: text/html\n\n${html}`
+      : `Subject: ${subject}\n\n(No plain text in this email)`;
+  const parsed = parseSavedEmail(raw);
+  const body = (parsed.body.trim() || "(No plain text in this email)").slice(0, EMAIL_BODY_MAX);
+  return { name: (subject.trim() || parsed.name || "Forwarded email").slice(0, 160), body };
+}
+
+function keptAttachments(attachments: ReceivedAttachment[]): { name: string; mime: string; bytes: Buffer }[] {
+  const kept: { name: string; mime: string; bytes: Buffer }[] = [];
+  for (const attachment of attachments.slice(0, ATTACHMENT_MAX)) {
+    const mime = acceptedAttachment(attachment.bytes);
+    if (!mime) continue;
+    kept.push({
+      name: attachment.name.trim().slice(0, 160) || (mime === "application/pdf" ? "Document.pdf" : "Photo"),
+      mime,
+      bytes: attachment.bytes,
+    });
+  }
+  return kept;
+}
+
+function acceptedAttachment(bytes: Buffer): "image/jpeg" | "image/png" | "image/webp" | "application/pdf" | null {
+  if (sniffPdf(bytes)) {
+    return bytes.length > 0 && bytes.length <= PDF_MAX_BYTES ? "application/pdf" : null;
+  }
+  const image = sniffImage(bytes);
+  if (!image) return null;
+  if (bytes.length < TINY_IMAGE_BYTES || bytes.length > IMAGE_MAX_BYTES) return null;
+  if (!completeImage(bytes, image)) return null;
+  return image;
+}
+
+function completeImage(bytes: Buffer, mime: "image/jpeg" | "image/png" | "image/webp"): boolean {
+  if (mime === "image/jpeg") return bytes.length >= 4 && bytes[bytes.length - 2] === 0xff && bytes[bytes.length - 1] === 0xd9;
+  if (mime === "image/png") {
+    return bytes.length >= 12 && bytes.toString("ascii", bytes.length - 8, bytes.length - 4) === "IEND";
+  }
+  return bytes.length >= 12;
+}
+
+async function placeOnTrip(
+  tripId: string,
+  member: Member,
+  name: string,
+  body: string,
+  files: { name: string; mime: string; bytes: Buffer }[],
+): Promise<boolean> {
+  const membership = await getTripMembership(tripId, member.id);
+  if (!membership) return false;
+  const waiting = await sql<{ n: string }>(
+    "select count(*)::text as n from trip_documents where trip_id = $1 and deleted_at is null and status = 'waiting'",
+    [tripId],
+  );
+  const needed = 1 + files.length;
+  if (Number(waiting[0]?.n ?? 0) + needed > WAITING_DOCUMENT_MAX) return false;
+  try {
+    await runWithTrip({ tripId, user: member, role: membership.role }, async () => {
+      await addTripEmail({ name, text: `Subject: ${name}\n\n${body}` });
+      for (const file of files) {
+        await addTripFile({ bytes: file.bytes, mime: file.mime, name: file.name });
+      }
+    });
+    return true;
+  } catch (error) {
+    const status = typeof error === "object" && error && "status" in error ? Number((error as { status: number }).status) : 500;
+    if (status === 429) return false;
+    throw error;
+  }
+}
+
+async function rememberInbound(input: {
+  resendEmailId: string;
+  fromEmail: string;
+  subject: string;
+  body: string;
+  tripId: string | null;
+  status: "unmatched" | "placed";
+  files: { name: string; mime: string; bytes: Buffer }[];
+}): Promise<{ id: string }> {
+  if (input.status === "unmatched") {
+    const count = await sql<{ n: string }>("select count(*)::text as n from inbound_mail where status = 'unmatched'");
+    if (Number(count[0]?.n ?? 0) >= UNMATCHED_MAIL_MAX) {
+      throw Object.assign(new Error("Waiting mail is full"), { status: 429 });
+    }
+  }
+  const id = newId();
+  await transaction(async (q) => {
+    await q(
+      `insert into inbound_mail (id, resend_email_id, from_email, subject, body, trip_id, status)
+       values ($1, $2, $3, $4, $5, $6, $7)`,
+      [id, input.resendEmailId, input.fromEmail, input.subject, input.body, input.tripId, input.status],
+    );
+    for (const file of input.files) {
+      await q("insert into inbound_files (id, inbound_id, name, mime, bytes) values ($1, $2, $3, $4, $5)", [
+        newId(),
+        id,
+        file.name,
+        file.mime,
+        file.bytes,
+      ]);
+    }
+  });
+  return { id };
+}

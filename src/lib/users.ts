@@ -35,6 +35,22 @@ export async function getUser(id: string): Promise<User | null> {
   return row ? { id: row.id, name: row.name, claimed: Boolean(row.pin_hash) } : null;
 }
 
+export async function getUserEmail(id: string): Promise<string | null> {
+  const rows = await sql<{ email: string | null }>("select email from users where id = $1", [id]);
+  const email = rows[0]?.email?.trim() ?? "";
+  return email || null;
+}
+
+export async function setUserEmail(id: string, email: string | null): Promise<string | null> {
+  const next = email?.trim().toLowerCase() || null;
+  if (next) {
+    const taken = await sql<{ id: string }>("select id from users where lower(email) = $1 and id <> $2", [next, id]);
+    if (taken[0]) throw Object.assign(new Error("That email is already saved for someone else"), { status: 409 });
+  }
+  await sql("update users set email = $2 where id = $1", [id, next]);
+  return next;
+}
+
 const USER_CAP = 40;
 
 export async function createUser(name: string, pin: string): Promise<Member> {
