@@ -1,58 +1,6 @@
-const AIRPORT_CITIES: Record<string, string> = {
-  CTS: "Sapporo",
-  FUK: "Fukuoka",
-  HND: "Tokyo",
-  ITM: "Osaka",
-  KIX: "Osaka",
-  NGO: "Nagoya",
-  NRT: "Tokyo",
-  OKA: "Naha",
-  SDJ: "Sendai",
-  HIJ: "Hiroshima",
-  KOJ: "Kagoshima",
-  PHX: "Phoenix",
-  LAX: "Los Angeles",
-  SFO: "San Francisco",
-  SEA: "Seattle",
-  DEN: "Denver",
-  ORD: "Chicago",
-  JFK: "New York",
-  EWR: "Newark",
-  DFW: "Dallas",
-  IAH: "Houston",
-  LAS: "Las Vegas",
-  SAN: "San Diego",
-  PDX: "Portland",
-};
+import { airportCity, airportTimeZone, looksLikeCityPlace, lookupAirport } from "./airports";
 
-const CITY_TO_CODE = uniqueCityCodes(AIRPORT_CITIES);
-
-const AIRPORT_TZ: Record<string, string> = {
-  CTS: "Asia/Tokyo",
-  FUK: "Asia/Tokyo",
-  HND: "Asia/Tokyo",
-  ITM: "Asia/Tokyo",
-  KIX: "Asia/Tokyo",
-  NGO: "Asia/Tokyo",
-  NRT: "Asia/Tokyo",
-  OKA: "Asia/Tokyo",
-  SDJ: "Asia/Tokyo",
-  HIJ: "Asia/Tokyo",
-  KOJ: "Asia/Tokyo",
-  PHX: "America/Phoenix",
-  LAX: "America/Los_Angeles",
-  SFO: "America/Los_Angeles",
-  SEA: "America/Los_Angeles",
-  DEN: "America/Denver",
-  ORD: "America/Chicago",
-  JFK: "America/New_York",
-  EWR: "America/New_York",
-  DFW: "America/Chicago",
-  IAH: "America/Chicago",
-  LAS: "America/Los_Angeles",
-  SAN: "America/Los_Angeles",
-  PDX: "America/Los_Angeles",
-};
+export { airportCity };
 
 export type FlightPlace = {
   code: string;
@@ -66,50 +14,14 @@ export type FlightWhen = {
   timeLabel: string;
 };
 
-function uniqueCityCodes(airports: Record<string, string>): Record<string, string> {
-  const counts = new Map<string, number>();
-  for (const city of Object.values(airports)) {
-    const key = city.toLowerCase();
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  const unique: Record<string, string> = {};
-  for (const [code, city] of Object.entries(airports)) {
-    if ((counts.get(city.toLowerCase()) ?? 0) === 1) unique[city.toLowerCase()] = code;
-  }
-  return unique;
+function fromListedCode(code: string): FlightPlace | null {
+  const airport = lookupAirport(code);
+  if (!airport) return null;
+  return { code: airport.code, city: airport.city };
 }
 
-export function airportCity(code: string): string {
-  return AIRPORT_CITIES[code.trim().toUpperCase()] ?? "";
-}
-
-function displayCity(code: string, city: string): string {
-  const known = airportCity(code);
-  const trimmed = city.replace(/\s+/g, " ").trim();
-  if (!trimmed) return known;
-  if (!known) return trimmed;
-  const lower = trimmed.toLowerCase();
-  const knownLower = known.toLowerCase();
-  if (lower === knownLower || lower.startsWith(`${knownLower},`) || lower.startsWith(`${knownLower} `)) {
-    return known;
-  }
-  return trimmed;
-}
-
-function fromCode(code: string, city: string): FlightPlace {
-  const next = code.trim().toUpperCase();
-  return { code: next, city: displayCity(next, city) };
-}
-
-function recoverFromCityName(text: string): FlightPlace | null {
-  const lower = text.toLowerCase();
-  const cities = Object.keys(CITY_TO_CODE).sort((a, b) => b.length - a.length);
-  for (const city of cities) {
-    if (lower === city || lower.startsWith(`${city},`) || lower.startsWith(`${city} `)) {
-      return fromCode(CITY_TO_CODE[city]!, text);
-    }
-  }
-  return null;
+function cityOnly(text: string): FlightPlace {
+  return { code: "", city: text };
 }
 
 /** Split a saved From/To value into an airport code and a city name. */
@@ -119,37 +31,32 @@ export function parseFlightPlace(raw: string | null | undefined): FlightPlace {
 
   const paren = /^(.*?)\s*\(([A-Za-z]{3})\)\s*$/.exec(text);
   if (paren) {
-    return fromCode(paren[2]!, paren[1]!.trim());
+    const listed = fromListedCode(paren[2]!);
+    if (listed) return listed;
+    const city = paren[1]!.trim();
+    return cityOnly(city || text);
   }
 
   if (/^[A-Za-z]{3}$/.test(text)) {
-    return fromCode(text, "");
+    return fromListedCode(text) ?? cityOnly(text);
   }
 
-  const recovered = recoverFromCityName(text);
-  const leading = /^([A-Za-z]{3})(?:[\s,/|-]+(.+))$/.exec(text);
+  const trailing = /^(.*?)\s+([A-Z]{3})$/.exec(text);
+  if (trailing) {
+    const listed = fromListedCode(trailing[2]!);
+    if (listed) return listed;
+  }
+
+  // City names such as "Los Angeles" or "SAN Francisco" are not confirmation codes.
+  if (looksLikeCityPlace(text)) return cityOnly(text);
+
+  const leading = /^([A-Z]{3})(?:[\s,/|-]+(.+))$/.exec(text);
   if (leading) {
-    const token = leading[1]!;
-    const code = token.toUpperCase();
-    const rest = (leading[2] ?? "").trim();
-    const known = airportCity(code);
-    const restMatchesKnown = Boolean(known) && rest.toLowerCase().startsWith(known.toLowerCase());
-    if (known && restMatchesKnown) return fromCode(code, rest);
-    if (token === code && known && !recovered) return fromCode(code, rest);
+    const listed = fromListedCode(leading[1]!);
+    if (listed) return listed;
   }
 
-  if (recovered) return recovered;
-
-  const trailing = /^(.*?)\s+([A-Za-z]{3})$/.exec(text);
-  if (trailing && airportCity(trailing[2]!.toUpperCase())) {
-    return fromCode(trailing[2]!, trailing[1]!.trim());
-  }
-
-  if (leading && leading[1] === leading[1]!.toUpperCase()) {
-    return fromCode(leading[1]!, (leading[2] ?? "").trim());
-  }
-
-  return { code: "", city: text };
+  return cityOnly(text);
 }
 
 export function joinFlightPlace(code: string, city: string): string {
@@ -259,7 +166,7 @@ function zonedLocalToUtcMs(date: string, time: string, timeZone: string): number
 
 function flightDepartSortKey(flight: { departAt: string | null; fromPlace?: string }): string {
   const when = parseFlightWhen(flight.departAt);
-  const zone = AIRPORT_TZ[parseFlightPlace(flight.fromPlace).code];
+  const zone = airportTimeZone(parseFlightPlace(flight.fromPlace ?? "").code);
   if (when.date && when.time && zone) {
     const utc = zonedLocalToUtcMs(when.date, when.time, zone);
     if (utc !== null) return new Date(utc).toISOString();
