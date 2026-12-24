@@ -134,7 +134,7 @@ function demoImport(text: string, cities: City[], dates: ImportDateContext): Imp
           const hit = mentionedCity(cities, text);
           return hit ? cityLabel(cities, hit) : (cities[0] ? cityLabel(cities, cities[0]) : null);
         })(),
-        category: "activity",
+        category: "events",
         notes: text.trim().slice(0, 4000),
       }),
     );
@@ -251,7 +251,7 @@ export async function previewImport(input: {
                 url: { type: ["string", "null"] },
                 checkIn: { type: ["string", "null"] },
                 checkOut: { type: ["string", "null"] },
-                category: { type: ["string", "null"], enum: ["food", "coffee", "sight", "activity", "travel", "reminder", null] },
+                category: { type: ["string", "null"], enum: ["food", "coffee", "sites", "events", "travel", null] },
                 area: { type: ["string", "null"] },
                 airline: { type: ["string", "null"] },
                 flightNumber: { type: ["string", "null"] },

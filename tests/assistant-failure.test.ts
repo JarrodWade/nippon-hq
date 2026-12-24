@@ -26,7 +26,7 @@ describe("assistant failure after a tool", () => {
           functionCall("call-1", "add_idea", {
             city: "Sapporo",
             title: "Night walk",
-            category: "sight",
+            category: "sites",
           }),
           functionCall("call-2", "create_expense_draft", {
             description: "Ramen",

@@ -306,7 +306,7 @@ export function ImportSheet({
             method: "POST",
             body: JSON.stringify({
               cityId: city?.id ?? null,
-              category: item.category ?? "activity",
+              category: item.category ?? "events",
               title: item.title.slice(0, 200),
               area: item.area ?? "",
               notes: item.notes,
@@ -380,7 +380,7 @@ export function ImportSheet({
                 if (exportFile) setExportFile(null);
               }}
               rows={6}
-              placeholder="Hotel confirmation, flight, places, email, or a WhatsApp export"
+              placeholder="Hotel confirmation, flight, activities, email, or a WhatsApp export"
               className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base"
             />
             <input
@@ -496,7 +496,7 @@ export function ImportSheet({
                   ) : (
                     <PinIcon className="h-3.5 w-3.5" />
                   )}
-                  {item.kind}
+                  {item.kind === "idea" ? "activity" : item.kind}
                 </span>
                 <span className="block text-sm font-bold break-words text-[var(--ink)]">{item.title}</span>
                 {item.kind === "flight" ? (

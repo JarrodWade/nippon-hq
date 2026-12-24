@@ -28,7 +28,7 @@ const TABLES: Record<Entity, { table: string; columns: string[] }> = {
     table: "ideas",
     columns: [
       "trip_id", "city_id", "category", "title", "area", "notes", "url", "map_url", "reservation_url", "ticket_url",
-      "confirmation_image_id", "documents", "day", "start_time", "sort_order", "is_sample", "created_by", ...COMMON,
+      "confirmation_image_id", "documents", "day", "start_time", "sort_order", "is_sample", "needs_type_review", "created_by", ...COMMON,
     ],
   },
   flight: {
@@ -51,7 +51,7 @@ const NOUN: Record<Entity, string> = {
   trip: "trip",
   city: "city",
   stay: "hotel",
-  idea: "idea",
+  idea: "activity",
   vote: "vote",
   flight: "flight",
 };

@@ -89,8 +89,30 @@ export const staySchema = z.object({
 });
 export type Stay = z.infer<typeof staySchema>;
 
-export const ideaCategorySchema = z.enum(["food", "coffee", "sight", "activity", "travel", "reminder"]);
-export type IdeaCategory = z.infer<typeof ideaCategorySchema>;
+export const IDEA_CATEGORY_VALUES = ["food", "coffee", "sites", "events", "travel"] as const;
+export type IdeaCategory = (typeof IDEA_CATEGORY_VALUES)[number];
+
+const LEGACY_IDEA_CATEGORIES: Record<string, IdeaCategory> = {
+  sight: "sites",
+  activity: "events",
+  reminder: "events",
+};
+
+/** Map retired type names so old rows and imports still load. */
+export function normalizeIdeaCategory(value: unknown): { category: IdeaCategory; needsTypeReview: boolean } {
+  if (typeof value === "string" && (IDEA_CATEGORY_VALUES as readonly string[]).includes(value)) {
+    return { category: value as IdeaCategory, needsTypeReview: false };
+  }
+  if (typeof value === "string" && value in LEGACY_IDEA_CATEGORIES) {
+    return { category: LEGACY_IDEA_CATEGORIES[value]!, needsTypeReview: value === "reminder" };
+  }
+  return { category: "events", needsTypeReview: true };
+}
+
+export const ideaCategorySchema = z.preprocess(
+  (value) => (value == null ? value : normalizeIdeaCategory(value).category),
+  z.enum(IDEA_CATEGORY_VALUES),
+);
 
 /**
  * Everything that goes in a city. `day` null means it sits in the city's backlog.
@@ -117,6 +139,7 @@ export const ideaSchema = z.object({
   createdBy: z.string().nullable(),
   updatedBy: z.string().nullable(),
   isSample: z.boolean(),
+  needsTypeReview: z.boolean(),
 });
 export type Idea = z.infer<typeof ideaSchema>;
 

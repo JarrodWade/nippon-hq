@@ -256,7 +256,7 @@ export function ChatView() {
             <p className="mt-1 text-sm text-[var(--ink-muted)]">
               {archiveOpen
                 ? "This trip has no saved group chat from before private chats."
-                : "Ask about a city, add an idea, or log an expense below."}
+                : "Ask about a city, add an activity, or log an expense below."}
             </p>
           </div>
         ) : (

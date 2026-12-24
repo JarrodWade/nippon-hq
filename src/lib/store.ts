@@ -6,7 +6,7 @@ import { memberHasNotesToken } from "./notes-tokens";
 import { currentTripId, currentUser } from "./trip-context";
 import { listTripMembers } from "./trips";
 
-const WELCOME = "Welcome to Nippon HQ. Ask about a city, add an idea, or send a receipt when you have one.";
+const WELCOME = "Welcome to Nippon HQ. Ask about a city, add an activity, or send a receipt when you have one.";
 
 const MESSAGE_SELECT = `select m.id, m.author_id, mem.name as author_name, m.role, m.text, m.image_id, m.expense_id, m.actions, m.is_demo, m.created_at::text
          from chat_messages m
