@@ -131,7 +131,7 @@ export function DateStrip({
             onClick={() => onPick(day)}
             className={`flex min-h-[56px] min-w-[48px] shrink-0 flex-col items-center justify-center rounded-2xl border px-2 py-1.5 tabular-nums transition active:scale-[0.97] ${
               active
-                ? "border-black/60 bg-[#FFFFFF] font-bold text-[#000000] dark:border-black/15"
+                ? "border-black/60 bg-[#FFFFFF] font-bold text-[#000000]"
                 : "border-white/[0.08] bg-[#1C1C1E] text-white"
             } ${isToday && !active ? "ring-1 ring-[var(--tokyo)]" : ""}`}
           >

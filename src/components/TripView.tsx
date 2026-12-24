@@ -40,7 +40,6 @@ import { BedIcon, CategoryIcon, PinIcon, PlaneIcon, PlusIcon, SectionLabel, Trai
 import { StayEditor, type StayEditorState } from "./StayEditor";
 import { CategoryBubbles, type CategoryBubbleId } from "./CategoryBubbles";
 import { SafariHomeScreenHint } from "./TripShell";
-import { ShinkansenIcon } from "./icons/JapanUIElements";
 import { useTrip } from "./TripProvider";
 
 const WHOLE = "whole";
