@@ -29,8 +29,8 @@ export function DocumentsFolder({
   const unmatched = bootstrap?.unmatchedMail.length ?? 0;
 
   return (
-    <section className="mt-4">
-      <div className="flex items-center justify-between gap-2">
+    <section className="mt-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+      <div className="flex items-center gap-2">
         <div className="flex min-h-[44px] min-w-0 flex-1 items-center justify-between gap-2">
           <SectionLabel icon={<FolderIcon />}>Documents</SectionLabel>
           <span className="text-xs font-semibold text-[var(--ink-muted)]">
@@ -62,7 +62,7 @@ export function DocumentsFolder({
             if (!requireMember()) return;
             setAddOpen(true);
           }}
-          className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-[var(--tokyo)] text-white"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-full text-[var(--tokyo)]"
         >
           <PlusIcon className="h-6 w-6" />
         </button>
@@ -103,16 +103,14 @@ function DocumentEntries({ documents }: { documents: TripFolderDocument[] }) {
     }
   };
 
-  if (rows.length === 0) {
-    return <p className="mt-2 text-sm text-[var(--ink-muted)]">No documents yet.</p>;
-  }
+  if (rows.length === 0) return null;
 
   return (
-    <div className="mt-2">
+    <div className="mt-1 border-t border-[var(--border)] pt-1">
       {err ? <p className="mb-2 text-sm text-[var(--danger)]">{err}</p> : null}
-      <ul className="space-y-2">
+      <ul>
         {rows.map((doc) => (
-          <li key={doc.id} className="flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+          <li key={doc.id} className="flex items-center gap-3 py-1">
             <span className="w-12 shrink-0 text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
               {documentTypeLabel(doc)}
             </span>
@@ -129,13 +127,11 @@ function DocumentEntries({ documents }: { documents: TripFolderDocument[] }) {
               ) : (
                 <span className="block truncate text-sm font-semibold text-[var(--ink)]">{doc.name}</span>
               )}
-              <span className="block truncate text-xs text-[var(--ink-muted)]">
-                {doc.status === "waiting"
-                  ? "Waiting for review"
-                  : doc.attachedLabel
-                    ? `On ${doc.attachedLabel}`
-                    : "In Documents"}
-              </span>
+              {doc.status === "waiting" || doc.attachedLabel ? (
+                <span className="block truncate text-xs text-[var(--ink-muted)]">
+                  {doc.status === "waiting" ? "Waiting for review" : `On ${doc.attachedLabel}`}
+                </span>
+              ) : null}
             </span>
             <button
               type="button"
