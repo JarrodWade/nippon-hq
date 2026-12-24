@@ -347,7 +347,7 @@ export function ImportSheet({
   return (
     <ModalSheet
       open
-      title={reviewingFolder ? "Review documents" : "Import"}
+      title={reviewingFolder ? "Review documents" : "Add documents"}
       subtitle={
         reviewingFolder
           ? "Save each booking on the trip. The file stays in Documents under Stay, Flight, or Activity."
@@ -399,13 +399,13 @@ export function ImportSheet({
               {exportFile ? "Replace WhatsApp export" : "Add a WhatsApp export"}
             </button>
             <label className="relative flex min-h-[48px] w-full cursor-pointer items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-bold text-[var(--ink)]">
-              {preparing ? "Preparing files..." : "Import Document"}
+              {preparing ? "Preparing files..." : "Add files"}
               <input
                 type="file"
                 accept={IMPORT_ACCEPT}
                 multiple
                 disabled={preparing || busy}
-                aria-label="Import Document"
+                aria-label="Add files"
                 className="absolute inset-0 cursor-pointer opacity-0"
                 onChange={(e) => {
                   const selected = e.target.files;

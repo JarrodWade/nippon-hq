@@ -6,6 +6,7 @@ import { newId } from "./ids";
 import { sniffImage, sniffPdf } from "./photos";
 import { fetchReceivedAttachments, fetchReceivedEmail, type ReceivedAttachment } from "./resend-receiving";
 import { runWithTrip } from "./trip-context";
+import { attachTripDocumentIfClear } from "./document-attach";
 import { addTripEmail, addTripFile, WAITING_DOCUMENT_MAX } from "./trip-documents";
 import { getTripMembership, listTripsForUser } from "./trips";
 
@@ -192,9 +193,12 @@ async function placeOnTrip(
   if (Number(waiting[0]?.n ?? 0) + needed > WAITING_DOCUMENT_MAX) return false;
   try {
     await runWithTrip({ tripId, user: member, role: membership.role }, async () => {
-      await addTripEmail({ name, text: `Subject: ${name}\n\n${body}` });
+      const actor = { name: member.name, via: "app" as const };
+      const email = await addTripEmail({ name, text: `Subject: ${name}\n\n${body}` });
+      await attachTripDocumentIfClear(email.id, actor);
       for (const file of files) {
-        await addTripFile({ bytes: file.bytes, mime: file.mime, name: file.name });
+        const saved = await addTripFile({ bytes: file.bytes, mime: file.mime, name: file.name });
+        await attachTripDocumentIfClear(saved.id, actor);
       }
     });
     return true;

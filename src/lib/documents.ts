@@ -57,3 +57,10 @@ export function documentsFromInput(
 export function isImageDocument(doc: TripDocument): boolean {
   return doc.mime.startsWith("image/");
 }
+
+export function documentTypeLabel(doc: { kind?: string; mime: string }): string {
+  if (doc.kind === "email" || doc.mime === "text/plain" || doc.mime === "message/rfc822") return "Email";
+  if (doc.mime === "application/pdf") return "PDF";
+  if (doc.mime.startsWith("image/")) return "Photo";
+  return "File";
+}

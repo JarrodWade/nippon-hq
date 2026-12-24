@@ -405,7 +405,6 @@ export function TripView() {
   const [stayEditor, setStayEditor] = useState<StayEditorState>({ open: false });
   const [ideaEditor, setIdeaEditor] = useState<IdeaEditorState>({ open: false });
   const [flightEditor, setFlightEditor] = useState<FlightEditorState>({ open: false });
-  const [importOpen, setImportOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [unmatchedOpen, setUnmatchedOpen] = useState(false);
   const reviewPrompted = useRef(false);
@@ -711,16 +710,6 @@ export function TripView() {
               >
                 Add city
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!requireMember()) return;
-                  setImportOpen(true);
-                }}
-                className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--border)] px-3 text-sm font-bold text-[var(--ink)]"
-              >
-                Import
-              </button>
             </div>
           </div>
           <div className="mt-1 flex items-center justify-between gap-2">
@@ -986,7 +975,6 @@ export function TripView() {
       <StayEditor state={stayEditor} onClose={() => setStayEditor({ open: false })} />
       <IdeaEditor state={ideaEditor} cities={cities} onClose={() => setIdeaEditor({ open: false })} />
       <FlightEditor state={flightEditor} onClose={() => setFlightEditor({ open: false })} />
-      <ImportSheet open={importOpen} cities={cities} onClose={() => setImportOpen(false)} />
       <UnmatchedMailSheet
         open={unmatchedOpen}
         mail={unmatchedMail}
