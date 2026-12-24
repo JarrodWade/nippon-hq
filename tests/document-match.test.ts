@@ -52,7 +52,8 @@ const flight: Flight = {
 const idea: Idea = {
   id: "idea-planets",
   cityId: tokyo.id,
-  category: "activity",
+  category: "events",
+  needsTypeReview: false,
   title: "teamLab Planets",
   area: "",
   notes: "",

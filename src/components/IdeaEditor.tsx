@@ -160,7 +160,7 @@ export function IdeaEditor({
           { method: "PATCH", body: JSON.stringify(body) },
         );
         upsertIdeaLocal(res.idea);
-        toastUndo("Idea updated", res.changeId);
+        toastUndo("Activity updated", res.changeId);
       } else {
         const res = await apiJson<{ idea: Idea; changeId: number | null }>("/api/ideas", {
           method: "POST",
@@ -172,7 +172,7 @@ export function IdeaEditor({
       onClose();
       void refresh();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Could not save idea.");
+      setErr(error instanceof Error ? error.message : "Could not save activity.");
     } finally {
       setSaving(false);
     }
@@ -191,7 +191,7 @@ export function IdeaEditor({
       toastUndo(`Removed ${idea.title}`, res.changeId);
       void refresh();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Could not remove idea.");
+      setErr(error instanceof Error ? error.message : "Could not remove activity.");
     } finally {
       setDeleting(false);
     }
@@ -200,7 +200,7 @@ export function IdeaEditor({
   return (
     <ModalSheet
       open={state.open}
-      title={creating ? "Add a place" : "Idea"}
+      title={creating ? "Add an activity" : "Activity"}
       icon={
         city && cityTheme && day != null ? (
           <DayStationBadge dayNumber={day} cityCode={cityTheme.code} colorVar={cityTheme.cssVar} size={36} />
@@ -220,7 +220,7 @@ export function IdeaEditor({
         ) : null}
 
         <FormGroup
-          title="Place"
+          title="Activity"
           icon={<PinIcon className="h-3.5 w-3.5" />}
           mark={city ? <CityLineMark name={city.name} /> : undefined}
         >
@@ -280,6 +280,9 @@ export function IdeaEditor({
             <CategoryIcon category={category} className="h-3.5 w-3.5 text-[var(--ink)]" />
             Category
           </span>
+          {idea?.needsTypeReview ? (
+            <p className="mb-1.5 px-1 text-xs text-[var(--ink-muted)]">This type needs a review. Pick Food, Coffee, Sites, Events, or Travel.</p>
+          ) : null}
           <div className="flex flex-wrap gap-1.5">
             {IDEA_CATEGORIES.map((cat) => (
               <button

@@ -19,7 +19,7 @@ export async function GET(request: Request) {
         [tripId],
       )
     ).map((r) => r.row);
-    for (const table of ["cities", "stays", "ideas", "flights", "expenses", "change_sets"] as const) {
+    for (const table of ["cities", "stays", "ideas", "flights", "trains", "expenses", "change_sets"] as const) {
       copy[table] = (
         await sql<{ row: unknown }>(`select to_jsonb(t) as row from ${table} t where t.trip_id = $1 order by t.id`, [tripId])
       ).map((r) => r.row);

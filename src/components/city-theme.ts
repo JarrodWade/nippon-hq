@@ -57,10 +57,9 @@ export function getCityTheme(city: string): CityLineTheme {
 export const IDEA_CATEGORIES: { value: IdeaCategory; label: string }[] = [
   { value: "food", label: "Food" },
   { value: "coffee", label: "Coffee" },
-  { value: "sight", label: "Sight" },
-  { value: "activity", label: "Activity" },
+  { value: "sites", label: "Sites" },
+  { value: "events", label: "Events" },
   { value: "travel", label: "Travel" },
-  { value: "reminder", label: "Reminder" },
 ];
 
 export function categoryLabel(category: IdeaCategory): string {

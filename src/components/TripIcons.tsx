@@ -109,15 +109,6 @@ export function FolderIcon({ className }: IconProps) {
   );
 }
 
-export function BellIcon({ className }: IconProps) {
-  return (
-    <Svg className={className}>
-      <path d="M6 16h12l-1.2-2.2A6 6 0 0 1 16 10a4 4 0 1 0-8 0 6 6 0 0 1-.8 3.8z" />
-      <path d="M10 18a2 2 0 0 0 4 0" />
-    </Svg>
-  );
-}
-
 export function PlusIcon({ className }: IconProps) {
   return (
     <Svg className={className}>
@@ -129,9 +120,8 @@ export function PlusIcon({ className }: IconProps) {
 export function CategoryIcon({ category, className }: { category: IdeaCategory; className?: string }) {
   if (category === "food") return <ForkIcon className={className} />;
   if (category === "coffee") return <CupIcon className={className} />;
-  if (category === "sight") return <LandmarkIcon className={className} />;
+  if (category === "sites") return <LandmarkIcon className={className} />;
   if (category === "travel") return <TrainIcon className={className} />;
-  if (category === "reminder") return <BellIcon className={className} />;
   return <TicketIcon className={className} />;
 }
 

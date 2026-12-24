@@ -1,14 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
-import type { City, ImportItem, TripFolderDocument } from "@/lib/contract";
+import type { City, ImportItem, Train, TripFolderDocument } from "@/lib/contract";
 import { findCity, mentionedCity } from "@/lib/city-match";
 import { sameFlightBooking } from "@/lib/flight-display";
 import { isCalendarDate } from "@/lib/dates";
 import { categoryForImportItems } from "@/lib/document-category";
+import { overnightArriveDate, sameTrainBooking } from "@/lib/train-display";
+import { trainDateFromWhen, trainTimeFromWhen } from "@/lib/train-import";
 import { apiJson } from "./api";
 import { isPdfFile, prepareReceiptPhoto } from "./photo";
-import { BedIcon, PinIcon, PlaneIcon } from "./TripIcons";
+import { BedIcon, PinIcon, PlaneIcon, TrainIcon } from "./TripIcons";
 import { ModalSheet } from "./StationBadge";
 import { useTrip } from "./TripProvider";
 
@@ -229,6 +231,7 @@ export function ImportSheet({
     try {
       let lastChange: number | null = null;
       const existingFlights = [...(bootstrap?.flights ?? [])];
+      const existingTrains = [...(bootstrap?.trains ?? [])];
       const selected = items.filter((_, index) => picked[index]);
       for (const [index, item] of items.entries()) {
         if (!picked[index]) continue;
@@ -297,6 +300,62 @@ export function ImportSheet({
             }),
           });
           lastChange = res.changeId;
+        } else if (item.kind === "train") {
+          const origin = item.fromPlace || item.title;
+          const destination = item.toPlace || "TBD";
+          const date = trainDateFromWhen(item.departAt) ?? calendarOrNull(item.checkIn);
+          const departTime = trainTimeFromWhen(item.departAt);
+          const arriveTime = trainTimeFromWhen(item.arriveAt);
+          const arriveDate = trainDateFromWhen(item.arriveAt) ?? overnightArriveDate(date, departTime, arriveTime);
+          const duplicate = existingTrains.some((train) =>
+            sameTrainBooking(train, {
+              origin,
+              destination,
+              date,
+              trainNumber: item.trainNumber,
+              confirmation: item.confirmation,
+            }),
+          );
+          if (duplicate) continue;
+          const res = await apiJson<{ changeId: number | null }>("/api/trains", {
+            method: "POST",
+            body: JSON.stringify({
+              origin,
+              destination,
+              date,
+              departTime,
+              arriveTime,
+              arriveDate,
+              seat: item.seat ?? "",
+              trainName: item.trainName ?? "",
+              trainNumber: item.trainNumber ?? "",
+              car: item.car ?? "",
+              confirmation: item.confirmation ?? "",
+              confirmationUrl: item.url && /^https?:\/\//i.test(item.url) ? item.url : null,
+              travelers: item.travelers ?? "",
+              notes: item.notes,
+            }),
+          });
+          lastChange = res.changeId;
+          existingTrains.push({
+            id: "pending",
+            origin,
+            destination,
+            date,
+            departTime,
+            arriveTime,
+            arriveDate,
+            seat: item.seat ?? "",
+            trainName: item.trainName ?? "",
+            trainNumber: item.trainNumber ?? "",
+            car: item.car ?? "",
+            confirmation: item.confirmation ?? "",
+            confirmationUrl: null,
+            documents: [],
+            notes: item.notes,
+            travelers: item.travelers ?? "",
+            updatedBy: null,
+          } satisfies Train);
         } else {
           const city =
             (item.city ? findCity(cities, item.city) : null) ||
@@ -306,7 +365,7 @@ export function ImportSheet({
             method: "POST",
             body: JSON.stringify({
               cityId: city?.id ?? null,
-              category: item.category ?? "activity",
+              category: item.category ?? "events",
               title: item.title.slice(0, 200),
               area: item.area ?? "",
               notes: item.notes,
@@ -350,7 +409,7 @@ export function ImportSheet({
       title={reviewingFolder ? "Review documents" : "Add documents"}
       subtitle={
         reviewingFolder
-          ? "Save each booking on the trip. The file stays in Documents under Stay, Flight, or Activity."
+          ? "Save each booking on the trip. The file stays in Documents under Stay, Flight, Train, or Activity."
           : "Paste a confirmation or WhatsApp chat, or add an export, photos, or PDFs, then review before saving. Files stay in Documents."
       }
       onClose={onClose}
@@ -380,7 +439,7 @@ export function ImportSheet({
                 if (exportFile) setExportFile(null);
               }}
               rows={6}
-              placeholder="Hotel confirmation, flight, places, email, or a WhatsApp export"
+              placeholder="Hotel confirmation, flight, train ticket, activities, email, or a WhatsApp export"
               className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base"
             />
             <input
@@ -493,16 +552,31 @@ export function ImportSheet({
                     <PlaneIcon className="h-3.5 w-3.5" />
                   ) : item.kind === "hotel" ? (
                     <BedIcon className="h-3.5 w-3.5" />
+                  ) : item.kind === "train" ? (
+                    <TrainIcon className="h-3.5 w-3.5" />
                   ) : (
                     <PinIcon className="h-3.5 w-3.5" />
                   )}
-                  {item.kind}
+                  {item.kind === "idea" ? "activity" : item.kind}
                 </span>
                 <span className="block text-sm font-bold break-words text-[var(--ink)]">{item.title}</span>
                 {item.kind === "flight" ? (
                   <span className="block text-xs text-[var(--ink-muted)]">
                     {[item.fromPlace, item.toPlace].filter(Boolean).join(" to ")}
                     {item.departAt ? ` · ${item.departAt}` : ""}
+                  </span>
+                ) : item.kind === "train" ? (
+                  <span className="block text-xs text-[var(--ink-muted)]">
+                    {[
+                      [item.fromPlace, item.toPlace].filter(Boolean).join(" to "),
+                      trainDateFromWhen(item.departAt),
+                      [trainTimeFromWhen(item.departAt), trainTimeFromWhen(item.arriveAt)].filter(Boolean).join(" → "),
+                      item.car ? `Car ${item.car}` : "",
+                      item.seat ? `Seat ${item.seat}` : "",
+                      item.confirmation,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </span>
                 ) : (
                   <span className="block text-xs text-[var(--ink-muted)]">

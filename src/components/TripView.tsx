@@ -2,8 +2,9 @@
 
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { City, Idea, IdeaCategory, Stay } from "@/lib/contract";
+import type { City, Idea, IdeaCategory, Stay, Train } from "@/lib/contract";
 import { googleMapsSearchUrl } from "@/lib/places/links";
+import { formatTrainLeg, trainsOnDay } from "@/lib/train-display";
 import { cityForDate, dayDate, nearestCity, stayOnDay, staysOnDay, todayForTrip } from "@/lib/trip-day";
 import { apiJson } from "./api";
 import {
@@ -28,11 +29,12 @@ import { DocumentThumbs } from "./DocumentAttach";
 import { DocumentsFolder } from "./DocumentsFolder";
 import { UnmatchedMailSheet } from "./UnmatchedMailSheet";
 import { FlightEditor, type FlightEditorState } from "./FlightEditor";
+import { TrainEditor, type TrainEditorState } from "./TrainEditor";
 import { MemberAvatar } from "./MemberAvatar";
 import { HopLine } from "./HopLine";
 import { ImportSheet } from "./ImportSheet";
 import { DayStationBadge, ModalSheet, SafeLinkedText } from "./StationBadge";
-import { BedIcon, CategoryIcon, PinIcon, PlaneIcon, PlusIcon, SectionLabel } from "./TripIcons";
+import { BedIcon, CategoryIcon, PinIcon, PlaneIcon, PlusIcon, SectionLabel, TrainIcon } from "./TripIcons";
 import { StayEditor, type StayEditorState } from "./StayEditor";
 import { CategoryBubbles, type CategoryBubbleId } from "./CategoryBubbles";
 import { SafariHomeScreenHint } from "./TripShell";
@@ -88,67 +90,6 @@ function Chevron({ open }: { open: boolean }) {
   );
 }
 
-function CompactVotes({ idea }: { idea: Idea }) {
-  const { requireMember, upsertIdeaLocal, showToast } = useTrip();
-  const [busy, setBusy] = useState(false);
-
-  const vote = async (clicked: -1 | 1) => {
-    if (!requireMember() || busy) return;
-    const next: -1 | 0 | 1 = idea.myVote === clicked ? 0 : clicked;
-    const optimistic: Idea = { ...idea, myVote: next, score: idea.score - idea.myVote + next };
-    upsertIdeaLocal(optimistic);
-    setBusy(true);
-    try {
-      const res = await apiJson<{ idea: Idea }>(`/api/ideas/${encodeURIComponent(idea.id)}/vote`, {
-        method: "PUT",
-        body: JSON.stringify({ vote: next }),
-      });
-      upsertIdeaLocal(res.idea);
-    } catch (err) {
-      upsertIdeaLocal(idea);
-      showToast(err instanceof Error ? err.message : "Could not save vote.", { tone: "error" });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="flex shrink-0 items-center gap-0.5">
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => void vote(1)}
-        aria-label={`Vote for ${idea.title}`}
-        aria-pressed={idea.myVote === 1}
-        className={`inline-flex h-11 w-11 items-center justify-center rounded-xl ${
-          idea.myVote === 1 ? "bg-[var(--tokyo)] text-white" : "text-[var(--ink-muted)]"
-        }`}
-      >
-        <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
-          <path d="M18 15l-6-6-6 6" />
-        </svg>
-      </button>
-      <span className="min-w-[1.25rem] text-center text-xs font-bold tabular-nums text-[var(--ink)]">
-        {idea.score > 0 ? `+${idea.score}` : idea.score}
-      </span>
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => void vote(-1)}
-        aria-label={`Vote against ${idea.title}`}
-        aria-pressed={idea.myVote === -1}
-        className={`inline-flex h-11 w-11 items-center justify-center rounded-xl ${
-          idea.myVote === -1 ? "bg-[var(--ink)] text-[var(--bg)]" : "text-[var(--ink-muted)]"
-        }`}
-      >
-        <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
-          <path d="M6 9l6 6 6-6" />
-        </svg>
-      </button>
-    </div>
-  );
-}
-
 function PlaceControl({
   idea,
   city,
@@ -175,7 +116,7 @@ function PlaceControl({
       setOpen(false);
       void refresh();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Could not move idea.", { tone: "error" });
+      showToast(err instanceof Error ? err.message : "Could not move activity.", { tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -247,10 +188,9 @@ function IdeaRow({
   const ticketHref = safeHttpUrl(idea.ticketUrl);
   return (
     <article className="rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)] p-3">
-      <div className="flex items-start gap-2">
-        <button type="button" onClick={onOpen} className="min-h-[44px] min-w-0 flex-1 text-left">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
+      <button type="button" onClick={onOpen} className="min-h-[44px] w-full text-left">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ink-muted)]">
               <CategoryIcon category={idea.category} className="h-3.5 w-3.5" />
               {categoryLabel(idea.category)}
@@ -260,16 +200,19 @@ function IdeaRow({
                 Sample
               </span>
             ) : null}
-            </div>
-            {idea.startTime ? (
-              <span className="shrink-0 text-xs font-bold tabular-nums text-[var(--ink)]">{idea.startTime}</span>
+            {idea.needsTypeReview ? (
+              <span className="rounded-md border border-[var(--amber-border)] bg-[var(--amber-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--amber-ink)]">
+                Review type
+              </span>
             ) : null}
           </div>
-          <h3 className="mt-0.5 text-[15px] font-bold leading-snug text-[var(--ink)]">{idea.title}</h3>
-          {idea.area ? <p className="mt-0.5 text-xs text-[var(--ink-muted)]">{idea.area}</p> : null}
-        </button>
-        <CompactVotes idea={idea} />
-      </div>
+          {idea.startTime ? (
+            <span className="shrink-0 text-xs font-bold tabular-nums text-[var(--ink)]">{idea.startTime}</span>
+          ) : null}
+        </div>
+        <h3 className="mt-0.5 text-[15px] font-bold leading-snug text-[var(--ink)]">{idea.title}</h3>
+        {idea.area ? <p className="mt-0.5 text-xs text-[var(--ink-muted)]">{idea.area}</p> : null}
+      </button>
       <div className="mt-1 flex flex-wrap items-center gap-2">
         <PlaceControl idea={idea} city={city} />
         {mapHref ? (
@@ -346,6 +289,36 @@ function DayHotelLine({
   );
 }
 
+function DayTrainLine({
+  train,
+  colorVar,
+  onOpen,
+}: {
+  train: Train;
+  colorVar?: string;
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="w-full rounded-xl border px-2.5 py-2 text-left"
+      style={{
+        borderColor: colorVar ?? "var(--rail-teal)",
+        background: "color-mix(in srgb, var(--rail-teal) 14%, var(--surface))",
+      }}
+    >
+      <p className="text-[11px] font-extrabold uppercase tracking-wide" style={{ color: colorVar ?? "var(--rail-teal)" }}>
+        Train
+      </p>
+      <p className="mt-0.5 flex items-center gap-1.5 text-sm font-extrabold text-[var(--ink)]">
+        <TrainIcon className="h-3.5 w-3.5" />
+        {formatTrainLeg(train)}
+      </p>
+    </button>
+  );
+}
+
 export function TripView() {
   const params = useParams<{ tripId: string }>();
   const tripId = params.tripId;
@@ -367,6 +340,7 @@ export function TripView() {
   const stays = bootstrap?.stays ?? [];
   const members = bootstrap?.members ?? [];
   const ideas = bootstrap?.ideas ?? [];
+  const trains = bootstrap?.trains ?? [];
   const documents = bootstrap?.documents ?? [];
   const waitingDocuments = documents.filter((doc) => doc.status === "waiting");
   const unmatchedMail = bootstrap?.unmatchedMail ?? [];
@@ -405,6 +379,7 @@ export function TripView() {
   const [stayEditor, setStayEditor] = useState<StayEditorState>({ open: false });
   const [ideaEditor, setIdeaEditor] = useState<IdeaEditorState>({ open: false });
   const [flightEditor, setFlightEditor] = useState<FlightEditorState>({ open: false });
+  const [trainEditor, setTrainEditor] = useState<TrainEditorState>({ open: false });
   const [reviewOpen, setReviewOpen] = useState(false);
   const [unmatchedOpen, setUnmatchedOpen] = useState(false);
   const reviewPrompted = useRef(false);
@@ -482,7 +457,7 @@ export function TripView() {
       toastUndo(`Added ${res.idea.title}`, res.changeId);
       void refresh();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Could not add idea.", { tone: "error" });
+      showToast(err instanceof Error ? err.message : "Could not add activity.", { tone: "error" });
     } finally {
       setAdding(false);
     }
@@ -557,7 +532,7 @@ export function TripView() {
 
         <form onSubmit={(e) => void quickAdd(e)} className="mt-2">
           <label htmlFor="quick-idea" className="block text-sm font-semibold text-[var(--ink)]">
-            Add an idea
+            Add an activity
           </label>
           <p className="mt-0.5 text-xs text-[var(--ink-muted)]">Search a place or type a title, then save it.</p>
           <div className="mt-1.5 flex gap-2">
@@ -566,7 +541,7 @@ export function TripView() {
               type="text"
               value={quickTitle}
               onChange={(e) => setQuickTitle(e.target.value)}
-              placeholder="Search a place or add an idea"
+              placeholder="Search a place or add an activity"
               autoComplete="off"
               className="min-h-[46px] min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
             />
@@ -590,7 +565,7 @@ export function TripView() {
               });
             }}
           />
-          <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Category for the new idea">
+          <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Category for the new activity">
             {IDEA_CATEGORIES.map((cat) => (
               <button
                 key={cat.value}
@@ -633,7 +608,7 @@ export function TripView() {
 
         {filteredBacklog.length === 0 ? (
           <p className="mt-3 text-sm text-[var(--ink-muted)]">
-            {backlog.length === 0 ? "Nothing in the backlog yet." : "No ideas in this category."}
+            {backlog.length === 0 ? "Nothing in the backlog yet." : "No activities in this category."}
           </p>
         ) : (
           <div className="mt-3 space-y-2">
@@ -709,6 +684,13 @@ export function TripView() {
                 className="inline-flex min-h-[44px] items-center rounded-full bg-[var(--ink)] px-3.5 text-sm font-bold text-[var(--bg)]"
               >
                 Add city
+              </button>
+              <button
+                type="button"
+                onClick={() => router.push(`/trips/${tripId}/trains`)}
+                className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--border)] px-3 text-sm font-bold text-[var(--ink)]"
+              >
+                Trains
               </button>
             </div>
           </div>
@@ -834,6 +816,7 @@ export function TripView() {
                       const dayIdeas = cityIdeas.filter((idea) => idea.day === n);
                       const date = dayDate(selectedCity.startDate, n);
                       const hotels = staysOnDay(cityStays, selectedCity.id, date);
+                      const dayTrains = trainsOnDay(trains, selectedCity, date, cities);
                       const transfer = hotels.some((entry) => entry.leaving) && hotels.some((entry) => entry.arriving);
                       const weatherLine = dayForecastLabel(forecast, date);
                       const open = !collapsedDays.has(n);
@@ -869,7 +852,11 @@ export function TripView() {
                               ) : null}
                               {!open ? (
                                 <p className="text-xs text-[var(--ink-muted)]">
-                                  {dayIdeas.length === 0 ? "No stops" : `${dayIdeas.length} ${dayIdeas.length === 1 ? "stop" : "stops"}`}
+                                  {dayTrains.length > 0
+                                    ? dayTrains.map((train) => `${train.origin} to ${train.destination}`).join(" · ")
+                                    : dayIdeas.length === 0
+                                      ? "No stops"
+                                      : `${dayIdeas.length} ${dayIdeas.length === 1 ? "stop" : "stops"}`}
                                 </p>
                               ) : null}
                             </div>
@@ -889,6 +876,21 @@ export function TripView() {
                                     arriving={entry.arriving}
                                     transfer={transfer}
                                     colorVar={theme?.cssVar}
+                                  />
+                                ))}
+                              </div>
+                            ) : null}
+                            {dayTrains.length > 0 ? (
+                              <div className="mt-2 space-y-1.5">
+                                {dayTrains.map((train) => (
+                                  <DayTrainLine
+                                    key={train.id}
+                                    train={train}
+                                    colorVar={theme?.cssVar}
+                                    onOpen={() => {
+                                      if (!requireMember()) return;
+                                      setTrainEditor({ open: true, train });
+                                    }}
                                   />
                                 ))}
                               </div>
@@ -975,6 +977,7 @@ export function TripView() {
       <StayEditor state={stayEditor} onClose={() => setStayEditor({ open: false })} />
       <IdeaEditor state={ideaEditor} cities={cities} onClose={() => setIdeaEditor({ open: false })} />
       <FlightEditor state={flightEditor} onClose={() => setFlightEditor({ open: false })} />
+      <TrainEditor state={trainEditor} onClose={() => setTrainEditor({ open: false })} />
       <UnmatchedMailSheet
         open={unmatchedOpen}
         mail={unmatchedMail}
@@ -1017,6 +1020,18 @@ export function TripView() {
             onClick={() => {
               if (!requireMember()) return;
               setAddChoiceOpen(false);
+              setTrainEditor({ open: true });
+            }}
+            className="flex min-h-[48px] items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
+          >
+            <TrainIcon className="h-4 w-4" />
+            Train
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!requireMember()) return;
+              setAddChoiceOpen(false);
               setStayEditor({ open: true, mode: "create", city: selectedCity });
             }}
             className="flex min-h-[48px] items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
@@ -1034,7 +1049,7 @@ export function TripView() {
             className="flex min-h-[48px] items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
           >
             <PinIcon className="h-4 w-4" />
-            Place
+            Activity
           </button>
         </div>
       </ModalSheet>

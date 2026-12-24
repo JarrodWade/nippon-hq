@@ -109,7 +109,7 @@ export async function demoReply(input: {
     }
     try {
       const created = await createIdea(
-        { cityId: city.id, category: "activity", title, day, notes: "" },
+        { cityId: city.id, category: "events", title, day, notes: "" },
         { name: input.me, via: "assistant" },
       );
       const where = day ? `Day ${day} in ${cityLabel(cities, city)}` : cityLabel(cities, city);
@@ -152,7 +152,7 @@ export async function demoReply(input: {
 
   const planned = /\b(what's planned|whats planned|what is planned|planned in|plan in)\b/.test(lower);
   const named = mentionedCity(cities, text);
-  if (planned || named || /\b(itinerary|plan|schedule|ideas)\b/.test(lower)) {
+  if (planned || named || /\b(itinerary|plan|schedule|ideas|activities)\b/.test(lower)) {
     if (named) {
       return {
         text: plannedText(named, await listIdeas(null), await listStays()),
@@ -174,7 +174,7 @@ export async function demoReply(input: {
   }
 
   return {
-    text: "Demo mode is on. I can say what's planned in a city, add or remove an idea, check the weather, or draft an expense from a note like “I covered ¥9,600 for ramen for me, Joel, and Robby”.",
+    text: "Demo mode is on. I can say what's planned in a city, add or remove an activity, check the weather, or draft an expense from a note like “I covered ¥9,600 for ramen for me, Joel, and Robby”.",
     expenseId: null,
     actions: [],
   };

@@ -6,7 +6,7 @@ import { memberHasNotesToken } from "./notes-tokens";
 import { currentTripId, currentUser } from "./trip-context";
 import { listTripMembers } from "./trips";
 
-const WELCOME = "Welcome to Nippon HQ. Ask about a city, add an idea, or send a receipt when you have one.";
+const WELCOME = "Welcome to Nippon HQ. Ask about a city, add an activity, or send a receipt when you have one.";
 
 const MESSAGE_SELECT = `select m.id, m.author_id, mem.name as author_name, m.role, m.text, m.image_id, m.expense_id, m.actions, m.is_demo, m.created_at::text
          from chat_messages m
@@ -165,6 +165,9 @@ export async function imageVisibleTo(imageId: string, tripId: string, userId: st
         + (select count(*) from flights f
           where f.trip_id = $2
             and exists (select 1 from jsonb_array_elements(f.documents) d where d->>'id' = $1))
+        + (select count(*) from trains t
+          where t.trip_id = $2
+            and exists (select 1 from jsonb_array_elements(t.documents) d where d->>'id' = $1))
         + (select count(*) from trip_documents d
           where d.trip_id = $2 and d.image_id = $1 and d.deleted_at is null)
       )::text as n`,
