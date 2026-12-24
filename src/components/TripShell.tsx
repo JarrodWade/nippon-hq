@@ -8,7 +8,7 @@ import { apiJson } from "./api";
 import { monthLabel } from "./city-theme";
 import { FormActions, FormGroup, FormInput, FormRow, FormSelect, iosField } from "./FormBits";
 import { HistorySheet } from "./HistorySheet";
-import { JapanStationBadge, SakuraIcon, SakuraPetal } from "./icons/JapanUIElements";
+import { JapanStationBadge, SakuraPetal } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
 import { ModalSheet, NipponLogoBadge } from "./StationBadge";
 import { TrainIcon } from "./TripIcons";
@@ -518,9 +518,7 @@ export function TripShell({ children }: { children: ReactNode }) {
                   <span className="truncate text-base font-extrabold tracking-tight text-[var(--ink)]">
                     {trip?.name ?? "Nippon HQ"}
                   </span>
-                  <span className="inline-flex shrink-0" aria-hidden="true">
-                    <SakuraIcon className="w-4 h-4 inline-block ml-1.5" />
-                  </span>
+                  <img src="/images/icon-sakura.png" alt="Sakura" className="w-4 h-4 inline-block ml-1.5 -mt-0.5 object-contain mix-blend-lighten opacity-80 select-none pointer-events-none" />
                 </div>
                 <p className="truncate text-xs tabular-nums text-[var(--ink-muted)]">{subtitle}</p>
               </div>
