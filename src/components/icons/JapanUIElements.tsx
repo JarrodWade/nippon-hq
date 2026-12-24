@@ -148,37 +148,15 @@ export const KabukiYoooPeek: React.FC<{ onClick?: () => void }> = ({ onClick }) 
     type="button"
     onClick={onClick}
     title="ヨォォォ！"
-    className="group relative inline-flex items-end gap-1.5 select-none focus:outline-none"
+    className="absolute bottom-full right-14 mb-[-1px] z-20 select-none focus:outline-none"
   >
-    <span className="mb-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wider bg-[#2C2C2E]/95 text-[#FF9F0A] border border-white/10 shadow-sm transition-transform duration-200 group-hover:-translate-y-0.5">
+    <span className="absolute top-[calc(100%+6px)] right-full mr-1.5 whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wider bg-[#2C2C2E]/95 text-[#FF9F0A] border border-white/10 shadow-sm">
       ヨォォォ!
     </span>
-    <svg
-      width="44"
-      height="36"
-      viewBox="0 0 64 52"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className="transition-transform duration-200 origin-bottom group-hover:scale-105"
-    >
-      <path
-        d="M22 14C22 6 30 2 38 3C45 4 49 9 48 15L44 18H24L22 14Z"
-        fill="#141416"
-        stroke="#FFFFFF"
-        strokeOpacity="0.2"
-        strokeWidth="1.2"
-      />
-      <path d="M18 32C18 20 24 13 34 13C44 13 49 20 49 32V52H18V32Z" fill="#F5EFE6" />
-      <path d="M18 24C20 20 22 17 24 15V31L20 34L18 24Z" fill="#141416" />
-      <path d="M49 24C47 20 45 17 43 15V31L47 34L49 24Z" fill="#141416" />
-      <path d="M23 25L31 28.5" stroke="#141416" strokeWidth="2.8" strokeLinecap="round" />
-      <path d="M44 25L36 28.5" stroke="#141416" strokeWidth="2.8" strokeLinecap="round" />
-      <path d="M23 29.5L30.5 31.5L29 34L23.5 32.5L23 29.5Z" stroke="#E60012" strokeWidth="1.4" fill="#FFFFFF" />
-      <circle cx="27.5" cy="31.5" r="1.4" fill="#141416" />
-      <path d="M44 29.5L36.5 31.5L38 34L43.5 32.5L44 29.5Z" stroke="#E60012" strokeWidth="1.4" fill="#FFFFFF" />
-      <circle cx="39.5" cy="31.5" r="1.4" fill="#141416" />
-      <path d="M33.5 29V39L31 40.5" stroke="#141416" strokeWidth="1.4" strokeLinecap="round" />
-      <path d="M25 45.5C29 43.5 38 43.5 42 45.5" stroke="#141416" strokeWidth="2.2" strokeLinecap="round" />
-    </svg>
+    <img
+      src="/images/yooo-peek.png"
+      alt="Yooooo peek"
+      className="w-20 h-auto mix-blend-lighten select-none pointer-events-none"
+    />
   </button>
 );
