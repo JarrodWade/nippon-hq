@@ -30,7 +30,7 @@ export function DocumentsFolder({
   const unmatched = bootstrap?.unmatchedMail.length ?? 0;
 
   return (
-    <section className="relative mt-24 rounded-2xl border border-white/[0.09] bg-[#1C1C1E] px-3 py-2">
+    <section className="relative mt-14 rounded-2xl border border-white/[0.09] bg-[#1C1C1E] px-3 py-2">
       <KabukiYoooPeek onClick={() => showToast("ヨォォォ! Safe travels!")} />
       <div className="flex items-center gap-2 [--ink:#fff] [--ink-muted:#b9b9c0]">
         <div className="flex min-h-[44px] min-w-0 flex-1 items-center justify-between gap-2">
