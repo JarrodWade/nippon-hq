@@ -150,7 +150,7 @@ export const KabukiYoooPeek: React.FC<{ onClick?: () => void }> = ({ onClick }) 
     title="ヨォォォ！"
     className="absolute bottom-full right-16 mb-[-1px] z-20 translate-y-[4px] select-none focus:outline-none"
   >
-    <span className="absolute top-[calc(100%+6px)] right-full mr-1.5 whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wider bg-[#2C2C2E]/95 text-[#FF9F0A] border border-white/10 shadow-sm">
+    <span className="absolute top-[calc(100%+6px)] right-full mr-4 whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wider bg-[#2C2C2E]/95 text-[#FF9F0A] border border-white/10 shadow-sm">
       ヨォォォ!
     </span>
     <img
