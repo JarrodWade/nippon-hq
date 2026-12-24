@@ -22,9 +22,21 @@ type DocumentRow = {
   status: "waiting" | "kept" | "placed";
   category: string | null;
   created_at: string;
+  attached_kind: string | null;
+  attached_id: string | null;
+  attached_label: string | null;
 };
 
-const DOCUMENT_SELECT = `id, image_id, name, mime, kind, body, status, category, created_at::text`;
+const DOCUMENT_SELECT = `id, image_id, name, mime, kind, body, status, category, created_at::text,
+  attached_kind, attached_id, attached_label`;
+
+const ATTACHED_KINDS = ["stay", "flight", "idea", "city", "day"] as const;
+
+function attachedKind(value: string | null): TripFolderDocument["attachedKind"] {
+  return ATTACHED_KINDS.includes(value as (typeof ATTACHED_KINDS)[number])
+    ? (value as TripFolderDocument["attachedKind"])
+    : null;
+}
 
 export function folderDocumentFromRow(row: DocumentRow, includeBody = false): TripFolderDocument {
   return {
@@ -37,6 +49,9 @@ export function folderDocumentFromRow(row: DocumentRow, includeBody = false): Tr
     imageId: row.image_id,
     body: includeBody ? row.body : row.body.slice(0, BODY_PREVIEW_MAX),
     createdAt: row.created_at,
+    attachedKind: attachedKind(row.attached_kind),
+    attachedId: row.attached_id,
+    attachedLabel: row.attached_label,
   };
 }
 
@@ -114,17 +129,26 @@ export async function setTripDocumentStatus(
 
 export async function updateTripDocument(
   id: string,
-  patch: { status?: "waiting" | "kept" | "placed"; category?: DocumentCategory | null },
+  patch: {
+    status?: "waiting" | "kept" | "placed";
+    category?: DocumentCategory | null;
+    attachedKind?: TripFolderDocument["attachedKind"];
+    attachedId?: string | null;
+    attachedLabel?: string | null;
+  },
 ): Promise<TripFolderDocument | null> {
   const current = await getTripDocument(id);
   if (!current) return null;
   const status = patch.status === "placed" ? "kept" : (patch.status ?? current.status);
   const category = patch.category === undefined ? current.category : patch.category;
+  const attachedKind = patch.attachedKind === undefined ? current.attachedKind : patch.attachedKind;
+  const attachedId = patch.attachedId === undefined ? current.attachedId : patch.attachedId;
+  const attachedLabel = patch.attachedLabel === undefined ? current.attachedLabel : patch.attachedLabel;
   const rows = await sql<DocumentRow>(
-    `update trip_documents set status = $3, category = $4
+    `update trip_documents set status = $3, category = $4, attached_kind = $5, attached_id = $6, attached_label = $7
      where id = $1 and trip_id = $2 and deleted_at is null
      returning ${DOCUMENT_SELECT}`,
-    [id, currentTripId(), status, category],
+    [id, currentTripId(), status, category, attachedKind, attachedId, attachedLabel],
   );
   return rows[0] ? folderDocumentFromRow(rows[0], true) : null;
 }

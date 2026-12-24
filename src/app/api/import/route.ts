@@ -1,5 +1,6 @@
 import { previewImport } from "@/lib/import-plan";
 import type { TripFolderDocument } from "@/lib/contract";
+import { attachTripDocumentIfClear } from "@/lib/document-attach";
 import { categoryForImportItems } from "@/lib/document-category";
 import { error, json, withTrip } from "@/lib/http";
 import { extractPdfText } from "@/lib/pdf-text";
@@ -122,6 +123,11 @@ export async function POST(request: Request) {
         const updated = await updateTripDocument(doc.id, { category });
         if (updated) folderDocuments[index] = updated;
       }
+    }
+    const actor = { name: session.member.name, via: "app" as const };
+    for (const [index, doc] of folderDocuments.entries()) {
+      const attached = await attachTripDocumentIfClear(doc.id, actor);
+      if (attached) folderDocuments[index] = attached;
     }
     return json({ ...preview, documents: folderDocuments });
   });

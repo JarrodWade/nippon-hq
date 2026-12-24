@@ -380,7 +380,6 @@ export function TripView() {
   const [ideaEditor, setIdeaEditor] = useState<IdeaEditorState>({ open: false });
   const [flightEditor, setFlightEditor] = useState<FlightEditorState>({ open: false });
   const [trainEditor, setTrainEditor] = useState<TrainEditorState>({ open: false });
-  const [importOpen, setImportOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [unmatchedOpen, setUnmatchedOpen] = useState(false);
   const reviewPrompted = useRef(false);
@@ -688,16 +687,6 @@ export function TripView() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  if (!requireMember()) return;
-                  setImportOpen(true);
-                }}
-                className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--border)] px-3 text-sm font-bold text-[var(--ink)]"
-              >
-                Import
-              </button>
-              <button
-                type="button"
                 onClick={() => router.push(`/trips/${tripId}/trains`)}
                 className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--border)] px-3 text-sm font-bold text-[var(--ink)]"
               >
@@ -989,7 +978,6 @@ export function TripView() {
       <IdeaEditor state={ideaEditor} cities={cities} onClose={() => setIdeaEditor({ open: false })} />
       <FlightEditor state={flightEditor} onClose={() => setFlightEditor({ open: false })} />
       <TrainEditor state={trainEditor} onClose={() => setTrainEditor({ open: false })} />
-      <ImportSheet open={importOpen} cities={cities} onClose={() => setImportOpen(false)} />
       <UnmatchedMailSheet
         open={unmatchedOpen}
         mail={unmatchedMail}

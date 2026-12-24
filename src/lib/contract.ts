@@ -47,6 +47,9 @@ export const tripFolderDocumentSchema = z.object({
   imageId: z.string().nullable(),
   body: z.string(),
   createdAt: z.string(),
+  attachedKind: z.enum(["stay", "flight", "idea", "city", "day"]).nullable(),
+  attachedId: z.string().nullable(),
+  attachedLabel: z.string().nullable(),
 });
 export type TripFolderDocument = z.infer<typeof tripFolderDocumentSchema>;
 
