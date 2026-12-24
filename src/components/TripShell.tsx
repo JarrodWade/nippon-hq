@@ -8,7 +8,7 @@ import { apiJson } from "./api";
 import { monthLabel } from "./city-theme";
 import { FormActions, FormGroup, FormInput, FormRow, FormSelect, iosField } from "./FormBits";
 import { HistorySheet } from "./HistorySheet";
-import { JapanStationBadge, SakuraIcon, SakuraPetal } from "./icons/JapanUIElements";
+import { JapanStationBadge } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
 import { ModalSheet, NipponLogoBadge } from "./StationBadge";
 import { TrainIcon } from "./TripIcons";
@@ -33,10 +33,10 @@ function navTabs(tripId: string) {
 }
 
 const HEADER_PETALS = [
-  { left: "27%", top: "2%", size: "h-2.5 w-2.5", tilt: 24, delay: "0s" },
-  { left: "43%", top: "66%", size: "h-3 w-3", tilt: -38, delay: "-3s" },
-  { left: "56%", top: "4%", size: "h-3.5 w-3.5", tilt: 62, delay: "-6s" },
-  { left: "57%", top: "60%", size: "h-2.5 w-2.5", tilt: -16, delay: "-4.5s" },
+  { left: "22%", top: "6%", tilt: 28, delay: "0s" },
+  { left: "42%", top: "78%", tilt: -42, delay: "-3s" },
+  { left: "61%", top: "8%", tilt: 64, delay: "-6s" },
+  { left: "78%", top: "62%", tilt: -18, delay: "-4.5s" },
 ];
 
 function HeaderPetals() {
@@ -45,12 +45,15 @@ function HeaderPetals() {
       {HEADER_PETALS.map((petal) => (
         <span
           key={petal.left}
-          className="petal-drift absolute opacity-80"
+          className="petal-drift absolute"
           style={{ left: petal.left, top: petal.top, animationDelay: petal.delay }}
         >
-          <span className="block" style={{ transform: `rotate(${petal.tilt}deg)` }}>
-            <SakuraPetal className={petal.size} />
-          </span>
+          <img
+            src="/images/icon-petal.png"
+            alt=""
+            className="w-3.5 h-3.5 mix-blend-lighten opacity-30 pointer-events-none select-none"
+            style={{ transform: `rotate(${petal.tilt}deg)` }}
+          />
         </span>
       ))}
     </div>
@@ -518,9 +521,7 @@ export function TripShell({ children }: { children: ReactNode }) {
                   <span className="truncate text-base font-extrabold tracking-tight text-[var(--ink)]">
                     {trip?.name ?? "Nippon HQ"}
                   </span>
-                  <span className="inline-flex shrink-0" aria-hidden="true">
-                    <SakuraIcon className="w-4 h-4 inline-block ml-1.5" />
-                  </span>
+                  <img src="/images/icon-sakura.png" alt="Sakura" className="w-4 h-4 inline-block ml-1.5 -mt-0.5 object-contain mix-blend-lighten opacity-80 select-none pointer-events-none" />
                 </div>
                 <p className="truncate text-xs tabular-nums text-[var(--ink-muted)]">{subtitle}</p>
               </div>
