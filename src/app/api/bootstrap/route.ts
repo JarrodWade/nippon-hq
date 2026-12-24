@@ -3,7 +3,10 @@ import { json, withTrip } from "@/lib/http";
 import { listFlights } from "@/lib/flights";
 import { getTrip, listCities, listIdeas, listStays } from "@/lib/plan";
 import { ensureWelcome, googleConfigured, listMembers, llmConfigured, trackerConfigured } from "@/lib/store";
+import { getForwardingAddress } from "@/lib/forward-address";
+import { listUnmatchedMail } from "@/lib/inbound-mail";
 import { listTripDocuments } from "@/lib/trip-documents";
+import { getUserEmail } from "@/lib/users";
 
 export async function GET(request: Request) {
   return withTrip(request, {}, async (session) => {
@@ -17,6 +20,9 @@ export async function GET(request: Request) {
       ideas: await listIdeas(session.member?.id ?? null),
       flights: await listFlights(),
       documents: await listTripDocuments(),
+      forwardingAddress: await getForwardingAddress(),
+      memberEmail: session.member ? await getUserEmail(session.member.id) : null,
+      unmatchedMail: await listUnmatchedMail(),
       status: {
         llm: llmConfigured() ? "live" : "demo",
         tracker: (await trackerConfigured(session.member?.id ?? null)) ? "live" : "test",

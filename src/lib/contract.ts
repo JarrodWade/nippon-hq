@@ -263,6 +263,14 @@ export const flightSchema = z.object({
 });
 export type Flight = z.infer<typeof flightSchema>;
 
+export const unmatchedMailSchema = z.object({
+  id: z.string(),
+  subject: z.string(),
+  fromEmail: z.string(),
+  createdAt: z.string(),
+});
+export type UnmatchedMail = z.infer<typeof unmatchedMailSchema>;
+
 export const bootstrapSchema = z.object({
   trip: tripSchema,
   members: z.array(memberSchema),
@@ -272,6 +280,9 @@ export const bootstrapSchema = z.object({
   ideas: z.array(ideaSchema),
   flights: z.array(flightSchema),
   documents: z.array(tripFolderDocumentSchema),
+  forwardingAddress: z.string().nullable(),
+  memberEmail: z.string().nullable(),
+  unmatchedMail: z.array(unmatchedMailSchema),
   status: appStatusSchema,
 });
 export type Bootstrap = z.infer<typeof bootstrapSchema>;

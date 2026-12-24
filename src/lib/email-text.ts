@@ -16,7 +16,7 @@ export function parseSavedEmail(raw: string, filename = ""): { name: string; bod
   if (/content-type:\s*text\/html/i.test(headerBlock) || /<\/?[a-z][\s\S]*>/i.test(body)) {
     body = stripHtml(body);
   }
-  body = body.replace(/\n{3,}/g, "\n\n").trim().slice(0, EMAIL_TEXT_MAX);
+  body = stripRemoteImages(body).replace(/\n{3,}/g, "\n\n").trim().slice(0, EMAIL_TEXT_MAX);
   const fallback = filename.replace(/\.(eml|txt)$/i, "").trim() || "Saved email";
   return { name: (subject || fallback).slice(0, 160), body };
 }
@@ -26,11 +26,18 @@ function headerValue(headers: string, name: string): string {
   return match?.[1]?.replace(/\s+/g, " ").trim() ?? "";
 }
 
+function stripRemoteImages(value: string): string {
+  return value
+    .replace(/!\[[^\]]*]\(\s*https?:\/\/[^)]+\)/gi, " ")
+    .replace(/https?:\/\/\S+\.(?:png|jpe?g|gif|webp|svg)(?:\?\S*)?/gi, " ");
+}
+
 function stripHtml(value: string): string {
   return value
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
     .replace(/<img\b[^>]*>/gi, " ")
+    .replace(/url\(\s*['"]?https?:\/\/[^)]+\)/gi, " ")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/p>/gi, "\n")
     .replace(/<[^>]+>/g, " ")

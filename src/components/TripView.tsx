@@ -26,6 +26,7 @@ import { safeHttpUrl } from "./safe-url";
 import { CityPhoto } from "./CityPhoto";
 import { DocumentThumbs } from "./DocumentAttach";
 import { DocumentsFolder } from "./DocumentsFolder";
+import { UnmatchedMailSheet } from "./UnmatchedMailSheet";
 import { FlightEditor, type FlightEditorState } from "./FlightEditor";
 import { MemberAvatar } from "./MemberAvatar";
 import { HopLine } from "./HopLine";
@@ -368,6 +369,7 @@ export function TripView() {
   const ideas = bootstrap?.ideas ?? [];
   const documents = bootstrap?.documents ?? [];
   const waitingDocuments = documents.filter((doc) => doc.status === "waiting");
+  const unmatchedMail = bootstrap?.unmatchedMail ?? [];
   const cityParam = searchParams.get("city");
 
   const today = todayForTrip(cities);
@@ -405,7 +407,9 @@ export function TripView() {
   const [flightEditor, setFlightEditor] = useState<FlightEditorState>({ open: false });
   const [importOpen, setImportOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [unmatchedOpen, setUnmatchedOpen] = useState(false);
   const reviewPrompted = useRef(false);
+  const unmatchedPrompted = useRef(false);
   const [categoryFilter, setCategoryFilter] = useState<"all" | IdeaCategory>("all");
   const [quickTitle, setQuickTitle] = useState("");
   const [quickCategory, setQuickCategory] = useState<IdeaCategory>("food");
@@ -418,10 +422,16 @@ export function TripView() {
   const jump = searchParams.get("jump");
 
   useEffect(() => {
-    if (!bootstrap || reviewPrompted.current || waitingDocuments.length === 0) return;
+    if (!bootstrap || unmatchedPrompted.current || unmatchedMail.length === 0) return;
+    unmatchedPrompted.current = true;
+    setUnmatchedOpen(true);
+  }, [bootstrap, unmatchedMail.length]);
+
+  useEffect(() => {
+    if (!bootstrap || reviewPrompted.current || unmatchedMail.length > 0 || waitingDocuments.length === 0) return;
     reviewPrompted.current = true;
     setReviewOpen(true);
-  }, [bootstrap, waitingDocuments.length]);
+  }, [bootstrap, unmatchedMail.length, waitingDocuments.length]);
   const { entry: forecast } = useCityForecast(selectedCity?.id ?? "");
 
   useEffect(() => {
@@ -977,6 +987,18 @@ export function TripView() {
       <IdeaEditor state={ideaEditor} cities={cities} onClose={() => setIdeaEditor({ open: false })} />
       <FlightEditor state={flightEditor} onClose={() => setFlightEditor({ open: false })} />
       <ImportSheet open={importOpen} cities={cities} onClose={() => setImportOpen(false)} />
+      <UnmatchedMailSheet
+        open={unmatchedOpen}
+        mail={unmatchedMail}
+        currentTripId={tripId}
+        onClose={() => setUnmatchedOpen(false)}
+        onAssigned={() => {
+          if (unmatchedMail.length <= 1) {
+            setUnmatchedOpen(false);
+            reviewPrompted.current = false;
+          }
+        }}
+      />
       <ImportSheet
         open={reviewOpen}
         cities={cities}
