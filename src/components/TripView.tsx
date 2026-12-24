@@ -15,6 +15,7 @@ import {
   formatCityDateSubtitle,
   formatDateRange,
   formatDayHeading,
+  formatStationNumber,
   getCityTheme,
 } from "./city-theme";
 import { CityEditor, type CityEditorState } from "./CityEditor";
@@ -33,7 +34,8 @@ import { TrainEditor, type TrainEditorState } from "./TrainEditor";
 import { MemberAvatar } from "./MemberAvatar";
 import { HopLine } from "./HopLine";
 import { ImportSheet } from "./ImportSheet";
-import { DayStationBadge, ModalSheet, SafeLinkedText } from "./StationBadge";
+import { JapanStationBadge, ShinkansenIcon } from "./icons/JapanUIElements";
+import { ModalSheet, SafeLinkedText } from "./StationBadge";
 import { BedIcon, CategoryIcon, PinIcon, PlaneIcon, PlusIcon, SectionLabel, TrainIcon } from "./TripIcons";
 import { StayEditor, type StayEditorState } from "./StayEditor";
 import { CategoryBubbles, type CategoryBubbleId } from "./CategoryBubbles";
@@ -255,6 +257,11 @@ function DayHotelLine({
   transfer: boolean;
   colorVar?: string;
 }) {
+  const station = (
+    <span aria-hidden="true" className="shrink-0">
+      <JapanStationBadge code="G" size={18} />
+    </span>
+  );
   if (leaving && !arriving) {
     return (
       <div
@@ -270,6 +277,7 @@ function DayHotelLine({
         <p className="mt-0.5 flex items-center gap-1.5 text-sm font-extrabold text-[var(--ink)]">
           <BedIcon className="h-3.5 w-3.5" />
           Checking out of {stay.name}
+          {station}
         </p>
       </div>
     );
@@ -279,6 +287,7 @@ function DayHotelLine({
       <p className="flex items-center gap-1.5 text-xs font-bold text-[var(--osaka)]">
         <BedIcon className="h-3.5 w-3.5" />
         Checking into {stay.name}
+        {station}
       </p>
     );
   }
@@ -286,6 +295,7 @@ function DayHotelLine({
     <p className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-muted)]">
       <BedIcon className="h-3.5 w-3.5" />
       Staying at {stay.name}
+      {station}
     </p>
   );
 }
@@ -312,8 +322,8 @@ function DayTrainLine({
       <p className="text-[11px] font-extrabold uppercase tracking-wide" style={{ color: colorVar ?? "var(--rail-teal)" }}>
         Train
       </p>
-      <p className="mt-0.5 flex items-center gap-1.5 text-sm font-extrabold text-[var(--ink)]">
-        <TrainIcon className="h-3.5 w-3.5" />
+      <p className="mt-0.5 flex items-center gap-1.5 text-sm font-extrabold tabular-nums text-[var(--ink)]">
+        <ShinkansenIcon className="h-4 w-5 shrink-0" />
         {formatTrainLeg(train)}
       </p>
     </button>
@@ -826,8 +836,8 @@ export function TripView() {
                           key={n}
                           id={`day-${n}`}
                           data-snap-start=""
-                          className={`scroll-mt-3 rounded-2xl border bg-[var(--surface)] p-3 ${
-                            activeDay === n || date === today ? "border-[var(--tokyo)]" : "border-[var(--border)]"
+                          className={`scroll-mt-3 rounded-2xl border border-white/[0.09] bg-[#1C1C1E] p-4 transition-transform active:scale-[0.99] [--ink:#fff] [--ink-muted:#b9b9c0] [--surface:#1c1c1e] [--surface-elevated:#2c2c2e] [--bg:#1c1c1e] [--border:#ffffff14] [--osaka:#64b5ff] ${
+                            activeDay === n || date === today ? "ring-1 ring-[var(--tokyo)]" : ""
                           }`}
                         >
                           <button
@@ -841,10 +851,16 @@ export function TripView() {
                                 return next;
                               })
                             }
-                            className="flex min-h-[44px] w-full items-center gap-2.5 text-left"
+                            className="flex min-h-[44px] w-full items-center gap-2.5 text-left tabular-nums"
                           >
                             {theme ? (
-                              <DayStationBadge dayNumber={n} cityCode={theme.code} colorVar={theme.cssVar} />
+                              <span aria-hidden="true" className="shrink-0">
+                                <JapanStationBadge
+                                  code={theme.code}
+                                  number={formatStationNumber(n)}
+                                  color={selectedCity.id === cities[0]?.id ? "#E60012" : theme.cssVar}
+                                />
+                              </span>
                             ) : null}
                             <div className="min-w-0 flex-1">
                               <p className="text-sm font-bold text-[var(--ink)]">{heading.primary}</p>
@@ -868,7 +884,7 @@ export function TripView() {
                           </button>
                           <CollapsePanel open={open}>
                             {hotels.length > 0 ? (
-                              <div className="mt-2 space-y-1.5">
+                              <div className="mt-3 space-y-1.5 border-t border-white/[0.06] pt-2.5">
                                 {hotels.map((entry) => (
                                   <DayHotelLine
                                     key={entry.stay.id}

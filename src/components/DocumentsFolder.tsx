@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import type { TripFolderDocument } from "@/lib/contract";
 import { documentTypeLabel } from "@/lib/documents";
 import { apiJson } from "./api";
+import { KabukiYoooPeek } from "./icons/JapanUIElements";
 import { isPdfFile, prepareTripPhoto } from "./photo";
 import { ModalSheet } from "./StationBadge";
 import { FolderIcon, PlusIcon, SectionLabel } from "./TripIcons";
@@ -22,15 +23,18 @@ export function DocumentsFolder({
   documents: TripFolderDocument[];
   onReview: () => void;
 }) {
-  const { requireMember, bootstrap } = useTrip();
+  const { requireMember, bootstrap, showToast } = useTrip();
   const [addOpen, setAddOpen] = useState(false);
   const waiting = documents.filter((doc) => doc.status === "waiting");
   const kept = keptDocuments(documents);
   const unmatched = bootstrap?.unmatchedMail.length ?? 0;
 
   return (
-    <section className="mt-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
-      <div className="flex items-center gap-2">
+    <section className="relative mt-9 rounded-2xl border border-white/[0.09] bg-[#1C1C1E] px-3 py-2">
+      <div className="absolute -top-7 right-16 z-10">
+        <KabukiYoooPeek onClick={() => showToast("ヨォォォ! Safe travels!")} />
+      </div>
+      <div className="flex items-center gap-2 [--ink:#fff] [--ink-muted:#b9b9c0]">
         <div className="flex min-h-[44px] min-w-0 flex-1 items-center justify-between gap-2">
           <SectionLabel icon={<FolderIcon />}>Documents</SectionLabel>
           <span className="text-xs font-semibold text-[var(--ink-muted)]">
@@ -50,7 +54,7 @@ export function DocumentsFolder({
               if (!requireMember()) return;
               onReview();
             }}
-            className="inline-flex min-h-[44px] items-center text-sm font-semibold text-[var(--osaka)]"
+            className="inline-flex min-h-[44px] items-center text-sm font-semibold text-[#64B5FF]"
           >
             Review
           </button>
@@ -106,7 +110,7 @@ function DocumentEntries({ documents }: { documents: TripFolderDocument[] }) {
   if (rows.length === 0) return null;
 
   return (
-    <div className="mt-1 border-t border-[var(--border)] pt-1">
+    <div className="mt-1 border-t border-white/[0.06] pt-1 [--ink:#fff] [--ink-muted:#b9b9c0] [--danger:#ff7875]">
       {err ? <p className="mb-2 text-sm text-[var(--danger)]">{err}</p> : null}
       <ul>
         {rows.map((doc) => (

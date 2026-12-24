@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { City, WeatherCity, WeatherResponse } from "@/lib/contract";
 import { nearestCity } from "@/lib/trip-day";
 import { apiJson } from "./api";
+import { MtFujiWatermark } from "./icons/JapanUIElements";
 import { requestRoundedLocationWhenPossible } from "./location";
 
 export function describeWmoCode(code: number): string {
@@ -104,11 +105,15 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
   const place = here ? hereLabel : cities.find((city) => city.id === cityId)?.name ?? null;
 
   return (
-    <section aria-label="Weather" className="mt-3">
+    <section
+      aria-label="Weather"
+      className="relative mt-3 min-h-20 overflow-hidden rounded-2xl bg-[#1C1C1E] px-3 py-2 tabular-nums [--ink:#fff] [--ink-muted:#c8c8ce] [--surface:#2c2c2e] [--border:#ffffff14]"
+    >
+      <MtFujiWatermark className="absolute right-2 bottom-0 w-44 h-20 pointer-events-none select-none" />
       {!ready && !shown ? (
-        <div className="h-11 animate-pulse rounded-xl bg-[var(--surface)]" aria-busy="true" />
+        <div className="relative h-11 animate-pulse rounded-xl bg-[var(--surface)]" aria-busy="true" />
       ) : shown ? (
-        <div className="flex items-center justify-between gap-2">
+        <div className="relative flex items-center justify-between gap-2">
           <p className="min-w-0 text-sm text-[var(--ink)]">
             {place ? <span className="font-semibold">{place} · </span> : null}
             {shown.current ? (
@@ -134,17 +139,17 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
           <button
             type="button"
             onClick={() => setOpenDays((v) => !v)}
-            className="inline-flex min-h-[44px] shrink-0 items-center text-xs font-semibold text-[var(--ink-muted)]"
+            className="inline-flex min-h-[44px] shrink-0 items-center text-xs font-semibold text-white"
           >
             {openDays ? "Hide" : "Next days"}
           </button>
         </div>
       ) : !here ? (
-        <p className="text-sm text-[var(--ink-muted)]">Weather unavailable</p>
+        <p className="relative py-5 text-sm text-[var(--ink-muted)]">Weather unavailable</p>
       ) : null}
 
       {shown ? (
-        <div className="collapse-panel" data-open={openDays ? "true" : "false"}>
+        <div className="collapse-panel relative" data-open={openDays ? "true" : "false"}>
           <div className="mt-1 space-y-2">
             {shown.days.length > 0 ? (
               <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 no-scrollbar">
@@ -174,7 +179,7 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
       ) : null}
 
       {shown?.typical && !openDays ? (
-        <p className="text-xs text-[var(--ink-muted)]">
+        <p className="relative text-xs text-[var(--ink-muted)]">
           Average for {shown.typical.monthLabel}: {formatTemp(shown.typical.highC)} / {formatTemp(shown.typical.lowC)}
         </p>
       ) : null}
