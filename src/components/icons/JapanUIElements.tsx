@@ -148,7 +148,7 @@ export const KabukiYoooPeek: React.FC<{ onClick?: () => void }> = ({ onClick }) 
     type="button"
     onClick={onClick}
     title="ヨォォォ！"
-    className="absolute bottom-full right-14 mb-[-1px] z-20 select-none focus:outline-none"
+    className="absolute bottom-full right-14 mb-[-1px] z-20 translate-y-[14px] select-none focus:outline-none"
   >
     <span className="absolute top-[calc(100%+6px)] right-full mr-1.5 whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wider bg-[#2C2C2E]/95 text-[#FF9F0A] border border-white/10 shadow-sm">
       ヨォォォ!
@@ -156,7 +156,7 @@ export const KabukiYoooPeek: React.FC<{ onClick?: () => void }> = ({ onClick }) 
     <img
       src="/images/yooo-peek.png"
       alt="Yooooo peek"
-      className="w-20 h-auto mix-blend-lighten select-none pointer-events-none"
+      className="w-20 h-auto select-none pointer-events-none block"
     />
   </button>
 );
