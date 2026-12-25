@@ -1,12 +1,9 @@
-import { redirect } from "next/navigation";
-import { getPageSession } from "@/lib/auth";
 import { FlightsView } from "@/components/FlightsView";
+import { requireReadyPage } from "@/lib/page-access";
 
 export const dynamic = "force-dynamic";
 
 export default async function FlightsPage() {
-  if (!(await getPageSession())) {
-    redirect("/unlock");
-  }
+  await requireReadyPage("/");
   return <FlightsView />;
 }

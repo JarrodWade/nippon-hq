@@ -5,7 +5,9 @@ import { getTripMembership } from "./trips";
 import { readTripId, runWithTrip } from "./trip-context";
 
 export function json(data: unknown, status = 200, headers?: HeadersInit) {
-  return NextResponse.json(data, { status, headers });
+  const merged = new Headers(headers);
+  if (!merged.has("cache-control")) merged.set("cache-control", "private, no-store");
+  return NextResponse.json(data, { status, headers: merged });
 }
 
 export function error(message: string, status: number) {

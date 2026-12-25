@@ -5,13 +5,14 @@ import { listTrains } from "@/lib/trains";
 import { getTrip, listCities, listIdeas, listStays } from "@/lib/plan";
 import { ensureWelcome, googleConfigured, listMembers, llmConfigured, trackerConfigured } from "@/lib/store";
 import { getForwardingAddress } from "@/lib/forward-address";
-import { listUnmatchedMailFor } from "@/lib/inbound-mail";
+import { listPendingMailFor, listUnmatchedMailFor, pullReceivedMailQuietly } from "@/lib/inbound-mail";
 import { currentTripId } from "@/lib/trip-context";
 import { listTripDocuments } from "@/lib/trip-documents";
 import { getUserEmailState } from "@/lib/users";
 
 export async function GET(request: Request) {
   return withTrip(request, {}, async (session) => {
+    await pullReceivedMailQuietly();
     await ensureWelcome();
     const body: Bootstrap = {
       trip: await getTrip(),
@@ -27,6 +28,7 @@ export async function GET(request: Request) {
       memberEmail: session.member ? (await getUserEmailState(session.member.id)).email : null,
       memberEmailVerified: session.member ? (await getUserEmailState(session.member.id)).verified : false,
       unmatchedMail: session.member ? await listUnmatchedMailFor(currentTripId(), session.member.id) : [],
+      pendingMail: session.member ? await listPendingMailFor(session.member.id) : [],
       status: {
         llm: llmConfigured() ? "live" : "demo",
         tracker: (await trackerConfigured(session.member?.id ?? null)) ? "live" : "test",

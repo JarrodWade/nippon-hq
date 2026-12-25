@@ -1,5 +1,4 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { POST as register } from "../src/app/api/register/route";
 import { POST as createTrip } from "../src/app/api/trips/route";
 import { PUT as resetPin } from "../src/app/api/trips/[id]/invites/route";
 import { POST as acceptInvite } from "../src/app/api/invites/[token]/route";
@@ -9,7 +8,8 @@ import { GET as sessionGet } from "../src/app/api/session/route";
 import { GET as messagesGet, POST as messagesPost } from "../src/app/api/messages/route";
 import { GET as getToken, PUT as putToken } from "../src/app/api/tracker-token/route";
 import { POST as unlock } from "../src/app/api/unlock/route";
-import { cookieFrom, mutateHeaders, openTestSession, TEST_PIN } from "./helpers";
+import { mutateHeaders, openTestSession, registerTestUser, TEST_PIN } from "./helpers";
+import { setUserPin } from "../src/lib/users";
 
 describe("PIN reset", () => {
   beforeAll(() => {
@@ -31,16 +31,10 @@ describe("PIN reset", () => {
     expect(created.status).toBe(200);
     const trip = (await created.json()).trip as { id: string };
 
-    const registered = await register(
-      new Request("http://local/api/register", {
-        method: "POST",
-        headers: mutateHeaders(),
-        body: JSON.stringify({ name: "Mika", pin: "24681357" }),
-      }),
-    );
-    expect(registered.status).toBe(200);
-    const mika = cookieFrom(registered);
-    const mikaId = ((await registered.json()) as { me: { id: string } }).me.id;
+    const registered = await registerTestUser("Mika");
+    await setUserPin(registered.id, "24681357");
+    const mika = registered.cookie;
+    const mikaId = registered.id;
 
     const invite = await createInvite(
       new Request(`http://local/api/trips/${trip.id}/invites`, {
@@ -146,7 +140,7 @@ describe("PIN reset", () => {
       }),
     );
     expect(signedIn.status).toBe(200);
-    const mikaAfter = cookieFrom(signedIn);
+    const mikaAfter = mika;
     const memberSession = await sessionGet(new Request("http://local/api/session", { headers: { cookie: mikaAfter } }));
     expect(((await memberSession.json()) as { me: { name: string } }).me.name).toBe("Mika");
 
@@ -243,16 +237,10 @@ describe("PIN reset", () => {
     expect(created.status).toBe(200);
     const trip = (await created.json()).trip as { id: string };
 
-    const registered = await register(
-      new Request("http://local/api/register", {
-        method: "POST",
-        headers: mutateHeaders(),
-        body: JSON.stringify({ name: "OnceMika", pin: "24681357" }),
-      }),
-    );
-    expect(registered.status).toBe(200);
-    const mika = cookieFrom(registered);
-    const mikaId = ((await registered.json()) as { me: { id: string } }).me.id;
+    const registered = await registerTestUser("OnceMika");
+    await setUserPin(registered.id, "24681357");
+    const mika = registered.cookie;
+    const mikaId = registered.id;
 
     const invite = await createInvite(
       new Request(`http://local/api/trips/${trip.id}/invites`, {

@@ -70,6 +70,21 @@ export function isPdfFile(file: File): boolean {
   return file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
 }
 
+export function isKeptDocumentFile(file: File): boolean {
+  const name = file.name.toLowerCase();
+  return (
+    isPdfFile(file) ||
+    /\.(eml|txt|docx|doc|rtf|odt|xlsx|csv)$/i.test(name) ||
+    file.type === "message/rfc822" ||
+    file.type === "text/plain" ||
+    file.type === "text/csv" ||
+    file.type === "application/msword" ||
+    file.type === "application/rtf" ||
+    file.type.includes("officedocument") ||
+    file.type.includes("opendocument")
+  );
+}
+
 export async function prepareTripPhoto(file: File, fallbackName = "photo"): Promise<File> {
   if (isPdfFile(file)) return file;
   const canvas = await decodeToCanvas(file);

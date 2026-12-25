@@ -14,14 +14,16 @@ export function avatarSrc(name: string | null | undefined): string | null {
 
 export function MemberAvatar({
   name,
+  photoUrl,
   size = 20,
   fallback = "?",
 }: {
   name?: string | null;
+  photoUrl?: string | null;
   size?: number;
   fallback?: string;
 }) {
-  const src = avatarSrc(name);
+  const src = photoUrl || avatarSrc(name);
   if (src) {
     return (
       // eslint-disable-next-line @next/next/no-img-element

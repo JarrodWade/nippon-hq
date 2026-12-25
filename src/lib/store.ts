@@ -29,7 +29,7 @@ export async function ensureWelcome(): Promise<void> {
 
 export async function listMembers(): Promise<Member[]> {
   const members = await listTripMembers(currentTripId());
-  return members.map(({ id, name }) => ({ id, name }));
+  return members.map(({ id, name, photoUrl }) => ({ id, name, photoUrl: photoUrl ?? null }));
 }
 
 export async function addMember(name: string): Promise<Member> {

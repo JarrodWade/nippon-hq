@@ -7,6 +7,7 @@ export type ApiError = z.infer<typeof errorSchema>;
 export const memberSchema = z.object({
   id: z.string(),
   name: z.string(),
+  photoUrl: z.string().nullable().optional(),
 });
 export type Member = z.infer<typeof memberSchema>;
 
@@ -338,6 +339,7 @@ export const bootstrapSchema = z.object({
   memberEmail: z.string().nullable(),
   memberEmailVerified: z.boolean(),
   unmatchedMail: z.array(unmatchedMailSchema),
+  pendingMail: z.array(unmatchedMailSchema).optional(),
   status: appStatusSchema,
 });
 export type Bootstrap = z.infer<typeof bootstrapSchema>;

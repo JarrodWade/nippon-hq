@@ -53,11 +53,6 @@ export function TripListView() {
     }
   };
 
-  const lock = async () => {
-    await apiJson("/api/lock", { method: "POST" });
-    window.location.assign("/unlock");
-  };
-
   return (
     <main className="flex min-h-dvh w-full flex-col bg-[var(--bg)] pb-6 text-[var(--ink)] safe-bottom">
       <header className="app-top-bar mb-6 border-b border-[var(--border)] pb-3">
@@ -69,9 +64,9 @@ export function TripListView() {
               <p className="text-sm text-[var(--ink-muted)]">{me ? me.name : "Your trips"}</p>
             </div>
           </div>
-          <button type="button" onClick={() => void lock()} className="min-h-[44px] rounded-full border border-[var(--border)] px-3 text-sm font-semibold">
-            Sign out
-          </button>
+          <Link href="/profile" className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--border)] px-3 text-sm font-semibold">
+            Profile
+          </Link>
         </div>
       </header>
       <div className="mx-auto flex w-full max-w-lg flex-1 flex-col px-4">

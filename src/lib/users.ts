@@ -1,7 +1,7 @@
 import type { Member } from "./contract";
 import { sql } from "./db";
-import { newId, newToken } from "./ids";
-import { destroyUserSessions, sha256 } from "./auth";
+import { newId } from "./ids";
+import { destroyUserSessions } from "./auth";
 import { hashPin, isPin, pinMatches } from "./pins";
 
 export type User = Member & { claimed: boolean };
@@ -41,58 +41,32 @@ export async function getUserEmail(id: string): Promise<string | null> {
 }
 
 export async function getUserEmailState(id: string): Promise<{ email: string | null; verified: boolean }> {
-  const rows = await sql<{ email: string | null; email_verified_at: string | null }>(
-    "select email, email_verified_at::text from users where id = $1",
-    [id],
-  );
-  const email = rows[0]?.email?.trim() ?? "";
-  return { email: email || null, verified: Boolean(email && rows[0]?.email_verified_at) };
+  const { listProfileEmails } = await import("./profile");
+  const emails = await listProfileEmails(id);
+  const verified = emails.find((row) => row.verified);
+  const first = verified ?? emails[0];
+  return { email: first?.email ?? null, verified: Boolean(verified) };
 }
 
 export async function setUserEmail(
   id: string,
   email: string | null,
 ): Promise<{ email: string | null; verified: boolean; token: string | null }> {
+  const { addProfileEmail, listProfileEmails, removeProfileEmail } = await import("./profile");
   const next = email?.trim().toLowerCase() || null;
   if (!next) {
-    await sql(
-      "update users set email = null, email_verified_at = null, email_verify_token_hash = null, email_verify_expires_at = null where id = $1",
-      [id],
-    );
+    const current = await listProfileEmails(id);
+    for (const row of current) await removeProfileEmail(id, row.id);
     return { email: null, verified: false, token: null };
   }
-  const taken = await sql<{ id: string }>("select id from users where lower(email) = $1 and id <> $2", [next, id]);
-  if (taken[0]) throw Object.assign(new Error("That email is already saved for someone else"), { status: 409 });
-  const current = await getUserEmailState(id);
-  if (current.email === next && current.verified) {
-    return { email: next, verified: true, token: null };
-  }
-  const token = newToken();
-  const expires = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-  await sql(
-    `update users
-     set email = $2, email_verified_at = null, email_verify_token_hash = $3, email_verify_expires_at = $4
-     where id = $1`,
-    [id, next, sha256(token), expires],
-  );
-  return { email: next, verified: false, token };
+  const saved = await addProfileEmail(id, next);
+  return { email: saved.email.email, verified: saved.email.verified, token: saved.token };
 }
 
-export async function confirmUserEmail(token: string): Promise<string> {
-  const trimmed = token.trim();
-  if (!trimmed) throw badRequest("That confirmation link is not valid");
-  const rows = await sql<{ id: string; email: string | null }>(
-    `update users
-     set email_verified_at = now(), email_verify_token_hash = null, email_verify_expires_at = null
-     where email_verify_token_hash = $1
-       and email_verify_expires_at > now()
-       and email is not null
-     returning id, email`,
-    [sha256(trimmed)],
-  );
-  const email = rows[0]?.email?.trim() ?? "";
-  if (!email) throw Object.assign(new Error("That confirmation link is not valid"), { status: 404 });
-  return email;
+export async function confirmUserEmail(token: string, userId?: string): Promise<string> {
+  const { confirmProfileEmail } = await import("./profile");
+  if (userId) return confirmProfileEmail(token, userId);
+  throw Object.assign(new Error("Sign in to confirm that email"), { status: 401 });
 }
 
 const USER_CAP = 40;

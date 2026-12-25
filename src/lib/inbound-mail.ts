@@ -4,13 +4,15 @@ import { parseSavedEmail } from "./email-text";
 import { extractEmailAddress } from "./forward-address";
 import { newId } from "./ids";
 import { sniffImage, sniffPdf } from "./photos";
-import { fetchReceivedAttachments, fetchReceivedEmail, type ReceivedAttachment } from "./resend-receiving";
+import { fetchReceivedAttachments, fetchReceivedEmail, listReceivedEmails, type ReceivedAttachment } from "./resend-receiving";
+import { getForwardingAddress } from "./forward-address";
+import { findVerifiedEmailOwner } from "./profile";
 import { MAY_TRIP_ID, runWithTrip } from "./trip-context";
-import { attachTripDocumentIfClear } from "./document-attach";
 import { addTripEmail, addTripFile, WAITING_DOCUMENT_MAX } from "./trip-documents";
 import { getTripMembership, listTripsForUser } from "./trips";
 
-export const UNMATCHED_MAIL_MAX = 20;
+export const UNMATCHED_MAIL_MAX = 100;
+const PULL_PAGE_MAX = 3;
 const EMAIL_BODY_MAX = 200_000;
 const IMAGE_MAX_BYTES = 3 * 1024 * 1024;
 const PDF_MAX_BYTES = 8 * 1024 * 1024;
@@ -24,14 +26,21 @@ export type UnmatchedMail = {
   createdAt: string;
 };
 
+export type PendingMail = UnmatchedMail & {
+  returnPath: string;
+};
+
 type InboundRow = {
   id: string;
   resend_email_id: string;
   from_email: string;
+  return_path: string;
+  header_from: string;
   subject: string;
   body: string;
   trip_id: string | null;
-  status: "unmatched" | "placed" | "discarded";
+  owner_user_id: string | null;
+  status: "unmatched" | "pending" | "placed" | "discarded";
   created_at: string;
 };
 
@@ -42,33 +51,61 @@ type InboundFileRow = {
   bytes: Buffer | Uint8Array;
 };
 
-export async function receiveResendEmail(emailId: string, webhookFrom = "", webhookSubject = ""): Promise<{ status: "placed" | "unmatched" | "duplicate" }> {
+export async function receiveResendEmail(emailId: string, webhookFrom = "", webhookSubject = ""): Promise<{ status: "pending" | "unmatched" | "duplicate" }> {
   const existing = await sql<{ id: string }>("select id from inbound_mail where resend_email_id = $1", [emailId]);
   if (existing[0]) return { status: "duplicate" };
 
   const email = await fetchReceivedEmail(emailId);
   const attachments = await fetchReceivedAttachments(emailId);
-  const fromEmail = extractEmailAddress(email.from || webhookFrom);
+  const fromEmail = extractEmailAddress(email.from || email.headerFrom || webhookFrom);
+  const headerFrom = extractEmailAddress(email.headerFrom || email.from || webhookFrom);
+  const returnPath = extractEmailAddress(email.returnPath);
   const parsed = emailBody(email.subject || webhookSubject, email.text, email.html);
   const files = keptAttachments(attachments);
+  const owner = await matchVerifiedSender(fromEmail, headerFrom, returnPath);
   const saved = await rememberInbound({
     resendEmailId: emailId,
-    fromEmail,
+    fromEmail: headerFrom || fromEmail,
+    returnPath,
+    headerFrom,
     subject: parsed.name,
     body: parsed.body,
     tripId: null,
-    status: "unmatched",
+    ownerUserId: owner?.id ?? null,
+    status: owner ? "pending" : "unmatched",
     files,
   });
-  const match = await matchSenderTrip(fromEmail);
-  if (!match) return { status: "unmatched" };
+  void saved;
+  return { status: owner ? "pending" : "unmatched" };
+}
+
+export async function pullReceivedMail(): Promise<{ pulled: number }> {
+  const address = await getForwardingAddress();
+  if (!address) return { pulled: 0 };
+  let after = "";
+  let pulled = 0;
+  for (let page = 0; page < PULL_PAGE_MAX; page += 1) {
+    const listed = await listReceivedEmails(address, after);
+    for (const email of listed.emails) {
+      try {
+        const result = await receiveResendEmail(email.id, email.from, email.subject);
+        if (result.status !== "duplicate") pulled += 1;
+      } catch (error) {
+        const status = typeof error === "object" && error && "status" in error ? Number((error as { status: number }).status) : 500;
+        if (status === 429) return { pulled };
+      }
+    }
+    if (!listed.hasMore) break;
+    after = listed.lastId;
+  }
+  return { pulled };
+}
+
+export async function pullReceivedMailQuietly(): Promise<void> {
   try {
-    await assignUnmatchedMail(saved.id, match.tripId, match.member);
-    return { status: "placed" };
-  } catch (error) {
-    const status = typeof error === "object" && error && "status" in error ? Number((error as { status: number }).status) : 500;
-    if (status === 429) return { status: "unmatched" };
-    throw error;
+    await pullReceivedMail();
+  } catch {
+    // Opening the app should still work if Resend is unavailable.
   }
 }
 
@@ -90,7 +127,7 @@ export async function canSeeUnmatchedMail(tripId: string, userId: string): Promi
 
 export async function listUnmatchedMail(): Promise<UnmatchedMail[]> {
   const rows = await sql<InboundRow>(
-    `select id, resend_email_id, from_email, subject, body, trip_id, status, created_at::text
+    `select id, resend_email_id, from_email, return_path, header_from, subject, body, trip_id, owner_user_id, status, created_at::text
      from inbound_mail
      where status = 'unmatched'
      order by created_at, id`,
@@ -99,6 +136,23 @@ export async function listUnmatchedMail(): Promise<UnmatchedMail[]> {
     id: row.id,
     subject: row.subject || "Forwarded email",
     fromEmail: row.from_email,
+    createdAt: row.created_at,
+  }));
+}
+
+export async function listPendingMailFor(userId: string): Promise<PendingMail[]> {
+  const rows = await sql<InboundRow>(
+    `select id, resend_email_id, from_email, return_path, header_from, subject, body, trip_id, owner_user_id, status, created_at::text
+     from inbound_mail
+     where status = 'pending' and owner_user_id = $1
+     order by created_at, id`,
+    [userId],
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    subject: row.subject || "Forwarded email",
+    fromEmail: row.from_email,
+    returnPath: row.return_path,
     createdAt: row.created_at,
   }));
 }
@@ -118,12 +172,14 @@ export async function assignUnmatchedMail(id: string, tripId: string, member: Me
   const membership = await getTripMembership(tripId, member.id);
   if (!membership) throw Object.assign(new Error("Trip not found"), { status: 404 });
   const rows = await sql<InboundRow>(
-    `select id, resend_email_id, from_email, subject, body, trip_id, status, created_at::text
+    `select id, resend_email_id, from_email, return_path, header_from, subject, body, trip_id, owner_user_id, status, created_at::text
      from inbound_mail where id = $1`,
     [id],
   );
   const mail = rows[0];
-  if (!mail || mail.status !== "unmatched") throw Object.assign(new Error("That email is not waiting"), { status: 404 });
+  if (!mail || (mail.status !== "unmatched" && mail.status !== "pending")) {
+    throw Object.assign(new Error("That email is not waiting"), { status: 404 });
+  }
   const files = await sql<InboundFileRow>("select id, name, mime, bytes from inbound_files where inbound_id = $1", [id]);
   const placed = await placeOnTrip(
     tripId,
@@ -134,7 +190,7 @@ export async function assignUnmatchedMail(id: string, tripId: string, member: Me
   );
   if (!placed) throw Object.assign(new Error("Review the waiting documents first"), { status: 429 });
   await transaction(async (q) => {
-    await q("update inbound_mail set status = 'placed', trip_id = $2 where id = $1 and status = 'unmatched'", [id, tripId]);
+    await q("update inbound_mail set status = 'placed', trip_id = $2 where id = $1 and status in ('unmatched', 'pending')", [id, tripId]);
     await q("delete from inbound_files where inbound_id = $1", [id]);
   });
 }
@@ -147,6 +203,26 @@ export async function assignUnmatchedMailFor(
 ): Promise<void> {
   await requireUnmatchedMailAccess(viewingTripId, member.id);
   await assignUnmatchedMail(id, tripId, member);
+}
+
+export async function approvePendingMail(id: string, tripId: string, member: Member): Promise<void> {
+  const rows = await sql<{ owner_user_id: string | null; status: string }>(
+    "select owner_user_id, status from inbound_mail where id = $1",
+    [id],
+  );
+  if (!rows[0] || rows[0].status !== "pending" || rows[0].owner_user_id !== member.id) {
+    throw Object.assign(new Error("That email is not waiting"), { status: 404 });
+  }
+  await assignUnmatchedMail(id, tripId, member);
+}
+
+export async function discardPendingMail(id: string, userId: string): Promise<void> {
+  const rows = await sql<{ id: string }>(
+    "update inbound_mail set status = 'discarded' where id = $1 and status = 'pending' and owner_user_id = $2 returning id",
+    [id, userId],
+  );
+  if (!rows[0]) throw Object.assign(new Error("That email is not waiting"), { status: 404 });
+  await sql("delete from inbound_files where inbound_id = $1", [id]);
 }
 
 export async function discardUnmatchedMail(id: string): Promise<void> {
@@ -163,18 +239,22 @@ export async function discardUnmatchedMailFor(id: string, tripId: string, userId
   await discardUnmatchedMail(id);
 }
 
+export async function matchVerifiedSender(fromEmail: string, headerFrom: string, returnPath: string): Promise<Member | null> {
+  const from = extractEmailAddress(fromEmail);
+  const header = extractEmailAddress(headerFrom);
+  const envelope = extractEmailAddress(returnPath);
+  if (!from || !envelope) return null;
+  if (from !== envelope) return null;
+  if (header && header !== envelope) return null;
+  return findVerifiedEmailOwner(envelope);
+}
+
 export async function matchSenderTrip(fromEmail: string): Promise<{ tripId: string; member: Member } | null> {
-  const email = extractEmailAddress(fromEmail);
-  if (!email) return null;
-  const users = await sql<{ id: string; name: string }>(
-    "select id, name from users where lower(email) = $1 and email_verified_at is not null",
-    [email],
-  );
-  const user = users[0];
-  if (!user) return null;
-  const trips = await listTripsForUser(user.id);
+  const owner = await findVerifiedEmailOwner(extractEmailAddress(fromEmail));
+  if (!owner) return null;
+  const trips = await listTripsForUser(owner.id);
   if (trips.length !== 1) return null;
-  return { tripId: trips[0]!.id, member: { id: user.id, name: user.name } };
+  return { tripId: trips[0]!.id, member: owner };
 }
 
 function emailBody(subject: string, text: string, html: string): { name: string; body: string } {
@@ -238,12 +318,9 @@ async function placeOnTrip(
   if (Number(waiting[0]?.n ?? 0) + needed > WAITING_DOCUMENT_MAX) return false;
   try {
     await runWithTrip({ tripId, user: member, role: membership.role }, async () => {
-      const actor = { name: member.name, via: "app" as const };
-      const email = await addTripEmail({ name, text: `Subject: ${name}\n\n${body}` });
-      await attachTripDocumentIfClear(email.id, actor);
+      await addTripEmail({ name, text: `Subject: ${name}\n\n${body}` });
       for (const file of files) {
-        const saved = await addTripFile({ bytes: file.bytes, mime: file.mime, name: file.name });
-        await attachTripDocumentIfClear(saved.id, actor);
+        await addTripFile({ bytes: file.bytes, mime: file.mime, name: file.name });
       }
     });
     return true;
@@ -257,14 +334,19 @@ async function placeOnTrip(
 async function rememberInbound(input: {
   resendEmailId: string;
   fromEmail: string;
+  returnPath: string;
+  headerFrom: string;
   subject: string;
   body: string;
   tripId: string | null;
-  status: "unmatched" | "placed";
+  ownerUserId: string | null;
+  status: "unmatched" | "pending" | "placed";
   files: { name: string; mime: string; bytes: Buffer }[];
 }): Promise<{ id: string }> {
-  if (input.status === "unmatched") {
-    const count = await sql<{ n: string }>("select count(*)::text as n from inbound_mail where status = 'unmatched'");
+  if (input.status === "unmatched" || input.status === "pending") {
+    const count = await sql<{ n: string }>(
+      "select count(*)::text as n from inbound_mail where status in ('unmatched', 'pending')",
+    );
     if (Number(count[0]?.n ?? 0) >= UNMATCHED_MAIL_MAX) {
       throw Object.assign(new Error("Waiting mail is full"), { status: 429 });
     }
@@ -272,9 +354,20 @@ async function rememberInbound(input: {
   const id = newId();
   await transaction(async (q) => {
     await q(
-      `insert into inbound_mail (id, resend_email_id, from_email, subject, body, trip_id, status)
-       values ($1, $2, $3, $4, $5, $6, $7)`,
-      [id, input.resendEmailId, input.fromEmail, input.subject, input.body, input.tripId, input.status],
+      `insert into inbound_mail (id, resend_email_id, from_email, return_path, header_from, subject, body, trip_id, owner_user_id, status)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [
+        id,
+        input.resendEmailId,
+        input.fromEmail,
+        input.returnPath,
+        input.headerFrom,
+        input.subject,
+        input.body,
+        input.tripId,
+        input.ownerUserId,
+        input.status,
+      ],
     );
     for (const file of input.files) {
       await q("insert into inbound_files (id, inbound_id, name, mime, bytes) values ($1, $2, $3, $4, $5)", [

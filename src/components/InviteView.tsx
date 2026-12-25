@@ -21,7 +21,7 @@ export function InviteView({ token }: { token: string }) {
     try {
       const session = await fetch("/api/session", { credentials: "same-origin" });
       if (!session.ok) {
-        window.location.assign(`/unlock?next=${encodeURIComponent(`/invite/${token}`)}`);
+        window.location.assign(`/setup?next=${encodeURIComponent(`/invite/${token}`)}`);
         return;
       }
       const res = await apiJson<{ tripId: string }>(`/api/invites/${encodeURIComponent(token)}`, { method: "POST" });

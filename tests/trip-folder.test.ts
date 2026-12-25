@@ -36,6 +36,13 @@ describe("trip documents folder", () => {
     const form = new FormData();
     form.append("file", new File([new Uint8Array(pdf)], "folio.pdf", { type: "application/pdf" }));
     form.append("file", new File([JPEG], "ticket.jpg", { type: "image/jpeg" }));
+    const docx = Buffer.concat([Buffer.from("PK\u0003\u0004"), Buffer.from("word/document.xml hotel confirmation")]);
+    form.append(
+      "file",
+      new File([docx], "folio.docx", {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      }),
+    );
     const uploaded = await addDocument(
       new Request("http://local/api/documents", {
         method: "POST",
@@ -45,7 +52,7 @@ describe("trip documents folder", () => {
     );
     expect(uploaded.status).toBe(200);
     const files = (await uploaded.json()) as { documents: { id: string; status: string; imageId: string }[] };
-    expect(files.documents).toHaveLength(2);
+    expect(files.documents).toHaveLength(3);
     expect(files.documents.every((doc) => doc.status === "waiting")).toBe(true);
 
     const email = await addDocument(

@@ -1,10 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { Stay } from "@/lib/contract";
 import { formatDayClock } from "@/lib/day-items";
+import { BackButton } from "./BackButton";
 import { cityPickerLabel, formatDateWithWeekday } from "./city-theme";
 import { DocumentThumbs } from "./DocumentAttach";
 import { safeHttpUrl } from "./safe-url";
@@ -30,12 +30,10 @@ export function StaysView() {
 
   return (
     <main className="flex-1 safe-x pt-4 pb-10">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <Link href={`/trips/${tripId}/`} className="inline-flex min-h-[44px] items-center text-sm font-semibold text-[var(--osaka)]">
-            Trip
-          </Link>
-          <h1 className="text-2xl font-extrabold tracking-tight text-[var(--ink)]">Stays</h1>
+          <BackButton href={`/trips/${tripId}/`} label="Trip" />
+          <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-[var(--ink)]">Stays</h1>
         </div>
         <button
           type="button"
