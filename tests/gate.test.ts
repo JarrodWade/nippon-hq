@@ -5,7 +5,7 @@ import { GET as trips } from "../src/app/api/trips/route";
 import { GET as profile } from "../src/app/api/profile/route";
 import { mutateHeaders, openTestSession, readHeaders } from "./helpers";
 
-describe("Grok identity gate", () => {
+describe("Clerk identity gate", () => {
   beforeAll(() => {
     process.env.VITEST = "true";
     process.env.PGLITE_MEMORY = "1";

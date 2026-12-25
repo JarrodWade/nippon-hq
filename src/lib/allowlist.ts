@@ -1,0 +1,24 @@
+/**
+ * The only allowlist. Every access check and Clerk invite-only setup reads this.
+ * Replace the remaining placeholder address when Robby sends theirs.
+ */
+export const ALLOWED_EMAILS = [
+  "jrodwade98@gmail.com",
+  "joeljw00@gmail.com",
+  "robby@placeholder.com",
+  "srmennella@outlook.com",
+] as const;
+
+export function normalizeAllowlistEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export function emailIsAllowed(email: string): boolean {
+  const next = normalizeAllowlistEmail(email);
+  if (!next) return false;
+  return (ALLOWED_EMAILS as readonly string[]).includes(next);
+}
+
+export function isPlaceholderAllowlistEmail(email: string): boolean {
+  return normalizeAllowlistEmail(email).endsWith("@placeholder.com");
+}

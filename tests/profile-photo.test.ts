@@ -71,6 +71,6 @@ describe("profile photos", () => {
   it("sends a local sign-out back to the entry screen", async () => {
     const response = await signOut(new Request("http://local/api/sign-out"));
     expect(response.status).toBe(303);
-    expect(response.headers.get("location")).toBe("http://local/unlock");
+    expect(response.headers.get("location")).toBe("http://local/sign-out");
   });
 });
