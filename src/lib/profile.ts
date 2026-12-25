@@ -139,13 +139,13 @@ export async function bindProfileToSub(input: {
     }
   }
   const email = input.grokEmail.trim() || null;
-  await sql(
-    "update users set auth_sub = $2, auth_email = $3, grok_sub = coalesce(grok_sub, $2), grok_email = coalesce(grok_email, $3) where id = $1 and auth_sub is null",
-    [row.id, input.sub, email],
+  const [bound] = await sql<ProfileRow>(
+    `update users set auth_sub = $2, auth_email = $3, grok_sub = coalesce(grok_sub, $2), grok_email = coalesce(grok_email, $3)
+     where id = $1 and auth_sub is null and pin_hash is not distinct from $4 returning ${PROFILE_SELECT}`,
+    [row.id, input.sub, email, row.pin_hash],
   );
-  const profile = await getProfile(row.id);
-  if (!profile?.authSub) throw Object.assign(new Error("That profile is already bound"), { status: 409 });
-  return profile;
+  if (!bound) throw Object.assign(new Error("That profile is already bound"), { status: 409 });
+  return asProfile(bound);
 }
 
 export async function saveTemperatureUnit(userId: string, unit: unknown): Promise<Profile> {

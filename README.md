@@ -1,13 +1,48 @@
 # Nippon HQ
 
-Shared trip companion for Japan trips. Email sign-in through Clerk, then a Nippon HQ profile.
+A shared Japan itinerary for four invited travelers. Clerk authenticates each traveler, and a one-time claim links the account to the existing trip profile. A seeded profile may still require its migration PIN. New profiles cannot be created from the sign-in screen.
 
-```bash
-npm install
-npm run dev
+## Local development
+
+Use Node 26 and the checked-in npm lockfile. Run `npm ci`, then `npm run dev`. Without a database URL, local development uses PGlite in `.pglite/`. Use a development Clerk instance and synthetic emails in `.env.local` for interactive sign-in. Keep credentials out of the repository.
+
+Run `npm run typecheck`, `npm test`, and `npm run build:check` before merging. Tests use synthetic identities and in-memory PGlite. The build check compiles the app without running the migration script.
+
+## Configuration
+
+Set these values in the relevant Vercel environment. Use separate test accounts for development and previews.
+
+| Setting | Purpose |
+| --- | --- |
+| `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | Matching keys for the selected Clerk instance. Enable email and password sign-in, invite-only enrollment and email verification for new devices. Review session settings in Clerk. iOS can clear local site data. |
+| `ALLOWED_EMAILS` | One email per seeded profile. Use the named JSON format below. |
+| `DATABASE_URL`, `DATABASE_URL_UNPOOLED` | Production Postgres connection and optional direct migration connection to the same database. |
+| `PREVIEW_DATABASE_URL` | Dedicated, isolated Postgres database for previews only. Use a separate database or Neon branch with synthetic data. Never point this at production. |
+| `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET` | Sending and receiving email. Register the email.received event at `https://nipponhq.app/api/inbound/resend`. |
+| `BOOKING_FORWARD_ADDRESS` | Optional forwarding address override. Otherwise the app checks receiving domains. |
+| `XAI_API_KEY`, `GOOGLE_PLACES_API_KEY` | Optional assistant, enhanced booking extraction, and place lookup. |
+
+Use this shape for `ALLOWED_EMAILS`, replacing the example addresses privately.
+
+```json
+{"m-jarrod":"one@example.test","m-joel":"two@example.test","m-robby":"three@example.test","m-sam":"four@example.test"}
 ```
 
-People sign in with an allowlisted email and password. After sign-in they claim or create a profile so trips, photos, and forwarding addresses stay on that person. Clerk keeps the Safari home-screen session for up to 10 years, and opening the app slides that window forward.
+The previous comma-separated format is accepted in Jarrod, Joel, Robby, Sam order for migration. Preserve that order when converting. Missing, invalid, duplicate or extra entries invalidate the configuration. Addresses ending in `@placeholder.com` cannot sign in or receive invitations. Switching the mapping does not transfer an already claimed profile.
+
+## Inviting travelers
+
+Configure invite-only enrollment and session settings separately in the Clerk dashboard. The invitation command does not modify instance settings. Export `CLERK_SECRET_KEY`, `CLERK_INSTANCE_ID`, and `ALLOWED_EMAILS` in your shell. For development, also set `CLERK_INSTANCE=development` and `NIPPON_APP_ORIGIN` to the development app origin. Production uses `https://nipponhq.app`.
+
+Run `npm run clerk:invite -- m-joel` to validate a selection locally. With no profile IDs, the command selects all configured travelers. Add `--send` only when ready to send email. The command checks the instance ID and environment first. On partial failure, check pending invitations and existing accounts in Clerk, then retry only the failed profile IDs.
+
+## Deploying and checking a release
+
+1. Open a pull request to main. GitHub Actions runs checks without production secrets. Vercel builds a preview. Without a dedicated preview URL, migrations are skipped and persistent data access is unavailable. Configure separate development Clerk credentials, test addresses and an isolated database for a signed-in preview.
+2. Merge after checks pass. Vercel deploys main using `npm run build`, which runs migrations after the Next.js build. Keep migrations compatible with the previous release. A code rollback does not undo schema changes.
+3. Check the deployed commit and migration logs. Test a new invitation, a returning sign-in from an iPhone Home Screen app, and a return to the intended trip after setup. Verify a forwarded booking with attachments, a trip spanning months, and chat with the keyboard open.
+
+Document review handles up to eight documents at once. The remaining documents stay in the queue. Undo reverts the imported itinerary changes together and retains the source files.
 
 ## Joel's payment tracker
 

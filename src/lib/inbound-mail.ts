@@ -8,7 +8,7 @@ import { fetchReceivedAttachments, fetchReceivedEmail, listReceivedEmails, type 
 import { getForwardingAddress } from "./forward-address";
 import { findVerifiedEmailOwner } from "./profile";
 import { MAY_TRIP_ID, runWithTrip } from "./trip-context";
-import { addTripEmail, addTripFile, WAITING_DOCUMENT_MAX } from "./trip-documents";
+import { addTripEmail, addTripFile } from "./trip-documents";
 import { getTripMembership, listTripsForUser } from "./trips";
 
 export const UNMATCHED_MAIL_MAX = 100;
@@ -75,7 +75,7 @@ export async function receiveResendEmail(emailId: string, webhookFrom = "", webh
     status: owner ? "pending" : "unmatched",
     files,
   });
-  void saved;
+  if (!saved) return { status: "duplicate" };
   return { status: owner ? "pending" : "unmatched" };
 }
 
@@ -168,29 +168,25 @@ async function requireUnmatchedMailAccess(tripId: string, userId: string): Promi
   }
 }
 
-export async function assignUnmatchedMail(id: string, tripId: string, member: Member): Promise<void> {
-  const membership = await getTripMembership(tripId, member.id);
-  if (!membership) throw Object.assign(new Error("Trip not found"), { status: 404 });
-  const rows = await sql<InboundRow>(
-    `select id, resend_email_id, from_email, return_path, header_from, subject, body, trip_id, owner_user_id, status, created_at::text
-     from inbound_mail where id = $1`,
-    [id],
-  );
-  const mail = rows[0];
-  if (!mail || (mail.status !== "unmatched" && mail.status !== "pending")) {
-    throw Object.assign(new Error("That email is not waiting"), { status: 404 });
-  }
-  const files = await sql<InboundFileRow>("select id, name, mime, bytes from inbound_files where inbound_id = $1", [id]);
-  const placed = await placeOnTrip(
-    tripId,
-    member,
-    mail.subject,
-    mail.body,
-    files.map((file) => ({ name: file.name, mime: file.mime, bytes: Buffer.from(file.bytes) })),
-  );
-  if (!placed) throw Object.assign(new Error("Review the waiting documents first"), { status: 429 });
+async function placeOnTrip(id: string, tripId: string, member: Member, status: "unmatched" | "pending"): Promise<void> {
   await transaction(async (q) => {
-    await q("update inbound_mail set status = 'placed', trip_id = $2 where id = $1 and status in ('unmatched', 'pending')", [id, tripId]);
+    const membership = await getTripMembership(tripId, member.id);
+    if (!membership) throw Object.assign(new Error("Trip not found"), { status: 404 });
+    // Claim once. A competing placement or discard rechecks the predicate after this transaction finishes.
+    const [mail] = await q<InboundRow>(
+      `update inbound_mail set status = 'placed', trip_id = $2
+       where id = $1 and status = $3 and (status = 'unmatched' or owner_user_id = $4)
+       returning subject, body`,
+      [id, tripId, status, member.id],
+    );
+    if (!mail) throw Object.assign(new Error("That email is not waiting"), { status: 404 });
+    const files = await q<InboundFileRow>("select name, mime, bytes from inbound_files where inbound_id = $1", [id]);
+    await runWithTrip({ tripId, user: member, role: membership.role }, async () => {
+      await addTripEmail({ name: mail.subject, text: `Subject: ${mail.subject}\n\n${mail.body}` });
+      for (const file of files) {
+        await addTripFile({ bytes: Buffer.from(file.bytes), mime: file.mime, name: file.name });
+      }
+    });
     await q("delete from inbound_files where inbound_id = $1", [id]);
   });
 }
@@ -202,41 +198,32 @@ export async function assignUnmatchedMailFor(
   viewingTripId: string,
 ): Promise<void> {
   await requireUnmatchedMailAccess(viewingTripId, member.id);
-  await assignUnmatchedMail(id, tripId, member);
+  await placeOnTrip(id, tripId, member, "unmatched");
 }
 
 export async function approvePendingMail(id: string, tripId: string, member: Member): Promise<void> {
-  const rows = await sql<{ owner_user_id: string | null; status: string }>(
-    "select owner_user_id, status from inbound_mail where id = $1",
-    [id],
-  );
-  if (!rows[0] || rows[0].status !== "pending" || rows[0].owner_user_id !== member.id) {
-    throw Object.assign(new Error("That email is not waiting"), { status: 404 });
-  }
-  await assignUnmatchedMail(id, tripId, member);
+  await placeOnTrip(id, tripId, member, "pending");
+}
+
+async function discardMail(id: string, status: "pending" | "unmatched", userId: string | null): Promise<void> {
+  await transaction(async (q) => {
+    const rows = await q(
+      `update inbound_mail set status = 'discarded'
+       where id = $1 and status = $2 and (status = 'unmatched' or owner_user_id = $3) returning id`,
+      [id, status, userId],
+    );
+    if (!rows[0]) throw Object.assign(new Error("That email is not waiting"), { status: 404 });
+    await q("delete from inbound_files where inbound_id = $1", [id]);
+  });
 }
 
 export async function discardPendingMail(id: string, userId: string): Promise<void> {
-  const rows = await sql<{ id: string }>(
-    "update inbound_mail set status = 'discarded' where id = $1 and status = 'pending' and owner_user_id = $2 returning id",
-    [id, userId],
-  );
-  if (!rows[0]) throw Object.assign(new Error("That email is not waiting"), { status: 404 });
-  await sql("delete from inbound_files where inbound_id = $1", [id]);
-}
-
-export async function discardUnmatchedMail(id: string): Promise<void> {
-  const rows = await sql<{ id: string }>(
-    "update inbound_mail set status = 'discarded' where id = $1 and status = 'unmatched' returning id",
-    [id],
-  );
-  if (!rows[0]) throw Object.assign(new Error("That email is not waiting"), { status: 404 });
-  await sql("delete from inbound_files where inbound_id = $1", [id]);
+  await discardMail(id, "pending", userId);
 }
 
 export async function discardUnmatchedMailFor(id: string, tripId: string, userId: string): Promise<void> {
   await requireUnmatchedMailAccess(tripId, userId);
-  await discardUnmatchedMail(id);
+  await discardMail(id, "unmatched", null);
 }
 
 export async function matchVerifiedSender(fromEmail: string, headerFrom: string, returnPath: string): Promise<Member | null> {
@@ -302,36 +289,6 @@ function completeImage(bytes: Buffer, mime: "image/jpeg" | "image/png" | "image/
   return bytes.length >= 12;
 }
 
-async function placeOnTrip(
-  tripId: string,
-  member: Member,
-  name: string,
-  body: string,
-  files: { name: string; mime: string; bytes: Buffer }[],
-): Promise<boolean> {
-  const membership = await getTripMembership(tripId, member.id);
-  if (!membership) return false;
-  const waiting = await sql<{ n: string }>(
-    "select count(*)::text as n from trip_documents where trip_id = $1 and deleted_at is null and status = 'waiting'",
-    [tripId],
-  );
-  const needed = 1 + files.length;
-  if (Number(waiting[0]?.n ?? 0) + needed > WAITING_DOCUMENT_MAX) return false;
-  try {
-    await runWithTrip({ tripId, user: member, role: membership.role }, async () => {
-      await addTripEmail({ name, text: `Subject: ${name}\n\n${body}` });
-      for (const file of files) {
-        await addTripFile({ bytes: file.bytes, mime: file.mime, name: file.name });
-      }
-    });
-    return true;
-  } catch (error) {
-    const status = typeof error === "object" && error && "status" in error ? Number((error as { status: number }).status) : 500;
-    if (status === 429) return false;
-    throw error;
-  }
-}
-
 async function rememberInbound(input: {
   resendEmailId: string;
   fromEmail: string;
@@ -343,17 +300,18 @@ async function rememberInbound(input: {
   ownerUserId: string | null;
   status: "unmatched" | "pending" | "placed";
   files: { name: string; mime: string; bytes: Buffer }[];
-}): Promise<{ id: string }> {
-  if (input.status === "unmatched" || input.status === "pending") {
-    const count = await sql<{ n: string }>(
+}): Promise<boolean> {
+  return transaction(async (q) => {
+    await q("select pg_advisory_xact_lock(87231405)");
+    const existing = await q("select id from inbound_mail where resend_email_id = $1", [input.resendEmailId]);
+    if (existing.length) return false;
+    const count = await q<{ n: string }>(
       "select count(*)::text as n from inbound_mail where status in ('unmatched', 'pending')",
     );
     if (Number(count[0]?.n ?? 0) >= UNMATCHED_MAIL_MAX) {
       throw Object.assign(new Error("Waiting mail is full"), { status: 429 });
     }
-  }
-  const id = newId();
-  await transaction(async (q) => {
+    const id = newId();
     await q(
       `insert into inbound_mail (id, resend_email_id, from_email, return_path, header_from, subject, body, trip_id, owner_user_id, status)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
@@ -379,6 +337,6 @@ async function rememberInbound(input: {
         file.bytes,
       ]);
     }
+    return true;
   });
-  return { id };
 }

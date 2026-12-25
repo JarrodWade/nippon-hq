@@ -1,14 +1,13 @@
+import { IMPORT_FILE_MAX } from "@/lib/import-itinerary";
+import { transaction } from "@/lib/db";
 import { previewImport } from "@/lib/import-plan";
 import type { TripFolderDocument } from "@/lib/contract";
-import { attachTripDocumentIfClear } from "@/lib/document-attach";
 import { categoryForImportItems } from "@/lib/document-category";
 import { error, json, withTrip } from "@/lib/http";
 import { extractPdfText } from "@/lib/pdf-text";
 import { assertDocument, assertImage } from "@/lib/photos";
-import { addTripEmail, addTripFile, sourceDocumentsForImport, updateTripDocument } from "@/lib/trip-documents";
+import { addTripEmail, addTripFile, sourceDocumentsForImport } from "@/lib/trip-documents";
 import { IMPORT_RAW_TEXT_MAX, readWhatsAppExportFile } from "@/lib/whatsapp-export";
-
-const IMPORT_FILE_MAX = 8;
 
 type PendingFile = {
   bytes: Buffer;
@@ -28,7 +27,7 @@ function importFiles(form: FormData): File[] {
       /\.(jpe?g|png|webp|pdf)$/i.test(name)
     ) {
       files.push(value);
-      if (files.length >= IMPORT_FILE_MAX) break;
+      if (files.length > IMPORT_FILE_MAX) break;
     }
   }
   return files;
@@ -38,8 +37,7 @@ function documentIds(form: FormData): string[] {
   return form
     .getAll("documentId")
     .map((value) => String(value).trim())
-    .filter(Boolean)
-    .slice(0, IMPORT_FILE_MAX);
+    .filter(Boolean);
 }
 
 export async function POST(request: Request) {
@@ -61,10 +59,14 @@ export async function POST(request: Request) {
     const pdfTexts: string[] = [];
     const existingIds = documentIds(form);
     const files = importFiles(form);
+    if (files.length > IMPORT_FILE_MAX || existingIds.length > IMPORT_FILE_MAX) {
+      return error(`Review up to ${IMPORT_FILE_MAX} documents at a time`, 400);
+    }
     const reviewingExisting = existingIds.length > 0;
 
     if (reviewingExisting) {
       const fromFolder = await sourceDocumentsForImport(existingIds);
+      if (fromFolder.folderDocuments.length !== existingIds.length) return error("Document not found", 404);
       folderDocuments.push(...fromFolder.folderDocuments);
       imageDataUrls.push(...fromFolder.imageDataUrls);
       pdfTexts.push(...fromFolder.pdfTexts);
@@ -103,7 +105,11 @@ export async function POST(request: Request) {
       filename,
     });
     const category = categoryForImportItems(preview.items);
-    if (!reviewingExisting) {
+    if (reviewingExisting) {
+      // Waiting documents must remain untouched until the review is confirmed.
+      return json({ ...preview, documents: folderDocuments.map(doc => ({ ...doc, category: category ?? doc.category })) });
+    }
+    await transaction(async () => {
       for (const file of pendingFiles) {
         folderDocuments.push(await addTripFile({ ...file, status: "kept", category }));
       }
@@ -118,17 +124,7 @@ export async function POST(request: Request) {
           }),
         );
       }
-    } else if (category) {
-      for (const [index, doc] of folderDocuments.entries()) {
-        const updated = await updateTripDocument(doc.id, { category });
-        if (updated) folderDocuments[index] = updated;
-      }
-    }
-    const actor = { name: session.member.name, via: "app" as const };
-    for (const [index, doc] of folderDocuments.entries()) {
-      const attached = await attachTripDocumentIfClear(doc.id, actor);
-      if (attached) folderDocuments[index] = attached;
-    }
+    });
     return json({ ...preview, documents: folderDocuments });
   });
 }

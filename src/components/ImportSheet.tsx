@@ -1,25 +1,19 @@
 "use client";
 
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
-import type { City, ImportItem, Train, TripFolderDocument } from "@/lib/contract";
-import { activityDay, bookingDates, expandedDates, importStops } from "@/lib/import-itinerary";
+import type { City, ImportItem, TripFolderDocument } from "@/lib/contract";
+import { IMPORT_FILE_MAX, bookingDates, expandedDates, importStops } from "@/lib/import-itinerary";
 import { CITY_DAYS_MAX } from "@/lib/contract";
 import { tripDateLabel } from "./city-theme";
 import { cityLabel } from "@/lib/city-match";
-import { sameFlightBooking } from "@/lib/flight-display";
-import { daysBetween, isCalendarDate } from "@/lib/dates";
 import { categoryForImportItems } from "@/lib/document-category";
-import { overnightArriveDate, sameTrainBooking } from "@/lib/train-display";
+import { daysBetween } from "@/lib/dates";
 import { trainDateFromWhen, trainTimeFromWhen } from "@/lib/train-import";
 import { apiJson } from "./api";
 import { isPdfFile, prepareReceiptPhoto } from "./photo";
 import { BedIcon, PinIcon, PlaneIcon, TrainIcon } from "./TripIcons";
 import { ModalSheet } from "./StationBadge";
 import { useTrip } from "./TripProvider";
-
-function calendarOrNull(value: string | null): string | null {
-  return value && isCalendarDate(value) ? value : null;
-}
 
 const IMPORT_ACCEPT = "image/*,application/pdf,.pdf";
 
@@ -49,9 +43,9 @@ export function ImportSheet({
   const [preparing, setPreparing] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const reviewingFolder = waitingDocuments.length > 0;
-  const folderKey = waitingDocuments.map((doc) => doc.id).join(",");
-  const startedFolder = useRef("");
+  const reviewingFolder = sourceDocuments.some(doc => doc.status === "waiting") || (!items && waitingDocuments.length > 0);
+  const batch = waitingDocuments.slice(0, IMPORT_FILE_MAX);
+  const startedFolder = useRef(false);
 
   const reset = () => {
     setText("");
@@ -89,7 +83,8 @@ export function ImportSheet({
     setErr(null);
     try {
       const form = new FormData();
-      for (const doc of waitingDocuments) form.append("documentId", doc.id);
+      setSourceDocuments(batch);
+      for (const doc of batch) form.append("documentId", doc.id);
       const res = await apiJson<{ items: ImportItem[]; documents?: TripFolderDocument[] }>("/api/import", {
         method: "POST",
         body: form,
@@ -98,9 +93,10 @@ export function ImportSheet({
       setApproved({});
       setItems(res.items);
       setPicked(res.items.map(() => true));
-      setSourceDocuments(res.documents ?? waitingDocuments);
-      setNote("Review each booking, then save it on the trip. The file stays in Documents.");
-      void refresh();
+      setSourceDocuments(res.documents ?? batch);
+      setNote(waitingDocuments.length > batch.length
+        ? `Reviewing ${batch.length} of ${waitingDocuments.length} documents. The rest will stay waiting.`
+        : "Review each booking, then save it on the trip. The file stays in Documents.");
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Could not read that.");
       setItems([]);
@@ -112,21 +108,25 @@ export function ImportSheet({
 
   useEffect(() => {
     if (!open || !reviewingFolder) {
-      startedFolder.current = "";
+      startedFolder.current = false;
       return;
     }
-    if (startedFolder.current === folderKey) return;
-    startedFolder.current = folderKey;
+    if (startedFolder.current) return;
+    startedFolder.current = true;
     void previewFolder();
     // Preview waiting documents once when that review opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, reviewingFolder, folderKey]);
+  }, [open, reviewingFolder]);
 
   if (!open) return null;
 
   const attach = async (next: FileList | File[] | null) => {
     const incoming = next ? Array.from(next) : [];
     if (incoming.length === 0) return;
+    if (incoming.length + files.length > IMPORT_FILE_MAX) {
+      setErr(`Review up to ${IMPORT_FILE_MAX} files at a time.`);
+      return;
+    }
     setPreparing(true);
     setErr(null);
     try {
@@ -219,16 +219,6 @@ export function ImportSheet({
     }
   };
 
-  const keepInDocuments = async (category: ReturnType<typeof categoryForImportItems>) => {
-    const docs = reviewingFolder ? waitingDocuments : sourceDocuments;
-    for (const doc of docs) {
-      await apiJson(`/api/documents/${encodeURIComponent(doc.id)}`, {
-        method: "PATCH",
-        body: JSON.stringify({ status: "kept", category }),
-      });
-    }
-  };
-
   const { stops, missing } = importStops(items ?? [], picked, cities, choices);
   const tripDates = expandedDates(bootstrap?.trip, (items ?? []).filter((_, i) => picked[i]).flatMap(bookingDates));
   const proposals = Array.from(stops, ([key, stop]) => {
@@ -238,191 +228,30 @@ export function ImportSheet({
   });
   const needsCity = missing.length > 0 || proposals.some(p => !p.city && !approved[p.key]);
 
-  const save = async () => {
-    if (!items || needsCity || !requireMember()) return;
+  const save = async (leaveOnly = false) => {
+    if ((!leaveOnly && (!items || needsCity)) || !requireMember()) return;
     setBusy(true);
     setErr(null);
     try {
-      let lastChange: number | null = null;
-      const existingFlights = [...(bootstrap?.flights ?? [])];
-      const existingTrains = [...(bootstrap?.trains ?? [])];
-      const selected = items.filter((_, index) => picked[index]);
-      const assigned = new Map<number, City>();
-      for (const stop of proposals) {
-        let city = stop.city;
-        if (approved[stop.key] && (!city || stop.range)) {
-          const path = city ? "/api/cities/" + encodeURIComponent(city.id) : "/api/cities";
-          const result = await apiJson<{ city: City }>(path, {
-            method: city ? "PATCH" : "POST",
-            body: JSON.stringify(city ? stop.range : { name: stop.name, ...stop.range }),
-          });
-          city = result.city;
-        }
-        if (city) for (const index of stop.indexes) assigned.set(index, city);
-      }
-      if (tripDates && approved.trip) {
-        await apiJson("/api/trip", { method: "PATCH", body: JSON.stringify(tripDates) });
-      }
-      for (const [index, item] of items.entries()) {
-        if (!picked[index]) continue;
-        if (item.kind === "flight") {
-          const fromPlace = item.fromPlace || item.title;
-          const toPlace = item.toPlace || "TBD";
-          const flightNumber = item.flightNumber ?? "";
-          const duplicate = existingFlights.some((flight) =>
-            sameFlightBooking(flight, {
-              flightNumber,
-              fromPlace,
-              toPlace,
-              departAt: item.departAt,
-              confirmation: item.confirmation,
-            }),
-          );
-          if (duplicate) continue;
-          const res = await apiJson<{ changeId: number | null }>("/api/flights", {
-            method: "POST",
-            body: JSON.stringify({
-              airline: item.airline ?? "",
-              flightNumber,
-              fromPlace,
-              toPlace,
-              departAt: item.departAt,
-              arriveAt: item.arriveAt,
-              confirmation: item.confirmation ?? "",
-              confirmationUrl: item.url && /^https?:\/\//i.test(item.url) ? item.url : null,
-              travelers: item.travelers ?? "",
-              notes: item.notes,
-            }),
-          });
-          lastChange = res.changeId;
-          existingFlights.push({
-            id: "pending",
-            airline: item.airline ?? "",
-            flightNumber,
-            fromPlace,
-            toPlace,
-            departAt: item.departAt,
-            arriveAt: item.arriveAt,
-            confirmation: item.confirmation ?? "",
-            confirmationUrl: null,
-            documents: [],
-            notes: item.notes,
-            travelers: item.travelers ?? "",
-            updatedBy: null,
-          });
-        } else if (item.kind === "hotel") {
-          const city = assigned.get(index);
-          if (!city) throw new Error("Add a city before importing a hotel.");
-          const res = await apiJson<{ changeId: number | null }>("/api/stays", {
-            method: "POST",
-            body: JSON.stringify({
-              cityId: city.id,
-              name: item.title.slice(0, 160),
-              checkIn: calendarOrNull(item.checkIn),
-              checkOut: calendarOrNull(item.checkOut),
-              url: item.url && /^https?:\/\//i.test(item.url) ? item.url : null,
-              confirmationUrl: item.url && /^https?:\/\//i.test(item.url) ? item.url : null,
-              notes: item.notes,
-            }),
-          });
-          lastChange = res.changeId;
-        } else if (item.kind === "train") {
-          const origin = item.fromPlace || item.title;
-          const destination = item.toPlace || "TBD";
-          const date = trainDateFromWhen(item.departAt) ?? calendarOrNull(item.checkIn);
-          const departTime = trainTimeFromWhen(item.departAt);
-          const arriveTime = trainTimeFromWhen(item.arriveAt);
-          const arriveDate = trainDateFromWhen(item.arriveAt) ?? overnightArriveDate(date, departTime, arriveTime);
-          const duplicate = existingTrains.some((train) =>
-            sameTrainBooking(train, {
-              origin,
-              destination,
-              date,
-              trainNumber: item.trainNumber,
-              confirmation: item.confirmation,
-            }),
-          );
-          if (duplicate) continue;
-          const res = await apiJson<{ changeId: number | null }>("/api/trains", {
-            method: "POST",
-            body: JSON.stringify({
-              origin,
-              destination,
-              date,
-              departTime,
-              arriveTime,
-              arriveDate,
-              seat: item.seat ?? "",
-              trainName: item.trainName ?? "",
-              trainNumber: item.trainNumber ?? "",
-              car: item.car ?? "",
-              confirmation: item.confirmation ?? "",
-              confirmationUrl: item.url && /^https?:\/\//i.test(item.url) ? item.url : null,
-              travelers: item.travelers ?? "",
-              notes: item.notes,
-            }),
-          });
-          lastChange = res.changeId;
-          existingTrains.push({
-            id: "pending",
-            origin,
-            destination,
-            date,
-            departTime,
-            arriveTime,
-            arriveDate,
-            seat: item.seat ?? "",
-            trainName: item.trainName ?? "",
-            trainNumber: item.trainNumber ?? "",
-            car: item.car ?? "",
-            confirmation: item.confirmation ?? "",
-            confirmationUrl: null,
-            documents: [],
-            notes: item.notes,
-            travelers: item.travelers ?? "",
-            updatedBy: null,
-          } satisfies Train);
-        } else {
-          const city = assigned.get(index);
-          const res = await apiJson<{ changeId: number | null }>("/api/ideas", {
-            method: "POST",
-            body: JSON.stringify({
-              cityId: city?.id ?? null,
-              day: activityDay(city, item),
-              category: item.category ?? "events",
-              title: item.title.slice(0, 200),
-              area: item.area ?? "",
-              notes: item.notes,
-              url: item.url && /^https?:\/\//i.test(item.url) ? item.url : null,
-            }),
-          });
-          lastChange = res.changeId;
-        }
-      }
-      await keepInDocuments(categoryForImportItems(selected.length > 0 ? selected : items));
-      toastUndo("Imported", lastChange);
+      const selected = leaveOnly ? [] : (items ?? []).flatMap((item, index) =>
+        picked[index] ? [{ ...item, city: choices[index] ?? item.city }] : [],
+      );
+      const { changeId } = await apiJson<{ changeId: number | null }>("/api/import/save", {
+        method: "POST",
+        body: JSON.stringify({
+          documentIds: sourceDocuments.map(doc => doc.id),
+          waiting: reviewingFolder,
+          items: selected,
+          leaveCategory: leaveOnly ? categoryForImportItems(items ?? []) : undefined,
+          approved: leaveOnly ? [] : Object.keys(approved).filter(key => approved[key]),
+        }),
+      });
+      if (!leaveOnly) toastUndo("Imported", changeId);
       reset();
       onClose();
       void refresh();
     } catch (error) {
-      void refresh();
       setErr(error instanceof Error ? error.message : "Could not save the import.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const leaveInDocuments = async () => {
-    if (!requireMember()) return;
-    setBusy(true);
-    setErr(null);
-    try {
-      await keepInDocuments(categoryForImportItems(items ?? []));
-      reset();
-      onClose();
-      void refresh();
-    } catch (error) {
-      setErr(error instanceof Error ? error.message : "Could not leave that in Documents.");
     } finally {
       setBusy(false);
     }
@@ -448,7 +277,7 @@ export function ImportSheet({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void leaveInDocuments()}
+                onClick={() => void save(true)}
                 className="min-h-[44px] w-full rounded-xl border border-[var(--border)] text-sm font-bold text-[var(--ink)]"
               >
                 Leave in Documents
@@ -659,7 +488,7 @@ export function ImportSheet({
             <button
               type="button"
               disabled={busy}
-              onClick={() => void leaveInDocuments()}
+              onClick={() => void save(true)}
               className="min-h-[44px] w-full rounded-xl border border-[var(--border)] text-sm font-bold text-[var(--ink)]"
             >
               Leave in Documents

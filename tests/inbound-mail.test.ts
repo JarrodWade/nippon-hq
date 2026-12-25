@@ -7,6 +7,7 @@ import { POST as resendWebhook } from "../src/app/api/inbound/resend/route";
 import { POST as createTrip } from "../src/app/api/trips/route";
 import { POST as saveProfileEmail } from "../src/app/api/profile/emails/route";
 import { POST as verifyEmail } from "../src/app/api/verify-email/route";
+import { sql } from "../src/lib/db";
 import { pdfWithText } from "../src/lib/pdf-text";
 import { signResendPayload } from "../src/lib/resend-webhook";
 import { mutateHeaders, openTestSession, readHeaders, registerTestUser } from "./helpers";
@@ -523,5 +524,44 @@ describe("inbound booking mail", () => {
       }),
     );
     expect(discarded.status).toBe(404);
+  });
+
+  it("retries a failed download and rolls back placement when the last attachment would exceed capacity", async () => {
+    const cookie = await openTestSession("Jarrod");
+    const emailId = "email-atomic";
+    const payload = receivedEvent(emailId, "new@example.org", "Atomic mail");
+    process.env.RESEND_WEBHOOK_SECRET = WEBHOOK_SECRET;
+    process.env.RESEND_API_KEY = "re_test_local";
+    let fail = true;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/attachments")) return Response.json({
+        data: [{ filename: "atomic.pdf", download_url: "https://cdn.resend.app/atomic.pdf" }],
+      });
+      if (String(input).endsWith("atomic.pdf")) return fail
+        ? new Response(null, { status: 503 }) : new Response(new Uint8Array(pdfWithText("Atomic")));
+      return receivedEmail(emailId, "new@example.org", "Atomic mail", "A booking");
+    });
+    expect((await resendWebhook(signedRequest(payload))).status).toBe(502);
+    expect(await sql("select id from inbound_mail where resend_email_id = $1", [emailId])).toEqual([]);
+    fail = false;
+    const deliveries = await Promise.all([resendWebhook(signedRequest(payload)), resendWebhook(signedRequest(payload))]);
+    expect((await Promise.all(deliveries.map(async r => (await r.json()).status))).sort()).toEqual(["duplicate", "unmatched"]);
+    const [mail] = await sql<{ id: string }>("select id from inbound_mail where resend_email_id = $1", [emailId]);
+    const id = mail!.id;
+    const tripId = "trip-nippon-v3";
+    await sql(`insert into trip_documents(id, trip_id, name, mime, kind, status)
+               select 'capacity-' || i, $1, 'Existing', 'text/plain', 'email', 'kept'
+               from generate_series(1, 99 - (select count(*)::int from trip_documents where trip_id = $1 and deleted_at is null)) i`, [tripId]);
+    const assign = () => inboundAction(new Request("http://local/api/inbound", {
+      method: "POST", headers: mutateHeaders(cookie), body: JSON.stringify({ assignId: id, tripId }),
+    }));
+    expect((await assign()).status).toBe(429);
+    expect(await sql("select status from inbound_mail where id = $1", [id])).toEqual([{ status: "unmatched" }]);
+    expect(await sql("select id from inbound_files where inbound_id = $1", [id])).toHaveLength(1);
+    expect(await sql("select id from trip_documents where name = 'Atomic mail'")).toHaveLength(0);
+    await sql("delete from trip_documents where id like 'capacity-%'");
+    expect((await Promise.all([assign(), assign()])).map(r => r.status).sort()).toEqual([200, 404]);
+    expect(await sql("select id from trip_documents where name in ('Atomic mail', 'atomic.pdf')")).toHaveLength(2);
+    expect(await sql("select id from inbound_files where inbound_id = $1", [id])).toHaveLength(0);
   });
 });
