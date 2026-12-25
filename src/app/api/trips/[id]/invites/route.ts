@@ -1,3 +1,4 @@
+import { publicAppOrigin } from "@/lib/app-origin";
 import { error, json, readJson, withSession } from "@/lib/http";
 import { createInvite, createPinReset, listInvites, revokeInvite } from "@/lib/invites";
 import { getTripMembership } from "@/lib/trips";
@@ -16,7 +17,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
     if (!session.member) return error("Locked", 401);
     const { id } = await ctx.params;
     const invite = await createInvite(id, session.member);
-    const origin = new URL(request.url).origin;
+    const origin = publicAppOrigin(request);
     return json({ ...invite, url: `${origin}/invite/${invite.token}` });
   });
 }
@@ -45,7 +46,7 @@ export async function PUT(request: Request, ctx: { params: Promise<{ id: string 
     const parsed = resetSchema.safeParse(await readJson(request));
     if (!parsed.success) return error("Pick a person", 400);
     const reset = await createPinReset(id, session.member, parsed.data.userId);
-    const origin = new URL(request.url).origin;
+    const origin = publicAppOrigin(request);
     return json({ ...reset, url: `${origin}/reset/${reset.token}` });
   });
 }

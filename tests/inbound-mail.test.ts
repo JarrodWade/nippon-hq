@@ -347,6 +347,35 @@ describe("inbound booking mail", () => {
     expect(await missing.json()).toMatchObject({ status: "unmatched" });
   });
 
+  it("puts the live app URL in confirmation mail when the request host is a Vercel deployment", async () => {
+    process.env.RESEND_API_KEY = "re_test_local";
+    process.env.BOOKING_FORWARD_ADDRESS = "bookings@nipponhq.app";
+    let confirmUrl = "";
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/emails") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body ?? "{}")) as { text?: string };
+        confirmUrl = body.text?.match(/https?:\/\/\S+/)?.[0] ?? "";
+        return Response.json({ id: "email-confirm" });
+      }
+      return new Response("missing", { status: 404 });
+    });
+    const cookie = await openTestSession("Jarrod");
+    const savedEmail = await saveProfileEmail(
+      new Request(
+        "https://nippon-hq-apps-grok-ergj28cq7-cursor-user57790633-yluuvdi7.vercel.app/api/profile/emails",
+        {
+          method: "POST",
+          headers: mutateHeaders(cookie),
+          body: JSON.stringify({ email: "jarrod-live-link@example.com" }),
+        },
+      ),
+    );
+    expect(savedEmail.status).toBe(200);
+    expect(confirmUrl.startsWith("https://nippon-hq.apps.grok.bot/verify-email/")).toBe(true);
+    expect(confirmUrl).not.toContain("vercel.app");
+  });
+
   it("shows a configured forwarding address and keeps manual email save", async () => {
     process.env.BOOKING_FORWARD_ADDRESS = "bookings@abcd.resend.app";
     const cookie = await openTestSession("Jarrod");
