@@ -1,23 +1,29 @@
 import {
+  approvePendingMail,
   assignUnmatchedMailFor,
+  discardPendingMail,
   discardUnmatchedMailFor,
+  listPendingMailFor,
   listUnmatchedMailFor,
+  pullReceivedMailQuietly,
 } from "@/lib/inbound-mail";
-import { getForwardingAddress, normalizeEmailAddress } from "@/lib/forward-address";
+import { getForwardingAddress } from "@/lib/forward-address";
 import { error, json, readJson, withSession, withTrip } from "@/lib/http";
-import { sendConfirmEmail } from "@/lib/resend-send";
+import { listProfileEmails } from "@/lib/profile";
 import { currentTripId } from "@/lib/trip-context";
-import { getUserEmailState, setUserEmail } from "@/lib/users";
+import { listTripsForUser } from "@/lib/trips";
 
 export async function GET(request: Request) {
-  return withTrip(request, {}, async (session) => {
+  return withSession(request, {}, async (session) => {
     if (!session.member) return error("Locked", 401);
-    const email = await getUserEmailState(session.member.id);
+    await pullReceivedMailQuietly();
+    const tripHeader = request.headers.get("x-nippon-trip") ?? "";
     return json({
       forwardingAddress: await getForwardingAddress(),
-      memberEmail: email.email,
-      memberEmailVerified: email.verified,
-      unmatched: await listUnmatchedMailFor(currentTripId(), session.member.id),
+      emails: await listProfileEmails(session.member.id),
+      pending: await listPendingMailFor(session.member.id),
+      unmatched: tripHeader ? await listUnmatchedMailFor(tripHeader, session.member.id) : [],
+      trips: await listTripsForUser(session.member.id),
     });
   });
 }
@@ -27,19 +33,22 @@ export async function POST(request: Request) {
     if (!session.member) return error("Locked", 401);
     const body = (await readJson(request)) as {
       assignId?: unknown;
+      approveId?: unknown;
       tripId?: unknown;
       discardId?: unknown;
-      memberEmail?: unknown;
     };
-    if (typeof body.memberEmail === "string") {
-      const email = body.memberEmail.trim() ? normalizeEmailAddress(body.memberEmail) : null;
-      if (body.memberEmail.trim() && !email) return error("Enter the email you forward from", 400);
-      const saved = await setUserEmail(session.member.id, email);
-      if (saved.token && saved.email) {
-        const origin = new URL(request.url).origin;
-        await sendConfirmEmail(saved.email, `${origin}/verify-email/${saved.token}`);
+    if (typeof body.approveId === "string" && body.approveId.trim()) {
+      const tripId = typeof body.tripId === "string" ? body.tripId.trim() : "";
+      if (!tripId) return error("Pick a trip for that email", 400);
+      await approvePendingMail(body.approveId.trim(), tripId, session.member);
+      return json({ ok: true, pending: await listPendingMailFor(session.member.id) });
+    }
+    if (typeof body.discardId === "string" && body.discardId.trim()) {
+      const pending = await listPendingMailFor(session.member.id);
+      if (pending.some((mail) => mail.id === body.discardId)) {
+        await discardPendingMail(body.discardId.trim(), session.member.id);
+        return json({ ok: true, pending: await listPendingMailFor(session.member.id) });
       }
-      return json({ memberEmail: saved.email, memberEmailVerified: saved.verified });
     }
     return withTrip(request, { mutate: true }, async (tripSession) => {
       if (!tripSession.member) return error("Locked", 401);

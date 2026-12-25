@@ -2,8 +2,11 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { sql, transaction, type Query } from "./db";
 import { newToken } from "./ids";
 import type { Member } from "./contract";
+import { getProfileBySub } from "./profile";
+import { requireIdentity } from "../../cursor/identity";
 
 export const SESSION_COOKIE = "nhq_session";
+export const TEST_SUB_COOKIE = "nhq_test_sub";
 const SESSION_DAYS = 180;
 const WINDOW_MS = 15 * 60 * 1000;
 const GLOBAL_FAILS = 1000;
@@ -13,6 +16,12 @@ const ATTEMPT_KEY = "global";
 export type Session = {
   tokenHash: string;
   member: Member | null;
+};
+
+export type Person = {
+  sub: string;
+  email: string;
+  name: string;
 };
 
 export function passwordConfigured(): boolean {
@@ -168,22 +177,77 @@ async function sessionFromToken(token: string | null): Promise<Session | null> {
   };
 }
 
+export async function requirePerson(request: Request): Promise<Person> {
+  if (process.env.VITEST === "true") {
+    const sub = readCookie(request, TEST_SUB_COOKIE);
+    if (!sub) throw Object.assign(new Error("Locked"), { status: 401 });
+    return { sub, email: "", name: "" };
+  }
+  const identity = await requireIdentity(request);
+  if (identity instanceof Response) {
+    throw Object.assign(new Error("Locked"), { status: 401 });
+  }
+  if (identity.kind !== "person") {
+    throw Object.assign(new Error("Forbidden"), { status: 403 });
+  }
+  return { sub: identity.sub, email: identity.email, name: identity.name };
+}
+
 export async function getSession(request: Request): Promise<Session | null> {
-  return sessionFromToken(readCookie(request, SESSION_COOKIE));
+  try {
+    const person = await requirePerson(request);
+    const profile = await getProfileBySub(person.sub);
+    return {
+      tokenHash: person.sub,
+      member: profile?.ready ? { id: profile.id, name: profile.name } : null,
+    };
+  } catch (error) {
+    const status = typeof error === "object" && error && "status" in error ? Number((error as { status: number }).status) : 500;
+    if (status === 401) return null;
+    throw error;
+  }
+}
+
+export async function getPagePerson(): Promise<Person | null> {
+  const { headers } = await import("next/headers");
+  const request = new Request("http://local/", { headers: await headers() });
+  try {
+    return await requirePerson(request);
+  } catch (error) {
+    const status = typeof error === "object" && error && "status" in error ? Number((error as { status: number }).status) : 500;
+    if (status === 401 || status === 403) return null;
+    throw error;
+  }
 }
 
 export async function getPageSession(): Promise<Session | null> {
-  const { cookies } = await import("next/headers");
-  const token = (await cookies()).get(SESSION_COOKIE)?.value ?? null;
-  return sessionFromToken(token);
+  const person = await getPagePerson();
+  if (!person) return null;
+  const profile = await getProfileBySub(person.sub);
+  return {
+    tokenHash: person.sub,
+    member: profile?.ready ? { id: profile.id, name: profile.name } : null,
+  };
 }
 
 export async function requireSession(request: Request): Promise<Session> {
-  const session = await getSession(request);
-  if (!session) {
+  const person = await requirePerson(request);
+  const profile = await getProfileBySub(person.sub);
+  if (!profile?.ready) {
+    throw Object.assign(new Error("Finish your profile first"), { status: 401 });
+  }
+  return {
+    tokenHash: person.sub,
+    member: { id: profile.id, name: profile.name },
+  };
+}
+
+export async function requirePageMember(): Promise<Member> {
+  const session = await getPageSession();
+  if (!session?.member) {
     throw Object.assign(new Error("Locked"), { status: 401 });
   }
-  return session;
+  return session.member;
 }
 
 export async function setSessionMember(tokenHash: string, memberId: string): Promise<void> {

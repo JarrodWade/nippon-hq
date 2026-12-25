@@ -1,12 +1,11 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { POST as register } from "../src/app/api/register/route";
 import { GET as listTrips, POST as createTrip } from "../src/app/api/trips/route";
 import { GET as bootstrap } from "../src/app/api/bootstrap/route";
 import { POST as createInvite, PUT as resetPin } from "../src/app/api/trips/[id]/invites/route";
 import { DELETE as removeMember } from "../src/app/api/trips/[id]/route";
 import { POST as acceptInvite } from "../src/app/api/invites/[token]/route";
 import { POST as useReset } from "../src/app/api/pin-reset/route";
-import { cookieFrom, mutateHeaders, openTestSession } from "./helpers";
+import { mutateHeaders, openTestSession, registerTestUser } from "./helpers";
 
 describe("trips, invites, and isolation", () => {
   beforeAll(() => {
@@ -35,15 +34,9 @@ describe("trips, invites, and isolation", () => {
     expect(created.status).toBe(200);
     const solo = (await created.json()).trip as { id: string };
 
-    const outsider = await register(
-      new Request("http://local/api/register", {
-        method: "POST",
-        headers: mutateHeaders(),
-        body: JSON.stringify({ name: "Mika", pin: "24681357" }),
-      }),
-    );
-    const mika = cookieFrom(outsider);
-    const mikaId = ((await outsider.json()) as { me: { id: string } }).me.id;
+    const outsider = await registerTestUser("Mika");
+    const mika = outsider.cookie;
+    const mikaId = outsider.id;
     const hidden = await bootstrap(
       new Request("http://local/api/bootstrap", { headers: { cookie: mika, "x-nippon-trip": solo.id } }),
     );
@@ -91,20 +84,11 @@ describe("trips, invites, and isolation", () => {
     );
     expect(changed.status).toBe(200);
     expect(changed.headers.get("set-cookie")).toBeNull();
-    const stale = await bootstrap(
+    const stillOpen = await bootstrap(
       new Request("http://local/api/bootstrap", { headers: { cookie: mika, "x-nippon-trip": solo.id } }),
     );
-    expect(stale.status).toBe(401);
-    const { POST: unlock } = await import("../src/app/api/unlock/route");
-    const signedIn = await unlock(
-      new Request("http://local/api/unlock", {
-        method: "POST",
-        headers: mutateHeaders(),
-        body: JSON.stringify({ name: "Mika", pin: "86421357" }),
-      }),
-    );
-    expect(signedIn.status).toBe(200);
-    const mikaAfterReset = cookieFrom(signedIn);
+    expect(stillOpen.status).toBe(200);
+    const mikaAfterReset = mika;
 
     const removed = await removeMember(
       new Request(`http://local/api/trips/${solo.id}`, {

@@ -1,7 +1,7 @@
 import { attachTripDocumentIfClear } from "@/lib/document-attach";
 import { error, json, readJson, withTrip } from "@/lib/http";
 import { looksLikeEmailFile } from "@/lib/email-text";
-import { assertDocument } from "@/lib/photos";
+import { assertFolderFile } from "@/lib/photos";
 import { addTripEmail, addTripFile, listTripDocuments } from "@/lib/trip-documents";
 
 export async function GET(request: Request) {
@@ -39,15 +39,15 @@ export async function POST(request: Request) {
         saved.push((await attachTripDocumentIfClear(email.id, actor)) ?? email);
         continue;
       }
-      const mime = assertDocument(bytes);
+      const mime = assertFolderFile(bytes, filename);
       const file = await addTripFile({
         bytes,
         mime,
-        name: filename || (mime === "application/pdf" ? "Document.pdf" : "Photo"),
+        name: filename || (mime === "application/pdf" ? "Document.pdf" : mime.startsWith("image/") ? "Photo" : "Document"),
       });
       saved.push((await attachTripDocumentIfClear(file.id, actor)) ?? file);
     }
-    if (saved.length === 0) return error("Add a PDF, photo, or email", 400);
+    if (saved.length === 0) return error("Add a photo, PDF, Word file, or email", 400);
     return json({ document: saved[0], documents: saved });
   });
 }

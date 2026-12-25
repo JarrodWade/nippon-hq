@@ -1,10 +1,18 @@
-import { POST as claim } from "../src/app/api/claim/route";
-import { POST as unlock } from "../src/app/api/unlock/route";
 import { MAY_TRIP_ID } from "../src/lib/trip-context";
+import { createReadyTestProfile, markProfilesReadyForTests } from "../src/lib/profile";
+import { hashPin } from "../src/lib/pins";
+import { sql } from "../src/lib/db";
 
 export const TEST_PASSWORD = "throwaway-gate-password";
 export const TEST_PIN = "13572468";
 export const TEST_TRIP = MAY_TRIP_ID;
+
+const SEED: Record<string, { id: string; sub: string }> = {
+  Jarrod: { id: "m-jarrod", sub: "user:test-jarrod" },
+  Joel: { id: "m-joel", sub: "user:test-joel" },
+  Robby: { id: "m-robby", sub: "user:test-robby" },
+  Sam: { id: "m-sam", sub: "user:test-sam" },
+};
 
 export function mutateHeaders(cookie?: string, tripId = TEST_TRIP): HeadersInit {
   return {
@@ -27,46 +35,18 @@ export function cookieFrom(response: Response): string {
   return raw.split(";")[0] ?? "";
 }
 
-export async function claimMember(userId: string, pin = TEST_PIN): Promise<string> {
-  const claimed = await claim(
-    new Request("http://local/api/claim", {
-      method: "POST",
-      headers: mutateHeaders(),
-      body: JSON.stringify({ password: TEST_PASSWORD, userId, pin }),
-    }),
-  );
-  if (claimed.status === 200) return cookieFrom(claimed);
-  if (claimed.status === 409) {
-    const signed = await unlock(
-      new Request("http://local/api/unlock", {
-        method: "POST",
-        headers: mutateHeaders(),
-        body: JSON.stringify({ name: userId === "m-jarrod" ? "Jarrod" : userId === "m-joel" ? "Joel" : "Robby", pin }),
-      }),
-    );
-    return cookieFrom(signed);
+export async function openTestSession(name = "Jarrod", pin = TEST_PIN): Promise<string> {
+  const seed = SEED[name];
+  if (seed) {
+    await sql("update users set pin_hash = coalesce(pin_hash, $2) where id = $1", [seed.id, hashPin(pin)]);
+    await markProfilesReadyForTests(seed.id, seed.sub);
+    return `nhq_test_sub=${seed.sub}`;
   }
-  throw new Error(`Could not claim ${userId}: ${claimed.status} ${await claimed.text()}`);
+  return (await registerTestUser(name)).cookie;
 }
 
-export async function openTestSession(name = "Jarrod", pin = TEST_PIN): Promise<string> {
-  const userId = name === "Jarrod" ? "m-jarrod" : name === "Joel" ? "m-joel" : name === "Robby" ? "m-robby" : name === "Sam" ? "m-sam" : "";
-  if (userId) {
-    try {
-      return await claimMember(userId, pin);
-    } catch {
-      // already claimed with this pin, or claim failed; try sign-in
-    }
-  }
-  const signed = await unlock(
-    new Request("http://local/api/unlock", {
-      method: "POST",
-      headers: mutateHeaders(),
-      body: JSON.stringify({ name, pin }),
-    }),
-  );
-  if (signed.status !== 200) {
-    throw new Error(`Could not sign in as ${name}: ${signed.status} ${await signed.text()}`);
-  }
-  return cookieFrom(signed);
+export async function registerTestUser(name: string): Promise<{ cookie: string; id: string }> {
+  const sub = `user:test-${name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+  const user = await createReadyTestProfile(name, sub);
+  return { cookie: `nhq_test_sub=${sub}`, id: user.id };
 }

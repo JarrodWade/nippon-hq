@@ -167,8 +167,7 @@ function NamePickerModal() {
     setLocking(true);
     setErr(null);
     try {
-      await apiJson<{ ok: boolean }>("/api/lock", { method: "POST" });
-      window.location.assign("/unlock");
+      window.location.assign("/profile");
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Could not sign out.");
       setLocking(false);
@@ -312,7 +311,7 @@ function NamePickerModal() {
           disabled={locking}
           className="min-h-[44px] w-full rounded-xl border border-[var(--border)] text-sm font-semibold text-[var(--danger)] active:scale-[0.98]"
         >
-          {locking ? "Signing out..." : "Sign out"}
+          Profile
         </button>
       </div>
     </ModalSheet>

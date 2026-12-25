@@ -22,8 +22,9 @@ export async function getForwardingAddress(): Promise<string | null> {
   if (!resendApiKey()) return null;
   try {
     const domains = await fetchReceivingDomains();
+    const owned = domains.find((domain) => domain === "nipponhq.app");
     const managed = domains.find((domain) => domain.endsWith(".resend.app"));
-    const domain = managed ?? domains[0];
+    const domain = owned ?? managed ?? domains[0];
     return domain ? normalizeEmailAddress(`${SHARED_LOCAL_PART}@${domain}`) : null;
   } catch {
     return null;

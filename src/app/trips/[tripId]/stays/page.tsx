@@ -1,12 +1,9 @@
-import { redirect } from "next/navigation";
-import { getPageSession } from "@/lib/auth";
 import { StaysView } from "@/components/StaysView";
+import { requireReadyPage } from "@/lib/page-access";
 
 export const dynamic = "force-dynamic";
 
 export default async function StaysPage() {
-  if (!(await getPageSession())) {
-    redirect("/unlock");
-  }
+  await requireReadyPage("/");
   return <StaysView />;
 }

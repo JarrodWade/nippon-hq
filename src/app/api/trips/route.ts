@@ -1,11 +1,17 @@
 import { tripCreateSchema } from "@/lib/contract";
 import { error, json, readJson, withSession } from "@/lib/http";
+import { listPendingMailFor, pullReceivedMailQuietly } from "@/lib/inbound-mail";
 import { createTrip, listTripsForUser } from "@/lib/trips";
 
 export async function GET(request: Request) {
   return withSession(request, {}, async (session) => {
     if (!session.member) return error("Locked", 401);
-    return json({ trips: await listTripsForUser(session.member.id), me: session.member });
+    await pullReceivedMailQuietly();
+    return json({
+      trips: await listTripsForUser(session.member.id),
+      me: session.member,
+      pendingMail: await listPendingMailFor(session.member.id),
+    });
   });
 }
 

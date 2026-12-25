@@ -38,9 +38,10 @@ export async function getTripMembership(tripId: string, userId: string): Promise
   return rows[0] ?? null;
 }
 
-export async function listTripMembers(tripId: string): Promise<(Member & { role: "owner" | "member" })[]> {
-  return sql<Member & { role: "owner" | "member" }>(
-    `select u.id, u.name, m.role
+export async function listTripMembers(tripId: string): Promise<(Member & { role: "owner" | "member"; photoUrl?: string | null })[]> {
+  return sql<Member & { role: "owner" | "member"; photoUrl?: string | null }>(
+    `select u.id, u.name, m.role,
+            case when u.photo_mime is not null then '/api/profile-photos/' || u.id else null end as "photoUrl"
      from trip_members m
      join users u on u.id = m.user_id
      where m.trip_id = $1

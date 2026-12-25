@@ -9,6 +9,15 @@ export type ReceivedEmail = {
   subject: string;
   text: string;
   html: string;
+  headerFrom: string;
+  returnPath: string;
+};
+
+export type ReceivedEmailSummary = {
+  id: string;
+  from: string;
+  to: string[];
+  subject: string;
 };
 
 export type ReceivedAttachment = {
@@ -52,13 +61,44 @@ export async function fetchReceivedEmail(emailId: string): Promise<ReceivedEmail
   const data = await resendGet(`/emails/receiving/${encodeURIComponent(emailId)}`);
   const record = asRecord(data);
   if (!record) throw Object.assign(new Error("Could not read that email"), { status: 502 });
+  const headers = asRecord(record.headers) ?? {};
   return {
     id: stringField(record.id) || emailId,
     from: stringField(record.from),
     subject: stringField(record.subject),
     text: stringField(record.text),
     html: stringField(record.html),
+    headerFrom: headerField(headers, "from"),
+    returnPath: headerField(headers, "return-path"),
   };
+}
+
+export async function listReceivedEmails(to: string, after = ""): Promise<{
+  emails: ReceivedEmailSummary[];
+  hasMore: boolean;
+  lastId: string;
+}> {
+  const params = new URLSearchParams({ limit: "100" });
+  if (to) params.set("to", to);
+  if (after) params.set("after", after);
+  const data = await resendGet(`/emails/receiving?${params.toString()}`);
+  const record = asRecord(data);
+  const list = Array.isArray(record?.data) ? record.data : [];
+  const emails: ReceivedEmailSummary[] = [];
+  for (const item of list) {
+    const row = asRecord(item);
+    const id = stringField(row?.id).trim();
+    if (!id) continue;
+    const recipients = Array.isArray(row?.to) ? row.to.filter((value): value is string => typeof value === "string") : [];
+    emails.push({
+      id,
+      from: stringField(row?.from),
+      to: recipients,
+      subject: stringField(row?.subject),
+    });
+  }
+  const lastId = emails[emails.length - 1]?.id ?? "";
+  return { emails, hasMore: Boolean(record?.has_more) && Boolean(lastId), lastId };
 }
 
 export async function fetchReceivedAttachments(emailId: string): Promise<ReceivedAttachment[]> {
@@ -116,4 +156,13 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 function stringField(value: unknown): string {
   return typeof value === "string" ? value : "";
+}
+
+function headerField(headers: Record<string, unknown>, name: string): string {
+  const direct = stringField(headers[name]) || stringField(headers[name.toLowerCase()]);
+  if (direct) return direct;
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === name.toLowerCase()) return stringField(value);
+  }
+  return "";
 }

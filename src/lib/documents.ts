@@ -62,5 +62,9 @@ export function documentTypeLabel(doc: { kind?: string; mime: string }): string 
   if (doc.kind === "email" || doc.mime === "text/plain" || doc.mime === "message/rfc822") return "Email";
   if (doc.mime === "application/pdf") return "PDF";
   if (doc.mime.startsWith("image/")) return "Photo";
+  if (doc.mime.includes("word") || doc.mime === "application/msword" || doc.mime.includes("rtf") || doc.mime.includes("opendocument")) {
+    return "Doc";
+  }
+  if (doc.mime.includes("sheet") || doc.mime === "text/csv") return "Sheet";
   return "File";
 }

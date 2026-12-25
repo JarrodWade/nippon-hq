@@ -30,7 +30,7 @@ export function VerifyEmailView({ token }: { token: string }) {
       </div>
       {saved ? (
         <div className="space-y-4 text-center">
-          <p className="text-sm text-[var(--ink-muted)]">Email confirmed. Forwards from that address can land on your trip.</p>
+          <p className="text-sm text-[var(--ink-muted)]">Email confirmed. Forwards from that address wait for your approval.</p>
           <a
             href="/"
             className="flex min-h-[48px] w-full items-center justify-center rounded-xl bg-[var(--tokyo)] px-4 font-bold text-white"
