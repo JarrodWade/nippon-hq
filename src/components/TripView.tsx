@@ -48,7 +48,7 @@ import { TrainEditor, type TrainEditorState } from "./TrainEditor";
 import { MemberAvatar } from "./MemberAvatar";
 import { HopLine, MapsDirLink } from "./HopLine";
 import { ImportSheet } from "./ImportSheet";
-import { JapanStationBadge, ShinkansenIcon } from "./icons/JapanUIElements";
+import { JapanStationBadge, ShinkansenIcon, ShinkansenProgressBar } from "./icons/JapanUIElements";
 import { ModalSheet, SafeLinkedText } from "./StationBadge";
 import { BedIcon, CategoryIcon, PinIcon, PlaneIcon, PlusIcon, SectionLabel, TrainIcon } from "./TripIcons";
 import { StayEditor, type StayEditorState } from "./StayEditor";
@@ -878,8 +878,9 @@ export function TripView() {
 
       {loading && !bootstrap ? (
         <div className="space-y-3" aria-busy="true">
+          <ShinkansenProgressBar label="Loading itinerary…" className="py-1" />
           <div className="h-11 animate-pulse rounded-full bg-[var(--surface)]" />
-          <div className="h-40 animate-pulse rounded-3xl bg-[var(--surface)]" />
+          <div className="h-40 animate-pulse rounded-3xl border border-[var(--border)] bg-[var(--surface)]" />
         </div>
       ) : error && !bootstrap ? (
         <div role="alert" className="rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] p-4 text-sm text-[var(--danger)]">

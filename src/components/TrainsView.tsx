@@ -6,6 +6,7 @@ import type { Train } from "@/lib/contract";
 import { formatTrainLeg } from "@/lib/train-display";
 import { BackButton } from "./BackButton";
 import { DocumentThumbs } from "./DocumentAttach";
+import { ShinkansenProgressBar } from "./icons/JapanUIElements";
 import { TrainEditor, type TrainEditorState } from "./TrainEditor";
 import { PlusIcon, TrainIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
@@ -46,7 +47,10 @@ export function TrainsView() {
       </div>
 
       {loading && !bootstrap ? (
-        <div className="mt-4 h-40 animate-pulse rounded-3xl bg-[var(--surface)]" aria-busy="true" />
+        <div className="mt-4 space-y-3" aria-busy="true">
+          <ShinkansenProgressBar label="Loading trains…" />
+          <div className="h-36 animate-pulse rounded-3xl border border-[var(--border)] bg-[var(--surface)]" />
+        </div>
       ) : error && !bootstrap ? (
         <div role="alert" className="mt-4 rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] p-4 text-sm text-[var(--danger)]">
           <p className="font-semibold">Could not load trains</p>

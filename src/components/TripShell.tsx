@@ -10,7 +10,6 @@ import { apiJson } from "./api";
 import { monthLabel, tripDateLabel } from "./city-theme";
 import { FormActions, FormGroup, FormInput, FormRow, iosField } from "./FormBits";
 import { HistorySheet } from "./HistorySheet";
-import { JapanStationBadge } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
 import { currentAppPath, profileHref } from "./profile-return";
 import { ModalSheet, NipponLogoBadge } from "./StationBadge";
@@ -464,7 +463,7 @@ export function TripShell({ children }: { children: ReactNode }) {
               aria-haspopup="dialog"
             >
               <span className="inline-flex shrink-0" aria-hidden="true">
-                <JapanStationBadge code="NV" number="03" color="#E60012" size={30} />
+                <NipponLogoBadge size={28} />
               </span>
               <span className="min-w-0">
                 <span className="flex items-center">

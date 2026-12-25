@@ -6,11 +6,11 @@ import { apiJson } from "./api";
 import { ChatComposer } from "./ChatComposer";
 import type { ChatApiResult, TripMemoryFact } from "./chat-wait";
 import { ExpenseCard } from "./ExpenseCard";
+import { DarumaLoader } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
 import { SafeLinkedText } from "./StationBadge";
 import { preferredScrollBehavior } from "./scroll-behavior";
 import { useTrip } from "./TripProvider";
-import { WorkingSpinner } from "./WorkingSpinner";
 
 const CHAT_POLL_MS = 4000;
 const CHAT_PENDING_POLL_MS = 1000;
@@ -433,18 +433,16 @@ export function ChatView() {
                 <div className="mb-1 flex items-center gap-1.5 px-1 text-[11px] font-semibold text-[var(--ink-muted)]">
                   <span>Nippon HQ</span>
                 </div>
-                <div className="flex max-w-[92%] items-center gap-2.5 rounded-2xl rounded-tl-md border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-[15px] text-[var(--ink)] shadow-xs">
-                  <WorkingSpinner className="h-4 w-4 shrink-0 rounded-full border-2 border-[var(--tokyo)] border-t-transparent" />
-                  <span>Thinking…</span>
+                <div className="flex max-w-[92%] items-center gap-2.5 rounded-2xl rounded-tl-md border border-white/[0.08] bg-[#181818] px-3.5 py-2.5 text-[15px] text-[var(--ink)] shadow-xs">
+                  <DarumaLoader label="Thinking…" sublabel="考え中…" size={28} />
                 </div>
               </div>
             ) : null}
           </div>
         )}
         {awaitingReply && (loading || messages.length === 0 || error) ? (
-          <div className="mt-3 flex items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm text-[var(--ink)]" aria-live="polite" aria-busy="true">
-            <WorkingSpinner className="h-4 w-4 shrink-0 rounded-full border-2 border-[var(--tokyo)] border-t-transparent" />
-            <span>Thinking…</span>
+          <div className="mt-3 flex items-center gap-2.5 rounded-2xl border border-white/[0.08] bg-[#181818] px-3.5 py-2.5 text-sm text-[var(--ink)]" aria-live="polite" aria-busy="true">
+            <DarumaLoader label="Thinking…" sublabel="考え中…" size={26} />
           </div>
         ) : null}
       </main>

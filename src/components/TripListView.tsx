@@ -8,7 +8,7 @@ import { apiJson } from "./api";
 import { countSpanDays, formatDateRange, getCityTheme, monthLabel } from "./city-theme";
 import { DateRangeField } from "./DateRangeField";
 import { FormGroup, FormInput, FormRow, iosField } from "./FormBits";
-import { SakuraIcon, SakuraPetal, ShinkansenIcon } from "./icons/JapanUIElements";
+import { DarumaIcon, SakuraIcon, SakuraPetal, ShinkansenIcon, ShinkansenProgressBar } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
 import { profileHref } from "./profile-return";
 import { ModalSheet, NipponLogoBadge } from "./StationBadge";
@@ -320,21 +320,21 @@ function RailwayTrackDecor() {
           <div className="relative flex items-center gap-6">
             <span className="flex flex-col items-center">
               <span className="flex h-7 w-7 flex-col items-center justify-center rounded-full border-2 border-white/25 bg-[#0a0a0a] text-[7px] font-bold leading-none text-white/60">
-                <span>NV</span>
-                <span className="tabular-nums">03</span>
+                <span>HQ</span>
+                <span className="tabular-nums">01</span>
               </span>
             </span>
             <span className="flex flex-col items-center">
               <span className="flex h-7 w-7 flex-col items-center justify-center rounded-full border-2 border-white/25 bg-[#0a0a0a] text-[7px] font-bold leading-none text-white/60">
                 <span>TY</span>
-                <span className="tabular-nums">01</span>
+                <span className="tabular-nums">02</span>
               </span>
             </span>
           </div>
           <div className="relative flex items-center gap-6 pr-2">
             <span className="flex h-7 w-7 flex-col items-center justify-center rounded-full border-2 border-white/20 bg-[#0a0a0a] text-[7px] font-bold leading-none text-white/50">
               <span>HK</span>
-              <span className="tabular-nums">02</span>
+              <span className="tabular-nums">03</span>
             </span>
           </div>
         </div>
@@ -550,6 +550,7 @@ export function TripListView() {
 
         {loading ? (
           <div className="space-y-4" aria-busy="true" aria-label="Loading trips">
+            <ShinkansenProgressBar label="Loading your trips…" className="py-1" />
             {[0, 1].map((i) => (
               <div
                 key={i}
@@ -571,6 +572,9 @@ export function TripListView() {
 
         {!loading && visibleTrips.length === 0 ? (
           <div className="rounded-[20px] border border-dashed border-white/[0.12] bg-[#181818] px-5 py-10 text-center">
+            <div className="mb-3 flex justify-center">
+              <DarumaIcon size={40} eyes={tab === "past" ? 2 : 1} />
+            </div>
             <p className="text-[16px] font-bold text-white">
               {tab === "mine"
                 ? "No trips yet"

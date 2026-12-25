@@ -4,31 +4,49 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { formatStationNumber, getCityTheme } from "./city-theme";
 import { tokenizeTextWithUrls } from "./safe-url";
 
+/**
+ * Timeless Nippon HQ crest: vermilion hanko/station seal ring with a crisp
+ * vermilion Torii gate cleanly separated over minimalist Mt. Fuji.
+ * Scales cleanly from 28px to 72px+ without any version number.
+ */
 export function NipponLogoBadge({ size = 36 }: { size?: number }) {
   return (
-    <span
-      className="inline-flex shrink-0 flex-col items-center justify-center rounded-full bg-white text-[#141416] select-none shadow-sm"
-      style={{
-        width: size,
-        height: size,
-        border: `${Math.max(3, Math.round(size * 0.11))}px solid var(--tokyo)`,
-        lineHeight: 1,
-      }}
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 48 48"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className="shrink-0 select-none drop-shadow-xs"
       aria-hidden="true"
     >
-      <span
-        className="font-extrabold tracking-tight"
-        style={{ fontSize: Math.round(size * 0.27) }}
-      >
-        NV
-      </span>
-      <span
-        className="font-black tabular-nums"
-        style={{ fontSize: Math.round(size * 0.3), marginTop: -1 }}
-      >
-        03
-      </span>
-    </span>
+      {/* White station seal base + vermilion outer ring */}
+      <circle cx="24" cy="24" r="21" fill="#FFFFFF" stroke="var(--tokyo)" strokeWidth="4.2" />
+
+      {/* Minimal charcoal Mt. Fuji clipped smoothly inside lower arc */}
+      <path
+        d="M8.8 34.4C13.6 30.8 18.2 26.2 20.9 22.2H27.1C29.8 26.2 34.4 30.8 39.2 34.4C35.9 39.3 30.3 42.3 24 42.3C17.7 42.3 12.1 39.3 8.8 34.4Z"
+        fill="#18181B"
+      />
+      {/* Clean simple snowcap triangle */}
+      <path
+        d="M20.9 22.2H27.1L29.6 25.9L26.8 24.8L24 26.3L21.2 24.8L18.4 25.9L20.9 22.2Z"
+        fill="#FFFFFF"
+      />
+
+      {/* White knockout halo behind Torii so pillars stay razor-sharp over Fuji */}
+      <path d="M13 13.8C17.9 15.6 30.1 15.6 35 13.8" stroke="#FFFFFF" strokeWidth="5.4" strokeLinecap="round" />
+      <path d="M15.8 18.6H32.2" stroke="#FFFFFF" strokeWidth="4.2" strokeLinecap="round" />
+      <path d="M18.6 15.4V34.2M29.4 15.4V34.2" stroke="#FFFFFF" strokeWidth="4.6" strokeLinecap="round" />
+
+      {/* Iconic vermilion Torii gate */}
+      <path d="M13.2 13.8C18 15.6 30 15.6 34.8 13.8" stroke="var(--tokyo)" strokeWidth="3.1" strokeLinecap="round" />
+      <path d="M16 18.6H32" stroke="var(--tokyo)" strokeWidth="2.3" strokeLinecap="round" />
+      <path d="M18.6 15.2V34M29.4 15.2V34" stroke="var(--tokyo)" strokeWidth="2.6" strokeLinecap="round" />
+      <path d="M24 15.2V18.6" stroke="var(--tokyo)" strokeWidth="2.1" strokeLinecap="round" />
+      {/* Subtle dark kasagi cap line */}
+      <path d="M13.2 13C18 14.8 30 14.8 34.8 13" stroke="#18181B" strokeWidth="1.2" strokeLinecap="round" />
+    </svg>
   );
 }
 

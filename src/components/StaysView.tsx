@@ -7,6 +7,7 @@ import { formatDayClock } from "@/lib/day-items";
 import { BackButton } from "./BackButton";
 import { cityPickerLabel, formatDateWithWeekday } from "./city-theme";
 import { DocumentThumbs } from "./DocumentAttach";
+import { ShinkansenProgressBar } from "./icons/JapanUIElements";
 import { safeHttpUrl } from "./safe-url";
 import { StayEditor, type StayEditorState } from "./StayEditor";
 import { BedIcon, PlusIcon } from "./TripIcons";
@@ -49,7 +50,10 @@ export function StaysView() {
       </div>
 
       {loading && !bootstrap ? (
-        <div className="mt-4 h-40 animate-pulse rounded-3xl bg-[var(--surface)]" aria-busy="true" />
+        <div className="mt-4 space-y-3" aria-busy="true">
+          <ShinkansenProgressBar label="Loading stays…" />
+          <div className="h-36 animate-pulse rounded-3xl border border-[var(--border)] bg-[var(--surface)]" />
+        </div>
       ) : error && !bootstrap ? (
         <div role="alert" className="mt-4 rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] p-4 text-sm text-[var(--danger)]">
           <p className="font-semibold">Could not load stays</p>

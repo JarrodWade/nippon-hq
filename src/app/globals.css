@@ -217,6 +217,28 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   to { transform: translate(-6px, 5px) rotate(14deg); }
 }
 
+@keyframes daruma-wobble {
+  0%, 100% { transform: rotate(-10deg) translateY(0); }
+  25% { transform: rotate(2deg) translateY(-1px); }
+  50% { transform: rotate(10deg) translateY(0); }
+  75% { transform: rotate(-2deg) translateY(-1px); }
+}
+
+@keyframes shinkansen-dash {
+  0% { left: -24%; }
+  100% { left: 104%; }
+}
+
+.daruma-wobble {
+  display: inline-flex;
+  transform-origin: 50% 88%;
+  animation: daruma-wobble 1.4s ease-in-out infinite;
+}
+
+.shinkansen-dash {
+  animation: shinkansen-dash 1.45s linear infinite;
+}
+
 @keyframes sheet-fade {
   from { opacity: 0; }
   to { opacity: 1; }
