@@ -176,7 +176,7 @@ function SignInStationHero() {
   return (
     <div
       className="relative mx-auto flex w-full max-w-lg shrink-0 flex-col items-center overflow-hidden bg-[#000000]"
-      style={{ paddingTop: "max(18px, env(safe-area-inset-top, 0px))" }}
+      style={{ paddingTop: "max(18px, var(--app-safe-top, env(safe-area-inset-top, 0px)))" }}
     >
       {/* Hanging Japanese Ticket Gate Sign */}
       <div className="flex flex-col items-center">
@@ -197,10 +197,6 @@ function SignInStationHero() {
       {/* Apple-esque Minimalist Side-Scrolling Shinkansen */}
       <div
         className="relative mt-6 h-[48px] w-full overflow-hidden"
-        style={{
-          maskImage: "linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%)",
-          WebkitMaskImage: "linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%)",
-        }}
         aria-hidden="true"
       >
         {/* Steel rail line + subtle sleeper ticks */}
@@ -215,6 +211,9 @@ function SignInStationHero() {
         <div className="shinkansen-cruise absolute bottom-[7px] left-0">
           <ShinkansenVector className="block drop-shadow-[0_4px_14px_rgba(255,255,255,0.08)]" />
         </div>
+        {/* Edge-fade overlays (avoid mask-image so iOS standalone WebKit keeps compositing smooth) */}
+        <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-12 bg-gradient-to-r from-[#000000] to-transparent" />
+        <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-12 bg-gradient-to-l from-[#000000] to-transparent" />
       </div>
 
       {/* Circular Nippon HQ crest below the Shinkansen track */}

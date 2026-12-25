@@ -274,13 +274,12 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
 }
 
 @keyframes shinkansen-cruise {
-  0% { transform: translateX(-400px); }
-  100% { transform: translateX(calc(100vw + 40px)); }
+  0% { transform: translate3d(-380px, 0, 0); }
+  100% { transform: translate3d(540px, 0, 0); }
 }
 
 .shinkansen-cruise {
-  animation: shinkansen-cruise 9.5s linear infinite;
-  will-change: transform;
+  animation: shinkansen-cruise 9s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
