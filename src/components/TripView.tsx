@@ -3,6 +3,7 @@
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { City, Flight, Idea, IdeaCategory, Stay, Train } from "@/lib/contract";
+import { flightHopQueries, ideaMapsQuery, stayMapsQuery, trainHopQueries } from "@/lib/day-hops";
 import {
   collapsedDaySummary,
   dayItems,
@@ -12,7 +13,10 @@ import {
   formatDayTrainLeg,
   type DayItem,
 } from "@/lib/day-items";
+import { formatDurationMinutes } from "@/lib/duration";
+import { flightDurationMinutes } from "@/lib/flight-display";
 import { googleMapsSearchUrl } from "@/lib/places/links";
+import { trainDurationMinutes } from "@/lib/train-display";
 import { cityForDate, dayDate, nearestCity, stayOnDay, todayForTrip } from "@/lib/trip-day";
 import { apiJson } from "./api";
 import {
@@ -40,7 +44,7 @@ import { UnmatchedMailSheet } from "./UnmatchedMailSheet";
 import { FlightEditor, type FlightEditorState } from "./FlightEditor";
 import { TrainEditor, type TrainEditorState } from "./TrainEditor";
 import { MemberAvatar } from "./MemberAvatar";
-import { HopLine } from "./HopLine";
+import { HopLine, MapsDirLink } from "./HopLine";
 import { ImportSheet } from "./ImportSheet";
 import { JapanStationBadge, ShinkansenIcon } from "./icons/JapanUIElements";
 import { ModalSheet, SafeLinkedText } from "./StationBadge";
@@ -351,6 +355,7 @@ function DayFlightLine({
   onOpen: () => void;
 }) {
   const clock = formatDayClock(time);
+  const duration = flightDurationMinutes(flight);
   return (
     <button
       type="button"
@@ -367,7 +372,9 @@ function DayFlightLine({
       <p className="mt-0.5 flex items-center gap-1.5 text-sm font-extrabold tabular-nums text-[var(--ink)]">
         <PlaneIcon className="h-4 w-4 shrink-0" />
         <span className="min-w-0 flex-1">
-          {[flightDayCode(flight), flightDayAirport(flight, departing), clock].filter(Boolean).join(" · ")}
+          {[flightDayCode(flight), flightDayAirport(flight, departing), clock, duration ? formatDurationMinutes(duration) : ""]
+            .filter(Boolean)
+            .join(" · ")}
         </span>
       </p>
     </button>
@@ -384,6 +391,8 @@ function DayTrainLine({
   onOpen: () => void;
 }) {
   const leg = formatDayTrainLeg(train);
+  const minutes = trainDurationMinutes(train);
+  const detail = [leg.detail, minutes ? formatDurationMinutes(minutes) : ""].filter(Boolean).join(" · ");
   return (
     <button
       type="button"
@@ -401,11 +410,28 @@ function DayTrainLine({
         <ShinkansenIcon className="mt-0.5 h-4 w-5 shrink-0" />
         <span className="min-w-0 flex-1">
           <span className="block">{leg.title}</span>
-          {leg.detail ? <span className="mt-0.5 block tabular-nums">{leg.detail}</span> : null}
+          {detail ? <span className="mt-0.5 block tabular-nums">{detail}</span> : null}
         </span>
       </p>
     </button>
   );
+}
+
+function dayStopQueries(item: DayItem, city: City): { arrive: string; leave: string; label: string } {
+  if (item.kind === "stay") {
+    const query = stayMapsQuery(item.stay, city.name);
+    return { arrive: query, leave: query, label: item.stay.name };
+  }
+  if (item.kind === "idea") {
+    const query = ideaMapsQuery(item.idea, city.name);
+    return { arrive: query, leave: query, label: item.idea.title };
+  }
+  if (item.kind === "train") {
+    const hop = trainHopQueries(item.train, city);
+    return { arrive: hop.arrive, leave: hop.leave, label: hop.arrive };
+  }
+  const hop = flightHopQueries(item.flight, city);
+  return { arrive: hop.arrive, leave: hop.leave, label: hop.arrive };
 }
 
 function DayItemRow({
@@ -480,8 +506,8 @@ function DayItemRow({
       />
       {nextIdea ? (
         <HopLine
-          from={[item.idea.title, item.idea.area, city.name].filter(Boolean).join(" ")}
-          to={[nextIdea.title, nextIdea.area, city.name].filter(Boolean).join(" ")}
+          from={ideaMapsQuery(item.idea, city.name)}
+          to={ideaMapsQuery(nextIdea, city.name)}
           toLabel={nextIdea.title}
         />
       ) : null}
@@ -1051,20 +1077,28 @@ export function TripView() {
                           <CollapsePanel open={open}>
                             {items.length > 0 ? (
                               <div className="mt-3 space-y-2 border-t border-white/[0.06] pt-2.5">
-                                {items.map((item, index) => (
-                                  <DayItemRow
-                                    key={item.id}
-                                    item={item}
-                                    next={items[index + 1]}
-                                    city={selectedCity}
-                                    transfer={transfer}
-                                    colorVar={theme?.cssVar}
-                                    requireMember={requireMember}
-                                    onFlight={(flight) => setFlightEditor({ open: true, flight })}
-                                    onTrain={(train) => setTrainEditor({ open: true, train })}
-                                    onIdea={(idea) => setIdeaEditor({ open: true, idea })}
-                                  />
-                                ))}
+                                {items.map((item, index) => {
+                                  const next = items[index + 1];
+                                  const showMaps = Boolean(next) && !(item.kind === "idea" && next?.kind === "idea");
+                                  const from = dayStopQueries(item, selectedCity);
+                                  const to = next ? dayStopQueries(next, selectedCity) : null;
+                                  return (
+                                    <div key={item.id}>
+                                      <DayItemRow
+                                        item={item}
+                                        next={next}
+                                        city={selectedCity}
+                                        transfer={transfer}
+                                        colorVar={theme?.cssVar}
+                                        requireMember={requireMember}
+                                        onFlight={(flight) => setFlightEditor({ open: true, flight })}
+                                        onTrain={(train) => setTrainEditor({ open: true, train })}
+                                        onIdea={(idea) => setIdeaEditor({ open: true, idea })}
+                                      />
+                                      {showMaps && to ? <MapsDirLink from={from.leave} to={to.arrive} toLabel={to.label} /> : null}
+                                    </div>
+                                  );
+                                })}
                               </div>
                             ) : null}
                           </CollapsePanel>

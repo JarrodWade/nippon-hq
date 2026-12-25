@@ -1,5 +1,6 @@
 import type { City, Train } from "./contract";
-import { addDays } from "./dates";
+import { addDays, daysBetween } from "./dates";
+import { clockMinutes } from "./duration";
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -140,4 +141,17 @@ export function trainsForCity(trains: Train[], city: City, cities: City[] = []):
 export function overnightArriveDate(date: string | null, departTime: string | null, arriveTime: string | null): string | null {
   if (!date || !departTime || !arriveTime) return date;
   return arriveTime < departTime ? addDays(date, 1) : date;
+}
+
+/** Booked ride length from saved Japan clocks. Null when either time is missing. */
+export function trainDurationMinutes(
+  train: Pick<Train, "date" | "departTime" | "arriveTime" | "arriveDate">,
+): number | null {
+  if (!train.date || !isClockTime(train.departTime) || !isClockTime(train.arriveTime)) return null;
+  const arriveDate = train.arriveDate ?? overnightArriveDate(train.date, train.departTime, train.arriveTime) ?? train.date;
+  const start = clockMinutes(train.departTime!);
+  const end = clockMinutes(train.arriveTime!);
+  if (start == null || end == null) return null;
+  const minutes = daysBetween(train.date, arriveDate) * 24 * 60 + (end - start);
+  return minutes > 0 ? minutes : null;
 }
