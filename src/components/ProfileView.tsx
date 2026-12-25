@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
+import { RESEND_COOLDOWN_MS, resendSecondsLeft } from "@/lib/resend-cooldown";
 import { apiJson } from "./api";
 import { MemberAvatar } from "./MemberAvatar";
 import { prepareTripPhoto } from "./photo";
@@ -21,6 +22,10 @@ export function ProfileView() {
   const [tripPick, setTripPick] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [resentId, setResentId] = useState<string | null>(null);
+  const [resendUntil, setResendUntil] = useState<Record<string, number>>({});
+  const [resendBusyId, setResendBusyId] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
 
   const load = async () => {
     const data = await apiJson<{
@@ -39,6 +44,13 @@ export function ProfileView() {
   useEffect(() => {
     void load().catch((err) => setError(err instanceof Error ? err.message : "Could not load your profile."));
   }, []);
+
+  useEffect(() => {
+    const cooling = Object.values(resendUntil).some((until) => until > Date.now());
+    if (!cooling) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, [resendUntil]);
 
   const saveName = async (e: FormEvent) => {
     e.preventDefault();
@@ -169,23 +181,42 @@ export function ProfileView() {
             <li key={row.id} className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] px-3 py-2">
               <span className="min-w-0">
                 <span className="block truncate text-sm font-semibold">{row.email}</span>
-                <span className="text-xs text-[var(--ink-muted)]">{row.verified ? "Confirmed" : "Check that inbox for the confirmation link"}</span>
+                <span className="text-xs text-[var(--ink-muted)]">
+                  {resentId === row.id
+                    ? "Confirmation sent"
+                    : row.verified
+                      ? "Confirmed"
+                      : "Check that inbox for the confirmation link"}
+                </span>
               </span>
               <span className="flex shrink-0 gap-2">
                 {!row.verified ? (
                   <button
                     type="button"
-                    className="min-h-[44px] text-xs font-semibold"
+                    disabled={resendBusyId === row.id || resendSecondsLeft(resendUntil[row.id] ?? 0, now) > 0}
+                    className="min-h-[44px] text-xs font-semibold disabled:opacity-60"
                     onClick={() => {
+                      const left = resendSecondsLeft(resendUntil[row.id] ?? 0, Date.now());
+                      if (left > 0 || resendBusyId === row.id) return;
+                      setResendBusyId(row.id);
+                      setError(null);
                       void apiJson<{ emails: EmailRow[] }>("/api/profile/emails", {
                         method: "POST",
                         body: JSON.stringify({ resendId: row.id }),
                       })
-                        .then((data) => setEmails(data.emails))
-                        .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not resend that link."));
+                        .then((data) => {
+                          setEmails(data.emails);
+                          setResentId(row.id);
+                          setResendUntil((current) => ({ ...current, [row.id]: Date.now() + RESEND_COOLDOWN_MS }));
+                          setNow(Date.now());
+                        })
+                        .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not resend that link."))
+                        .finally(() => setResendBusyId((current) => (current === row.id ? null : current)));
                     }}
                   >
-                    Resend
+                    {resendSecondsLeft(resendUntil[row.id] ?? 0, now) > 0
+                      ? `Resend in ${resendSecondsLeft(resendUntil[row.id] ?? 0, now)}s`
+                      : "Resend"}
                   </button>
                 ) : null}
                 <button

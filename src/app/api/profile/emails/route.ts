@@ -1,3 +1,4 @@
+import { publicAppOrigin } from "@/lib/app-origin";
 import { assertSameSite, requireSession } from "@/lib/auth";
 import { normalizeEmailAddress } from "@/lib/forward-address";
 import { error, handleError, json, readJson } from "@/lib/http";
@@ -29,7 +30,7 @@ export async function POST(request: Request) {
       if (!current) return error("That address is not on your profile", 404);
       const saved = await addProfileEmail(session.member.id, current.email);
       if (saved.token) {
-        const origin = new URL(request.url).origin;
+        const origin = publicAppOrigin(request);
         try {
           await sendConfirmEmail(saved.email.email, `${origin}/verify-email/${saved.token}`);
         } catch (err) {
@@ -44,7 +45,7 @@ export async function POST(request: Request) {
     if (!email) return error("Enter the email you forward from", 400);
     const saved = await addProfileEmail(session.member.id, email);
     if (saved.token) {
-      const origin = new URL(request.url).origin;
+      const origin = publicAppOrigin(request);
       try {
         await sendConfirmEmail(saved.email.email, `${origin}/verify-email/${saved.token}`);
       } catch (err) {
