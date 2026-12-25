@@ -3,6 +3,7 @@
 import { SignUp, useAuth, useSignIn, useSignUp } from "@clerk/nextjs";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { safeNextPath } from "@/lib/safe-next";
+import { SittingNekoIcon } from "./icons/JapanUIElements";
 import { NipponLogoBadge } from "./StationBadge";
 import { TicketIcon } from "./TripIcons";
 
@@ -75,6 +76,157 @@ function PassCardIcon({ className }: { className?: string }) {
   );
 }
 
+function ShinkansenVector({ className }: { className?: string }) {
+  return (
+    <svg
+      width={360}
+      height={34}
+      viewBox="0 0 360 34"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-hidden="true"
+    >
+      {/* Undercarriage shadow / bogies across 3 cars */}
+      <rect x="18" y="29" width="20" height="3.5" rx="1.75" fill="#27272A" />
+      <rect x="74" y="29" width="20" height="3.5" rx="1.75" fill="#27272A" />
+      <rect x="128" y="29" width="20" height="3.5" rx="1.75" fill="#27272A" />
+      <rect x="184" y="29" width="20" height="3.5" rx="1.75" fill="#27272A" />
+      <rect x="242" y="29" width="20" height="3.5" rx="1.75" fill="#27272A" />
+      <rect x="304" y="29" width="20" height="3.5" rx="1.75" fill="#27272A" />
+
+      {/* Main aerodynamic 3-car N700S side silhouette (heading right) */}
+      <path
+        d="M2 10.5C2 8.6 3.5 7.2 5.4 7.2H292C306.5 7.2 319 10.4 333 17.6C340.5 21.4 348.8 23.6 355.6 24.4C357.6 24.6 359 25.8 358.6 27.3C358.2 28.8 356.6 29.8 354.2 29.8H5.4C3.5 29.8 2 28.3 2 26.4V10.5Z"
+        fill="#FFFFFF"
+      />
+
+      {/* Subtle lower skirt shading */}
+      <path
+        d="M2 25.2H358.4C357.8 28 356.2 29.8 354.2 29.8H5.4C3.5 29.8 2 28.3 2 26.4V25.2Z"
+        fill="#E4E4E7"
+      />
+
+      {/* Classic JR royal-blue stripe + hairline sky-blue accent */}
+      <path
+        d="M2 20.6H336.5C339.2 21.8 342 22.8 345 23.5H2V20.6Z"
+        fill="#2563EB"
+      />
+      <rect x="2" y="24.2" width="326" height="1" fill="#60A5FA" />
+
+      {/* Soft roof line highlight */}
+      <path
+        d="M5.4 7.2H292C303 7.2 313 9 323 13"
+        stroke="#F4F4F5"
+        strokeWidth="0.9"
+        strokeLinecap="round"
+      />
+
+      {/* Car coupling seams (rear→middle at x=110, middle→lead at x=222) */}
+      <rect x="110" y="7.2" width="1.6" height="22.6" fill="#D4D4D8" />
+      <rect x="110.3" y="8" width="1" height="12.6" fill="#A1A1AA" fillOpacity="0.45" />
+      <rect x="222" y="7.2" width="1.6" height="22.6" fill="#D4D4D8" />
+      <rect x="222.3" y="8" width="1" height="12.6" fill="#A1A1AA" fillOpacity="0.45" />
+
+      {/* Angled dark cockpit windshield */}
+      <path
+        d="M306 10.6C311.5 10.6 318.5 12.2 325.5 15.8C326.4 16.3 326 17.5 325 17.5H310.5C308.5 17.5 306.5 16 305.5 13.8L304.7 11.9C304.4 11.2 305 10.6 306 10.6Z"
+        fill="#18181B"
+      />
+      <path
+        d="M310 11.6C314 12 318.5 13.1 322.5 15.1"
+        stroke="#FFFFFF"
+        strokeOpacity="0.32"
+        strokeWidth="0.9"
+        strokeLinecap="round"
+      />
+
+      {/* Rear car passenger windows */}
+      <rect x="12" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
+      <rect x="26" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
+      <rect x="40" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
+      <rect x="54" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
+      <rect x="68" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
+      <rect x="82" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
+      <rect x="96" y="13.2" width="8.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
+
+      {/* Middle car passenger windows */}
+      <rect x="120" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
+      <rect x="134" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
+      <rect x="148" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
+      <rect x="162" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
+      <rect x="176" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
+      <rect x="190" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
+      <rect x="204" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
+
+      {/* Lead car passenger windows */}
+      <rect x="232" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
+      <rect x="246" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
+      <rect x="260" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
+      <rect x="274" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
+      <rect x="288" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
+
+      {/* Subtle warm headlamp sliver */}
+      <ellipse cx="353" cy="25.6" rx="2.6" ry="0.9" fill="#FEF08A" />
+    </svg>
+  );
+}
+
+function SignInStationHero() {
+  return (
+    <div
+      className="relative mx-auto flex w-full max-w-lg shrink-0 flex-col items-center overflow-hidden bg-[#000000]"
+      style={{ paddingTop: "max(18px, env(safe-area-inset-top, 0px))" }}
+    >
+      {/* Hanging Japanese Ticket Gate Sign */}
+      <div className="flex flex-col items-center">
+        <div className="flex w-[168px] justify-between px-4" aria-hidden="true">
+          <span className="h-5 w-[2px] rounded-full bg-gradient-to-b from-white/10 to-white/30" />
+          <span className="h-5 w-[2px] rounded-full bg-gradient-to-b from-white/10 to-white/30" />
+        </div>
+        <div className="rounded-[12px] border border-white/[0.14] bg-[#141416] p-[3px] shadow-[0_10px_32px_rgba(34,197,94,0.14)]">
+          <div className="overflow-hidden rounded-[9px] bg-[#fafafa]">
+            <div className="h-[6px] w-full bg-[#22c55e]" />
+            <div className="px-5 py-2 text-[14px] font-extrabold tracking-[0.06em] text-[#141416] whitespace-nowrap">
+              改札口 · TICKET GATE
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Apple-esque Minimalist Side-Scrolling Shinkansen */}
+      <div
+        className="relative mt-6 h-[48px] w-full overflow-hidden"
+        style={{
+          maskImage: "linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%)",
+          WebkitMaskImage: "linear-gradient(90deg, transparent 0%, #000 12%, #000 88%, transparent 100%)",
+        }}
+        aria-hidden="true"
+      >
+        {/* Steel rail line + subtle sleeper ticks */}
+        <div className="absolute inset-x-0 bottom-[6px] h-[1.5px] bg-white/[0.18]" />
+        <div
+          className="absolute inset-x-0 bottom-[2px] h-[3px]"
+          style={{
+            backgroundImage: "repeating-linear-gradient(90deg, rgba(255,255,255,0.16) 0 4px, transparent 4px 14px)",
+          }}
+        />
+        {/* Endless left-to-right Shinkansen */}
+        <div className="shinkansen-cruise absolute bottom-[7px] left-0">
+          <ShinkansenVector className="block drop-shadow-[0_4px_14px_rgba(255,255,255,0.08)]" />
+        </div>
+      </div>
+
+      {/* Circular Nippon HQ crest below the Shinkansen track */}
+      <div className="relative z-10 mt-4 flex justify-center">
+        <div className="rounded-full bg-[#000000] p-0.5 shadow-[0_6px_28px_rgba(240,90,70,0.28)]">
+          <NipponLogoBadge size={68} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function UnlockShell({
   clerkReady,
   invitation,
@@ -98,47 +250,8 @@ function UnlockShell({
 
   return (
     <div className="flex min-h-dvh w-full flex-col bg-[#000000] text-[var(--ink)]">
-      {/* Top hero station gate artwork extending behind status bar safe area */}
-      <div className="relative mx-auto w-full max-w-lg shrink-0 overflow-hidden">
-        <div
-          className="relative w-full"
-          style={{
-            height: "clamp(205px, 31dvh, 295px)",
-            paddingTop: "env(safe-area-inset-top, 0px)",
-          }}
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/images/station-gate-hero.jpg"
-            alt=""
-            aria-hidden="true"
-            className="absolute inset-0 h-full w-full object-cover object-[50%_72%] select-none"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0"
-            style={{
-              background:
-                "linear-gradient(180deg, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0.08) 32%, rgba(0,0,0,0.42) 76%, #000000 100%)",
-            }}
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 hidden sm:block"
-            style={{
-              background:
-                "linear-gradient(90deg, #000000 0%, rgba(0,0,0,0) 14%, rgba(0,0,0,0) 86%, #000000 100%)",
-            }}
-          />
-        </div>
-
-        {/* Circular Nippon HQ crest overlapping the hero bottom edge */}
-        <div className="relative z-10 -mt-10 flex justify-center">
-          <div className="rounded-full bg-[#000000] p-0.5 shadow-[0_6px_28px_rgba(240,90,70,0.28)]">
-            <NipponLogoBadge size={72} />
-          </div>
-        </div>
-      </div>
+      {/* Minimalist hanging ticket gate sign & side-scrolling Shinkansen hero */}
+      <SignInStationHero />
 
       <main
         className="mx-auto flex w-full max-w-md flex-1 flex-col justify-between pb-6"
@@ -150,15 +263,12 @@ function UnlockShell({
         <div className="flex flex-col">
           {/* Station Gate Heading */}
           <div className="mt-3 flex flex-col items-center text-center">
-            <h1 className="text-[28px] font-extrabold leading-tight tracking-tight text-white">
-              Nippon HQ
+            <h1 className="inline-flex items-center justify-center gap-2 text-[28px] font-extrabold leading-tight tracking-tight text-white">
+              <span>Nippon HQ</span>
+              <SittingNekoIcon size={32} className="-mt-0.5" />
             </h1>
             <p className="mt-1 text-[15px] font-medium text-[#d4d4d8]">
               Station gate
-            </p>
-            <p className="mt-1.5 inline-flex items-center gap-1.5 text-[12.5px] text-[#a1a1aa]">
-              <TicketIcon className="h-3.5 w-3.5" />
-              <span>改札口 • Ticket Gate</span>
             </p>
             <p className="mt-2.5 text-[11px] leading-relaxed tracking-[0.01em] text-[#8e8e93]">
               <span className="whitespace-nowrap">Please stand behind the yellow line</span>
