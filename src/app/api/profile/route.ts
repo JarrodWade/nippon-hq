@@ -22,7 +22,7 @@ export async function GET(request: Request) {
       grokName: person.name,
       grokEmail: person.email,
       profile,
-      unbound: profile ? [] : await listUnboundProfiles(),
+      unbound: profile ? [] : await listUnboundProfiles(person.email),
       emails: profile ? await listProfileEmails(profile.id) : [],
       pendingMail: profile?.ready ? await listPendingMailFor(profile.id) : [],
       trips: profile?.ready ? await listTripsForUser(profile.id) : [],

@@ -197,11 +197,9 @@ export function ExpensesView() {
 
       <TrackerTokenPanel />
 
-      {bootstrap?.status.tracker === "test" ? (
-        <div className="mt-3 rounded-2xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--amber-ink)]">
-          No token saved for Joel&apos;s payment tracker yet. Confirming logs the expense here and does not send a draft.
-        </div>
-      ) : null}
+      <div className="mt-3 rounded-2xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--amber-ink)]">
+        Confirming logs the expense here. Copy JSON if you want to paste it into Joel&apos;s payment tracker yourself.
+      </div>
 
       <div className="mt-3 grid grid-cols-2 gap-2.5">
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5">

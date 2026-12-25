@@ -8,8 +8,6 @@ import { logOnly, type Actor } from "./changes";
 import { getTrip } from "./plan";
 import { listMembers } from "./store";
 import { currentTripId } from "./trip-context";
-import { getMemberNotesToken, memberHasNotesToken } from "./notes-tokens";
-import { sendToTracker, TrackerSendError } from "./tracker";
 
 type ExpenseRow = {
   id: string;
@@ -153,7 +151,7 @@ export async function discardExpense(id: string, name: string | null = null): Pr
 export async function confirmExpense(
   id: string,
   name: string | null = null,
-  memberId: string | null = null,
+  _memberId: string | null = null,
 ): Promise<Expense | null> {
   const current = await getExpense(id);
   if (!current) return null;
@@ -162,46 +160,16 @@ export async function confirmExpense(
       throw Object.assign(new Error("Set a date before confirming"), { status: 400 });
     }
   }
-  const live = memberId ? await memberHasNotesToken(memberId) : false;
-  const nextStatus = live ? "sending" : "logged";
   const claimed = await sql<ExpenseRow>(
     `update expenses set status = $2, error = null, updated_at = now()
      where id = $1 and trip_id = $3 and status in ('draft', 'failed')
      returning id, status, payload, error`,
-    [id, nextStatus, currentTripId()],
+    [id, "logged", currentTripId()],
   );
   if (!claimed[0]) return getExpense(id);
   const expense = mapExpense(claimed[0]);
   await logOnly({ name, via: "app" }, "expense", `Confirmed ${label(expense.payload)}`);
-  if (!live) return expense;
-
-  try {
-    const token = memberId ? await getMemberNotesToken(memberId) : null;
-    if (!token) throw new TrackerSendError("Save your payment tracker token before confirming");
-    await sendToTracker(expense.payload, token);
-    const sent = await sql<ExpenseRow>(
-      `update expenses set status = 'sent', error = null, updated_at = now()
-       where id = $1 and trip_id = $2 returning id, status, payload, error`,
-      [id, currentTripId()],
-    );
-    return sent[0] ? mapExpense(sent[0]) : expense;
-  } catch (err) {
-    const message = trackerFailureMessage(err);
-    const failed = await sql<ExpenseRow>(
-      `update expenses set status = 'failed', error = $2, updated_at = now()
-       where id = $1 and trip_id = $3 returning id, status, payload, error`,
-      [id, message, currentTripId()],
-    );
-    return failed[0] ? mapExpense(failed[0]) : expense;
-  }
-}
-
-export function trackerFailureMessage(err: unknown): string {
-  if (err instanceof TrackerSendError) return err.message;
-  const raw = err instanceof Error ? err.message : "";
-  if (raw.includes("timed out")) return "The payment tracker timed out and may have received this note. Retry to check.";
-  if (raw.includes("redirect")) return "The payment tracker redirected; the draft was not confirmed as received";
-  return "The payment tracker send failed";
+  return expense;
 }
 
 export async function knownNames(): Promise<string[]> {

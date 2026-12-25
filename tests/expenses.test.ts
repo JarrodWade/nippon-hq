@@ -1,4 +1,3 @@
-import { createServer } from "node:http";
 import { beforeAll, describe, expect, it } from "vitest";
 import { POST as members } from "../src/app/api/members/route";
 import { POST as me } from "../src/app/api/me/route";
@@ -16,7 +15,6 @@ describe("demo expenses and confirm", () => {
     process.env.VITEST = "true";
     process.env.PGLITE_MEMORY = "1";
     delete process.env.XAI_API_KEY;
-    delete process.env.NOTES_URL;
   });
 
   it("drafts the ramen note in demo mode and logs a confirm once", async () => {
@@ -55,23 +53,8 @@ describe("demo expenses and confirm", () => {
 });
 
 describe("tracker client", () => {
-  it("posts a payment note with bearer auth and a stable request_id", async () => {
-    const seen: { headers: Record<string, string | string[] | undefined>; body: string }[] = [];
-    const server = createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on("data", (c) => chunks.push(c as Buffer));
-      req.on("end", () => {
-        seen.push({ headers: req.headers, body: Buffer.concat(chunks).toString("utf8") });
-        res.writeHead(202, { "content-type": "application/json" });
-        res.end(JSON.stringify({ id: "note-1", status: "pending_review", duplicate: false }));
-      });
-    });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("no port");
-    process.env.VITEST = "true";
-    process.env.NOTES_URL = `http://127.0.0.1:${address.port}/notes`;
-    const { sendToTracker, formatPaymentNote, requestIdFor } = await import("../src/lib/tracker");
+  it("does not post a payment note off the app", async () => {
+    const { sendToTracker, formatPaymentNote } = await import("../src/lib/tracker");
     const payload = {
       schema: "nippon-hq.expense.v1" as const,
       id: "exp-test",
@@ -91,15 +74,8 @@ describe("tracker client", () => {
       submittedBy: "Jarrod",
       createdAt: "2026-12-22T00:00:00.000Z",
     };
-    await sendToTracker(payload, "vpt_test_token_1");
-    expect(seen).toHaveLength(1);
-    expect(seen[0]?.headers.authorization).toBe("Bearer vpt_test_token_1");
-    const posted = JSON.parse(seen[0]?.body ?? "{}") as { text: string; request_id: string };
-    expect(posted.text).toBe(formatPaymentNote(payload));
-    expect(posted.text).toBe("2027-05-03 Ramen with Joel and Robby 9600 JPY, Jarrod paid");
-    expect(posted.request_id).toBe(requestIdFor(payload.id, posted.text));
-    await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
-    delete process.env.NOTES_URL;
+    expect(formatPaymentNote(payload)).toBe("2027-05-03 Ramen with Joel and Robby 9600 JPY, Jarrod paid");
+    await expect(sendToTracker()).rejects.toThrow(/disabled/);
   });
 });
 

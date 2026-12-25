@@ -11,4 +11,4 @@ People sign in with an allowlisted email and password. After sign-in they claim 
 
 ## Joel's payment tracker
 
-Each member can save their own token for Joel's payment tracker on the Expenses screen. Confirming an expense sends the expense description, amount, payer, and the names and amounts of the people on that expense to Joel's payment tracker. The send creates a draft for review. It does not add a payment.
+Confirming an expense logs it in Nippon HQ. Copy JSON if you want to paste the expense into Joel's payment tracker yourself. The app does not send expense details to that tracker.

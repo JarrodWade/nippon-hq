@@ -7,9 +7,8 @@ import { GET as readReset, POST as useReset } from "../src/app/api/pin-reset/rou
 import { GET as sessionGet } from "../src/app/api/session/route";
 import { GET as messagesGet, POST as messagesPost } from "../src/app/api/messages/route";
 import { GET as getToken, PUT as putToken } from "../src/app/api/tracker-token/route";
-import { POST as unlock } from "../src/app/api/unlock/route";
 import { mutateHeaders, openTestSession, registerTestUser, TEST_PIN } from "./helpers";
-import { setUserPin } from "../src/lib/users";
+import { setUserPin, verifyUserPin } from "../src/lib/users";
 
 describe("PIN reset", () => {
   beforeAll(() => {
@@ -132,14 +131,7 @@ describe("PIN reset", () => {
     const stolen = await sessionGet(new Request("http://local/api/session"));
     expect(stolen.status).toBe(401);
 
-    const signedIn = await unlock(
-      new Request("http://local/api/unlock", {
-        method: "POST",
-        headers: mutateHeaders(),
-        body: JSON.stringify({ name: "Mika", pin: "86421357" }),
-      }),
-    );
-    expect(signedIn.status).toBe(200);
+    expect(await verifyUserPin("Mika", "86421357")).toEqual({ id: mikaId, name: "Mika" });
     const mikaAfter = mika;
     const memberSession = await sessionGet(new Request("http://local/api/session", { headers: { cookie: mikaAfter } }));
     expect(((await memberSession.json()) as { me: { name: string } }).me.name).toBe("Mika");
@@ -214,14 +206,9 @@ describe("PIN reset", () => {
     );
     expect(issued.status).toBe(403);
 
-    const stillJoel = await unlock(
-      new Request("http://local/api/unlock", {
-        method: "POST",
-        headers: mutateHeaders(),
-        body: JSON.stringify({ name: "Joel", pin: TEST_PIN }),
-      }),
-    );
+    const stillJoel = await sessionGet(new Request("http://local/api/session", { headers: { cookie: joel } }));
     expect(stillJoel.status).toBe(200);
+    expect(await verifyUserPin("Joel", TEST_PIN)).toEqual({ id: joelId, name: "Joel" });
     expect(joelTrip.id).toBeTruthy();
   });
 
@@ -286,20 +273,8 @@ describe("PIN reset", () => {
     const statuses = [first.status, second.status].sort();
     expect(statuses).toEqual([200, 404]);
 
-    const pinA = await unlock(
-      new Request("http://local/api/unlock", {
-        method: "POST",
-        headers: mutateHeaders(),
-        body: JSON.stringify({ name: "OnceMika", pin: "33334444" }),
-      }),
-    );
-    const pinB = await unlock(
-      new Request("http://local/api/unlock", {
-        method: "POST",
-        headers: mutateHeaders(),
-        body: JSON.stringify({ name: "OnceMika", pin: "55556666" }),
-      }),
-    );
-    expect([pinA.status, pinB.status].filter((status) => status === 200)).toHaveLength(1);
+    const pinA = await verifyUserPin("OnceMika", "33334444");
+    const pinB = await verifyUserPin("OnceMika", "55556666");
+    expect([pinA, pinB].filter(Boolean)).toHaveLength(1);
   });
 });

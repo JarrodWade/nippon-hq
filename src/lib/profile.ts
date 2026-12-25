@@ -6,8 +6,8 @@ import { isPin, pinMatches } from "./pins";
 import { assertImage } from "./photos";
 import { isTemperatureUnit, parseTemperatureUnit, type TemperatureUnit } from "./temperature";
 import { findUserByName } from "./users";
+import { profileIdForAllowlistedEmail } from "./allowlist";
 
-const USER_CAP = 40;
 const EMAIL_CAP = 8;
 const VERIFY_MS = 24 * 60 * 60 * 1000;
 
@@ -88,9 +88,12 @@ export async function getProfile(id: string): Promise<Profile | null> {
   return rows[0] ? asProfile(rows[0]) : null;
 }
 
-export async function listUnboundProfiles(): Promise<UnboundProfile[]> {
+export async function listUnboundProfiles(email = ""): Promise<UnboundProfile[]> {
+  const profileId = profileIdForAllowlistedEmail(email);
+  if (!profileId) return [];
   const rows = await sql<{ id: string; name: string; pin_hash: string | null }>(
-    "select id, name, pin_hash from users where auth_sub is null order by name",
+    "select id, name, pin_hash from users where id = $1 and auth_sub is null",
+    [profileId],
   );
   return rows.map((row) => ({ id: row.id, name: row.name, needsPin: Boolean(row.pin_hash) }));
 }
@@ -107,24 +110,8 @@ export async function createProfileForSub(input: {
   grokEmail: string;
   name: string;
 }): Promise<Profile> {
-  const existing = await getProfileBySub(input.sub);
-  if (existing) throw Object.assign(new Error("This account already has a Nippon HQ profile"), { status: 409 });
-  const name = cleanName(input.name);
-  const taken = await findUserByName(name);
-  if (taken) throw badRequest("That name is already taken");
-  const count = await sql<{ n: string }>("select count(*)::text as n from users");
-  if (Number(count[0]?.n ?? 0) >= USER_CAP) {
-    throw Object.assign(new Error("This trip app is not taking new accounts right now"), { status: 429 });
-  }
-  const id = newId();
-  const email = input.grokEmail.trim() || null;
-  await sql(
-    "insert into users (id, name, grok_sub, grok_email, auth_sub, auth_email) values ($1, $2, $3, $4, $3, $4)",
-    [id, name, input.sub, email],
-  );
-  const profile = await getProfile(id);
-  if (!profile) throw Object.assign(new Error("Could not create that profile"), { status: 500 });
-  return profile;
+  void input;
+  throw Object.assign(new Error("This app does not take new accounts"), { status: 403 });
 }
 
 export async function bindProfileToSub(input: {
@@ -135,6 +122,10 @@ export async function bindProfileToSub(input: {
 }): Promise<Profile> {
   const existing = await getProfileBySub(input.sub);
   if (existing) throw Object.assign(new Error("This account already has a Nippon HQ profile"), { status: 409 });
+  const allowedId = profileIdForAllowlistedEmail(input.grokEmail);
+  if (!allowedId || allowedId !== input.userId) {
+    throw Object.assign(new Error("That profile is not yours to claim"), { status: 403 });
+  }
   const rows = await sql<{ id: string; name: string; pin_hash: string | null; auth_sub: string | null }>(
     "select id, name, pin_hash, auth_sub from users where id = $1",
     [input.userId],

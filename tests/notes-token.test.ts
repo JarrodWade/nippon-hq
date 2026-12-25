@@ -1,7 +1,4 @@
-import { createServer } from "node:http";
 import { beforeAll, describe, expect, it } from "vitest";
-import { POST as members } from "../src/app/api/members/route";
-import { POST as me } from "../src/app/api/me/route";
 import { POST as messages } from "../src/app/api/messages/route";
 import { POST as confirm } from "../src/app/api/expenses/[id]/confirm/route";
 import { GET as getToken, PUT as putToken } from "../src/app/api/tracker-token/route";
@@ -49,22 +46,7 @@ describe("per-member tracker tokens", () => {
     expect((await testMode.json()).status.tracker).toBe("test");
   });
 
-  it("sends a confirmed expense as a draft with the confirming member token", async () => {
-    const seen: { authorization: string | undefined; body: string }[] = [];
-    const server = createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on("data", (c) => chunks.push(c as Buffer));
-      req.on("end", () => {
-        seen.push({ authorization: req.headers.authorization, body: Buffer.concat(chunks).toString("utf8") });
-        res.writeHead(202, { "content-type": "application/json" });
-        res.end(JSON.stringify({ id: "note-1", status: "pending_review", duplicate: false }));
-      });
-    });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("no port");
-    process.env.NOTES_URL = `http://127.0.0.1:${address.port}/notes`;
-
+  it("logs a confirmed expense locally even when a tracker token is saved", async () => {
     const jarrod = await sessionFor("Jarrod");
     await putToken(
       new Request("http://local/api/tracker-token", {
@@ -89,14 +71,7 @@ describe("per-member tracker tokens", () => {
       { params: Promise.resolve({ id: assistant.expenseId }) },
     );
     const expense = (await confirmed.json()).expense;
-    expect(expense.status).toBe("sent");
-    expect(seen).toHaveLength(1);
-    expect(seen[0]?.authorization).toBe("Bearer vpt_jarrod_token_xx");
-    const note = JSON.parse(seen[0]?.body ?? "{}") as { text: string; request_id: string };
-    expect(note.text).toMatch(/^\d{4}-\d{2}-\d{2} .+ 9600 JPY, Jarrod paid$/);
-    expect(note.request_id).toBeTruthy();
-
-    await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
-    delete process.env.NOTES_URL;
+    expect(expense.status).toBe("logged");
+    expect(JSON.stringify(expense)).not.toContain("vpt_");
   });
 });

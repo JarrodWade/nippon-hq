@@ -9,6 +9,9 @@ export const ALLOWED_EMAILS = [
   "srmennella@outlook.com",
 ] as const;
 
+/** Seeded trip profiles, in the same order as ALLOWED_EMAILS. */
+export const ALLOWED_PROFILE_IDS = ["m-jarrod", "m-joel", "m-robby", "m-sam"] as const;
+
 export function normalizeAllowlistEmail(email: string): string {
   return email.trim().toLowerCase();
 }
@@ -21,4 +24,11 @@ export function emailIsAllowed(email: string): boolean {
 
 export function isPlaceholderAllowlistEmail(email: string): boolean {
   return normalizeAllowlistEmail(email).endsWith("@placeholder.com");
+}
+
+export function profileIdForAllowlistedEmail(email: string): string | null {
+  const next = normalizeAllowlistEmail(email);
+  const index = (ALLOWED_EMAILS as readonly string[]).indexOf(next);
+  if (index < 0) return null;
+  return ALLOWED_PROFILE_IDS[index] ?? null;
 }

@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { apiJson } from "./api";
 import { NipponLogoBadge } from "./StationBadge";
 import { prepareTripPhoto } from "./photo";
+import { safeNextPath } from "@/lib/safe-next";
 
 type Unbound = { id: string; name: string; needsPin: boolean };
 type Profile = { id: string; name: string; ready: boolean };
@@ -15,7 +16,6 @@ export function ProfileSetupView({ nextPath = "/" }: { nextPath?: string }) {
   const [name, setName] = useState("");
   const [pin, setPin] = useState("");
   const [picked, setPicked] = useState("");
-  const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -29,7 +29,6 @@ export function ProfileSetupView({ nextPath = "/" }: { nextPath?: string }) {
     setProfile(data.profile);
     setUnbound(data.unbound);
     setName(data.profile?.name || data.grokName || "");
-    if (!data.profile && data.unbound.length === 0) setCreating(true);
   };
 
   useEffect(() => {
@@ -55,30 +54,13 @@ export function ProfileSetupView({ nextPath = "/" }: { nextPath?: string }) {
     }
   };
 
-  const create = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      const data = await apiJson<{ profile: Profile }>("/api/profile", {
-        method: "POST",
-        body: JSON.stringify({ action: "create", name }),
-      });
-      setProfile(data.profile);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create that profile.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const finish = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
       await apiJson("/api/profile", { method: "POST", body: JSON.stringify({ action: "finish", name }) });
-      window.location.assign(nextPath);
+      window.location.assign(safeNextPath(nextPath));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save that profile.");
       setBusy(false);
@@ -114,7 +96,7 @@ export function ProfileSetupView({ nextPath = "/" }: { nextPath?: string }) {
         </div>
       ) : null}
 
-      {!profile && unbound.length > 0 && !creating ? (
+      {!profile && unbound.length > 0 ? (
         <form onSubmit={(e) => void bind(e)} className="space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
           <h2 className="text-base font-bold">Keep an existing profile</h2>
           <p className="text-sm text-[var(--ink-muted)]">
@@ -140,25 +122,16 @@ export function ProfileSetupView({ nextPath = "/" }: { nextPath?: string }) {
           <button type="submit" disabled={busy || !picked} className="min-h-[48px] w-full rounded-xl bg-[var(--tokyo)] font-bold text-white disabled:opacity-60">
             {busy ? "Binding..." : "Bind this profile"}
           </button>
-          <button type="button" onClick={() => setCreating(true)} className="min-h-[44px] w-full text-sm font-semibold text-[var(--ink-muted)]">
-            I am new here
-          </button>
         </form>
       ) : null}
 
-      {!profile && (creating || unbound.length === 0) ? (
-        <form onSubmit={(e) => void create(e)} className="space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
-          <h2 className="text-base font-bold">Create your profile</h2>
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Preferred name"
-            className="min-h-[48px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base"
-          />
-          <button type="submit" disabled={busy || !name.trim()} className="min-h-[48px] w-full rounded-xl bg-[var(--tokyo)] font-bold text-white disabled:opacity-60">
-            {busy ? "Saving..." : "Continue"}
-          </button>
-        </form>
+      {!profile && unbound.length === 0 ? (
+        <div className="space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
+          <h2 className="text-base font-bold">No profile to claim</h2>
+          <p className="text-sm text-[var(--ink-muted)]">
+            This signed-in email can only keep its own existing trip profile.
+          </p>
+        </div>
       ) : null}
 
       {profile && !profile.ready ? (

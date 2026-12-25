@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { UnlockView } from "@/components/UnlockView";
 import { getPageSession, readPageAccess } from "@/lib/auth";
 import { clerkConfigured } from "@/lib/clerk-keys";
+import { safeNextPath } from "@/lib/safe-next";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +12,10 @@ export default async function UnlockPage({
   searchParams: Promise<{ next?: string; __clerk_ticket?: string }>;
 }) {
   const params = await searchParams;
-  const nextPath = params.next && params.next.startsWith("/") ? params.next : "/";
+  const nextPath = safeNextPath(params.next);
+  if (params.next && params.next !== nextPath) {
+    redirect(`/unlock?next=${encodeURIComponent(nextPath)}`);
+  }
   const access = await readPageAccess();
   if (access.status === "closed") redirect("/closed");
   if (access.status === "ok") {
