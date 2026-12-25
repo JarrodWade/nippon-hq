@@ -378,6 +378,105 @@ export const WavingNekoIcon: React.FC<{
   </svg>
 );
 
+export const SittingNekoIcon: React.FC<{
+  size?: number;
+  className?: string;
+}> = ({ size = 40, className = '' }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 48 48"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+    className={`shrink-0 select-none ${className}`}
+    aria-hidden="true"
+  >
+    {/* Symmetrical plump sitting body */}
+    <path
+      d="M16.2 24.8C13.2 28.4 11.4 33.8 11.6 38.6C11.7 41.7 13.7 43.4 16.6 43.4H31.4C34.3 43.4 36.3 41.7 36.4 38.6C36.6 33.8 34.8 28.4 31.8 24.8Z"
+      fill="#FFFFFF"
+      stroke="var(--neko-outline)"
+      strokeWidth="1.2"
+      strokeLinejoin="round"
+    />
+
+    {/* Neat symmetrical front-paw creases */}
+    <path
+      d="M17.8 35.2C18.1 37.8 18.4 40.2 18.5 42.5"
+      stroke="#18181B"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+    />
+    <path
+      d="M24 35.6V42.5"
+      stroke="#18181B"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+    />
+    <path
+      d="M30.2 35.2C29.9 37.8 29.6 40.2 29.5 42.5"
+      stroke="#18181B"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+    />
+
+    {/* Vermilion curved collar */}
+    <path
+      d="M16 24.2C20.2 27.6 27.8 27.6 32 24.2L31.5 27C27.4 30.2 20.6 30.2 16.5 27Z"
+      fill="#F05A46"
+    />
+
+    {/* Clean flat gold bell */}
+    <circle cx="24" cy="29.3" r="2.8" fill="#F5B82E" />
+
+    {/* Seamless head + rounded pointed ears */}
+    <path
+      d="M24 9.5C25.9 9.5 27.5 9.7 28.4 10C30.2 7.6 32.2 5.6 33.3 5.4C34.4 5.2 34.9 7.8 34.8 11.4C34.8 12.6 34.7 13.5 34.6 14.2C35.4 15.8 35.7 17.6 35.4 19.6C34.7 23.8 30.2 26.6 24 26.6C17.8 26.6 13.3 23.8 12.6 19.6C12.3 17.6 12.6 15.8 13.4 14.2C13.3 13.5 13.2 12.6 13.2 11.4C13.1 7.8 13.6 5.2 14.7 5.4C15.8 5.6 17.8 7.6 19.6 10C20.5 9.7 22.1 9.5 24 9.5Z"
+      fill="#FFFFFF"
+      stroke="var(--neko-outline)"
+      strokeWidth="1.2"
+      strokeLinejoin="round"
+    />
+
+    {/* Vermilion rounded-triangle inner ears */}
+    <path
+      d="M15.2 8Q15.5 7.3 16.1 7.8L19.1 10.7Q19.6 11.2 18.9 11.6L15.7 12.8Q15 13 15 12.3Z"
+      fill="#F05A46"
+    />
+    <path
+      d="M32.8 8Q32.5 7.3 31.9 7.8L28.9 10.7Q28.4 11.2 29.1 11.6L32.3 12.8Q33 13 33 12.3Z"
+      fill="#F05A46"
+    />
+
+    {/* Happy arched eyes (^ ^) */}
+    <path
+      d="M17.3 17.3C18.2 15.3 20.7 15.3 21.6 17.3"
+      stroke="#18181B"
+      strokeWidth="2"
+      strokeLinecap="round"
+    />
+    <path
+      d="M26.4 17.3C27.3 15.3 29.8 15.3 30.7 17.3"
+      stroke="#18181B"
+      strokeWidth="2"
+      strokeLinecap="round"
+    />
+
+    {/* Minimalist rounded nose + connected w smile */}
+    <path
+      d="M22.8 19.1C23.4 18.8 24.6 18.8 25.2 19.1C25.4 19.4 24.6 20.5 24 20.6C23.4 20.5 22.6 19.4 22.8 19.1Z"
+      fill="#18181B"
+    />
+    <path
+      d="M20.5 21.6C21.4 23 23.1 23 24 21.1C24.9 23 26.6 23 27.5 21.6"
+      stroke="#18181B"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
 export const WavingNekoLoader: React.FC<{
   label?: string;
   sublabel?: string;
