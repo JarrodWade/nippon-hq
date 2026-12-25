@@ -2,9 +2,12 @@
 
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { City, Idea, IdeaCategory, Stay, Train } from "@/lib/contract";
+import type { City, Flight, Idea, IdeaCategory, Stay, Train } from "@/lib/contract";
+import { flightHopQueries, ideaMapsQuery, stayMapsQuery, trainHopQueries } from "@/lib/day-hops";
+import { formatDurationMinutes } from "@/lib/duration";
+import { flightDurationMinutes, flightRouteTitle, flightsOnDay, parseFlightWhen } from "@/lib/flight-display";
 import { googleMapsSearchUrl } from "@/lib/places/links";
-import { formatTrainLeg, trainsOnDay } from "@/lib/train-display";
+import { trainDurationMinutes, trainsOnDay } from "@/lib/train-display";
 import { cityForDate, dayDate, nearestCity, stayOnDay, staysOnDay, todayForTrip } from "@/lib/trip-day";
 import { apiJson } from "./api";
 import {
@@ -32,7 +35,7 @@ import { UnmatchedMailSheet } from "./UnmatchedMailSheet";
 import { FlightEditor, type FlightEditorState } from "./FlightEditor";
 import { TrainEditor, type TrainEditorState } from "./TrainEditor";
 import { MemberAvatar } from "./MemberAvatar";
-import { HopLine } from "./HopLine";
+import { HopLine, MapsDirLink } from "./HopLine";
 import { ImportSheet } from "./ImportSheet";
 import { JapanStationBadge, ShinkansenIcon } from "./icons/JapanUIElements";
 import { ModalSheet, SafeLinkedText } from "./StationBadge";
@@ -309,6 +312,7 @@ function DayTrainLine({
   colorVar?: string;
   onOpen: () => void;
 }) {
+  const minutes = trainDurationMinutes(train);
   return (
     <button
       type="button"
@@ -322,9 +326,59 @@ function DayTrainLine({
       <p className="text-[11px] font-extrabold uppercase tracking-wide" style={{ color: colorVar ?? "var(--rail-teal)" }}>
         Train
       </p>
-      <p className="mt-0.5 flex items-center gap-1.5 text-sm font-extrabold tabular-nums text-[var(--ink)]">
-        <ShinkansenIcon className="h-4 w-5 shrink-0" />
-        {formatTrainLeg(train)}
+      <p className="mt-0.5 flex items-start gap-1.5 text-sm font-extrabold tabular-nums text-[var(--ink)]">
+        <ShinkansenIcon className="mt-0.5 h-4 w-5 shrink-0" />
+        <span className="min-w-0">
+          <span className="block">{train.origin} to {train.destination}</span>
+          <span className="mt-0.5 block text-xs font-semibold text-[var(--ink-muted)]">
+            {[
+              train.departTime && train.arriveTime ? `${train.departTime} → ${train.arriveTime}` : train.departTime || train.arriveTime || "",
+              train.seat.trim() ? `Seat ${train.seat.trim()}` : "",
+              minutes ? formatDurationMinutes(minutes) : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+        </span>
+      </p>
+    </button>
+  );
+}
+
+function DayFlightLine({
+  flight,
+  colorVar,
+  onOpen,
+}: {
+  flight: Flight;
+  colorVar?: string;
+  onOpen: () => void;
+}) {
+  const duration = flightDurationMinutes(flight);
+  const depart = parseFlightWhen(flight.departAt);
+  const arrive = parseFlightWhen(flight.arriveAt);
+  const clocks = [depart.timeLabel || depart.time, arrive.timeLabel || arrive.time].filter(Boolean).join(" → ");
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="w-full rounded-xl border px-2.5 py-2 text-left"
+      style={{
+        borderColor: colorVar ?? "var(--osaka)",
+        background: "color-mix(in srgb, var(--osaka) 14%, var(--surface))",
+      }}
+    >
+      <p className="text-[11px] font-extrabold uppercase tracking-wide" style={{ color: colorVar ?? "var(--osaka)" }}>
+        Flight
+      </p>
+      <p className="mt-0.5 flex items-start gap-1.5 text-sm font-extrabold tabular-nums text-[var(--ink)]">
+        <PlaneIcon className="mt-0.5 h-4 w-4 shrink-0" />
+        <span className="min-w-0">
+          <span className="block">{flightRouteTitle(flight.fromPlace, flight.toPlace)}</span>
+          <span className="mt-0.5 block text-xs font-semibold text-[var(--ink-muted)]">
+            {[clocks, duration ? formatDurationMinutes(duration) : ""].filter(Boolean).join(" · ")}
+          </span>
+        </span>
       </p>
     </button>
   );
@@ -352,6 +406,7 @@ export function TripView() {
   const members = bootstrap?.members ?? [];
   const ideas = bootstrap?.ideas ?? [];
   const trains = bootstrap?.trains ?? [];
+  const flights = bootstrap?.flights ?? [];
   const documents = bootstrap?.documents ?? [];
   const waitingDocuments = documents.filter((doc) => doc.status === "waiting");
   const unmatchedMail = bootstrap?.unmatchedMail ?? [];
@@ -831,7 +886,23 @@ export function TripView() {
                       const date = dayDate(selectedCity.startDate, n);
                       const hotels = staysOnDay(cityStays, selectedCity.id, date);
                       const dayTrains = trainsOnDay(trains, selectedCity, date, cities);
+                      const dayFlights = flightsOnDay(flights, selectedCity, date, cities);
                       const transfer = hotels.some((entry) => entry.leaving) && hotels.some((entry) => entry.arriving);
+                      const firstAfterHotel = dayFlights[0]
+                        ? { query: flightHopQueries(dayFlights[0], selectedCity).arrive, label: flightHopQueries(dayFlights[0], selectedCity).arrive }
+                        : dayTrains[0]
+                          ? { query: trainHopQueries(dayTrains[0], selectedCity).arrive, label: trainHopQueries(dayTrains[0], selectedCity).arrive }
+                          : dayIdeas[0]
+                            ? { query: ideaMapsQuery(dayIdeas[0], selectedCity.name), label: dayIdeas[0].title }
+                            : null;
+                      const firstAfterFlight = dayTrains[0]
+                        ? { query: trainHopQueries(dayTrains[0], selectedCity).arrive, label: trainHopQueries(dayTrains[0], selectedCity).arrive }
+                        : dayIdeas[0]
+                          ? { query: ideaMapsQuery(dayIdeas[0], selectedCity.name), label: dayIdeas[0].title }
+                          : null;
+                      const firstAfterTrain = dayIdeas[0]
+                        ? { query: ideaMapsQuery(dayIdeas[0], selectedCity.name), label: dayIdeas[0].title }
+                        : null;
                       const weatherLine = dayForecastLabel(forecast, date);
                       const open = !collapsedDays.has(n);
                       return (
@@ -888,31 +959,97 @@ export function TripView() {
                           <CollapsePanel open={open}>
                             {hotels.length > 0 ? (
                               <div className="mt-3 space-y-1.5 border-t border-white/[0.06] pt-2.5">
-                                {hotels.map((entry) => (
-                                  <DayHotelLine
-                                    key={entry.stay.id}
-                                    stay={entry.stay}
-                                    leaving={entry.leaving}
-                                    arriving={entry.arriving}
-                                    transfer={transfer}
-                                    colorVar={theme?.cssVar}
-                                  />
-                                ))}
+                                {hotels.map((entry, index) => {
+                                  const nextHotel = hotels[index + 1];
+                                  return (
+                                    <div key={entry.stay.id}>
+                                      <DayHotelLine
+                                        stay={entry.stay}
+                                        leaving={entry.leaving}
+                                        arriving={entry.arriving}
+                                        transfer={transfer}
+                                        colorVar={theme?.cssVar}
+                                      />
+                                      {nextHotel ? (
+                                        <MapsDirLink
+                                          from={stayMapsQuery(entry.stay, selectedCity.name)}
+                                          to={stayMapsQuery(nextHotel.stay, selectedCity.name)}
+                                          toLabel={nextHotel.stay.name}
+                                        />
+                                      ) : firstAfterHotel ? (
+                                        <MapsDirLink
+                                          from={stayMapsQuery(entry.stay, selectedCity.name)}
+                                          to={firstAfterHotel.query}
+                                          toLabel={firstAfterHotel.label}
+                                        />
+                                      ) : null}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            ) : null}
+                            {dayFlights.length > 0 ? (
+                              <div className="mt-2 space-y-1.5">
+                                {dayFlights.map((flight, index) => {
+                                  const nextFlight = dayFlights[index + 1];
+                                  return (
+                                    <div key={flight.id}>
+                                      <DayFlightLine
+                                        flight={flight}
+                                        colorVar={theme?.cssVar}
+                                        onOpen={() => {
+                                          if (!requireMember()) return;
+                                          setFlightEditor({ open: true, flight });
+                                        }}
+                                      />
+                                      {nextFlight ? (
+                                        <MapsDirLink
+                                          from={flightHopQueries(flight, selectedCity).leave}
+                                          to={flightHopQueries(nextFlight, selectedCity).arrive}
+                                          toLabel={flightHopQueries(nextFlight, selectedCity).arrive}
+                                        />
+                                      ) : firstAfterFlight ? (
+                                        <MapsDirLink
+                                          from={flightHopQueries(flight, selectedCity).leave}
+                                          to={firstAfterFlight.query}
+                                          toLabel={firstAfterFlight.label}
+                                        />
+                                      ) : null}
+                                    </div>
+                                  );
+                                })}
                               </div>
                             ) : null}
                             {dayTrains.length > 0 ? (
                               <div className="mt-2 space-y-1.5">
-                                {dayTrains.map((train) => (
-                                  <DayTrainLine
-                                    key={train.id}
-                                    train={train}
-                                    colorVar={theme?.cssVar}
-                                    onOpen={() => {
-                                      if (!requireMember()) return;
-                                      setTrainEditor({ open: true, train });
-                                    }}
-                                  />
-                                ))}
+                                {dayTrains.map((train, index) => {
+                                  const nextTrain = dayTrains[index + 1];
+                                  return (
+                                    <div key={train.id}>
+                                      <DayTrainLine
+                                        train={train}
+                                        colorVar={theme?.cssVar}
+                                        onOpen={() => {
+                                          if (!requireMember()) return;
+                                          setTrainEditor({ open: true, train });
+                                        }}
+                                      />
+                                      {nextTrain ? (
+                                        <MapsDirLink
+                                          from={trainHopQueries(train, selectedCity).leave}
+                                          to={trainHopQueries(nextTrain, selectedCity).arrive}
+                                          toLabel={trainHopQueries(nextTrain, selectedCity).arrive}
+                                        />
+                                      ) : firstAfterTrain ? (
+                                        <MapsDirLink
+                                          from={trainHopQueries(train, selectedCity).leave}
+                                          to={firstAfterTrain.query}
+                                          toLabel={firstAfterTrain.label}
+                                        />
+                                      ) : null}
+                                    </div>
+                                  );
+                                })}
                               </div>
                             ) : null}
                             {dayIdeas.length > 0 ? (
@@ -931,8 +1068,8 @@ export function TripView() {
                                       />
                                       {next ? (
                                         <HopLine
-                                          from={[idea.title, idea.area, selectedCity.name].filter(Boolean).join(" ")}
-                                          to={[next.title, next.area, selectedCity.name].filter(Boolean).join(" ")}
+                                          from={ideaMapsQuery(idea, selectedCity.name)}
+                                          to={ideaMapsQuery(next, selectedCity.name)}
                                           toLabel={next.title}
                                         />
                                       ) : null}
