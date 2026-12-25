@@ -88,6 +88,8 @@ type StayRow = {
   name: string;
   check_in: string | null;
   check_out: string | null;
+  check_in_time: string | null;
+  check_out_time: string | null;
   url: string | null;
   map_url: string | null;
   confirmation_url: string | null;
@@ -97,7 +99,7 @@ type StayRow = {
   updated_by: string | null;
 };
 
-const STAYS = `select s.id, s.city_id, s.name, s.check_in::text, s.check_out::text, s.url, s.map_url,
+const STAYS = `select s.id, s.city_id, s.name, s.check_in::text, s.check_out::text, s.check_in_time, s.check_out_time, s.url, s.map_url,
     s.confirmation_url, s.confirmation_image_id, s.documents, s.notes, s.updated_by
   from stays s join cities c on c.id = s.city_id and c.deleted_at is null
   where s.deleted_at is null and s.trip_id = $1`;
@@ -109,6 +111,8 @@ function mapStay(row: StayRow): Stay {
     name: row.name,
     checkIn: row.check_in,
     checkOut: row.check_out,
+    checkInTime: row.check_in_time,
+    checkOutTime: row.check_out_time,
     url: row.url,
     mapUrl: row.map_url,
     confirmationUrl: row.confirmation_url,
@@ -455,6 +459,8 @@ export async function createStay(input: StayCreate, actor: Actor): Promise<Chang
       name: input.name,
       check_in: input.checkIn ?? null,
       check_out: input.checkOut ?? null,
+      check_in_time: input.checkInTime ?? null,
+      check_out_time: input.checkOutTime ?? null,
       url: input.url ?? null,
       map_url: input.mapUrl ?? null,
       confirmation_url: input.confirmationUrl ?? null,
@@ -507,6 +513,8 @@ export async function updateStay(id: string, patch: StayPatch, actor: Actor): Pr
       name: patch.name,
       check_in: patch.checkIn,
       check_out: patch.checkOut,
+      check_in_time: patch.checkInTime,
+      check_out_time: patch.checkOutTime,
       url: patch.url,
       map_url: patch.mapUrl,
       confirmation_url: patch.confirmationUrl,

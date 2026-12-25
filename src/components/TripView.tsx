@@ -4,11 +4,20 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { City, Flight, Idea, IdeaCategory, Stay, Train } from "@/lib/contract";
 import { flightHopQueries, ideaMapsQuery, stayMapsQuery, trainHopQueries } from "@/lib/day-hops";
+import {
+  collapsedDaySummary,
+  dayItems,
+  flightDayAirport,
+  flightDayCode,
+  formatDayClock,
+  formatDayTrainLeg,
+  type DayItem,
+} from "@/lib/day-items";
 import { formatDurationMinutes } from "@/lib/duration";
-import { flightDurationMinutes, flightRouteTitle, flightsOnDay, parseFlightWhen } from "@/lib/flight-display";
+import { flightDurationMinutes } from "@/lib/flight-display";
 import { googleMapsSearchUrl } from "@/lib/places/links";
-import { trainDurationMinutes, trainsOnDay } from "@/lib/train-display";
-import { cityForDate, dayDate, nearestCity, stayOnDay, staysOnDay, todayForTrip } from "@/lib/trip-day";
+import { trainDurationMinutes } from "@/lib/train-display";
+import { cityForDate, dayDate, nearestCity, stayOnDay, todayForTrip } from "@/lib/trip-day";
 import { apiJson } from "./api";
 import {
   IDEA_CATEGORIES,
@@ -66,16 +75,30 @@ function scrollDayIntoPlace(day: number) {
   if (!el) return;
   const header = document.querySelector("header.app-top-bar");
   const toast = document.querySelector("[role='status']");
-  const stickLine = (header?.getBoundingClientRect().bottom ?? 0) + (toast?.getBoundingClientRect().height ?? 0);
+  const strip = document.getElementById("date-strip");
+  const stripInHeader = Boolean(header && strip && header.contains(strip));
+  const stickLine =
+    (header?.getBoundingClientRect().bottom ?? 0) +
+    (toast?.getBoundingClientRect().height ?? 0) +
+    (stripInHeader ? 0 : (strip?.offsetHeight ?? 0));
   if (anchor) {
-    const stickAt = window.scrollY + (anchor.getBoundingClientRect().top - stickLine);
+    const tabs = document.querySelector("header.app-top-bar nav[aria-label='Primary']");
+    const dockLine = tabs?.getBoundingClientRect().bottom ?? stickLine;
+    const stickAt = window.scrollY + (anchor.getBoundingClientRect().top - dockLine);
     if (stickAt > window.scrollY) window.scrollTo({ top: stickAt });
   }
   requestAnimationFrame(() => {
     const dayEl = document.getElementById(`day-${day}`);
     if (!dayEl) return;
-    const stripH = document.getElementById("date-strip")?.offsetHeight ?? 0;
-    const top = dayEl.getBoundingClientRect().top + window.scrollY - stickLine - stripH;
+    const headerNow = document.querySelector("header.app-top-bar");
+    const toastNow = document.querySelector("[role='status']");
+    const stripNow = document.getElementById("date-strip");
+    const stripNowInHeader = Boolean(headerNow && stripNow && headerNow.contains(stripNow));
+    const line =
+      (headerNow?.getBoundingClientRect().bottom ?? 0) +
+      (toastNow?.getBoundingClientRect().height ?? 0) +
+      (stripNowInHeader ? 0 : (stripNow?.offsetHeight ?? 0));
+    const top = dayEl.getBoundingClientRect().top + window.scrollY - line;
     window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
   });
 }
@@ -213,7 +236,7 @@ function IdeaRow({
             ) : null}
           </div>
           {idea.startTime ? (
-            <span className="shrink-0 text-xs font-bold tabular-nums text-[var(--ink)]">{idea.startTime}</span>
+            <span className="shrink-0 text-xs font-bold tabular-nums text-[var(--ink)]">{formatDayClock(idea.startTime)}</span>
           ) : null}
         </div>
         <h3 className="mt-0.5 text-[15px] font-bold leading-snug text-[var(--ink)]">{idea.title}</h3>
@@ -253,18 +276,21 @@ function DayHotelLine({
   arriving,
   transfer,
   colorVar,
+  time,
 }: {
   stay: Stay;
   leaving: boolean;
   arriving: boolean;
   transfer: boolean;
   colorVar?: string;
+  time?: string | null;
 }) {
   const station = (
     <span aria-hidden="true" className="shrink-0">
       <JapanStationBadge code="G" size={18} />
     </span>
   );
+  const clock = formatDayClock(time);
   if (leaving && !arriving) {
     return (
       <div
@@ -278,8 +304,9 @@ function DayHotelLine({
           Checkout
         </p>
         <p className="mt-0.5 flex items-center gap-1.5 text-sm font-extrabold text-[var(--ink)]">
-          <BedIcon className="h-3.5 w-3.5" />
-          Checking out of {stay.name}
+          <BedIcon className="h-3.5 w-3.5 shrink-0" />
+          <span className="min-w-0 flex-1">{stay.name}</span>
+          {clock ? <span className="shrink-0 tabular-nums">{clock}</span> : null}
           {station}
         </p>
       </div>
@@ -288,8 +315,19 @@ function DayHotelLine({
   if (transfer && arriving) {
     return (
       <p className="flex items-center gap-1.5 text-xs font-bold text-[var(--osaka)]">
-        <BedIcon className="h-3.5 w-3.5" />
-        Checking into {stay.name}
+        <BedIcon className="h-3.5 w-3.5 shrink-0" />
+        <span className="min-w-0 flex-1">Checking into {stay.name}</span>
+        {clock ? <span className="shrink-0 tabular-nums">{clock}</span> : null}
+        {station}
+      </p>
+    );
+  }
+  if (arriving) {
+    return (
+      <p className="flex items-center gap-1.5 text-xs font-bold text-[var(--osaka)]">
+        <BedIcon className="h-3.5 w-3.5 shrink-0" />
+        <span className="min-w-0 flex-1">Check-in — {stay.name}</span>
+        {clock ? <span className="shrink-0 tabular-nums">{clock}</span> : null}
         {station}
       </p>
     );
@@ -303,61 +341,21 @@ function DayHotelLine({
   );
 }
 
-function DayTrainLine({
-  train,
-  colorVar,
-  onOpen,
-}: {
-  train: Train;
-  colorVar?: string;
-  onOpen: () => void;
-}) {
-  const minutes = trainDurationMinutes(train);
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="w-full rounded-xl border px-2.5 py-2 text-left"
-      style={{
-        borderColor: colorVar ?? "var(--rail-teal)",
-        background: "color-mix(in srgb, var(--rail-teal) 14%, var(--surface))",
-      }}
-    >
-      <p className="text-[11px] font-extrabold uppercase tracking-wide" style={{ color: colorVar ?? "var(--rail-teal)" }}>
-        Train
-      </p>
-      <p className="mt-0.5 flex items-start gap-1.5 text-sm font-extrabold tabular-nums text-[var(--ink)]">
-        <ShinkansenIcon className="mt-0.5 h-4 w-5 shrink-0" />
-        <span className="min-w-0">
-          <span className="block">{train.origin} to {train.destination}</span>
-          <span className="mt-0.5 block text-xs font-semibold text-[var(--ink-muted)]">
-            {[
-              train.departTime && train.arriveTime ? `${train.departTime} → ${train.arriveTime}` : train.departTime || train.arriveTime || "",
-              train.seat.trim() ? `Seat ${train.seat.trim()}` : "",
-              minutes ? formatDurationMinutes(minutes) : "",
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </span>
-        </span>
-      </p>
-    </button>
-  );
-}
-
 function DayFlightLine({
   flight,
+  departing,
+  time,
   colorVar,
   onOpen,
 }: {
   flight: Flight;
+  departing: boolean;
+  time: string | null;
   colorVar?: string;
   onOpen: () => void;
 }) {
+  const clock = formatDayClock(time);
   const duration = flightDurationMinutes(flight);
-  const depart = parseFlightWhen(flight.departAt);
-  const arrive = parseFlightWhen(flight.arriveAt);
-  const clocks = [depart.timeLabel || depart.time, arrive.timeLabel || arrive.time].filter(Boolean).join(" → ");
   return (
     <button
       type="button"
@@ -371,16 +369,149 @@ function DayFlightLine({
       <p className="text-[11px] font-extrabold uppercase tracking-wide" style={{ color: colorVar ?? "var(--osaka)" }}>
         Flight
       </p>
-      <p className="mt-0.5 flex items-start gap-1.5 text-sm font-extrabold tabular-nums text-[var(--ink)]">
-        <PlaneIcon className="mt-0.5 h-4 w-4 shrink-0" />
-        <span className="min-w-0">
-          <span className="block">{flightRouteTitle(flight.fromPlace, flight.toPlace)}</span>
-          <span className="mt-0.5 block text-xs font-semibold text-[var(--ink-muted)]">
-            {[clocks, duration ? formatDurationMinutes(duration) : ""].filter(Boolean).join(" · ")}
-          </span>
+      <p className="mt-0.5 flex items-center gap-1.5 text-sm font-extrabold tabular-nums text-[var(--ink)]">
+        <PlaneIcon className="h-4 w-4 shrink-0" />
+        <span className="min-w-0 flex-1">
+          {[flightDayCode(flight), flightDayAirport(flight, departing), clock, duration ? formatDurationMinutes(duration) : ""]
+            .filter(Boolean)
+            .join(" · ")}
         </span>
       </p>
     </button>
+  );
+}
+
+function DayTrainLine({
+  train,
+  colorVar,
+  onOpen,
+}: {
+  train: Train;
+  colorVar?: string;
+  onOpen: () => void;
+}) {
+  const leg = formatDayTrainLeg(train);
+  const minutes = trainDurationMinutes(train);
+  const detail = [leg.detail, minutes ? formatDurationMinutes(minutes) : ""].filter(Boolean).join(" · ");
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="w-full rounded-xl border px-2.5 py-2 text-left"
+      style={{
+        borderColor: colorVar ?? "var(--rail-teal)",
+        background: "color-mix(in srgb, var(--rail-teal) 14%, var(--surface))",
+      }}
+    >
+      <p className="text-[11px] font-extrabold uppercase tracking-wide" style={{ color: colorVar ?? "var(--rail-teal)" }}>
+        Train
+      </p>
+      <p className="mt-0.5 flex items-start gap-1.5 text-sm font-extrabold text-[var(--ink)]">
+        <ShinkansenIcon className="mt-0.5 h-4 w-5 shrink-0" />
+        <span className="min-w-0 flex-1">
+          <span className="block">{leg.title}</span>
+          {detail ? <span className="mt-0.5 block tabular-nums">{detail}</span> : null}
+        </span>
+      </p>
+    </button>
+  );
+}
+
+function dayStopQueries(item: DayItem, city: City): { arrive: string; leave: string; label: string } {
+  if (item.kind === "stay") {
+    const query = stayMapsQuery(item.stay, city.name);
+    return { arrive: query, leave: query, label: item.stay.name };
+  }
+  if (item.kind === "idea") {
+    const query = ideaMapsQuery(item.idea, city.name);
+    return { arrive: query, leave: query, label: item.idea.title };
+  }
+  if (item.kind === "train") {
+    const hop = trainHopQueries(item.train, city);
+    return { arrive: hop.arrive, leave: hop.leave, label: hop.arrive };
+  }
+  const hop = flightHopQueries(item.flight, city);
+  return { arrive: hop.arrive, leave: hop.leave, label: hop.arrive };
+}
+
+function DayItemRow({
+  item,
+  next,
+  city,
+  transfer,
+  colorVar,
+  requireMember,
+  onFlight,
+  onTrain,
+  onIdea,
+}: {
+  item: DayItem;
+  next: DayItem | undefined;
+  city: City;
+  transfer: boolean;
+  colorVar?: string;
+  requireMember: () => boolean;
+  onFlight: (flight: Flight) => void;
+  onTrain: (train: Train) => void;
+  onIdea: (idea: Idea) => void;
+}) {
+  if (item.kind === "stay") {
+    return (
+      <DayHotelLine
+        stay={item.stay}
+        leaving={item.leaving}
+        arriving={item.arriving}
+        transfer={transfer}
+        colorVar={colorVar}
+        time={item.time}
+      />
+    );
+  }
+  if (item.kind === "flight") {
+    return (
+      <DayFlightLine
+        flight={item.flight}
+        departing={item.departing}
+        time={item.time}
+        colorVar={colorVar}
+        onOpen={() => {
+          if (!requireMember()) return;
+          onFlight(item.flight);
+        }}
+      />
+    );
+  }
+  if (item.kind === "train") {
+    return (
+      <DayTrainLine
+        train={item.train}
+        colorVar={colorVar}
+        onOpen={() => {
+          if (!requireMember()) return;
+          onTrain(item.train);
+        }}
+      />
+    );
+  }
+  const nextIdea = next?.kind === "idea" ? next.idea : null;
+  return (
+    <div>
+      <IdeaRow
+        idea={item.idea}
+        city={city}
+        onOpen={() => {
+          if (!requireMember()) return;
+          onIdea(item.idea);
+        }}
+      />
+      {nextIdea ? (
+        <HopLine
+          from={ideaMapsQuery(item.idea, city.name)}
+          to={ideaMapsQuery(nextIdea, city.name)}
+          toLabel={nextIdea.title}
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -884,25 +1015,18 @@ export function TripView() {
                       const heading = formatDayHeading(n, selectedCity.startDate);
                       const dayIdeas = cityIdeas.filter((idea) => idea.day === n);
                       const date = dayDate(selectedCity.startDate, n);
-                      const hotels = staysOnDay(cityStays, selectedCity.id, date);
-                      const dayTrains = trainsOnDay(trains, selectedCity, date, cities);
-                      const dayFlights = flightsOnDay(flights, selectedCity, date, cities);
-                      const transfer = hotels.some((entry) => entry.leaving) && hotels.some((entry) => entry.arriving);
-                      const firstAfterHotel = dayFlights[0]
-                        ? { query: flightHopQueries(dayFlights[0], selectedCity).arrive, label: flightHopQueries(dayFlights[0], selectedCity).arrive }
-                        : dayTrains[0]
-                          ? { query: trainHopQueries(dayTrains[0], selectedCity).arrive, label: trainHopQueries(dayTrains[0], selectedCity).arrive }
-                          : dayIdeas[0]
-                            ? { query: ideaMapsQuery(dayIdeas[0], selectedCity.name), label: dayIdeas[0].title }
-                            : null;
-                      const firstAfterFlight = dayTrains[0]
-                        ? { query: trainHopQueries(dayTrains[0], selectedCity).arrive, label: trainHopQueries(dayTrains[0], selectedCity).arrive }
-                        : dayIdeas[0]
-                          ? { query: ideaMapsQuery(dayIdeas[0], selectedCity.name), label: dayIdeas[0].title }
-                          : null;
-                      const firstAfterTrain = dayIdeas[0]
-                        ? { query: ideaMapsQuery(dayIdeas[0], selectedCity.name), label: dayIdeas[0].title }
-                        : null;
+                      const items = dayItems({
+                        stays: cityStays,
+                        flights,
+                        trains,
+                        ideas: dayIdeas,
+                        city: selectedCity,
+                        date,
+                        cities,
+                      });
+                      const transfer =
+                        items.some((item) => item.kind === "stay" && item.leaving) &&
+                        items.some((item) => item.kind === "stay" && item.arriving);
                       const weatherLine = dayForecastLabel(forecast, date);
                       const open = !collapsedDays.has(n);
                       return (
@@ -942,13 +1066,7 @@ export function TripView() {
                                 <p className="text-xs text-[var(--ink-muted)]">{heading.dateLabel}</p>
                               ) : null}
                               {!open ? (
-                                <p className="text-xs text-[var(--ink-muted)]">
-                                  {dayTrains.length > 0
-                                    ? dayTrains.map((train) => `${train.origin} to ${train.destination}`).join(" · ")
-                                    : dayIdeas.length === 0
-                                      ? "No stops"
-                                      : `${dayIdeas.length} ${dayIdeas.length === 1 ? "stop" : "stops"}`}
-                                </p>
+                                <p className="text-xs text-[var(--ink-muted)]">{collapsedDaySummary(items)}</p>
                               ) : null}
                             </div>
                             {weatherLine ? (
@@ -957,122 +1075,27 @@ export function TripView() {
                             <Chevron open={open} />
                           </button>
                           <CollapsePanel open={open}>
-                            {hotels.length > 0 ? (
-                              <div className="mt-3 space-y-1.5 border-t border-white/[0.06] pt-2.5">
-                                {hotels.map((entry, index) => {
-                                  const nextHotel = hotels[index + 1];
+                            {items.length > 0 ? (
+                              <div className="mt-3 space-y-2 border-t border-white/[0.06] pt-2.5">
+                                {items.map((item, index) => {
+                                  const next = items[index + 1];
+                                  const showMaps = Boolean(next) && !(item.kind === "idea" && next?.kind === "idea");
+                                  const from = dayStopQueries(item, selectedCity);
+                                  const to = next ? dayStopQueries(next, selectedCity) : null;
                                   return (
-                                    <div key={entry.stay.id}>
-                                      <DayHotelLine
-                                        stay={entry.stay}
-                                        leaving={entry.leaving}
-                                        arriving={entry.arriving}
+                                    <div key={item.id}>
+                                      <DayItemRow
+                                        item={item}
+                                        next={next}
+                                        city={selectedCity}
                                         transfer={transfer}
                                         colorVar={theme?.cssVar}
+                                        requireMember={requireMember}
+                                        onFlight={(flight) => setFlightEditor({ open: true, flight })}
+                                        onTrain={(train) => setTrainEditor({ open: true, train })}
+                                        onIdea={(idea) => setIdeaEditor({ open: true, idea })}
                                       />
-                                      {nextHotel ? (
-                                        <MapsDirLink
-                                          from={stayMapsQuery(entry.stay, selectedCity.name)}
-                                          to={stayMapsQuery(nextHotel.stay, selectedCity.name)}
-                                          toLabel={nextHotel.stay.name}
-                                        />
-                                      ) : firstAfterHotel ? (
-                                        <MapsDirLink
-                                          from={stayMapsQuery(entry.stay, selectedCity.name)}
-                                          to={firstAfterHotel.query}
-                                          toLabel={firstAfterHotel.label}
-                                        />
-                                      ) : null}
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            ) : null}
-                            {dayFlights.length > 0 ? (
-                              <div className="mt-2 space-y-1.5">
-                                {dayFlights.map((flight, index) => {
-                                  const nextFlight = dayFlights[index + 1];
-                                  return (
-                                    <div key={flight.id}>
-                                      <DayFlightLine
-                                        flight={flight}
-                                        colorVar={theme?.cssVar}
-                                        onOpen={() => {
-                                          if (!requireMember()) return;
-                                          setFlightEditor({ open: true, flight });
-                                        }}
-                                      />
-                                      {nextFlight ? (
-                                        <MapsDirLink
-                                          from={flightHopQueries(flight, selectedCity).leave}
-                                          to={flightHopQueries(nextFlight, selectedCity).arrive}
-                                          toLabel={flightHopQueries(nextFlight, selectedCity).arrive}
-                                        />
-                                      ) : firstAfterFlight ? (
-                                        <MapsDirLink
-                                          from={flightHopQueries(flight, selectedCity).leave}
-                                          to={firstAfterFlight.query}
-                                          toLabel={firstAfterFlight.label}
-                                        />
-                                      ) : null}
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            ) : null}
-                            {dayTrains.length > 0 ? (
-                              <div className="mt-2 space-y-1.5">
-                                {dayTrains.map((train, index) => {
-                                  const nextTrain = dayTrains[index + 1];
-                                  return (
-                                    <div key={train.id}>
-                                      <DayTrainLine
-                                        train={train}
-                                        colorVar={theme?.cssVar}
-                                        onOpen={() => {
-                                          if (!requireMember()) return;
-                                          setTrainEditor({ open: true, train });
-                                        }}
-                                      />
-                                      {nextTrain ? (
-                                        <MapsDirLink
-                                          from={trainHopQueries(train, selectedCity).leave}
-                                          to={trainHopQueries(nextTrain, selectedCity).arrive}
-                                          toLabel={trainHopQueries(nextTrain, selectedCity).arrive}
-                                        />
-                                      ) : firstAfterTrain ? (
-                                        <MapsDirLink
-                                          from={trainHopQueries(train, selectedCity).leave}
-                                          to={firstAfterTrain.query}
-                                          toLabel={firstAfterTrain.label}
-                                        />
-                                      ) : null}
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            ) : null}
-                            {dayIdeas.length > 0 ? (
-                              <div className="mt-2 space-y-2">
-                                {dayIdeas.map((idea, index) => {
-                                  const next = dayIdeas[index + 1];
-                                  return (
-                                    <div key={idea.id}>
-                                      <IdeaRow
-                                        idea={idea}
-                                        city={selectedCity}
-                                        onOpen={() => {
-                                          if (!requireMember()) return;
-                                          setIdeaEditor({ open: true, idea });
-                                        }}
-                                      />
-                                      {next ? (
-                                        <HopLine
-                                          from={ideaMapsQuery(idea, selectedCity.name)}
-                                          to={ideaMapsQuery(next, selectedCity.name)}
-                                          toLabel={next.title}
-                                        />
-                                      ) : null}
+                                      {showMaps && to ? <MapsDirLink from={from.leave} to={to.arrive} toLabel={to.label} /> : null}
                                     </div>
                                   );
                                 })}

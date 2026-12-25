@@ -115,6 +115,25 @@ describe("cities, days and the backlog", () => {
     expect(edited!.value.cityId).toBe(tokyo.id);
   });
 
+  it("saves hotel check-in and check-out times", async () => {
+    const tokyo = (await listCities()).find((c) => c.name === "Tokyo")!;
+    const created = await createStay(
+      {
+        cityId: tokyo.id,
+        name: "Andaz Tokyo Toranomon Hills",
+        checkIn: "2027-02-21",
+        checkOut: "2027-02-23",
+        checkInTime: "15:00",
+        checkOutTime: "15:00",
+      },
+      joel,
+    );
+    expect(created.value.checkOutTime).toBe("15:00");
+    const edited = await updateStay(created.value.id, { checkOutTime: "11:00" }, joel);
+    expect(edited!.value.checkOutTime).toBe("11:00");
+    expect(edited!.value.checkInTime).toBe("15:00");
+  });
+
   it("sends an idea to the backlog when it changes city", async () => {
     const city = await otaru();
     const made = await idea(city.id, "Canal", 2);

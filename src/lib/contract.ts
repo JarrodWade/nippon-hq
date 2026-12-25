@@ -77,12 +77,18 @@ export const citySchema = z.object({
 });
 export type City = z.infer<typeof citySchema>;
 
+const clockTimeSchema = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Time must be HH:MM");
+
 export const staySchema = z.object({
   id: z.string(),
   cityId: z.string(),
   name: z.string(),
   checkIn: z.string().nullable(),
   checkOut: z.string().nullable(),
+  checkInTime: z.string().nullable(),
+  checkOutTime: z.string().nullable(),
   url: z.string().nullable(),
   mapUrl: z.string().nullable(),
   confirmationUrl: z.string().nullable(),
@@ -298,10 +304,6 @@ export const unmatchedMailSchema = z.object({
 });
 export type UnmatchedMail = z.infer<typeof unmatchedMailSchema>;
 
-const clockTimeSchema = z
-  .string()
-  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Time must be HH:MM");
-
 export const trainSchema = z.object({
   id: z.string(),
   origin: z.string(),
@@ -401,6 +403,8 @@ const stayFields = {
   name: z.string().trim().min(1).max(160),
   checkIn: calendarDateSchema.nullable().optional(),
   checkOut: calendarDateSchema.nullable().optional(),
+  checkInTime: clockTimeSchema.nullable().optional(),
+  checkOutTime: clockTimeSchema.nullable().optional(),
   url: httpUrlSchema.nullable().optional(),
   mapUrl: httpUrlSchema.nullable().optional(),
   confirmationUrl: httpUrlSchema.nullable().optional(),

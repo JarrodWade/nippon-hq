@@ -483,14 +483,19 @@ export function TripShell({ children }: { children: ReactNode }) {
     const root = document.documentElement;
     const apply = () => {
       const headerH = headerRef.current?.getBoundingClientRect().height ?? 0;
+      const dockH = document.getElementById("date-strip-dock")?.getBoundingClientRect().height ?? 0;
       const toastH = toast ? (toastRef.current?.getBoundingClientRect().height ?? 0) : 0;
-      root.style.setProperty("--app-header-h", `${headerH}px`);
+      // The docked chips sit inside the header. Keep --app-header-h as the title and tabs only.
+      root.style.setProperty("--app-header-h", `${Math.max(0, headerH - dockH)}px`);
+      root.style.setProperty("--app-chrome-h", `${headerH}px`);
       root.style.setProperty("--app-toast-h", `${toastH}px`);
     };
     apply();
     const observer = new ResizeObserver(apply);
     if (headerRef.current) observer.observe(headerRef.current);
     if (toastRef.current) observer.observe(toastRef.current);
+    const dock = document.getElementById("date-strip-dock");
+    if (dock) observer.observe(dock);
     return () => {
       observer.disconnect();
       root.style.setProperty("--app-toast-h", "0px");
@@ -562,6 +567,7 @@ export function TripShell({ children }: { children: ReactNode }) {
               );
             })}
           </nav>
+          <div id="date-strip-dock" />
         </div>
       </header>
 
@@ -571,7 +577,7 @@ export function TripShell({ children }: { children: ReactNode }) {
           role="status"
           aria-live="polite"
           className="sticky z-40 shrink-0 border-b border-[var(--border)] bg-[var(--bg)]"
-          style={{ top: "var(--app-header-h)" }}
+          style={{ top: "var(--app-chrome-h)" }}
         >
           <div className="mx-auto max-w-lg safe-x py-2">
             <div
@@ -607,13 +613,6 @@ export function TripShell({ children }: { children: ReactNode }) {
           </div>
         </div>
       ) : null}
-
-      <div
-        className="sticky z-20 mx-auto w-full max-w-lg shrink-0 bg-[var(--bg)] safe-x"
-        style={{ top: "calc(var(--app-header-h) + var(--app-toast-h))" }}
-      >
-        <div id="date-strip-dock" />
-      </div>
 
       <div id="app-scroll" className="flex-1">
         <div className="mx-auto flex min-h-full w-full max-w-lg flex-col">

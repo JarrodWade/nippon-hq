@@ -30,6 +30,8 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
   const [nameEdited, setNameEdited] = useState(false);
   const [checkIn, setCheckIn] = useState("");
   const [checkOut, setCheckOut] = useState("");
+  const [checkInTime, setCheckInTime] = useState("");
+  const [checkOutTime, setCheckOutTime] = useState("");
   const [url, setUrl] = useState("");
   const [mapUrl, setMapUrl] = useState("");
   const [confirmationUrl, setConfirmationUrl] = useState("");
@@ -56,6 +58,8 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
       setName(stay.name);
       setCheckIn(stay.checkIn ?? "");
       setCheckOut(stay.checkOut ?? "");
+      setCheckInTime(stay.checkInTime ?? "");
+      setCheckOutTime(stay.checkOutTime ?? "");
       setUrl(stay.url ?? "");
       setMapUrl(stay.mapUrl ?? "");
       setConfirmationUrl(stay.confirmationUrl ?? "");
@@ -65,6 +69,8 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
       setName("");
       setCheckIn(city?.startDate ?? "");
       setCheckOut(city?.endDate ?? "");
+      setCheckInTime("");
+      setCheckOutTime("");
       setUrl("");
       setMapUrl("");
       setConfirmationUrl("");
@@ -116,6 +122,8 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
         name: trimmed,
         checkIn: checkIn || null,
         checkOut: checkOut || null,
+        checkInTime: checkInTime || null,
+        checkOutTime: checkOutTime || null,
         url: safeUrl,
         mapUrl: safeMap,
         confirmationUrl: confirmationUrl.trim() ? safeHttpUrl(confirmationUrl.trim()) : null,
@@ -245,6 +253,22 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
               setCheckOut(end);
             }}
           />
+          <FormRow label="In time" htmlFor="stay-check-in-time">
+            <FormInput
+              id="stay-check-in-time"
+              {...iosField.time}
+              value={checkInTime}
+              onChange={(e) => setCheckInTime(e.target.value)}
+            />
+          </FormRow>
+          <FormRow label="Out time" htmlFor="stay-check-out-time">
+            <FormInput
+              id="stay-check-out-time"
+              {...iosField.time}
+              value={checkOutTime}
+              onChange={(e) => setCheckOutTime(e.target.value)}
+            />
+          </FormRow>
         </FormGroup>
         <FormGroup title="Links" icon={<BedIcon className="h-3.5 w-3.5" />}>
           <FormRow label="Link" htmlFor="stay-url">

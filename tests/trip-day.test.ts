@@ -23,6 +23,8 @@ function stay(partial: Partial<Stay> & Pick<Stay, "id" | "cityId" | "name">): St
   return {
     checkIn: null,
     checkOut: null,
+    checkInTime: null,
+    checkOutTime: null,
     url: null,
     mapUrl: null,
     confirmationUrl: null,

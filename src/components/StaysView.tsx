@@ -3,6 +3,7 @@
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { Stay } from "@/lib/contract";
+import { formatDayClock } from "@/lib/day-items";
 import { BackButton } from "./BackButton";
 import { cityPickerLabel, formatDateWithWeekday } from "./city-theme";
 import { DocumentThumbs } from "./DocumentAttach";
@@ -66,8 +67,10 @@ export function StaysView() {
             const mapsHref =
               safeHttpUrl(stay.mapUrl) ??
               `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stay.name)}`;
-            const checkIn = formatDateWithWeekday(stay.checkIn);
-            const checkOut = formatDateWithWeekday(stay.checkOut);
+            const checkIn = [formatDateWithWeekday(stay.checkIn), formatDayClock(stay.checkInTime)].filter(Boolean).join(" · ");
+            const checkOut = [formatDateWithWeekday(stay.checkOut), formatDayClock(stay.checkOutTime)]
+              .filter(Boolean)
+              .join(" · ");
             return (
               <div key={stay.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5">
                 <button
