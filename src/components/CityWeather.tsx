@@ -6,6 +6,16 @@ import { nearestCity } from "@/lib/trip-day";
 import { apiJson } from "./api";
 import { requestRoundedLocationWhenPossible } from "./location";
 
+/** Weather payloads should always include `days`, but a missing array must not take down the trip page. */
+export function weatherDays(entry: { days?: WeatherCity["days"] | null } | null | undefined): WeatherCity["days"] {
+  return Array.isArray(entry?.days) ? entry.days : [];
+}
+
+function withWeatherDays(entry: WeatherCity | null | undefined): WeatherCity | null {
+  if (!entry) return null;
+  return { ...entry, days: weatherDays(entry) };
+}
+
 export function describeWmoCode(code: number): string {
   if (code === 0) return "Clear";
   if (code === 1 || code === 2) return "Partly cloudy";
@@ -31,7 +41,8 @@ function formatShortDay(isoDate: string): string {
 
 export function dayForecastLabel(entry: WeatherCity | null, date: string | null): string | null {
   if (!entry) return null;
-  const day = date ? entry.days.find((row) => row.date === date) : entry.days[0];
+  const days = weatherDays(entry);
+  const day = date ? days.find((row) => row.date === date) : days[0];
   if (day) return `${describeWmoCode(day.weatherCode)} · ${formatTemp(day.highC)}/${formatTemp(day.lowC)}`;
   if (entry.typical) {
     return `Typical ${entry.typical.monthLabel}: ${formatTemp(entry.typical.highC)}/${formatTemp(entry.typical.lowC)}`;
@@ -46,7 +57,8 @@ export function useCityForecast(cityId: string) {
   const load = useCallback(async () => {
     try {
       const data = await apiJson<WeatherResponse>("/api/weather");
-      setEntry(data.cities.find((city) => city.cityId === cityId) ?? null);
+      const match = Array.isArray(data.cities) ? data.cities.find((city) => city.cityId === cityId) : undefined;
+      setEntry(withWeatherDays(match ?? null));
     } catch {
       setEntry((prev) => prev);
     } finally {
@@ -88,7 +100,7 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
           body: JSON.stringify(coords),
         });
         if (cancelled) return;
-        setHere(data.here);
+        setHere(withWeatherDays(data.here));
         setHereLabel(near.name);
       } catch {
         // Keep the selected city's forecast when location is off or unavailable.
@@ -100,7 +112,8 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
   }, [cities, cityId]);
 
   const shown = here ?? entry;
-  const today = shown?.days[0] ?? null;
+  const days = weatherDays(shown);
+  const today = days[0] ?? null;
   const place = here ? hereLabel : cities.find((city) => city.id === cityId)?.name ?? null;
 
   return (
@@ -150,9 +163,9 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
       {shown ? (
         <div className="collapse-panel relative" data-open={openDays ? "true" : "false"}>
           <div className="mt-1 space-y-2">
-            {shown.days.length > 0 ? (
+            {days.length > 0 ? (
               <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 no-scrollbar">
-                {shown.days.slice(0, 7).map((day) => (
+                {days.slice(0, 7).map((day) => (
                   <div
                     key={day.date}
                     className="flex min-w-[64px] shrink-0 flex-col items-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-2 py-2 text-center"
