@@ -36,6 +36,7 @@
   --danger-bg: #321b1e;
   --success: #4ade80;
   --success-bg: #152b20;
+  --neko-outline: transparent;
   color-scheme: dark;
 }
 
@@ -61,6 +62,7 @@
   --danger-bg: #fef2f2;
   --success: #16a34a;
   --success-bg: #f0fdf4;
+  --neko-outline: rgba(24, 24, 27, 0.16);
   color-scheme: light;
 }
 
@@ -269,6 +271,18 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
 
 .shinkansen-dash {
   animation: shinkansen-dash 1.45s linear infinite;
+}
+
+@keyframes neko-wave {
+  0%, 100% { transform: rotate(0deg); }
+  35% { transform: rotate(-12deg); }
+  65% { transform: rotate(8deg); }
+}
+
+.neko-wave-paw {
+  transform-box: view-box;
+  transform-origin: 33px 29px;
+  animation: neko-wave 1.5s ease-in-out infinite;
 }
 
 .dark-asset-blend {

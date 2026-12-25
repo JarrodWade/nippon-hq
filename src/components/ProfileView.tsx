@@ -497,7 +497,7 @@ export function ProfileView() {
             <div className="flex min-h-[60px] items-center justify-between gap-3 px-4 py-3">
               <div className="min-w-0">
                 <p className="text-[15px] font-semibold text-[var(--ink)]">Appearance</p>
-                <p className="text-[12.5px] text-[var(--ink-muted)]">Dark OLED default or bright Light mode</p>
+                <p className="text-[12.5px] text-[var(--ink-muted)]">Dark default or Light</p>
               </div>
               <div
                 role="group"
@@ -530,7 +530,7 @@ export function ProfileView() {
             <div className="flex min-h-[60px] items-center justify-between gap-3 px-4 py-3">
               <div className="min-w-0">
                 <p className="text-[15px] font-semibold text-[var(--ink)]">Temperature</p>
-                <p className="text-[12.5px] text-[var(--ink-muted)]">Default unit for city forecasts</p>
+                <p className="text-[12.5px] text-[var(--ink-muted)]">Forecast default</p>
               </div>
               <div
                 role="group"
@@ -581,7 +581,7 @@ export function ProfileView() {
                   </span>
                   <div className="min-w-0">
                     <p className="text-[15px] font-semibold text-[var(--ink)]">Omikuji • おみくじ</p>
-                    <p className="text-[12.5px] text-[var(--ink-muted)]">Pull a quick Japan travel fortune</p>
+                    <p className="text-[12.5px] text-[var(--ink-muted)]">Daily Japan fortune</p>
                   </div>
                 </div>
                 <button
@@ -616,7 +616,7 @@ export function ProfileView() {
           </SectionHeading>
           <div className="overflow-hidden rounded-[20px] border border-[var(--border)] bg-[var(--surface)]">
             <p className="border-b border-[var(--border)] px-4 py-3 text-[13px] leading-relaxed text-[var(--ink-muted)]">
-              Add each mailbox you forward bookings from. Confirm the link we send before mail from that address waits here for approval.
+              Forward bookings from confirmed addresses.
             </p>
             {emails.length > 0 ? (
               <ul className="divide-y divide-[var(--border)]">
@@ -725,7 +725,7 @@ export function ProfileView() {
                 <DarumaIcon size={38} eyes={2} />
                 <p className="mt-2.5 text-[14.5px] font-semibold text-[var(--ink)]">All caught up • 準備万端</p>
                 <p className="mt-1 text-[12.5px] text-[var(--ink-muted)]">
-                  No forwarded mail waiting. Nothing attaches to a booking until you approve it.
+                  Forwarded bookings wait here until approved.
                 </p>
               </div>
             ) : (

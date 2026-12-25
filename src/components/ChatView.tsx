@@ -6,7 +6,7 @@ import { apiJson } from "./api";
 import { ChatComposer } from "./ChatComposer";
 import type { ChatApiResult, TripMemoryFact } from "./chat-wait";
 import { ExpenseCard } from "./ExpenseCard";
-import { DarumaLoader } from "./icons/JapanUIElements";
+import { DarumaLoader, WavingNekoIcon, WavingNekoLoader } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
 import { SafeLinkedText } from "./StationBadge";
 import { preferredScrollBehavior } from "./scroll-behavior";
@@ -301,15 +301,16 @@ export function ChatView() {
         ) : null}
 
         {loading && messages.length === 0 ? (
-          <div className="space-y-3" aria-busy="true">
-            {Array.from({ length: 3 }).map((_, i) => (
-              <div
-                key={i}
-                className={`h-16 w-4/5 animate-pulse rounded-2xl bg-[var(--surface)] ${
-                  i % 2 === 1 ? "ml-auto" : ""
-                }`}
-              />
-            ))}
+          <div className="space-y-4 py-4" aria-busy="true">
+            <div className="flex justify-center">
+              <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
+                <WavingNekoLoader label="Opening chat…" sublabel="いらっしゃいませ" size={38} />
+              </div>
+            </div>
+            <div className="space-y-3">
+              <div className="h-14 w-3/4 animate-pulse rounded-2xl bg-[var(--surface)]" />
+              <div className="ml-auto h-14 w-2/3 animate-pulse rounded-2xl bg-[var(--surface)]" />
+            </div>
           </div>
         ) : error && messages.length === 0 ? (
           <div
@@ -330,10 +331,11 @@ export function ChatView() {
             </button>
           </div>
         ) : visibleMessages.length === 0 ? (
-          <div className="my-auto rounded-3xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)] px-5 py-8 text-center">
-            <p className="text-base font-bold text-[var(--ink)]">No messages yet</p>
+          <div className="my-auto flex flex-col items-center rounded-3xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)] px-5 py-8 text-center">
+            <WavingNekoIcon size={46} />
+            <p className="mt-2.5 text-base font-bold text-[var(--ink)]">Start a conversation</p>
             <p className="mt-1 text-sm text-[var(--ink-muted)]">
-              Ask about a city, add an activity, or log an expense below.
+              Ask about a city, add a stop, or drop a receipt.
             </p>
           </div>
         ) : (
