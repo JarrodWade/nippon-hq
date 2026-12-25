@@ -247,7 +247,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
             end={checkOut}
             startLabel="Check-in"
             endLabel="Check-out"
-            hintDate={city?.startDate ?? monthHintDate(bootstrap?.trip.month)}
+            hintDate={city?.startDate ?? bootstrap?.trip.startDate ?? monthHintDate(bootstrap?.trip.month)}
             onChange={({ start, end }) => {
               setCheckIn(start);
               setCheckOut(end);

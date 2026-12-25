@@ -1,30 +1,29 @@
 "use client";
 
+import { DateRangeField } from "./DateRangeField";
+import { tripDateLabel } from "./city-theme";
+
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { apiJson } from "./api";
 import { profileHref } from "./profile-return";
 import { NipponLogoBadge } from "./StationBadge";
 
-type TripSummary = {
-  id: string;
-  name: string;
-  windowNote: string;
-  month: number | null;
-  role: "owner" | "member";
-};
+import type { TripSummary } from "@/lib/trips";
+import type { Member } from "@/lib/contract";
+import { MemberAvatar } from "./MemberAvatar";
 
 export function TripListView() {
   const [trips, setTrips] = useState<TripSummary[]>([]);
-  const [me, setMe] = useState<{ id: string; name: string } | null>(null);
+  const [me, setMe] = useState<Member | null>(null);
   const [name, setName] = useState("");
-  const [month, setMonth] = useState("");
+  const [dates, setDates] = useState({ start: "", end: "" });
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
 
   const refresh = async () => {
-    const data = await apiJson<{ trips: TripSummary[]; me: { id: string; name: string } }>("/api/trips");
+    const data = await apiJson<{ trips: TripSummary[]; me: Member }>("/api/trips");
     setTrips(data.trips);
     setMe(data.me);
   };
@@ -44,7 +43,8 @@ export function TripListView() {
         method: "POST",
         body: JSON.stringify({
           name: name.trim(),
-          month: month ? Number(month) : null,
+          startDate: dates.start || null,
+          endDate: dates.end || dates.start || null,
         }),
       });
       window.location.assign(`/trips/${res.trip.id}`);
@@ -65,8 +65,8 @@ export function TripListView() {
               <p className="text-sm text-[var(--ink-muted)]">{me ? me.name : "Your trips"}</p>
             </div>
           </div>
-          <Link href={profileHref("/")} className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--border)] px-3 text-sm font-semibold">
-            My profile
+          <Link href={profileHref("/")} aria-label="My profile" className="grid size-11 place-items-center rounded-full">
+            <MemberAvatar {...me} size={36} />
           </Link>
         </div>
       </header>
@@ -89,7 +89,7 @@ export function TripListView() {
             >
               <div className="min-w-0">
                 <p className="font-bold">{trip.name}</p>
-                <p className="text-sm text-[var(--ink-muted)]">{trip.windowNote || (trip.role === "owner" ? "Your trip" : "Shared with you")}</p>
+                <p className="text-sm text-[var(--ink-muted)]">{[tripDateLabel(trip), trip.windowNote].filter(Boolean).join(" · ") || (trip.role === "owner" ? "Your trip" : "Shared with you")}</p>
               </div>
               <span className="shrink-0 text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">{trip.role}</span>
             </Link>
@@ -106,19 +106,10 @@ export function TripListView() {
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="Trip name"
+          aria-label="Trip name" maxLength={80} required placeholder="Trip name"
           className="min-h-[48px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base"
         />
-        <select
-          value={month}
-          onChange={(e) => setMonth(e.target.value)}
-          className="min-h-[48px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base"
-        >
-          <option value="">Month not set</option>
-          {["January","February","March","April","May","June","July","August","September","October","November","December"].map((label, i) => (
-            <option key={label} value={String(i + 1)}>{label}</option>
-          ))}
-        </select>
+        <DateRangeField id="new-trip-dates" label="Trip dates" {...dates} onChange={setDates} />
         <button type="submit" disabled={creating || !name.trim()} className="min-h-[48px] w-full rounded-xl bg-[var(--tokyo)] px-4 text-base font-bold text-white disabled:opacity-60">
           {creating ? "Creating..." : "Create trip"}
         </button>

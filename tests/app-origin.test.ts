@@ -7,7 +7,7 @@ describe("public app origin", () => {
       "https://nippon-hq-apps-grok-ergj28cq7-cursor-user57790633-yluuvdi7.vercel.app/api/profile/emails",
     );
     expect(publicAppOrigin(request)).toBe(LIVE_APP_ORIGIN);
-    expect(publicAppOrigin(request)).toBe("https://nippon-hq.apps.grok.bot");
+    expect(publicAppOrigin(request)).toBe("https://nipponhq.app");
   });
 
   it("keeps a local request origin for tests and the dev server", () => {

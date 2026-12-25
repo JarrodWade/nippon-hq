@@ -1,5 +1,9 @@
 const EMAIL_TEXT_MAX = 200_000;
 
+export function stripForwardPrefix(subject: string): string {
+  return subject.trim().replace(/^(?:fwd:\s*)+/i, "").trim();
+}
+
 export function looksLikeEmailFile(name: string, mime: string): boolean {
   const lower = name.toLowerCase();
   return mime === "message/rfc822" || mime === "text/plain" || lower.endsWith(".eml") || lower.endsWith(".txt");
@@ -18,7 +22,7 @@ export function parseSavedEmail(raw: string, filename = ""): { name: string; bod
   }
   body = stripRemoteImages(body).replace(/\n{3,}/g, "\n\n").trim().slice(0, EMAIL_TEXT_MAX);
   const fallback = filename.replace(/\.(eml|txt)$/i, "").trim() || "Saved email";
-  return { name: (subject || fallback).slice(0, 160), body };
+  return { name: (stripForwardPrefix(subject) || stripForwardPrefix(fallback) || "Saved email").slice(0, 160), body };
 }
 
 function headerValue(headers: string, name: string): string {

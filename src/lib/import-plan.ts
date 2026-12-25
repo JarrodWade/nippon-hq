@@ -115,7 +115,7 @@ function demoImport(text: string, cities: City[], dates: ImportDateContext): Imp
             start: labeledStay.checkIn ?? isoDates[0] ?? parseNoteDate(text),
             end: labeledStay.checkOut ?? isoDates[1] ?? null,
           });
-          return hit ? cityLabel(cities, hit) : (cities[0] ? cityLabel(cities, cities[0]) : null);
+          return hit ? cityLabel(cities, hit) : null;
         })(),
         checkIn: labeledStay.checkIn ?? isoDates[0] ?? parseNoteDate(text),
         checkOut: labeledStay.checkOut ?? isoDates[1] ?? null,
@@ -141,10 +141,11 @@ function demoImport(text: string, cities: City[], dates: ImportDateContext): Imp
     items.push(
       blankItem({
         kind: "idea",
+        checkIn: parseNoteDate(text),
         title: text.trim().split("\n")[0]!.slice(0, 200),
         city: (() => {
           const hit = mentionedCity(cities, text);
-          return hit ? cityLabel(cities, hit) : (cities[0] ? cityLabel(cities, cities[0]) : null);
+          return hit ? cityLabel(cities, hit) : null;
         })(),
         category: "events",
         notes: text.trim().slice(0, 4000),
@@ -165,7 +166,7 @@ export async function previewImport(input: {
   const cities = await listCities();
   const members = await listMembers();
   const trip = await getTrip();
-  const dates = tripDateContext({ cities, tripMonth: trip.month });
+  const dates = tripDateContext({ cities: trip.startDate ? [{ startDate: trip.startDate, endDate: trip.endDate ?? trip.startDate }] : cities, tripMonth: trip.month });
   const imageDataUrls = [...(input.imageDataUrls ?? []), ...(input.imageDataUrl ? [input.imageDataUrl] : [])];
   const prepared = input.text.trim() || input.filename ? prepareImportText(input.text, input.filename ?? "") : { text: "", whatsapp: false, truncated: false };
   if (!llmConfigured()) {
@@ -204,13 +205,13 @@ export async function previewImport(input: {
       text: [
         "Extract trip items from this booking text, screenshot, or group chat notes.",
         "Return hotels, flights, trains, and places or activities.",
-        `Cities already on the trip: ${cityDates}. Use one of those names when it fits. If the trip stops in a city twice, pick the stretch whose dates cover the booking, or write a label such as Tokyo (2).`,
-        tripYearHint,
+        `Cities already on the trip: ${cityDates}. Use one of those names when it fits. Keep a clearly named new city even if it is not listed. For dated activities put the activity date in checkIn. If the trip stops in a city twice, pick the stretch whose dates cover the booking, or write a label such as Tokyo (2).`,
+        trip.startDate ? `Trip dates: ${trip.startDate} through ${trip.endDate}. Infer missing years within this range.` : tripYearHint,
         `People on the trip: ${memberNames}. For flight travelers, use those first names.`,
         "Airline tickets often write one passenger as LAST/FIRST, such as WADE/JARROD. That is one person, not a separate traveler named Wade.",
         "Chat lines may start with a sender name. Ignore greetings and jokes. Keep hotels, flights, trains, reservations, and places the group wants to visit.",
         "Hotel screenshots often put Check-in and Checkout on the left and the dates on the right, or put the date on the next line. Read both dates.",
-        "Return checkIn and checkOut as YYYY-MM-DD. If a stay date has no year, use the trip year.",
+        "Return checkIn and checkOut as YYYY-MM-DD. If a stay date has no year, use the trip dates.",
         "A booked train or Shinkansen is kind train, not a flight and not a travel idea. Smart EX, EX App, and JR East Eki-net confirmations are trains.",
         "For a train, put the origin station in fromPlace and the destination station in toPlace. Keep station names such as Hakata, Shin-Osaka, Odawara, or Kyoto. Do not convert them to airport codes.",
         "Train departAt and arriveAt use YYYY-MM-DDTHH:MM:00 in Japan time. Put the seat in seat, the car in car, and the train name and number such as Nozomi 23.",
@@ -325,7 +326,7 @@ function placeItem(
   const when = { start: dated.checkIn, end: dated.checkOut };
   if (dated.city) {
     const found = findCity(cities, dated.city, when);
-    if (found) return { ...dated, city: cityLabel(cities, found) };
+    return found ? { ...dated, city: cityLabel(cities, found) } : dated;
   }
   const hit = mentionedCity(cities, `${dated.title} ${dated.notes} ${dated.area ?? ""} ${dated.city ?? ""}`, when);
   return hit ? { ...dated, city: cityLabel(cities, hit) } : dated;

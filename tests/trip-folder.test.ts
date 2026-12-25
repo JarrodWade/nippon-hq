@@ -1,14 +1,13 @@
 import { deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { GET as bootstrap } from "../src/app/api/bootstrap/route";
-import { DELETE as removeDocument, PATCH as patchDocument } from "../src/app/api/documents/[id]/route";
+import { DELETE as removeDocument, GET as readDocument, PATCH as patchDocument } from "../src/app/api/documents/[id]/route";
 import { POST as addDocument } from "../src/app/api/documents/route";
 import { GET as readImage } from "../src/app/api/images/[id]/route";
 import { POST as importPreview } from "../src/app/api/import/route";
 import { POST as createStay } from "../src/app/api/stays/route";
 import { parseSavedEmail } from "../src/lib/email-text";
 import { extractPdfText, pdfWithText } from "../src/lib/pdf-text";
-import { listCities } from "../src/lib/plan";
 import { mutateHeaders, openTestSession, readHeaders } from "./helpers";
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x43, 0x00]);
@@ -55,14 +54,21 @@ describe("trip documents folder", () => {
     expect(files.documents).toHaveLength(3);
     expect(files.documents.every((doc) => doc.status === "waiting")).toBe(true);
 
+    const emailText = `Hotel: Park Hyatt Tokyo\n${"Booking details. ".repeat(300)}\nCheck-in 2027-05-12`;
     const email = await addDocument(
       new Request("http://local/api/documents", {
         method: "POST",
         headers: mutateHeaders(cookie),
-        body: JSON.stringify({ text: "Hotel: Park Hyatt Tokyo\nCheck-in 2027-05-12" }),
+        body: JSON.stringify({ text: emailText }),
       }),
     );
     expect(email.status).toBe(200);
+    const savedEmail = (await email.json()) as { document: { id: string } };
+    const emailPreview = await readDocument(
+      new Request(`http://local/api/documents/${savedEmail.document.id}`, { headers: readHeaders(cookie) }),
+      { params: Promise.resolve({ id: savedEmail.document.id }) },
+    );
+    expect(await emailPreview.json()).toMatchObject({ document: { body: emailText } });
 
     const opened = await bootstrap(new Request("http://local/api/bootstrap", { headers: readHeaders(cookie) }));
     const body = (await opened.json()) as { documents: { name: string; status: string; kind: string }[] };
@@ -122,7 +128,9 @@ describe("trip documents folder", () => {
       expect(keptBody.document.status).toBe("kept");
       expect(keptBody.document.category).toBe("stay");
 
-      const tokyo = (await listCities()).find((city) => city.name === "Tokyo")!;
+      const trip = await bootstrap(new Request("http://local/api/bootstrap", { headers: readHeaders(cookie) }));
+      const { cities } = (await trip.json()) as { cities: { id: string; name: string }[] };
+      const tokyo = cities.find((city) => city.name === "Tokyo")!;
       const stay = await createStay(
         new Request("http://local/api/stays", {
           method: "POST",

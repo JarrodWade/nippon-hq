@@ -1,6 +1,6 @@
 "use client";
 
-import { useSignIn, useSignUp } from "@clerk/nextjs";
+import { useAuth, useSignIn, useSignUp } from "@clerk/nextjs";
 import { useEffect, useState, type FormEvent } from "react";
 import { NipponLogoBadge } from "./StationBadge";
 import { safeNextPath } from "@/lib/safe-next";
@@ -27,6 +27,9 @@ function UnlockShell({
   error,
   busy,
   onSubmit,
+  verifyEmail,
+  onResendCode,
+  onRestart,
 }: {
   nextPath: string;
   clerkReady: boolean;
@@ -34,6 +37,9 @@ function UnlockShell({
   error?: string | null;
   busy?: boolean;
   onSubmit?: (event: FormEvent<HTMLFormElement>) => void;
+  verifyEmail?: boolean;
+  onResendCode?: () => void;
+  onRestart?: () => void;
 }) {
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center px-6 pb-10 pt-[max(2.5rem,calc(var(--app-safe-top)+1.5rem))] text-[var(--ink)] safe-bottom">
@@ -44,12 +50,40 @@ function UnlockShell({
       </div>
       <div className="space-y-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
         <p className="text-sm text-[var(--ink-muted)]">
-          Sign in with your email and password.
+          {verifyEmail ? "Enter the verification code sent to your email." : "Sign in with your email and password."}
         </p>
         {!clerkReady ? (
           <p className="text-sm text-[var(--ink-muted)]">Email sign-in is not configured on this host yet.</p>
         ) : null}
-        {ticket && clerkReady ? (
+        {verifyEmail ? (
+          <form onSubmit={onSubmit} className="space-y-3" method="post" action="/unlock">
+            <input
+              name="code"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              placeholder="Verification code"
+              aria-label="Verification code"
+              required
+              className="min-h-[48px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base"
+            />
+            <button
+              type="submit"
+              disabled={busy}
+              className="flex min-h-[48px] w-full items-center justify-center rounded-xl bg-[var(--tokyo)] px-4 font-bold text-white disabled:opacity-60"
+            >
+              {busy ? "Please wait…" : "Verify and sign in"}
+            </button>
+            <button type="button" onClick={onResendCode} disabled={busy} className="min-h-[44px] text-sm underline disabled:opacity-60">
+              Send a new code
+            </button>
+            {onRestart ? (
+              <button type="button" onClick={onRestart} disabled={busy} className="ml-4 min-h-[44px] text-sm underline disabled:opacity-60">
+                Start over
+              </button>
+            ) : null}
+          </form>
+        ) : ticket && clerkReady ? (
           <p className="text-sm text-[var(--ink-muted)]">Opening your invitation…</p>
         ) : (
           <form onSubmit={onSubmit} className="space-y-3" method="post" action="/unlock">
@@ -95,25 +129,42 @@ function UnlockShell({
   );
 }
 
+function needsEmailCode(signIn: ReturnType<typeof useSignIn>["signIn"]): boolean {
+  return (signIn.status === "needs_client_trust" || signIn.status === "needs_second_factor") &&
+    signIn.supportedSecondFactors.some((factor) => factor.strategy === "email_code");
+}
+
 function ClerkUnlock({ nextPath, ticket }: { nextPath: string; ticket: string }) {
+  const { isLoaded } = useAuth();
   const { signIn, fetchStatus: signInStatus } = useSignIn();
   const { signUp, fetchStatus: signUpStatus } = useSignUp();
   const [error, setError] = useState<string | null>(null);
-  const busy = signInStatus === "fetching" || signUpStatus === "fetching";
+  const [submitting, setSubmitting] = useState(false);
+  const busy = !isLoaded || submitting || signInStatus === "fetching" || signUpStatus === "fetching";
+  const verifyEmail = isLoaded && needsEmailCode(signIn);
 
   const finish = async (kind: "sign-in" | "sign-up") => {
     const target = kind === "sign-up" ? signUp : signIn;
-    await target.finalize({
+    const result = await target.finalize({
       navigate: ({ session, decorateUrl }) => {
-        if (session?.currentTask) return;
+        if (session?.currentTask) {
+          setError("Your account requires another step. Ask the trip organizer for help.");
+          return;
+        }
         const url = decorateUrl(safeNextPath(nextPath));
         window.location.href = url;
       },
     });
+    if (result.error) setError(result.error.message || "Could not finish sign-in.");
+  };
+
+  const sendCode = async () => {
+    const result = await signIn.mfa.sendEmailCode();
+    if (result.error) setError(result.error.message || "Could not send a verification code.");
   };
 
   useEffect(() => {
-    if (!ticket) return;
+    if (!ticket || !isLoaded) return;
     void (async () => {
       setError(null);
       const invited = await signUp.create({ strategy: "ticket", ticket });
@@ -126,16 +177,17 @@ function ClerkUnlock({ nextPath, ticket }: { nextPath: string; ticket: string })
         await finish("sign-in");
         return;
       }
+      if (!existing.error && needsEmailCode(signIn)) {
+        await sendCode();
+        return;
+      }
       setError("That invitation could not be opened. Ask for a new invite.");
-    })();
+    })().catch(() => setError("Could not open your invitation. Try again."));
     // Ticket handling runs once on arrival.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ticket]);
+  }, [ticket, isLoaded]);
 
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setError(null);
-    const fields = new FormData(event.currentTarget);
+  const submitPassword = async (fields: FormData) => {
     const address = String(fields.get("username") ?? "").trim();
     const password = String(fields.get("password") ?? "");
     if (!address || !password) {
@@ -162,7 +214,41 @@ function ClerkUnlock({ nextPath, ticket }: { nextPath: string; ticket: string })
       await finish("sign-in");
       return;
     }
+    if (needsEmailCode(signIn)) {
+      await sendCode();
+      return;
+    }
     setError("Could not finish sign-in.");
+  };
+
+  const submitCode = async (fields: FormData) => {
+    const code = String(fields.get("code") ?? "").trim();
+    if (!code) {
+      setError("Enter your verification code.");
+      return;
+    }
+    const result = await signIn.mfa.verifyEmailCode({ code });
+    if (result.error) setError(result.error.message || "Could not verify the code.");
+    else if (signIn.status === "complete") await finish("sign-in");
+    else setError("Could not finish sign-in.");
+  };
+
+  const restart = async () => {
+    const result = await signIn.reset();
+    if (result.error) setError(result.error.message || "Could not restart sign-in.");
+  };
+
+  const run = async (action: () => Promise<void>) => {
+    if (busy) return;
+    setError(null);
+    setSubmitting(true);
+    try {
+      await action();
+    } catch {
+      setError("Could not reach the sign-in service. Try again.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -172,7 +258,14 @@ function ClerkUnlock({ nextPath, ticket }: { nextPath: string; ticket: string })
       ticket={ticket}
       error={error}
       busy={busy}
-      onSubmit={(event) => void submit(event)}
+      verifyEmail={verifyEmail}
+      onResendCode={() => void run(sendCode)}
+      onRestart={ticket ? undefined : () => void run(restart)}
+      onSubmit={(event) => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        void run(() => (verifyEmail ? submitCode(fields) : submitPassword(fields)));
+      }}
     />
   );
 }

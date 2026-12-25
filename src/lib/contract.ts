@@ -11,7 +11,17 @@ export const memberSchema = z.object({
 });
 export type Member = z.infer<typeof memberSchema>;
 
+export const calendarDateSchema = z.string().refine(isCalendarDate, "Date must be YYYY-MM-DD");
+const tripDates = {
+  startDate: calendarDateSchema.nullable().optional(),
+  endDate: calendarDateSchema.nullable().optional(),
+};
+function orderedDates({ startDate, endDate }: { startDate?: string | null; endDate?: string | null }) {
+  return startDate == null ? startDate === endDate : !!endDate && startDate <= endDate;
+}
+
 export const tripSchema = z.object({
+  ...tripDates,
   name: z.string(),
   windowNote: z.string(),
   /** Expected month, 1 to 12. Cities without dates use it for their typical weather. */
@@ -54,7 +64,7 @@ export const tripFolderDocumentSchema = z.object({
 });
 export type TripFolderDocument = z.infer<typeof tripFolderDocumentSchema>;
 
-export const calendarDateSchema = z.string().refine(isCalendarDate, "Date must be YYYY-MM-DD");
+
 
 /**
  * A city stop. `dayCount` always covers the stop, dated or not. `endDate` is derived:
@@ -367,7 +377,9 @@ export const tripCreateSchema = z.object({
   name: z.string().trim().min(1).max(80),
   windowNote: z.string().max(200).optional(),
   month: z.number().int().min(1).max(12).nullable().optional(),
-});
+  ...tripDates,
+}).refine(orderedDates, "Choose a valid start and end date");
+export type TripCreate = z.infer<typeof tripCreateSchema>;
 export const pinResetBodySchema = z.object({
   token: z.string().min(1),
   pin: z.string().regex(/^\d{8}$/),
@@ -376,7 +388,8 @@ export const tripPatchSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
   windowNote: z.string().max(200).optional(),
   month: z.number().int().min(1).max(12).nullable().optional(),
-});
+  ...tripDates,
+}).refine(orderedDates, "Choose a valid start and end date");
 export type TripPatch = z.infer<typeof tripPatchSchema>;
 
 export const CITY_DAYS_MAX = 60;

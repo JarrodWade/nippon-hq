@@ -1,5 +1,5 @@
-/** Live published app. Confirmation mail must open here, not on the Vercel deployment host. */
-export const LIVE_APP_ORIGIN = "https://nippon-hq.apps.grok.bot";
+/** Canonical origin for member-facing links. */
+export const LIVE_APP_ORIGIN = "https://nipponhq.app";
 
 function isLocalHost(hostname: string): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "local";

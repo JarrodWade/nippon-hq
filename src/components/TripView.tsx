@@ -23,6 +23,7 @@ import {
   IDEA_CATEGORIES,
   categoryLabel,
   deriveTripDateRange,
+  tripDateLabel,
   cityPickerLabel,
   formatCityDateSubtitle,
   formatDateRange,
@@ -682,7 +683,7 @@ export function TripView() {
   };
 
   const theme = selectedCity ? getCityTheme(selectedCity.name) : null;
-  const tripRange = deriveTripDateRange(cities);
+  const tripRange = tripDateLabel(bootstrap?.trip) ?? deriveTripDateRange(cities);
   const tonightStay = selectedCity
     ? stayOnDay(cityStays, selectedCity.id, today && cityForDate(cities, today)?.id === selectedCity.id ? today : selectedCity.startDate)
     : null;

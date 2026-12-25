@@ -6,6 +6,7 @@
 import { createClerkClient } from "@clerk/nextjs/server";
 import { ALLOWED_EMAILS, isPlaceholderAllowlistEmail } from "../src/lib/allowlist";
 import { CLERK_SESSION_SETTINGS } from "../src/lib/clerk-session";
+import { LIVE_APP_ORIGIN } from "../src/lib/app-origin";
 
 const secretKey = (process.env.CLERK_SECRET_KEY ?? "").trim();
 if (!secretKey) {
@@ -14,7 +15,7 @@ if (!secretKey) {
 }
 
 const clerk = createClerkClient({ secretKey });
-const origin = (process.env.NIPPON_APP_ORIGIN ?? "https://nippon-hq.apps.grok.bot").replace(/\/$/, "");
+const origin = (process.env.NIPPON_APP_ORIGIN ?? LIVE_APP_ORIGIN).replace(/\/$/, "");
 
 async function restrictSignUp(): Promise<void> {
   const response = await fetch("https://api.clerk.com/v1/instance", {

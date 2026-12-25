@@ -293,7 +293,7 @@ export function CityEditor({
               (bootstrap?.cities ?? [])
                 .map((row) => row.startDate)
                 .filter((value): value is string => Boolean(value))
-                .sort()[0] ?? monthHintDate(bootstrap?.trip.month)
+                .sort()[0] ?? bootstrap?.trip.startDate ?? monthHintDate(bootstrap?.trip.month)
             }
             onChange={({ start, end }) => {
               setStartDate(start);

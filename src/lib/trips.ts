@@ -1,4 +1,4 @@
-import type { Member, Trip } from "./contract";
+import type { Member, Trip, TripCreate } from "./contract";
 import { sql, transaction } from "./db";
 import { newId } from "./ids";
 import { MAY_TRIP_ID } from "./trip-context";
@@ -20,7 +20,7 @@ function badRequest(message: string): Error {
 
 export async function listTripsForUser(userId: string): Promise<TripSummary[]> {
   return sql<TripSummary>(
-    `select t.id, t.name, t.window_note as "windowNote", t.month, m.role
+    `select t.id, t.name, t.window_note as "windowNote", t.month, t.start_date as "startDate", t.end_date as "endDate", m.role
      from trips t
      join trip_members m on m.trip_id = t.id
      where m.user_id = $1
@@ -52,12 +52,13 @@ export async function listTripMembers(tripId: string): Promise<(Member & { role:
 
 export async function createTrip(
   owner: Member,
-  input: { name: string; windowNote?: string; month?: number | null },
+  input: TripCreate,
 ): Promise<TripSummary> {
   const name = input.name.trim();
   if (!name) throw badRequest("Trip name is required");
   if (name.length > 80) throw badRequest("Trip name is too long");
-  const month = input.month ?? null;
+  const { startDate = null, endDate = null } = input;
+  const month = startDate ? Number(startDate.slice(5, 7)) : input.month ?? null;
   if (month !== null && (month < 1 || month > 12)) throw badRequest("Month must be 1 to 12");
   const owned = await sql<{ n: string }>("select count(*)::text as n from trips where owner_id = $1", [owner.id]);
   if (Number(owned[0]?.n ?? 0) >= 8) {
@@ -65,16 +66,18 @@ export async function createTrip(
   }
   const id = newId();
   await transaction(async (q) => {
-    await q("insert into trips (id, name, window_note, month, owner_id) values ($1, $2, $3, $4, $5)", [
+    await q("insert into trips (id, name, window_note, month, owner_id, start_date, end_date) values ($1, $2, $3, $4, $5, $6, $7)", [
       id,
       name,
       input.windowNote?.trim() ?? "",
       month,
       owner.id,
+      startDate,
+      endDate,
     ]);
     await q("insert into trip_members (trip_id, user_id, role) values ($1, $2, 'owner')", [id, owner.id]);
   });
-  return { id, name, windowNote: input.windowNote?.trim() ?? "", month, role: "owner" };
+  return { id, name, windowNote: input.windowNote?.trim() ?? "", month, startDate, endDate, role: "owner" };
 }
 
 export async function addTripMember(tripId: string, userId: string, role: "owner" | "member" = "member"): Promise<void> {
