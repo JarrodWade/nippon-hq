@@ -48,6 +48,7 @@ export function ProfileView() {
       emails: EmailRow[];
       pendingMail: Pending[];
       trips: Trip[];
+      grokEmail?: string;
     }>("/api/profile");
     setProfileId(data.profile?.id ?? null);
     setName(data.profile?.name ?? "");
@@ -56,6 +57,7 @@ export function ProfileView() {
     setEmails(data.emails);
     setPending(data.pendingMail);
     setTrips(data.trips);
+    setNewEmail((current) => current || data.grokEmail || "");
   };
 
   useEffect(() => {
@@ -236,7 +238,7 @@ export function ProfileView() {
           type="button"
           disabled={busy}
           onClick={() => {
-            window.location.assign("/api/sign-out");
+            window.location.assign("/sign-out");
           }}
           className="min-h-[48px] w-full rounded-xl border border-[var(--border)] text-sm font-semibold disabled:opacity-60"
         >

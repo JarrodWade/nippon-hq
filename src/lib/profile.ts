@@ -14,6 +14,8 @@ const VERIFY_MS = 24 * 60 * 60 * 1000;
 export type Profile = Member & {
   grokSub: string | null;
   grokEmail: string | null;
+  authSub: string | null;
+  authEmail: string | null;
   ready: boolean;
   hasPhoto: boolean;
   temperatureUnit: TemperatureUnit;
@@ -40,6 +42,8 @@ function asProfile(row: {
   name: string;
   grok_sub: string | null;
   grok_email: string | null;
+  auth_sub: string | null;
+  auth_email: string | null;
   profile_ready_at: string | null;
   photo_mime: string | null;
   temperature_unit: string | null;
@@ -49,26 +53,33 @@ function asProfile(row: {
     name: row.name,
     grokSub: row.grok_sub,
     grokEmail: row.grok_email,
+    authSub: row.auth_sub,
+    authEmail: row.auth_email,
     ready: Boolean(row.profile_ready_at),
     hasPhoto: Boolean(row.photo_mime),
     temperatureUnit: parseTemperatureUnit(row.temperature_unit),
   };
 }
 
-const PROFILE_SELECT = `id, name, grok_sub, grok_email, profile_ready_at::text, photo_mime, temperature_unit`;
+const PROFILE_SELECT = `id, name, grok_sub, grok_email, auth_sub, auth_email, profile_ready_at::text, photo_mime, temperature_unit`;
 
 type ProfileRow = {
   id: string;
   name: string;
   grok_sub: string | null;
   grok_email: string | null;
+  auth_sub: string | null;
+  auth_email: string | null;
   profile_ready_at: string | null;
   photo_mime: string | null;
   temperature_unit: string | null;
 };
 
 export async function getProfileBySub(sub: string): Promise<Profile | null> {
-  const rows = await sql<ProfileRow>(`select ${PROFILE_SELECT} from users where grok_sub = $1`, [sub]);
+  const rows = await sql<ProfileRow>(
+    `select ${PROFILE_SELECT} from users where auth_sub = $1 or grok_sub = $1`,
+    [sub],
+  );
   return rows[0] ? asProfile(rows[0]) : null;
 }
 
@@ -79,7 +90,7 @@ export async function getProfile(id: string): Promise<Profile | null> {
 
 export async function listUnboundProfiles(): Promise<UnboundProfile[]> {
   const rows = await sql<{ id: string; name: string; pin_hash: string | null }>(
-    "select id, name, pin_hash from users where grok_sub is null order by name",
+    "select id, name, pin_hash from users where auth_sub is null order by name",
   );
   return rows.map((row) => ({ id: row.id, name: row.name, needsPin: Boolean(row.pin_hash) }));
 }
@@ -97,7 +108,7 @@ export async function createProfileForSub(input: {
   name: string;
 }): Promise<Profile> {
   const existing = await getProfileBySub(input.sub);
-  if (existing) throw Object.assign(new Error("This Grok account already has a Nippon HQ profile"), { status: 409 });
+  if (existing) throw Object.assign(new Error("This account already has a Nippon HQ profile"), { status: 409 });
   const name = cleanName(input.name);
   const taken = await findUserByName(name);
   if (taken) throw badRequest("That name is already taken");
@@ -106,9 +117,10 @@ export async function createProfileForSub(input: {
     throw Object.assign(new Error("This trip app is not taking new accounts right now"), { status: 429 });
   }
   const id = newId();
+  const email = input.grokEmail.trim() || null;
   await sql(
-    "insert into users (id, name, grok_sub, grok_email) values ($1, $2, $3, $4)",
-    [id, name, input.sub, input.grokEmail.trim() || null],
+    "insert into users (id, name, grok_sub, grok_email, auth_sub, auth_email) values ($1, $2, $3, $4, $3, $4)",
+    [id, name, input.sub, email],
   );
   const profile = await getProfile(id);
   if (!profile) throw Object.assign(new Error("Could not create that profile"), { status: 500 });
@@ -122,26 +134,26 @@ export async function bindProfileToSub(input: {
   pin?: string;
 }): Promise<Profile> {
   const existing = await getProfileBySub(input.sub);
-  if (existing) throw Object.assign(new Error("This Grok account already has a Nippon HQ profile"), { status: 409 });
-  const rows = await sql<{ id: string; name: string; pin_hash: string | null; grok_sub: string | null }>(
-    "select id, name, pin_hash, grok_sub from users where id = $1",
+  if (existing) throw Object.assign(new Error("This account already has a Nippon HQ profile"), { status: 409 });
+  const rows = await sql<{ id: string; name: string; pin_hash: string | null; auth_sub: string | null }>(
+    "select id, name, pin_hash, auth_sub from users where id = $1",
     [input.userId],
   );
   const row = rows[0];
   if (!row) throw Object.assign(new Error("Unknown profile"), { status: 404 });
-  if (row.grok_sub) throw Object.assign(new Error("That profile is already bound"), { status: 409 });
+  if (row.auth_sub) throw Object.assign(new Error("That profile is already bound"), { status: 409 });
   if (row.pin_hash) {
     if (!input.pin || !isPin(input.pin) || !pinMatches(input.pin, row.pin_hash)) {
       throw Object.assign(new Error("Enter that profile's 8-digit PIN to keep its trips"), { status: 401 });
     }
   }
-  await sql("update users set grok_sub = $2, grok_email = $3 where id = $1 and grok_sub is null", [
-    row.id,
-    input.sub,
-    input.grokEmail.trim() || null,
-  ]);
+  const email = input.grokEmail.trim() || null;
+  await sql(
+    "update users set auth_sub = $2, auth_email = $3, grok_sub = coalesce(grok_sub, $2), grok_email = coalesce(grok_email, $3) where id = $1 and auth_sub is null",
+    [row.id, input.sub, email],
+  );
   const profile = await getProfile(row.id);
-  if (!profile?.grokSub) throw Object.assign(new Error("That profile is already bound"), { status: 409 });
+  if (!profile?.authSub) throw Object.assign(new Error("That profile is already bound"), { status: 409 });
   return profile;
 }
 
@@ -279,7 +291,7 @@ export async function findVerifiedEmailOwner(email: string): Promise<Member | nu
 
 export async function markProfilesReadyForTests(userId: string, sub: string): Promise<void> {
   await sql(
-    "update users set grok_sub = $2, profile_ready_at = coalesce(profile_ready_at, now()) where id = $1",
+    "update users set grok_sub = $2, auth_sub = $2, profile_ready_at = coalesce(profile_ready_at, now()) where id = $1",
     [userId, sub],
   );
 }
@@ -293,7 +305,7 @@ export async function createReadyTestProfile(name: string, sub: string): Promise
   }
   const id = newId();
   await sql(
-    "insert into users (id, name, grok_sub, profile_ready_at) values ($1, $2, $3, now())",
+    "insert into users (id, name, grok_sub, auth_sub, profile_ready_at) values ($1, $2, $3, $3, now())",
     [id, trimmed, sub],
   );
   return { id, name: trimmed };

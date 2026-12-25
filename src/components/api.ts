@@ -34,8 +34,13 @@ async function parseErrorBody(res: Response): Promise<{ message: string; data: A
   }
 }
 
-function redirectToUnlockIfLocked(status: number) {
-  if (status === 401 && typeof window !== "undefined" && window.location.pathname !== "/unlock") {
+function redirectToUnlockIfLocked(status: number, message: string) {
+  if (typeof window === "undefined") return;
+  if (status === 403 && message === "Closed" && window.location.pathname !== "/closed") {
+    window.location.assign("/closed");
+    return;
+  }
+  if (status === 401 && window.location.pathname !== "/unlock") {
     window.location.assign("/unlock");
   }
 }
@@ -58,8 +63,8 @@ export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
     headers,
   });
   if (!res.ok) {
-    redirectToUnlockIfLocked(res.status);
     const { message, data } = await parseErrorBody(res);
+    redirectToUnlockIfLocked(res.status, message);
     throw new ApiClientError(message, res.status, data);
   }
   return (await res.json()) as T;
