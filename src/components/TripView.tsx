@@ -39,6 +39,7 @@ import { ModalSheet, SafeLinkedText } from "./StationBadge";
 import { BedIcon, CategoryIcon, PinIcon, PlaneIcon, PlusIcon, SectionLabel, TrainIcon } from "./TripIcons";
 import { StayEditor, type StayEditorState } from "./StayEditor";
 import { CategoryBubbles, type CategoryBubbleId } from "./CategoryBubbles";
+import { BackButton } from "./BackButton";
 import { SafariHomeScreenHint } from "./TripShell";
 import { useTrip } from "./TripProvider";
 
@@ -641,6 +642,9 @@ export function TripView() {
   return (
     <main className="flex-1 safe-x pt-4 pb-10">
       <SafariHomeScreenHint />
+      <div className="mb-3">
+        <BackButton href="/" label="My Trips" />
+      </div>
 
       {loading && !bootstrap ? (
         <div className="space-y-3" aria-busy="true">

@@ -1,10 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { compareFlightsByDeparture } from "@/lib/flight-display";
 import { groupFlightsByPerson } from "@/lib/flight-people";
+import { BackButton } from "./BackButton";
 import { FlightCard } from "./FlightCard";
 import { FlightEditor, type FlightEditorState } from "./FlightEditor";
 import { MemberAvatar } from "./MemberAvatar";
@@ -20,12 +20,10 @@ export function FlightsView() {
 
   return (
     <main className="flex-1 safe-x pt-4 pb-10">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <Link href={`/trips/${tripId}/`} className="inline-flex min-h-[44px] items-center text-sm font-semibold text-[var(--osaka)]">
-            Trip
-          </Link>
-          <h1 className="text-2xl font-extrabold tracking-tight text-[var(--ink)]">Flights</h1>
+          <BackButton href={`/trips/${tripId}/`} label="Trip" />
+          <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-[var(--ink)]">Flights</h1>
         </div>
         <button
           type="button"
