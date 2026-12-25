@@ -2,6 +2,7 @@
 
 :root {
   --app-header-h: 8.1rem;
+  --app-chrome-h: 8.1rem;
   --app-toast-h: 0px;
   --app-strip-h: 0px;
   --app-safe-top: env(safe-area-inset-top, 0px);
@@ -64,6 +65,10 @@ html {
 
 #date-strip-dock:empty {
   display: none;
+}
+
+#date-strip-dock {
+  overflow: visible;
 }
 
 button,
@@ -133,6 +138,7 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   top: 0;
   z-index: 40;
   width: 100%;
+  overflow: visible;
   background: var(--bg);
   padding-top: max(12px, var(--app-safe-top));
 }

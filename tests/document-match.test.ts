@@ -24,6 +24,8 @@ const stay: Stay = {
   name: "Park Hyatt Tokyo",
   checkIn: "2027-05-12",
   checkOut: "2027-05-14",
+  checkInTime: null,
+  checkOutTime: null,
   url: null,
   mapUrl: null,
   confirmationUrl: null,

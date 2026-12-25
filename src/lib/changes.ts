@@ -20,8 +20,8 @@ const TABLES: Record<Entity, { table: string; columns: string[] }> = {
   stay: {
     table: "stays",
     columns: [
-      "trip_id", "city_id", "name", "check_in", "check_out", "url", "map_url", "confirmation_url", "confirmation_image_id",
-      "documents", "notes", ...COMMON,
+      "trip_id", "city_id", "name", "check_in", "check_out", "check_in_time", "check_out_time", "url", "map_url",
+      "confirmation_url", "confirmation_image_id", "documents", "notes", ...COMMON,
     ],
   },
   idea: {
@@ -222,7 +222,8 @@ type SetRow = {
 const LABELS: Record<string, string> = {
   title: "Title", name: "Name", area: "Area", notes: "Notes", category: "Type", day: "Day", start_time: "Time",
   url: "Link", map_url: "Map link", reservation_url: "Reservation link", ticket_url: "Ticket link",
-  start_date: "Start", day_count: "Days", check_in: "Check-in", check_out: "Check-out", window_note: "When",
+  start_date: "Start", day_count: "Days", check_in: "Check-in", check_out: "Check-out",
+  check_in_time: "Check-in time", check_out_time: "Check-out time", window_note: "When",
   region: "Region", month: "Month", confirmation_url: "Confirmation", confirmation: "Confirmation",
   airline: "Airline", flight_number: "Flight", from_place: "From", to_place: "To", depart_at: "Departs",
   arrive_at: "Arrives", travelers: "Travelers", documents: "Documents",

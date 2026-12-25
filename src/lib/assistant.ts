@@ -159,6 +159,8 @@ const tools: XaiTool[] = [
         name: { type: "string" },
         checkIn: { type: "string" },
         checkOut: { type: "string" },
+        checkInTime: { type: "string" },
+        checkOutTime: { type: "string" },
         url: { type: "string" },
         notes: { type: "string" },
       },
@@ -177,6 +179,8 @@ const tools: XaiTool[] = [
         name: { type: "string" },
         checkIn: { type: ["string", "null"] },
         checkOut: { type: ["string", "null"] },
+        checkInTime: { type: ["string", "null"] },
+        checkOutTime: { type: ["string", "null"] },
         url: { type: ["string", "null"] },
         notes: { type: "string" },
       },
@@ -391,6 +395,8 @@ function tripSnapshot(
         name: stay.name,
         checkIn: stay.checkIn,
         checkOut: stay.checkOut,
+        checkInTime: stay.checkInTime,
+        checkOutTime: stay.checkOutTime,
         notes: stay.notes,
       })),
     trains: trains.map((train) => ({
@@ -597,6 +603,8 @@ async function runTool(
         name: z.string(),
         checkIn: z.string().optional(),
         checkOut: z.string().optional(),
+        checkInTime: z.string().optional(),
+        checkOutTime: z.string().optional(),
         url: z.string().optional(),
         notes: z.string().optional(),
       })
@@ -609,6 +617,8 @@ async function runTool(
         name: args.name,
         checkIn: args.checkIn ?? null,
         checkOut: args.checkOut ?? null,
+        checkInTime: args.checkInTime ?? null,
+        checkOutTime: args.checkOutTime ?? null,
         url: args.url ?? null,
         notes: args.notes,
       },
@@ -625,6 +635,8 @@ async function runTool(
         name: z.string().optional(),
         checkIn: z.string().nullable().optional(),
         checkOut: z.string().nullable().optional(),
+        checkInTime: z.string().nullable().optional(),
+        checkOutTime: z.string().nullable().optional(),
         url: z.string().nullable().optional(),
         notes: z.string().optional(),
       })
@@ -642,6 +654,8 @@ async function runTool(
         name: args.name,
         checkIn: args.checkIn,
         checkOut: args.checkOut,
+        checkInTime: args.checkInTime,
+        checkOutTime: args.checkOutTime,
         url: args.url,
         notes: args.notes,
       },
@@ -860,7 +874,10 @@ async function tripBrief(): Promise<string> {
       hotels
         .map((stay) => {
           const dates = stay.checkIn ? `${stay.checkIn} to ${stay.checkOut ?? "open"}` : "dates not set";
-          return `${stay.name} in ${cityName(stay.cityId)} (${dates})`;
+          const clocks = [stay.checkInTime && `in ${stay.checkInTime}`, stay.checkOutTime && `out ${stay.checkOutTime}`]
+            .filter(Boolean)
+            .join(", ");
+          return `${stay.name} in ${cityName(stay.cityId)} (${dates}${clocks ? `, ${clocks}` : ""})`;
         })
         .join("; ") || "none yet"
     }.`,

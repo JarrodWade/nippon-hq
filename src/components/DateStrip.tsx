@@ -47,9 +47,9 @@ export function DateStrip({
     if (!anchor || dayCount <= 0) return;
 
     const stickLine = () => {
+      const tabs = document.querySelector("header.app-top-bar nav[aria-label='Primary']");
       const header = document.querySelector("header.app-top-bar");
-      const toast = document.querySelector("[role='status']");
-      return (header?.getBoundingClientRect().bottom ?? 0) + (toast?.getBoundingClientRect().height ?? 0);
+      return tabs?.getBoundingClientRect().bottom ?? header?.getBoundingClientRect().bottom ?? 0;
     };
 
     const measure = () => {
@@ -87,8 +87,8 @@ export function DateStrip({
       syncDock();
     });
     if (stripRef.current) observer.observe(stripRef.current);
-    const header = document.querySelector("header.app-top-bar");
-    if (header) observer.observe(header);
+    const tabs = document.querySelector("header.app-top-bar nav[aria-label='Primary']");
+    if (tabs) observer.observe(tabs);
     return () => {
       window.removeEventListener("scroll", syncDock);
       window.removeEventListener("resize", measure);
