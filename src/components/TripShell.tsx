@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, usePathname } from "next/navigation";
+import { useParams, usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Member, Trip } from "@/lib/contract";
 import { apiJson } from "./api";
@@ -10,6 +10,7 @@ import { FormActions, FormGroup, FormInput, FormRow, FormSelect, iosField } from
 import { HistorySheet } from "./HistorySheet";
 import { JapanStationBadge } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
+import { currentAppPath, profileHref } from "./profile-return";
 import { ModalSheet, NipponLogoBadge } from "./StationBadge";
 import { TrainIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
@@ -198,7 +199,7 @@ function NamePickerModal() {
   return (
     <ModalSheet
       open={namePickerOpen}
-      title={me ? me.name : "Account"}
+      title="Trip members"
       onClose={() => setNamePickerOpen(false)}
       dismissible
     >
@@ -262,14 +263,8 @@ function NamePickerModal() {
         </div>
       ) : null}
 
-      <div className="mt-5 grid gap-2 border-t border-[var(--border)] pt-4">
-        <a
-          href="/profile"
-          className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[var(--border)] text-sm font-semibold"
-        >
-          Edit my profile
-        </a>
-        <a href="/" className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[var(--border)] text-sm font-semibold">
+      <div className="mt-5 border-t border-[var(--border)] pt-4">
+        <a href="/" className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-[var(--border)] text-sm font-semibold">
           All trips
         </a>
       </div>
@@ -419,12 +414,13 @@ function TripEditorModal() {
 
 export function TripShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const tripId = useParams<{ tripId: string }>().tripId;
+  const profileLink = profileHref(currentAppPath(pathname, searchParams.toString()));
   const tabs = navTabs(tripId);
   const {
     bootstrap,
     expenses,
-    setNamePickerOpen,
     setTripMenuOpen,
     toast,
     dismissToast,
@@ -490,15 +486,14 @@ export function TripShell({ children }: { children: ReactNode }) {
               </div>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setNamePickerOpen(true)}
-              className="relative inline-flex min-h-[44px] max-w-[140px] shrink-0 items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#1C1C1E] px-3 text-sm font-semibold text-[var(--ink)] active:scale-95"
-              aria-label="Account and invites"
+            <Link
+              href={profileLink}
+              className="relative inline-flex min-h-[44px] max-w-[160px] shrink-0 items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#1C1C1E] px-3 text-sm font-semibold text-[var(--ink)] active:scale-95"
+              aria-label="My profile"
             >
               <MemberAvatar id={me?.id} name={me?.name} photoUrl={me?.photoUrl} size={22} />
-              <span className="truncate">{me ? me.name : "Account"}</span>
-            </button>
+              <span className="truncate">My profile</span>
+            </Link>
           </div>
 
           <nav aria-label="Primary" className="mb-2 grid grid-cols-3 gap-1 rounded-xl border border-white/[0.08] bg-[#1C1C1E] p-1">

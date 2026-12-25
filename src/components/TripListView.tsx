@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { apiJson } from "./api";
+import { profileHref } from "./profile-return";
 import { NipponLogoBadge } from "./StationBadge";
 
 type TripSummary = {
@@ -64,8 +65,8 @@ export function TripListView() {
               <p className="text-sm text-[var(--ink-muted)]">{me ? me.name : "Your trips"}</p>
             </div>
           </div>
-          <Link href="/profile" className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--border)] px-3 text-sm font-semibold">
-            Profile
+          <Link href={profileHref("/")} className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--border)] px-3 text-sm font-semibold">
+            My profile
           </Link>
         </div>
       </header>

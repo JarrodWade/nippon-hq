@@ -1,11 +1,13 @@
 "use client";
 
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { RESEND_COOLDOWN_MS, resendSecondsLeft } from "@/lib/resend-cooldown";
 import { apiJson } from "./api";
 import { BackButton } from "./BackButton";
 import { MemberAvatar } from "./MemberAvatar";
 import { prepareTripPhoto } from "./photo";
+import { safeReturnPath } from "./profile-return";
 import { NipponLogoBadge } from "./StationBadge";
 
 type EmailRow = { id: string; email: string; verified: boolean };
@@ -33,6 +35,9 @@ export function ProfileView() {
   const [resendUntil, setResendUntil] = useState<Record<string, number>>({});
   const [resendBusyId, setResendBusyId] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const returnPath = safeReturnPath(searchParams.get("return"));
 
   const load = async () => {
     const data = await apiJson<{
@@ -139,14 +144,25 @@ export function ProfileView() {
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-lg flex-col px-4 pb-10 pt-[max(1.5rem,calc(var(--app-safe-top)+1rem))] text-[var(--ink)] safe-bottom">
       <div className="mb-3">
-        <BackButton href="/" label="My Trips" />
+        {returnPath ? (
+          <BackButton href={returnPath} label="Back" />
+        ) : (
+          <BackButton
+            label="Back"
+            onClick={() => {
+              const referrer = document.referrer;
+              if (referrer && new URL(referrer).origin === window.location.origin) {
+                router.back();
+                return;
+              }
+              router.push("/");
+            }}
+          />
+        )}
       </div>
       <div className="mb-6 flex items-center gap-3">
         <NipponLogoBadge size={40} />
-        <div>
-          <h1 className="text-xl font-extrabold">Profile</h1>
-          <p className="text-sm text-[var(--ink-muted)]">Name, photo, and forwarding mail</p>
-        </div>
+        <h1 className="text-xl font-extrabold">My profile</h1>
       </div>
       {error ? (
         <div role="alert" className="mb-4 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]">
@@ -223,7 +239,9 @@ export function ProfileView() {
         </button>
       </section>
 
-      <section className="mb-4 space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
+      <details className="mb-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
+        <summary className="min-h-[44px] cursor-pointer text-base font-bold">Forwarding mail</summary>
+        <div className="mt-3 space-y-3">
         <h2 className="text-base font-bold">Forwarding addresses</h2>
         <p className="text-sm text-[var(--ink-muted)]">
           Add each mailbox you forward bookings from. Confirm the link we send before mail from that address can wait for your approval.
@@ -302,10 +320,15 @@ export function ProfileView() {
             Add address
           </button>
         </form>
-      </section>
+        </div>
+      </details>
 
-      <section className="space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
-        <h2 className="text-base font-bold">Forwarded mail</h2>
+      <details className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4" open={pending.length > 0}>
+        <summary className="min-h-[44px] cursor-pointer text-base font-bold">
+          Forwarded mail{pending.length > 0 ? ` (${pending.length})` : ""}
+        </summary>
+        <div className="mt-3 space-y-3">
+        <h2 className="sr-only">Forwarded mail</h2>
         <p className="text-sm text-[var(--ink-muted)]">Nothing attaches to a flight, hotel, train, or other booking until you approve it.</p>
         {pending.length === 0 ? <p className="text-sm text-[var(--ink-muted)]">No forwarded mail waiting for you.</p> : null}
         <ul className="space-y-3">
@@ -361,7 +384,8 @@ export function ProfileView() {
             </li>
           ))}
         </ul>
-      </section>
+        </div>
+      </details>
     </main>
   );
 }
