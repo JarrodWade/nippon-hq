@@ -1,9 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { RESEND_COOLDOWN_MS, resendSecondsLeft } from "@/lib/resend-cooldown";
 import { apiJson } from "./api";
+import { BackButton } from "./BackButton";
 import { MemberAvatar } from "./MemberAvatar";
 import { prepareTripPhoto } from "./photo";
 import { NipponLogoBadge } from "./StationBadge";
@@ -12,9 +12,16 @@ type EmailRow = { id: string; email: string; verified: boolean };
 type Pending = { id: string; subject: string; fromEmail: string; createdAt: string };
 type Trip = { id: string; name: string };
 
+function savedPhotoUrl(id: string, stamp: number): string {
+  return `/api/profile-photos/${id}?t=${stamp}`;
+}
+
 export function ProfileView() {
+  const [profileId, setProfileId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [pendingPhoto, setPendingPhoto] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [emails, setEmails] = useState<EmailRow[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
   const [trips, setTrips] = useState<Trip[]>([]);
@@ -34,8 +41,9 @@ export function ProfileView() {
       pendingMail: Pending[];
       trips: Trip[];
     }>("/api/profile");
+    setProfileId(data.profile?.id ?? null);
     setName(data.profile?.name ?? "");
-    setPhotoUrl(data.profile?.hasPhoto ? `/api/profile-photos/${data.profile.id}` : null);
+    setPhotoUrl(data.profile?.hasPhoto ? savedPhotoUrl(data.profile.id, Date.now()) : null);
     setEmails(data.emails);
     setPending(data.pendingMail);
     setTrips(data.trips);
@@ -52,6 +60,12 @@ export function ProfileView() {
     return () => window.clearInterval(timer);
   }, [resendUntil]);
 
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
   const saveName = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -66,15 +80,33 @@ export function ProfileView() {
     }
   };
 
-  const upload = async (file: File | null) => {
+  const choosePhoto = async (file: File | null) => {
     if (!file) return;
     setBusy(true);
     setError(null);
     try {
       const prepared = await prepareTripPhoto(file);
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      setPendingPhoto(prepared);
+      setPreviewUrl(URL.createObjectURL(prepared));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not read that photo.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const savePhoto = async () => {
+    if (!pendingPhoto) return;
+    setBusy(true);
+    setError(null);
+    try {
       const form = new FormData();
-      form.append("file", prepared, prepared.name);
+      form.append("file", pendingPhoto, pendingPhoto.name);
       await apiJson("/api/profile/photo", { method: "POST", body: form });
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      setPendingPhoto(null);
+      setPreviewUrl(null);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save that photo.");
@@ -102,19 +134,19 @@ export function ProfileView() {
     }
   };
 
+  const shownPhoto = previewUrl || photoUrl;
+
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-lg flex-col px-4 pb-10 pt-[max(1.5rem,calc(var(--app-safe-top)+1rem))] text-[var(--ink)] safe-bottom">
-      <div className="mb-6 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <NipponLogoBadge size={40} />
-          <div>
-            <h1 className="text-xl font-extrabold">Profile</h1>
-            <p className="text-sm text-[var(--ink-muted)]">Name, photo, and forwarding mail</p>
-          </div>
+      <div className="mb-3">
+        <BackButton href="/" label="My Trips" />
+      </div>
+      <div className="mb-6 flex items-center gap-3">
+        <NipponLogoBadge size={40} />
+        <div>
+          <h1 className="text-xl font-extrabold">Profile</h1>
+          <p className="text-sm text-[var(--ink-muted)]">Name, photo, and forwarding mail</p>
         </div>
-        <Link href="/" className="inline-flex min-h-[44px] items-center text-sm font-semibold">
-          Trips
-        </Link>
       </div>
       {error ? (
         <div role="alert" className="mb-4 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]">
@@ -124,11 +156,11 @@ export function ProfileView() {
 
       <section className="mb-4 space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
         <div className="flex items-center gap-3">
-          {photoUrl ? (
+          {shownPhoto ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={photoUrl} alt="" className="h-14 w-14 rounded-full object-cover" />
+            <img src={shownPhoto} alt="" className="h-14 w-14 rounded-full object-cover" />
           ) : (
-            <MemberAvatar name={name} size={56} />
+            <MemberAvatar id={profileId} name={name} size={56} />
           )}
           <form onSubmit={(e) => void saveName(e)} className="min-w-0 flex-1 space-y-2">
             <input
@@ -142,18 +174,28 @@ export function ProfileView() {
           </form>
         </div>
         <label className="relative flex min-h-[48px] w-full cursor-pointer items-center justify-center rounded-xl border border-[var(--border)] text-sm font-bold">
-          Replace picture
+          {photoUrl || previewUrl ? "Replace picture" : "Add picture"}
           <input
             type="file"
             accept="image/*"
             className="absolute inset-0 cursor-pointer opacity-0"
             onChange={(e) => {
-              void upload(e.target.files?.[0] ?? null);
+              void choosePhoto(e.target.files?.[0] ?? null);
               e.target.value = "";
             }}
           />
         </label>
-        {photoUrl ? (
+        {pendingPhoto ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void savePhoto()}
+            className="min-h-[48px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-white disabled:opacity-60"
+          >
+            Save picture
+          </button>
+        ) : null}
+        {photoUrl && !pendingPhoto ? (
           <button
             type="button"
             disabled={busy}
@@ -169,6 +211,16 @@ export function ProfileView() {
             Remove picture
           </button>
         ) : null}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            window.location.assign("/api/sign-out");
+          }}
+          className="min-h-[48px] w-full rounded-xl border border-[var(--border)] text-sm font-semibold disabled:opacity-60"
+        >
+          Sign out
+        </button>
       </section>
 
       <section className="mb-4 space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">

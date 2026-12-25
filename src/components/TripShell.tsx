@@ -136,11 +136,9 @@ function NamePickerModal() {
   const { bootstrap, namePickerOpen, setNamePickerOpen, showToast } = useTrip();
   const params = useParams<{ tripId: string }>();
   const tripId = params.tripId;
-  const [locking, setLocking] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [role, setRole] = useState<"owner" | "member" | null>(null);
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
-  const [resetUrl, setResetUrl] = useState<string | null>(null);
   const [invites, setInvites] = useState<{ id: string; expiresAt: string; revoked: boolean }[]>([]);
   const [members, setMembers] = useState<(Member & { role: "owner" | "member" })[]>([]);
 
@@ -163,17 +161,6 @@ function NamePickerModal() {
       .catch((error) => setErr(error instanceof Error ? error.message : "Could not load people."));
   }, [namePickerOpen, tripId]);
 
-  const handleLock = async () => {
-    setLocking(true);
-    setErr(null);
-    try {
-      window.location.assign("/profile");
-    } catch (error) {
-      setErr(error instanceof Error ? error.message : "Could not sign out.");
-      setLocking(false);
-    }
-  };
-
   const makeInvite = async () => {
     setErr(null);
     try {
@@ -194,20 +181,6 @@ function NamePickerModal() {
       setInvites((prev) => prev.map((invite) => (invite.id === inviteId ? { ...invite, revoked: true } : invite)));
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Could not revoke that invite.");
-    }
-  };
-
-  const resetPin = async (userId: string) => {
-    setErr(null);
-    try {
-      const created = await apiJson<{ url: string }>(`/api/trips/${tripId}/invites`, {
-        method: "PUT",
-        body: JSON.stringify({ userId }),
-      });
-      setResetUrl(created.url);
-      showToast("PIN reset link ready");
-    } catch (error) {
-      setErr(error instanceof Error ? error.message : "Could not make a PIN reset link.");
     }
   };
 
@@ -245,29 +218,20 @@ function NamePickerModal() {
             className="flex min-h-[52px] w-full items-center justify-between rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3"
           >
             <span className="flex min-w-0 items-center gap-3">
-              <MemberAvatar name={member.name} size={32} />
+              <MemberAvatar id={member.id} name={member.name} photoUrl={member.photoUrl} size={32} />
               <span className="min-w-0">
                 <span className="block truncate text-base font-semibold">{member.name}</span>
                 <span className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">{member.role}</span>
               </span>
             </span>
             {role === "owner" && member.id !== me?.id ? (
-              <span className="flex shrink-0 gap-2">
-                <button
-                  type="button"
-                  onClick={() => void resetPin(member.id)}
-                  className="min-h-[44px] rounded-full border border-[var(--border)] px-3 text-xs font-semibold"
-                >
-                  Reset PIN
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void removeMember(member.id, member.name)}
-                  className="min-h-[44px] rounded-full border border-[var(--border)] px-3 text-xs font-semibold text-[var(--danger)]"
-                >
-                  Remove
-                </button>
-              </span>
+              <button
+                type="button"
+                onClick={() => void removeMember(member.id, member.name)}
+                className="min-h-[44px] rounded-full border border-[var(--border)] px-3 text-xs font-semibold text-[var(--danger)]"
+              >
+                Remove
+              </button>
             ) : null}
           </div>
         ))}
@@ -285,9 +249,6 @@ function NamePickerModal() {
           {inviteUrl ? (
             <p className="break-all rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs">{inviteUrl}</p>
           ) : null}
-          {resetUrl ? (
-            <p className="break-all rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs">{resetUrl}</p>
-          ) : null}
           {invites.filter((invite) => !invite.revoked).map((invite) => (
             <button
               key={invite.id}
@@ -302,17 +263,15 @@ function NamePickerModal() {
       ) : null}
 
       <div className="mt-5 grid gap-2 border-t border-[var(--border)] pt-4">
+        <a
+          href="/profile"
+          className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[var(--border)] text-sm font-semibold"
+        >
+          Edit my profile
+        </a>
         <a href="/" className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[var(--border)] text-sm font-semibold">
           All trips
         </a>
-        <button
-          type="button"
-          onClick={() => void handleLock()}
-          disabled={locking}
-          className="min-h-[44px] w-full rounded-xl border border-[var(--border)] text-sm font-semibold text-[var(--danger)] active:scale-[0.98]"
-        >
-          Profile
-        </button>
       </div>
     </ModalSheet>
   );
@@ -535,9 +494,9 @@ export function TripShell({ children }: { children: ReactNode }) {
               type="button"
               onClick={() => setNamePickerOpen(true)}
               className="relative inline-flex min-h-[44px] max-w-[140px] shrink-0 items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#1C1C1E] px-3 text-sm font-semibold text-[var(--ink)] active:scale-95"
-              aria-label="Account, invites, or sign out"
+              aria-label="Account and invites"
             >
-              <MemberAvatar name={me?.name} size={22} />
+              <MemberAvatar id={me?.id} name={me?.name} photoUrl={me?.photoUrl} size={22} />
               <span className="truncate">{me ? me.name : "Account"}</span>
             </button>
           </div>

@@ -55,7 +55,14 @@ export function FlightsView() {
           {groupFlightsByPerson(flights, members).map((group) => (
             <div key={group.name}>
               <div className="mb-1.5 flex items-center gap-2">
-                {group.name === "Everyone" ? null : <MemberAvatar name={group.name} size={22} />}
+                {group.name === "Everyone" ? null : (
+                  <MemberAvatar
+                    id={members.find((member) => member.name === group.name)?.id}
+                    name={group.name}
+                    photoUrl={members.find((member) => member.name === group.name)?.photoUrl}
+                    size={22}
+                  />
+                )}
                 <h2 className="text-xs font-bold uppercase tracking-wide text-[var(--ink-muted)]">{group.name}</h2>
               </div>
               <div className="space-y-2">

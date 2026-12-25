@@ -909,7 +909,7 @@ export function TripView() {
               {members.length > 0 ? (
                 <div className="flex items-center -space-x-1.5" aria-label="Trip members">
                   {members.map((member) => (
-                    <MemberAvatar key={member.id} name={member.name} size={22} />
+                    <MemberAvatar key={member.id} id={member.id} name={member.name} photoUrl={member.photoUrl} size={22} />
                   ))}
                 </div>
               ) : null}

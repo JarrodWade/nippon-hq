@@ -14,4 +14,9 @@ describe("member avatars", () => {
     expect(avatarSrc("")).toBeNull();
     expect(avatarSrc(null)).toBeNull();
   });
+
+  it("keeps the bundled photo bound to the profile id after a rename", () => {
+    expect(avatarSrc("J-Rod", "m-jarrod")).toBe("/avatars/jarrod.jpg");
+    expect(avatarSrc("J-Rod")).toBeNull();
+  });
 });

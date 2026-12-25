@@ -272,7 +272,7 @@ export function ChatView() {
                   className={`flex flex-col ${isMine ? "items-end" : "items-start"}`}
                 >
                   <div className="mb-1 flex items-center gap-1.5 px-1 text-[11px] font-semibold text-[var(--ink-muted)]">
-                    {isUser ? <MemberAvatar name={msg.author?.name} size={18} /> : null}
+                    {isUser ? <MemberAvatar id={msg.author?.id} name={msg.author?.name} photoUrl={msg.author?.photoUrl} size={18} /> : null}
                     <span>
                       {isUser ? msg.author?.name ?? "Group member" : "Nippon HQ"}
                     </span>
@@ -374,7 +374,7 @@ export function ChatView() {
         onSendStart={(draft) => {
           const local: ChatMessage = {
             id: `${LOCAL_MESSAGE_PREFIX}${Date.now()}`,
-            author: me ? { id: me.id, name: me.name } : null,
+            author: me ? { id: me.id, name: me.name, photoUrl: me.photoUrl } : null,
             role: "user",
             text: draft.text,
             imageUrl: draft.imageUrl,
