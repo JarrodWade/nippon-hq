@@ -209,14 +209,17 @@ export function dayItems(input: {
 
 export function formatDayTrainLeg(
   train: Pick<Train, "origin" | "destination" | "departTime" | "arriveTime" | "seat" | "trainName" | "trainNumber">,
-): string {
+): { title: string; detail: string } {
   const name = [train.trainName, train.trainNumber].filter((part) => part.trim()).join(" ");
   const route = `${train.origin} to ${train.destination}`;
   const depart = formatDayClock(train.departTime);
   const arrive = formatDayClock(train.arriveTime);
   const times = depart && arrive ? `${depart} → ${arrive}` : depart || arrive;
   const seat = train.seat.trim() ? `Seat ${train.seat.trim()}` : "";
-  return [name, route, times, seat].filter(Boolean).join(" · ");
+  return {
+    title: [name, route].filter(Boolean).join(" · "),
+    detail: [times, seat].filter(Boolean).join(" · "),
+  };
 }
 
 export function flightDayAirport(flight: Flight, departing: boolean): string {

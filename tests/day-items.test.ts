@@ -217,8 +217,9 @@ describe("day item order", () => {
       ideas: [idea({ id: "dinner", title: "Dinner", startTime: "19:00", day: 2 })],
     });
     expect(items.map((item) => item.kind)).toEqual(["train", "idea", "stay"]);
-    expect(formatDayTrainLeg(items[0]!.kind === "train" ? items[0].train : train({ id: "x", origin: "A", destination: "B" }))).toBe(
-      "Nozomi 23 · Tokyo to Kyoto · 10:12 AM → 12:47 PM · Seat 12A",
-    );
+    expect(formatDayTrainLeg(items[0]!.kind === "train" ? items[0].train : train({ id: "x", origin: "A", destination: "B" }))).toEqual({
+      title: "Nozomi 23 · Tokyo to Kyoto",
+      detail: "10:12 AM → 12:47 PM · Seat 12A",
+    });
   });
 });

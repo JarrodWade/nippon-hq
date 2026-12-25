@@ -383,6 +383,7 @@ function DayTrainLine({
   colorVar?: string;
   onOpen: () => void;
 }) {
+  const leg = formatDayTrainLeg(train);
   return (
     <button
       type="button"
@@ -396,9 +397,12 @@ function DayTrainLine({
       <p className="text-[11px] font-extrabold uppercase tracking-wide" style={{ color: colorVar ?? "var(--rail-teal)" }}>
         Train
       </p>
-      <p className="mt-0.5 flex items-start gap-1.5 text-sm font-extrabold tabular-nums text-[var(--ink)]">
+      <p className="mt-0.5 flex items-start gap-1.5 text-sm font-extrabold text-[var(--ink)]">
         <ShinkansenIcon className="mt-0.5 h-4 w-5 shrink-0" />
-        <span className="min-w-0 flex-1">{formatDayTrainLeg(train)}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block">{leg.title}</span>
+          {leg.detail ? <span className="mt-0.5 block tabular-nums">{leg.detail}</span> : null}
+        </span>
       </p>
     </button>
   );
