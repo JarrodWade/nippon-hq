@@ -46,3 +46,5 @@ export function importStops(items: ImportItem[], picked: boolean[], cities: City
   });
   return { stops, missing };
 }
+
+export const IMPORT_FILE_MAX = 8;

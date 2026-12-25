@@ -1,0 +1,98 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GET as session } from "../src/app/api/session/route";
+import { POST as updateProfile } from "../src/app/api/profile/route";
+import { sql } from "../src/lib/db";
+import { setupRedirectIfNeeded } from "../src/lib/page-access";
+import { hashPin } from "../src/lib/pins";
+
+const { auth, currentUser, redirect } = vi.hoisted(() => ({
+  auth: vi.fn(),
+  currentUser: vi.fn(),
+  redirect: vi.fn((path: string) => { throw new Error(path); }),
+}));
+
+vi.mock("@clerk/nextjs/server", () => ({ auth, currentUser }));
+vi.mock("next/headers", () => ({ headers: () => new Headers() }));
+vi.mock("next/navigation", () => ({ redirect }));
+
+const next = "/invite/trip-ticket";
+const memberEmail = "joel@example.test";
+const request = () => new Request("http://local/api/session");
+
+function signIn(email: string, verified = true) {
+  auth.mockResolvedValue({ userId: "user_joel", sessionId: "sess_joel" });
+  currentUser.mockResolvedValue({
+    id: "user_joel",
+    firstName: "Joel",
+    primaryEmailAddress: { emailAddress: email, verification: { status: verified ? "verified" : "unverified" } },
+  });
+}
+
+function profileRequest(body: Record<string, string>) {
+  return new Request("http://local/api/profile", {
+    method: "POST",
+    headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+    body: JSON.stringify(body),
+  });
+}
+
+describe("Clerk request boundary", () => {
+  beforeEach(() => {
+    // The DB module initializes with Vitest's in-memory target before this stub.
+    vi.stubEnv("VITEST", "false");
+    vi.stubEnv("CLERK_PUBLISHABLE_KEY", "test-publishable-key");
+    vi.stubEnv("CLERK_SECRET_KEY", "test-secret-key");
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("keeps a signed-out invitation destination and rejects legacy test cookies", async () => {
+    auth.mockResolvedValue({ userId: null, sessionId: null });
+    const result = await session(new Request(request(), { headers: { cookie: "nhq_test_sub=user_joel" } }));
+    expect(result.status).toBe(401);
+    expect(currentUser).not.toHaveBeenCalled();
+    await expect(setupRedirectIfNeeded(next)).rejects.toThrow(`/unlock?next=${encodeURIComponent(next)}`);
+  });
+
+  it.each([
+    { email: "outsider@example.test", verified: true },
+    { email: memberEmail, verified: false },
+  ])("keeps $email (verified $verified) outside the app", async ({ email, verified }) => {
+    signIn(email, verified);
+    expect((await session(request())).status).toBe(403);
+    await expect(setupRedirectIfNeeded(next)).rejects.toThrow("/closed");
+  });
+
+  it("resolves the primary address by its ID when the Clerk getter is absent", async () => {
+    signIn(memberEmail);
+    currentUser.mockResolvedValue({
+      id: "user_joel", primaryEmailAddressId: "primary",
+      emailAddresses: [
+        { id: "other", emailAddress: "outsider@example.test", verification: { status: "verified" } },
+        { id: "primary", emailAddress: memberEmail, verification: { status: "verified" } },
+      ],
+    });
+    await expect(setupRedirectIfNeeded(next)).resolves.toBeUndefined();
+  });
+
+  it("uses an invited email and the existing PIN to complete setup on the original profile", async () => {
+    signIn(memberEmail);
+    await sql("update users set pin_hash = $1 where id = 'm-joel'", [hashPin("13572468")]);
+
+    await expect(setupRedirectIfNeeded(next)).resolves.toBeUndefined();
+    expect((await session(request())).status).toBe(401);
+    const denied = await updateProfile(profileRequest({ action: "bind", userId: "m-joel", pin: "12345678" }));
+    expect(denied.status).toBe(401);
+    const bound = await updateProfile(profileRequest({ action: "bind", userId: "m-joel", pin: "13572468" }));
+    expect(bound.status).toBe(200);
+    expect((await session(request())).status).toBe(401);
+
+    const finished = await updateProfile(profileRequest({ action: "finish", name: "Joel" }));
+    expect(finished.status).toBe(200);
+    const ready = await session(request());
+    expect(ready.status).toBe(200);
+    expect(await ready.json()).toMatchObject({ me: { id: "m-joel", name: "Joel" } });
+    await expect(setupRedirectIfNeeded(next)).rejects.toThrow(next);
+  });
+});

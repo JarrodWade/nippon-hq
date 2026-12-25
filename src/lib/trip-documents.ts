@@ -1,7 +1,8 @@
 import type { TripDocument, TripFolderDocument } from "./contract";
-import { sql } from "./db";
+import { sql, transaction } from "./db";
 import { isDocumentCategory, type DocumentCategory } from "./document-category";
 import { parseSavedEmail, stripForwardPrefix } from "./email-text";
+import { IMPORT_FILE_MAX } from "./import-itinerary";
 import { newId } from "./ids";
 import { extractPdfText } from "./pdf-text";
 import { currentTripId, currentUser } from "./trip-context";
@@ -83,17 +84,19 @@ export async function addTripFile(input: {
   status?: "waiting" | "kept";
   category?: DocumentCategory | null;
 }): Promise<TripFolderDocument> {
-  const status = input.status ?? "waiting";
-  await assertRoom(status === "waiting");
-  const imageId = await saveImage(input.mime, input.bytes, input.name);
-  return insertDocument({
-    imageId,
-    name: input.name,
-    mime: input.mime,
-    kind: "file",
-    body: "",
-    status,
-    category: input.category ?? null,
+  return transaction(async () => {
+    const status = input.status ?? "waiting";
+    await assertRoom(status === "waiting");
+    const imageId = await saveImage(input.mime, input.bytes, input.name);
+    return insertDocument({
+      imageId,
+      name: input.name,
+      mime: input.mime,
+      kind: "file",
+      body: "",
+      status,
+      category: input.category ?? null,
+    });
   });
 }
 
@@ -104,19 +107,21 @@ export async function addTripEmail(input: {
   status?: "waiting" | "kept";
   category?: DocumentCategory | null;
 }): Promise<TripFolderDocument> {
-  const status = input.status ?? "waiting";
-  await assertRoom(status === "waiting");
-  const parsed = parseSavedEmail(input.text, input.filename ?? input.name ?? "");
-  const body = parsed.body.trim();
-  if (!body) throw Object.assign(new Error("Paste the email text"), { status: 400 });
-  return insertDocument({
-    imageId: null,
-    name: (stripForwardPrefix(input.name ?? "") || parsed.name).slice(0, 160),
-    mime: "text/plain",
-    kind: "email",
-    body: body.slice(0, EMAIL_BODY_MAX),
-    status,
-    category: input.category ?? null,
+  return transaction(async () => {
+    const status = input.status ?? "waiting";
+    await assertRoom(status === "waiting");
+    const parsed = parseSavedEmail(input.text, input.filename ?? input.name ?? "");
+    const body = parsed.body.trim();
+    if (!body) throw Object.assign(new Error("Paste the email text"), { status: 400 });
+    return insertDocument({
+      imageId: null,
+      name: (stripForwardPrefix(input.name ?? "") || parsed.name).slice(0, 160),
+      mime: "text/plain",
+      kind: "email",
+      body: body.slice(0, EMAIL_BODY_MAX),
+      status,
+      category: input.category ?? null,
+    });
   });
 }
 
@@ -137,20 +142,24 @@ export async function updateTripDocument(
     attachedLabel?: string | null;
   },
 ): Promise<TripFolderDocument | null> {
-  const current = await getTripDocument(id);
-  if (!current) return null;
-  const status = patch.status === "placed" ? "kept" : (patch.status ?? current.status);
-  const category = patch.category === undefined ? current.category : patch.category;
-  const attachedKind = patch.attachedKind === undefined ? current.attachedKind : patch.attachedKind;
-  const attachedId = patch.attachedId === undefined ? current.attachedId : patch.attachedId;
-  const attachedLabel = patch.attachedLabel === undefined ? current.attachedLabel : patch.attachedLabel;
-  const rows = await sql<DocumentRow>(
-    `update trip_documents set status = $3, category = $4, attached_kind = $5, attached_id = $6, attached_label = $7
-     where id = $1 and trip_id = $2 and deleted_at is null
-     returning ${DOCUMENT_SELECT}`,
-    [id, currentTripId(), status, category, attachedKind, attachedId, attachedLabel],
-  );
-  return rows[0] ? folderDocumentFromRow(rows[0], true) : null;
+  return transaction(async () => {
+    await lockFolder();
+    const current = await getTripDocument(id);
+    if (!current) return null;
+    const status = patch.status === "placed" ? "kept" : (patch.status ?? current.status);
+    if (status === "waiting" && current.status !== "waiting") await assertRoom(true, false);
+    const category = patch.category === undefined ? current.category : patch.category;
+    const attachedKind = patch.attachedKind === undefined ? current.attachedKind : patch.attachedKind;
+    const attachedId = patch.attachedId === undefined ? current.attachedId : patch.attachedId;
+    const attachedLabel = patch.attachedLabel === undefined ? current.attachedLabel : patch.attachedLabel;
+    const rows = await sql<DocumentRow>(
+      `update trip_documents set status = $3, category = $4, attached_kind = $5, attached_id = $6, attached_label = $7
+       where id = $1 and trip_id = $2 and deleted_at is null
+       returning ${DOCUMENT_SELECT}`,
+      [id, currentTripId(), status, category, attachedKind, attachedId, attachedLabel],
+    );
+    return rows[0] ? folderDocumentFromRow(rows[0], true) : null;
+  });
 }
 
 export async function deleteTripDocument(id: string): Promise<boolean> {
@@ -175,7 +184,7 @@ export async function sourceDocumentsForImport(ids: string[]): Promise<{
   const imageDataUrls: string[] = [];
   const pdfTexts: string[] = [];
   const emailTexts: string[] = [];
-  for (const id of ids.slice(0, 8)) {
+  for (const id of ids.slice(0, IMPORT_FILE_MAX)) {
     const doc = await getTripDocument(id);
     if (!doc) continue;
     folderDocuments.push(doc);
@@ -229,21 +238,23 @@ async function insertDocument(input: {
   return saved;
 }
 
-async function assertRoom(waiting: boolean): Promise<void> {
-  const tripId = currentTripId();
-  const total = await sql<{ n: string }>(
-    "select count(*)::text as n from trip_documents where trip_id = $1 and deleted_at is null",
-    [tripId],
+async function lockFolder() {
+  // Share the same per-trip lock across forwarded mail, imports, uploads and status edits.
+  await sql("select pg_advisory_xact_lock(87231404, hashtext($1))", [currentTripId()]);
+}
+
+async function assertRoom(waiting: boolean, inserting = true): Promise<void> {
+  await lockFolder();
+  const [counts] = await sql<{ total: number; waiting: number }>(
+    `select count(*)::int as total, (count(*) filter (where status = 'waiting'))::int as waiting
+     from trip_documents where trip_id = $1 and deleted_at is null`,
+    [currentTripId()],
   );
-  if (Number(total[0]?.n ?? 0) >= TRIP_DOCUMENT_MAX) {
+  if (!counts) throw new Error("Could not count documents");
+  if (inserting && counts.total >= TRIP_DOCUMENT_MAX) {
     throw Object.assign(new Error("Documents folder is full"), { status: 429 });
   }
-  if (!waiting) return;
-  const waitingCount = await sql<{ n: string }>(
-    "select count(*)::text as n from trip_documents where trip_id = $1 and deleted_at is null and status = 'waiting'",
-    [tripId],
-  );
-  if (Number(waitingCount[0]?.n ?? 0) >= WAITING_DOCUMENT_MAX) {
+  if (waiting && counts.waiting >= WAITING_DOCUMENT_MAX) {
     throw Object.assign(new Error("Review the waiting documents first"), { status: 429 });
   }
 }

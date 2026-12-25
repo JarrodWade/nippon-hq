@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Change, ChangeKind, ChangesResponse, ChangeVia, RestorePreview } from "./contract";
 import { sql, transaction, type Query } from "./db";
 import { currentTripId } from "./trip-context";
@@ -160,6 +161,16 @@ export class ChangeWriter {
   }
 }
 
+const groupedWriter = new AsyncLocalStorage<ChangeWriter>();
+
+/** Collect the existing plan operations into one history entry and one undo. */
+export function groupPlanChanges<R>(actor: Actor, summary: string, run: () => Promise<R>) {
+  return change(actor, "plan", async (writer) => ({
+    result: await groupedWriter.run(writer, run),
+    summary,
+  }));
+}
+
 /**
  * The only way plan rows are written. `run` makes its writes through the writer and returns the
  * sentence shown in History. Nothing is logged when nothing changed.
@@ -169,6 +180,8 @@ export async function change<R>(
   kind: ChangeKind,
   run: (w: ChangeWriter) => Promise<{ summary: string; result: R; undoes?: number }>,
 ): Promise<{ result: R; changeId: number | null }> {
+  const parent = groupedWriter.getStore();
+  if (parent) return { result: (await run(parent)).result, changeId: null };
   return transaction(async (q) => {
     await q("select pg_advisory_xact_lock($1)", [CHANGE_LOCK]);
     const writer = new ChangeWriter(q, actor);

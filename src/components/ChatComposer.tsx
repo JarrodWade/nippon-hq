@@ -36,25 +36,8 @@ export function ChatComposer({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busy = sending || waiting;
-  const [keyboardOffset, setKeyboardOffset] = useState(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-
-  useEffect(() => {
-    const vv = window.visualViewport;
-    if (!vv) return;
-    const update = () => {
-      const offset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-      setKeyboardOffset(offset > 40 ? offset : 0);
-    };
-    update();
-    vv.addEventListener("resize", update);
-    vv.addEventListener("scroll", update);
-    return () => {
-      vv.removeEventListener("resize", update);
-      vv.removeEventListener("scroll", update);
-    };
-  }, []);
 
   useEffect(() => {
     return () => {
@@ -172,127 +155,122 @@ export function ChatComposer({
     !preparingPhoto;
 
   return (
-    <div
-      className="fixed right-0 bottom-0 left-0 z-30 border-t border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-md transition-[bottom] duration-150 safe-bottom"
-      style={{ bottom: keyboardOffset }}
-    >
-      <div className="mx-auto max-w-lg safe-x py-2.5">
-        {trimmedLen >= MESSAGE_TEXT_MAX - 400 ? (
-          <div className="mb-1.5 flex justify-end">
-            <span
-              className={`text-[11px] font-semibold tabular-nums ${
-                overLimit ? "text-[var(--danger)]" : "text-[var(--ink-muted)]"
-              }`}
-            >
-              {trimmedLen.toLocaleString("en-US")} / {MESSAGE_TEXT_MAX.toLocaleString("en-US")}
-            </span>
-          </div>
-        ) : null}
-        {error ? (
-          <div
-            role="alert"
-            className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs font-medium text-[var(--danger)]"
+    <div className="mx-auto max-w-lg safe-x py-2.5">
+      {trimmedLen >= MESSAGE_TEXT_MAX - 400 ? (
+        <div className="mb-1.5 flex justify-end">
+          <span
+            className={`text-[11px] font-semibold tabular-nums ${
+              overLimit ? "text-[var(--danger)]" : "text-[var(--ink-muted)]"
+            }`}
           >
-            <span className="min-w-0 flex-1 break-words">{error}</span>
-            <button
-              type="button"
-              onClick={() => setError(null)}
-              aria-label="Dismiss send error"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center font-bold"
-            >
-              ×
-            </button>
-          </div>
-        ) : null}
-
-        {photo ? (
-          <div className="mb-2 flex items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={photo.previewUrl}
-              alt="Selected receipt preview"
-              className="h-12 w-12 shrink-0 rounded-xl object-cover"
-            />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-semibold text-[var(--ink)]">{photo.file.name}</p>
-              <p className="text-[11px] tabular-nums text-[var(--ink-muted)]">
-                JPEG · {Math.max(1, Math.round(photo.file.size / 1024))} KB
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={clearPhoto}
-              disabled={busy}
-              aria-label="Remove selected photo"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--bg)]"
-            >
-              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-                <path d="M6 6l12 12M18 6L6 18" />
-              </svg>
-            </button>
-          </div>
-        ) : null}
-
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex items-end gap-2">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => void handleFileChange(e.target.files?.[0] ?? null)}
-          />
+            {trimmedLen.toLocaleString("en-US")} / {MESSAGE_TEXT_MAX.toLocaleString("en-US")}
+          </span>
+        </div>
+      ) : null}
+      {error ? (
+        <div
+          role="alert"
+          className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs font-medium text-[var(--danger)]"
+        >
+          <span className="min-w-0 flex-1 break-words">{error}</span>
           <button
             type="button"
-            disabled={busy || preparingPhoto}
-            onClick={() => fileInputRef.current?.click()}
-            aria-label="Attach photo or receipt"
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] active:scale-95 disabled:opacity-50"
+            onClick={() => setError(null)}
+            aria-label="Dismiss send error"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center font-bold"
           >
-            {preparingPhoto ? (
-              <WorkingSpinner className="h-4 w-4 rounded-full border-2 border-[var(--ink-muted)] border-t-transparent" />
-            ) : (
-              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-                <circle cx="12" cy="13" r="4" />
-              </svg>
-            )}
+            ×
           </button>
+        </div>
+      ) : null}
 
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              resizeTextarea(e.target);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void handleSubmit();
-              }
-            }}
-            placeholder={placeholder}
-            aria-label="Chat message"
-            className="max-h-[120px] min-h-[44px] flex-1 resize-none overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-base leading-snug text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--tokyo)] focus:outline-none no-scrollbar"
+      {photo ? (
+        <div className="mb-2 flex items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-2">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={photo.previewUrl}
+            alt="Selected receipt preview"
+            className="h-12 w-12 shrink-0 rounded-xl object-cover"
           />
-
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-semibold text-[var(--ink)]">{photo.file.name}</p>
+            <p className="text-[11px] tabular-nums text-[var(--ink-muted)]">
+              JPEG · {Math.max(1, Math.round(photo.file.size / 1024))} KB
+            </p>
+          </div>
           <button
-            type="submit"
-            disabled={!canSend}
-            aria-label="Send message"
-            className="inline-flex h-11 min-w-[44px] shrink-0 items-center justify-center rounded-full bg-[var(--tokyo)] px-3.5 text-sm font-bold text-white transition active:scale-95 disabled:opacity-40"
+            type="button"
+            onClick={clearPhoto}
+            disabled={busy}
+            aria-label="Remove selected photo"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--bg)]"
           >
-            {busy ? (
-              <WorkingSpinner className="h-4 w-4 rounded-full border-2 border-white border-t-transparent" />
-            ) : (
-              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 19V5M5 12l7-7 7 7" />
-              </svg>
-            )}
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
           </button>
-        </form>
-      </div>
+        </div>
+      ) : null}
+
+      <form onSubmit={(e) => void handleSubmit(e)} className="flex items-end gap-2">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => void handleFileChange(e.target.files?.[0] ?? null)}
+        />
+        <button
+          type="button"
+          disabled={busy || preparingPhoto}
+          onClick={() => fileInputRef.current?.click()}
+          aria-label="Attach photo or receipt"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] active:scale-95 disabled:opacity-50"
+        >
+          {preparingPhoto ? (
+            <WorkingSpinner className="h-4 w-4 rounded-full border-2 border-[var(--ink-muted)] border-t-transparent" />
+          ) : (
+            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+              <circle cx="12" cy="13" r="4" />
+            </svg>
+          )}
+        </button>
+
+        <textarea
+          ref={textareaRef}
+          rows={1}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            resizeTextarea(e.target);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+              e.preventDefault();
+              void handleSubmit();
+            }
+          }}
+          placeholder={placeholder}
+          aria-label="Chat message"
+          className="max-h-[120px] min-h-[44px] flex-1 resize-none overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-base leading-snug text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--tokyo)] focus:outline-none no-scrollbar"
+        />
+
+        <button
+          type="submit"
+          disabled={!canSend}
+          aria-label="Send message"
+          className="inline-flex h-11 min-w-[44px] shrink-0 items-center justify-center rounded-full bg-[var(--tokyo)] px-3.5 text-sm font-bold text-white transition active:scale-95 disabled:opacity-40"
+        >
+          {busy ? (
+            <WorkingSpinner className="h-4 w-4 rounded-full border-2 border-white border-t-transparent" />
+          ) : (
+            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 19V5M5 12l7-7 7 7" />
+            </svg>
+          )}
+        </button>
+      </form>
     </div>
   );
 }

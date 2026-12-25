@@ -1,7 +1,6 @@
 import type { Member } from "./contract";
 import { sql } from "./db";
 import { newId } from "./ids";
-import { destroyUserSessions } from "./auth";
 import { hashPin, isPin, pinMatches } from "./pins";
 
 export type User = Member & { claimed: boolean };
@@ -90,7 +89,6 @@ export async function createUser(name: string, pin: string): Promise<Member> {
 export async function setUserPin(userId: string, pin: string): Promise<void> {
   if (!isPin(pin)) throw badRequest("PIN must be 8 digits");
   await sql("update users set pin_hash = $2 where id = $1", [userId, hashPin(pin)]);
-  await destroyUserSessions(userId);
 }
 
 export async function verifyUserPin(name: string, pin: string): Promise<Member | null> {

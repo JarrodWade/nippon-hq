@@ -20,10 +20,15 @@ export function InviteView({ token }: { token: string }) {
     setError(null);
     try {
       const session = await fetch("/api/session", { credentials: "same-origin" });
-      if (!session.ok) {
-        window.location.assign(`/setup?next=${encodeURIComponent(`/invite/${token}`)}`);
+      if (session.status === 401) {
+        window.location.assign(`/setup?next=${encodeURIComponent(`/invite/${encodeURIComponent(token)}`)}`);
         return;
       }
+      if (session.status === 403) {
+        window.location.assign("/closed");
+        return;
+      }
+      if (!session.ok) throw new Error("Could not check your sign-in. Try again.");
       const res = await apiJson<{ tripId: string }>(`/api/invites/${encodeURIComponent(token)}`, { method: "POST" });
       window.location.assign(`/trips/${res.tripId}`);
     } catch (err) {

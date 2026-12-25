@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import type { City, WeatherCity, WeatherResponse } from "@/lib/contract";
 import { formatTemp, temperatureUnitLabel, type TemperatureUnit } from "@/lib/temperature";
 import { nearestCity } from "@/lib/trip-day";
@@ -83,6 +83,7 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
   const [here, setHere] = useState<WeatherCity | null>(null);
   const [hereLabel, setHereLabel] = useState<string | null>(null);
   const [openDays, setOpenDays] = useState(false);
+  const forecastId = useId();
 
   useEffect(() => {
     setHere(null);
@@ -91,27 +92,25 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
   }, [cityId]);
 
   useEffect(() => {
-    let cancelled = false;
+    const request = new AbortController();
     void (async () => {
       try {
-        const coords = await requestRoundedLocationWhenPossible();
-        if (cancelled) return;
+        const coords = await requestRoundedLocationWhenPossible({ signal: request.signal });
+        if (request.signal.aborted) return;
         const near = nearestCity(cities, coords);
         if (near?.id !== cityId) return;
         const data = await apiJson<{ here: WeatherCity }>("/api/weather/here", {
           method: "POST",
           body: JSON.stringify(coords),
         });
-        if (cancelled) return;
+        if (request.signal.aborted) return;
         setHere(withWeatherDays(data.here));
         setHereLabel(near.name);
       } catch {
         // Keep the selected city's forecast when location is off or unavailable.
       }
     })();
-    return () => {
-      cancelled = true;
-    };
+    return () => request.abort();
   }, [cities, cityId]);
 
   const shown = here ?? entry;
@@ -162,6 +161,8 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
             </button>
             <button
               type="button"
+              aria-expanded={openDays}
+              aria-controls={forecastId}
               onClick={() => setOpenDays((v) => !v)}
               className="inline-flex min-h-[44px] items-center text-xs font-semibold text-white"
             >
@@ -174,31 +175,33 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
       ) : null}
 
       {shown ? (
-        <div className="collapse-panel relative" data-open={openDays ? "true" : "false"}>
-          <div className="mt-1 space-y-2">
-            {days.length > 0 ? (
-              <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 no-scrollbar">
-                {days.slice(0, 7).map((day) => (
-                  <div
-                    key={day.date}
-                    className="flex min-w-[64px] shrink-0 flex-col items-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-2 py-2 text-center"
-                  >
-                    <span className="text-[11px] font-semibold text-[var(--ink-muted)]">{formatShortDay(day.date)}</span>
-                    <span className="mt-1 text-xs font-bold tabular-nums text-[var(--ink)]">
-                      {formatTemp(day.highC, unit)}
-                      <span className="font-normal text-[var(--ink-muted)]">/{formatTemp(day.lowC, unit)}</span>
-                    </span>
-                    <span className="mt-0.5 text-[10px] text-[var(--ink-muted)]">{describeWmoCode(day.weatherCode)}</span>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-            {shown.typical ? (
-              <p className="text-xs text-[var(--ink-muted)]">
-                Average for {shown.typical.monthLabel}: {formatTemp(shown.typical.highC, unit)} / {formatTemp(shown.typical.lowC, unit)}
-                {shown.typical.precipitationMm ? ` · ${Math.round(shown.typical.precipitationMm)} mm rain` : ""}
-              </p>
-            ) : null}
+        <div id={forecastId} inert={!openDays} className="collapse-panel relative" data-open={openDays ? "true" : "false"}>
+          <div>
+            <div className="pt-1 space-y-2">
+              {days.length > 0 ? (
+                <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 no-scrollbar">
+                  {days.slice(0, 7).map((day) => (
+                    <div
+                      key={day.date}
+                      className="flex min-w-[64px] shrink-0 flex-col items-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-2 py-2 text-center"
+                    >
+                      <span className="text-[11px] font-semibold text-[var(--ink-muted)]">{formatShortDay(day.date)}</span>
+                      <span className="mt-1 text-xs font-bold tabular-nums text-[var(--ink)]">
+                        {formatTemp(day.highC, unit)}
+                        <span className="font-normal text-[var(--ink-muted)]">/{formatTemp(day.lowC, unit)}</span>
+                      </span>
+                      <span className="mt-0.5 text-[10px] text-[var(--ink-muted)]">{describeWmoCode(day.weatherCode)}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              {shown.typical ? (
+                <p className="text-xs text-[var(--ink-muted)]">
+                  Average for {shown.typical.monthLabel}: {formatTemp(shown.typical.highC, unit)} / {formatTemp(shown.typical.lowC, unit)}
+                  {shown.typical.precipitationMm ? ` · ${Math.round(shown.typical.precipitationMm)} mm rain` : ""}
+                </p>
+              ) : null}
+            </div>
           </div>
         </div>
       ) : null}

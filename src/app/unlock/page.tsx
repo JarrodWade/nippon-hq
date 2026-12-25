@@ -14,7 +14,9 @@ export default async function UnlockPage({
   const params = await searchParams;
   const nextPath = safeNextPath(params.next);
   if (params.next && params.next !== nextPath) {
-    redirect(`/unlock?next=${encodeURIComponent(nextPath)}`);
+    const query = new URLSearchParams({ next: nextPath });
+    if (params.__clerk_ticket) query.set("__clerk_ticket", params.__clerk_ticket);
+    redirect(`/unlock?${query}`);
   }
   const access = await readPageAccess();
   if (access.status === "closed") redirect("/closed");

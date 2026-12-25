@@ -104,15 +104,13 @@ export async function listReceivedEmails(to: string, after = ""): Promise<{
 export async function fetchReceivedAttachments(emailId: string): Promise<ReceivedAttachment[]> {
   const data = await resendGet(`/emails/receiving/${encodeURIComponent(emailId)}/attachments`);
   const record = asRecord(data);
-  const list = Array.isArray(record?.data) ? record.data : Array.isArray(data) ? data : [];
+  const list = Array.isArray(record?.data) ? record.data : Array.isArray(data) ? data : null;
+  if (!list) throw attachmentFailure();
   const saved: ReceivedAttachment[] = [];
   for (const item of list.slice(0, ATTACHMENT_MAX)) {
     const row = asRecord(item);
-    if (!row) continue;
-    const downloadUrl = stringField(row.download_url);
-    if (!downloadUrl) continue;
-    const bytes = await downloadAttachment(downloadUrl);
-    if (!bytes) continue;
+    if (!row) throw attachmentFailure();
+    const bytes = await downloadAttachment(stringField(row.download_url));
     saved.push({
       name: stringField(row.filename) || "Attachment",
       mime: stringField(row.content_type),
@@ -135,19 +133,25 @@ async function resendGet(path: string): Promise<unknown> {
   return response.json() as Promise<unknown>;
 }
 
-async function downloadAttachment(url: string): Promise<Buffer | null> {
+// Leave the message unrecorded so the next webhook delivery or inbox pull retries it.
+function attachmentFailure() {
+  return Object.assign(new Error("Could not download that email attachment"), { status: 502 });
+}
+
+async function downloadAttachment(url: string): Promise<Buffer> {
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
-    return null;
+    throw attachmentFailure();
   }
   const loopback = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
-  if (!(parsed.protocol === "https:" || (loopback && parsed.protocol === "http:"))) return null;
+  if (!(parsed.protocol === "https:" || (loopback && parsed.protocol === "http:"))) throw attachmentFailure();
   const response = await fetch(parsed, { redirect: "error" });
-  if (!response.ok) return null;
+  if (!response.ok) throw attachmentFailure();
   const bytes = Buffer.from(await response.arrayBuffer());
-  return bytes.length > 0 ? bytes : null;
+  if (!bytes.length) throw attachmentFailure();
+  return bytes;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {

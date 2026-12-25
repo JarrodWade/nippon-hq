@@ -1,15 +1,29 @@
 import { readdir, readFile } from "node:fs/promises";
 import pg from "pg";
 
-const url = process.env.DATABASE_URL?.trim() ?? "";
-const files = (await readdir("migrations").catch(() => []))
+import { databaseTarget } from "../src/lib/database-target.ts";
+import { parseProfileEmails } from "../src/lib/allowlist.ts";
+
+const { migrationUrl: url } = databaseTarget(process.env);
+if (process.env.VERCEL_ENV === "production") {
+  if (!url) throw new Error("Missing production DATABASE_URL");
+  if (!parseProfileEmails(process.env.ALLOWED_EMAILS)) throw new Error("Check ALLOWED_EMAILS profile configuration");
+  if (!process.env.CLERK_SECRET_KEY?.trim() || !process.env.CLERK_PUBLISHABLE_KEY?.trim()) {
+    throw new Error("Missing production Clerk configuration");
+  }
+}
+if (process.env.VERCEL_ENV === "preview" && !url) {
+  console.log("Preview has no dedicated database. Skipping migrations.");
+  process.exit(0);
+}
+const files = (await readdir("migrations"))
   .filter((f) => f.endsWith(".sql"))
   .sort();
 if (url === "" || files.length === 0) {
   console.log("migrate: nothing to do");
   process.exit(0);
 }
-const client = new pg.Client({ connectionString: process.env.DATABASE_URL_UNPOOLED?.trim() || url });
+const client = new pg.Client({ connectionString: url });
 await client.connect();
 try {
   await client.query("set lock_timeout = '60s'");

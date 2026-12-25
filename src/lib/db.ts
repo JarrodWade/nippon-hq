@@ -1,9 +1,10 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
+import { databaseTarget } from "./database-target";
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
-const published = (process.env.CURSOR_APP_ID?.trim() ?? "") !== "";
+const { url: databaseUrl, persistent } = databaseTarget(process.env);
 const cache = globalThis as unknown as { dbPool?: pg.Pool; dbLocal?: Promise<PGlite> };
 
 export type Query = <T = Record<string, unknown>>(text: string, params?: unknown[]) => Promise<T[]>;
@@ -13,24 +14,31 @@ function pool(): pg.Pool {
   return cache.dbPool;
 }
 
+const activeQuery = new AsyncLocalStorage<Query>();
+
 export const sql: Query = async <T = Record<string, unknown>>(text: string, params: unknown[] = []) => {
+  const q = activeQuery.getStore();
+  if (q) return q<T>(text, params);
   if (databaseUrl !== "") return (await pool().query(text, params)).rows as T[];
   return (await (await local()).query<T>(text, params)).rows;
 };
 
-/** Inside `run`, use only the query it is given: local PGlite has one connection, so `sql` would wait forever. */
+/** sql and nested transactions join the outer transaction. Let errors propagate to roll it back. */
 export async function transaction<R>(run: (q: Query) => Promise<R>): Promise<R> {
+  const active = activeQuery.getStore();
+  if (active) return run(active);
+  const execute = (q: Query) => activeQuery.run(q, run, q);
   if (databaseUrl === "") {
     const db = await local();
     return (await db.transaction((tx) =>
-      run(async <T>(text: string, params: unknown[] = []) => (await tx.query<T>(text, params)).rows),
+      execute(async <T>(text: string, params: unknown[] = []) => (await tx.query<T>(text, params)).rows),
     )) as R;
   }
   const client = await pool().connect();
   let broken = false;
   try {
     await client.query("begin");
-    const result = await run(async <T>(text: string, params: unknown[] = []) => (await client.query(text, params)).rows as T[]);
+    const result = await execute(async <T>(text: string, params: unknown[] = []) => (await client.query(text, params)).rows as T[]);
     await client.query("commit");
     return result;
   } catch (error) {
@@ -44,10 +52,8 @@ export async function transaction<R>(run: (q: Query) => Promise<R>): Promise<R> 
 }
 
 async function local(): Promise<PGlite> {
-  const building =
-    process.env.npm_lifecycle_event === "build" || process.env.NEXT_PHASE === "phase-production-build";
-  if (published && !building) {
-    throw new Error("DATABASE_URL is not set: declare the database in cursor-app.json and publish again");
+  if (persistent) {
+    throw new Error("A dedicated database is required for this deployment.");
   }
   cache.dbLocal ??= startLocal().catch((error: unknown) => {
     cache.dbLocal = undefined;

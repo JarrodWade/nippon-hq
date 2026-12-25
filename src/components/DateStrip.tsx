@@ -1,15 +1,10 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { formatDayHeading, getCityTheme } from "./city-theme";
+import { useLayoutEffect, useRef } from "react";
 import { dayDate } from "@/lib/trip-day";
+import { formatDayHeading, getCityTheme } from "./city-theme";
 
-function stripBlockHeight(strip: HTMLDivElement | null): number {
-  if (!strip) return 0;
-  const style = getComputedStyle(strip);
-  return strip.offsetHeight + (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
-}
+const weekdayFormat = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" });
 
 export function DateStrip({
   dayCount,
@@ -17,7 +12,7 @@ export function DateStrip({
   cityName,
   plannedDays,
   today,
-  activeDay,
+  visibleDay,
   onPick,
 }: {
   dayCount: number;
@@ -25,136 +20,72 @@ export function DateStrip({
   cityName: string;
   plannedDays: Set<number>;
   today: string;
-  activeDay: number | null;
+  visibleDay: number | null;
   onPick: (day: number) => void;
 }) {
   const stripRef = useRef<HTMLDivElement | null>(null);
-  const anchorRef = useRef<HTMLDivElement | null>(null);
-  const stripHeightRef = useRef(0);
-  const [docked, setDocked] = useState(false);
-  const [stripHeight, setStripHeight] = useState(0);
-  const [dockNode, setDockNode] = useState<HTMLElement | null>(null);
-
-  useLayoutEffect(() => {
-    setDockNode(document.getElementById("date-strip-dock"));
-    return () => {
-      document.documentElement.style.setProperty("--app-strip-h", "0px");
-    };
-  }, []);
-
-  useLayoutEffect(() => {
-    const anchor = anchorRef.current;
-    if (!anchor || dayCount <= 0) return;
-
-    const stickLine = () => {
-      const tabs = document.querySelector("header.app-top-bar nav[aria-label='Primary']");
-      const header = document.querySelector("header.app-top-bar");
-      return tabs?.getBoundingClientRect().bottom ?? header?.getBoundingClientRect().bottom ?? 0;
-    };
-
-    const measure = () => {
-      const height = stripBlockHeight(stripRef.current);
-      // Keep the last good height while the strip is moving into or out of the dock.
-      if (height <= 0) return;
-      if (height !== stripHeightRef.current) {
-        stripHeightRef.current = height;
-        setStripHeight(height);
-      }
-      const root = document.documentElement;
-      const next = `${stripRef.current?.offsetHeight ?? height}px`;
-      if (root.style.getPropertyValue("--app-strip-h") !== next) {
-        root.style.setProperty("--app-strip-h", next);
-      }
-    };
-
-    const syncDock = () => {
-      const anchorTop = anchor.getBoundingClientRect().top;
-      const line = stickLine();
-      setDocked((wasDocked) => {
-        if (!wasDocked && anchorTop <= line + 1) return true;
-        // Leave a little room so a 1px layout settle cannot undock and redock.
-        if (wasDocked && anchorTop > line + 8) return false;
-        return wasDocked;
-      });
-    };
-
-    measure();
-    syncDock();
-    window.addEventListener("scroll", syncDock, { passive: true });
-    window.addEventListener("resize", measure);
-    const observer = new ResizeObserver(() => {
-      measure();
-      syncDock();
-    });
-    if (stripRef.current) observer.observe(stripRef.current);
-    const tabs = document.querySelector("header.app-top-bar nav[aria-label='Primary']");
-    if (tabs) observer.observe(tabs);
-    return () => {
-      window.removeEventListener("scroll", syncDock);
-      window.removeEventListener("resize", measure);
-      observer.disconnect();
-    };
-  }, [dayCount, docked]);
-
-  if (dayCount <= 0) return null;
   const theme = getCityTheme(cityName);
 
-  const strip = (
-    <div
-      ref={stripRef}
-      id="date-strip"
-      data-docked={docked ? "true" : "false"}
-      className={`z-20 flex gap-1.5 overflow-x-auto border-b border-[var(--border)] bg-[var(--bg)] py-1.5 no-scrollbar ${
-        docked ? "px-0" : "-mx-4 px-4"
-      }`}
-      role="tablist"
-      aria-label="Trip days"
-    >
-      {Array.from({ length: dayCount }, (_, i) => i + 1).map((day) => {
-        const heading = formatDayHeading(day, startDate);
-        const date = dayDate(startDate, day);
-        const isToday = date === today;
-        const active = activeDay === day;
-        const weekday = date
-          ? new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" }).format(
-              new Date(`${date}T00:00:00Z`),
-            )
-          : `D${day}`;
-        const dayNum = date ? String(Number(date.slice(8, 10))) : String(day);
-        return (
-          <button
-            key={day}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            aria-label={heading.dateLabel ? `${heading.primary}, ${heading.dateLabel}` : heading.primary}
-            onClick={() => onPick(day)}
-            className={`flex min-h-[56px] min-w-[48px] shrink-0 flex-col items-center justify-center rounded-2xl border px-2 py-1.5 tabular-nums transition active:scale-[0.97] ${
-              active
-                ? "border-black/60 bg-[#FFFFFF] font-bold text-[#000000]"
-                : "border-white/[0.08] bg-[#1C1C1E] text-white"
-            } ${isToday && !active ? "ring-1 ring-[var(--tokyo)]" : ""}`}
-          >
-            <span className={`text-[10px] uppercase ${active ? "font-bold" : "font-semibold text-white/70"}`}>
-              {weekday}
-            </span>
-            <span className="text-sm font-extrabold">{dayNum}</span>
-            <span
-              className="mt-0.5 h-1.5 w-1.5 rounded-full"
-              style={plannedDays.has(day) ? { background: active ? theme.cssVar : "var(--tokyo)" } : undefined}
-              aria-hidden="true"
-            />
-            {isToday ? <span className="sr-only">Today</span> : null}
-          </button>
-        );
-      })}
-    </div>
-  );
+  useLayoutEffect(() => {
+    const strip = stripRef.current;
+    const current = strip?.querySelector<HTMLButtonElement>('[aria-current="location"]');
+    if (!strip || !current) return;
+    if (strip.contains(document.activeElement) && document.activeElement !== current) return;
+
+    const stripRect = strip.getBoundingClientRect();
+    const buttonRect = current.getBoundingClientRect();
+    const leftOverflow = buttonRect.left - stripRect.left - 8;
+    const rightOverflow = buttonRect.right - stripRect.right + 8;
+    if (leftOverflow < 0 || rightOverflow > 0) {
+      strip.scrollBy({ left: leftOverflow < 0 ? leftOverflow : rightOverflow });
+    }
+  }, [visibleDay]);
+
+  if (dayCount <= 0) return null;
 
   return (
-    <div ref={anchorRef} id="date-strip-anchor" className="mt-3">
-      {docked ? <div aria-hidden="true" style={{ height: stripHeight }} /> : null}
-      {docked && dockNode ? createPortal(strip, dockNode) : strip}
+    <div id="date-strip" className="trip-date-strip mt-3 border-b border-[var(--border)] bg-[var(--bg)]">
+      <div
+        ref={stripRef}
+        className="-mx-2 flex gap-1.5 overflow-x-auto px-2 py-1.5 no-scrollbar"
+        role="group"
+        aria-label={`${cityName} itinerary days`}
+      >
+        {Array.from({ length: dayCount }, (_, i) => i + 1).map((day) => {
+          const heading = formatDayHeading(day, startDate);
+          const date = dayDate(startDate, day);
+          const isToday = date === today;
+          const current = visibleDay === day;
+          const weekday = date ? weekdayFormat.format(new Date(`${date}T00:00:00Z`)) : `D${day}`;
+          const dayNum = date ? String(Number(date.slice(8, 10))) : String(day);
+          const label = [heading.primary, heading.dateLabel, isToday ? "Today" : null].filter(Boolean).join(", ");
+          return (
+            <button
+              key={day}
+              type="button"
+              aria-current={current ? "location" : undefined}
+              aria-controls={`day-${day}`}
+              aria-label={label}
+              onClick={() => onPick(day)}
+              className={`flex min-h-12 min-w-12 shrink-0 flex-col items-center justify-center rounded-xl border px-2 py-1 tabular-nums active:scale-[0.97] ${
+                current
+                  ? "border-black/60 bg-white font-bold text-black"
+                  : "border-white/[0.08] bg-[#1C1C1E] text-white"
+              } ${isToday && !current ? "ring-1 ring-inset ring-[var(--tokyo)]" : ""}`}
+            >
+              <span className={`text-[10px] uppercase ${current ? "font-bold" : "font-semibold text-white/70"}`}>
+                {weekday}
+              </span>
+              <span className="text-sm font-extrabold">{dayNum}</span>
+              <span
+                className="mt-0.5 h-1.5 w-1.5 rounded-full"
+                style={plannedDays.has(day) ? { background: current ? theme.cssVar : "var(--tokyo)" } : undefined}
+                aria-hidden="true"
+              />
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

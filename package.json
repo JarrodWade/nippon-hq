@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "env -u DATABASE_URL vitest run",
     "lint": "next lint",
-    "build:check": "next build"
+    "build:check": "next build",
+    "clerk:invite": "node scripts/clerk-invite-setup.ts"
   },
   "dependencies": {
     "@clerk/nextjs": "^7.15.3",

@@ -1,3 +1,5 @@
+import { safeNextPath } from "@/lib/safe-next";
+
 export type ApiErrorBody = {
   error?: string;
   conflict?: boolean;
@@ -36,12 +38,18 @@ async function parseErrorBody(res: Response): Promise<{ message: string; data: A
 
 function redirectToUnlockIfLocked(status: number, message: string) {
   if (typeof window === "undefined") return;
-  if (status === 403 && message === "Closed" && window.location.pathname !== "/closed") {
+  const { pathname, search } = window.location;
+  if (status === 403 && message === "Closed" && pathname !== "/closed") {
     window.location.assign("/closed");
     return;
   }
-  if (status === 401 && window.location.pathname !== "/unlock") {
-    window.location.assign("/unlock");
+  if (status === 401 && (message === "Locked" || message === "Finish your profile first") && pathname !== "/unlock") {
+    if (pathname === "/setup" || pathname.startsWith("/invite/")) {
+      const next = safeNextPath(pathname === "/setup" ? new URLSearchParams(search).get("next") : pathname);
+      window.location.assign(`/unlock?next=${encodeURIComponent(next)}`);
+    } else {
+      window.location.assign("/unlock");
+    }
   }
 }
 

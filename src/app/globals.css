@@ -1,18 +1,19 @@
 @import "tailwindcss";
 
 :root {
-  --app-header-h: 8.1rem;
-  --app-chrome-h: 8.1rem;
+  --app-header-h: calc(max(12px, var(--app-safe-top)) + 3.25rem + 1px);
   --app-toast-h: 0px;
-  --app-strip-h: 0px;
+  --app-safe-bottom: env(safe-area-inset-bottom, 0px);
   --app-safe-top: env(safe-area-inset-top, 0px);
+  --app-safe-left: env(safe-area-inset-left, 0px);
+  --app-safe-right: env(safe-area-inset-right, 0px);
   --bg: #000000;
-  --surface: #1e2128;
-  --surface-elevated: #252932;
-  --ink: #f4f4f5;
-  --ink-muted: #9ca3af;
-  --border: #2e333e;
-  --border-strong: #434a59;
+  --surface: #181818;
+  --surface-elevated: #222222;
+  --ink: #f5f5f7;
+  --ink-muted: #a1a1aa;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
   --tokyo: #f05a46;
   --kyoto: #9478cf;
   --osaka: #4a98e0;
@@ -49,26 +50,42 @@ body {
   overscroll-behavior-y: none;
 }
 
-html {
-  scroll-padding-top: calc(var(--app-header-h) + var(--app-toast-h) + var(--app-strip-h));
+html:has(.trip-shell) {
+  scroll-padding-top: calc(var(--app-header-h) + var(--app-toast-h));
+}
+
+.trip-shell {
+  --trip-tabs-offset: calc(3.25rem + 1px + var(--app-safe-bottom));
+}
+
+.trip-shell:has(.chat-layout[data-keyboard-open]) {
+  --trip-tabs-offset: 0px;
+}
+
+.trip-shell:has(.chat-layout[data-keyboard-open]) .trip-bottom-tabs {
+  visibility: hidden;
 }
 
 #app-scroll {
-  scroll-padding-top: 0;
-  scroll-snap-type: y proximity;
+  padding-bottom: var(--trip-tabs-offset);
 }
 
-#app-scroll [data-snap-start] {
-  scroll-snap-align: start;
-  scroll-margin-top: calc(var(--app-header-h) + var(--app-toast-h) + var(--app-strip-h));
+.trip-date-strip {
+  position: sticky;
+  top: calc(var(--app-header-h) + var(--app-toast-h));
+  z-index: 25;
 }
 
-#date-strip-dock:empty {
-  display: none;
+.chat-content {
+  padding-bottom: calc(var(--chat-composer-h) + var(--chat-keyboard-offset) + 0.75rem);
 }
 
-#date-strip-dock {
-  overflow: visible;
+.chat-composer {
+  bottom: max(var(--trip-tabs-offset), var(--chat-keyboard-offset));
+}
+
+.chat-layout[data-keyboard-open] .chat-composer {
+  padding-bottom: 0;
 }
 
 button,
@@ -119,7 +136,7 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
 }
 
 .safe-bottom {
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: var(--app-safe-bottom);
 }
 
 .app-status-fill {
@@ -187,6 +204,7 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
 }
 
 .collapse-panel > div {
+  min-height: 0;
   overflow: hidden;
 }
 

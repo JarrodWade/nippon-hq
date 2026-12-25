@@ -1,4 +1,3 @@
-import { setSessionMember } from "@/lib/auth";
 import { meBodySchema } from "@/lib/contract";
 import { error, json, readJson, withSession } from "@/lib/http";
 import { sql } from "@/lib/db";
@@ -14,7 +13,6 @@ export async function POST(request: Request) {
     if (!session.member || session.member.id !== rows[0].id) {
       return error("Sign in as that person to use this name", 403);
     }
-    await setSessionMember(session.tokenHash, rows[0].id);
     return json({ me: rows[0] });
   });
 }
