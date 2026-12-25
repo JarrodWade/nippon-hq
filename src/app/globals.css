@@ -10,10 +10,17 @@
   --bg: #000000;
   --surface: #181818;
   --surface-elevated: #222222;
+  --surface-input: #0f0f10;
+  --surface-pill: #3f3f42;
+  --sheet-bg: #141414;
+  --nav-bg: rgba(14, 14, 16, 0.95);
+  --header-bg: rgba(0, 0, 0, 0.92);
   --ink: #f5f5f7;
+  --ink-secondary: #d4d4d8;
   --ink-muted: #a1a1aa;
   --border: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.16);
+  --track-line: rgba(255, 255, 255, 0.14);
   --tokyo: #f05a46;
   --kyoto: #9478cf;
   --osaka: #4a98e0;
@@ -30,6 +37,31 @@
   --success: #4ade80;
   --success-bg: #152b20;
   color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #f2f2f7;
+  --surface: #ffffff;
+  --surface-elevated: #e5e5ea;
+  --surface-input: #f5f5f7;
+  --surface-pill: #ffffff;
+  --sheet-bg: #f2f2f7;
+  --nav-bg: rgba(249, 249, 251, 0.94);
+  --header-bg: rgba(242, 242, 247, 0.92);
+  --ink: #141416;
+  --ink-secondary: #3f3f46;
+  --ink-muted: #6e6e73;
+  --border: rgba(0, 0, 0, 0.09);
+  --border-strong: rgba(0, 0, 0, 0.18);
+  --track-line: rgba(0, 0, 0, 0.14);
+  --amber-bg: #fef3c7;
+  --amber-ink: #b45309;
+  --amber-border: #fcd34d;
+  --danger: #dc2626;
+  --danger-bg: #fef2f2;
+  --success: #16a34a;
+  --success-bg: #f0fdf4;
+  color-scheme: light;
 }
 
 @layer base {
@@ -237,6 +269,16 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
 
 .shinkansen-dash {
   animation: shinkansen-dash 1.45s linear infinite;
+}
+
+.dark-asset-blend {
+  mix-blend-mode: lighten;
+}
+
+:root[data-theme="light"] .dark-asset-blend {
+  mix-blend-mode: multiply;
+  filter: invert(1);
+  opacity: 0.72;
 }
 
 @keyframes sheet-fade {

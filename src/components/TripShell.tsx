@@ -7,7 +7,7 @@ import { useParams, usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Member, Trip } from "@/lib/contract";
 import { apiJson } from "./api";
-import { deriveTripDateRange, formatWhen, monthLabel, tripDateLabel } from "./city-theme";
+import { deriveTripDateRange, formatWhen, getCityTheme, monthLabel, tripDateLabel } from "./city-theme";
 import { FormActions, FormGroup, FormInput, FormRow, iosField } from "./FormBits";
 import { HistorySheet } from "./HistorySheet";
 import { MemberAvatar } from "./MemberAvatar";
@@ -54,7 +54,7 @@ function HeaderPetals() {
           <img
             src="/images/icon-petal.png"
             alt=""
-            className="w-3.5 h-3.5 mix-blend-lighten opacity-30 pointer-events-none select-none"
+            className="dark-asset-blend pointer-events-none h-3.5 w-3.5 select-none opacity-30"
             style={{ transform: `rotate(${petal.tilt}deg)` }}
           />
         </span>
@@ -397,7 +397,21 @@ function TripEditorModal() {
               onChange={(e) => setWindowNote(e.target.value)}
             />
           </FormRow>
-          <DateRangeField id="trip-dates" label="Trip dates" {...dates} onChange={setDates} />
+          <DateRangeField
+            id="trip-dates"
+            label="Trip dates"
+            {...dates}
+            otherRanges={(bootstrap?.cities ?? [])
+              .filter((row) => Boolean(row.startDate))
+              .map((row) => ({
+                id: row.id,
+                label: row.name,
+                start: row.startDate!,
+                end: row.endDate ?? row.startDate!,
+                colorVar: getCityTheme(row.name).cssVar,
+              }))}
+            onChange={setDates}
+          />
         </FormGroup>
 
         <FormActions saving={saving} />
@@ -451,10 +465,10 @@ export function TripShell({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <div className="trip-shell flex min-h-dvh flex-col bg-[#000000] text-[var(--ink)]">
+    <div className="trip-shell flex min-h-dvh flex-col bg-[var(--bg)] text-[var(--ink)]">
       <header
         ref={headerRef}
-        className="app-top-bar shrink-0 border-b border-white/[0.08] bg-[#000000]"
+        className="app-top-bar shrink-0 border-b border-[var(--border)] bg-[var(--bg)]"
       >
         <div className="mx-auto max-w-lg safe-x">
           <div className="relative flex min-h-13 items-center gap-2">
@@ -493,7 +507,7 @@ export function TripShell({ children }: { children: ReactNode }) {
 
             <Link
               href={profileLink}
-              className="relative inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-[#1C1C1E] p-2 text-sm font-semibold text-[var(--ink)] active:scale-95"
+              className="relative inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-2 text-sm font-semibold text-[var(--ink)] active:scale-95"
               aria-label="My profile"
             >
               <MemberAvatar id={me?.id} name={me?.name} photoUrl={me?.photoUrl} size={28} />
@@ -551,7 +565,7 @@ export function TripShell({ children }: { children: ReactNode }) {
         </div>
       </div>
 
-      <nav aria-label="Primary" className="trip-bottom-tabs fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.1] bg-[#141416]/95 backdrop-blur-md safe-bottom">
+      <nav aria-label="Primary" className="trip-bottom-tabs fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border)] bg-[var(--nav-bg)] backdrop-blur-md safe-bottom">
         <div className="mx-auto grid max-w-lg grid-cols-3 gap-1 safe-x">
           {tabs.map((tab) => {
             const active = tab === activeTab;
@@ -562,7 +576,7 @@ export function TripShell({ children }: { children: ReactNode }) {
                 href={tab.href}
                 aria-current={active ? "page" : undefined}
                 className={`relative flex min-h-13 flex-col items-center justify-center gap-0.5 rounded-lg px-2 text-[11px] font-semibold focus-visible:outline-offset-[-2px] ${
-                  active ? "text-[#ff7865]" : "text-[var(--ink-muted)] hover:text-white"
+                  active ? "text-[var(--tokyo)]" : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
                 }`}
               >
                 <tab.icon className="h-5 w-5" />

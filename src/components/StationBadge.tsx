@@ -253,7 +253,7 @@ export function ModalSheet({
 
   return (
     <div
-      className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/65 backdrop-blur-sm sm:items-center sm:p-4"
+      className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-sm sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
@@ -266,12 +266,12 @@ export function ModalSheet({
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className="sheet-panel max-h-[min(94dvh,calc(100dvh-env(safe-area-inset-top,0px)-12px))] w-full max-w-lg overflow-y-auto rounded-t-[28px] border-t border-white/[0.1] bg-[#141414] shadow-2xl focus:outline-none sm:rounded-[28px] sm:border"
+        className="sheet-panel max-h-[min(94dvh,calc(100dvh-env(safe-area-inset-top,0px)-12px))] w-full max-w-lg overflow-y-auto rounded-t-[28px] border-t border-[var(--border)] bg-[var(--sheet-bg)] shadow-2xl focus:outline-none sm:rounded-[28px] sm:border"
         style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
       >
-        <div className="sticky top-0 z-10 rounded-t-[28px] border-b border-white/[0.08] bg-[#141414]/95 backdrop-blur-md">
+        <div className="sticky top-0 z-10 rounded-t-[28px] border-b border-[var(--border)] bg-[var(--sheet-bg)]/95 backdrop-blur-md">
           <div className="flex justify-center pt-2.5 pb-1 sm:hidden" aria-hidden="true">
-            <span className="h-1 w-9 rounded-full bg-white/20" />
+            <span className="h-1 w-9 rounded-full bg-[var(--border-strong)]" />
           </div>
           <div className="flex items-center justify-between gap-3 px-5 py-3">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -290,7 +290,7 @@ export function ModalSheet({
                 type="button"
                 onClick={onClose}
                 aria-label="Close"
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-[var(--ink)] active:scale-95"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--surface-elevated)] text-[var(--ink)] active:scale-95"
               >
                 <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
                   <path d="M6 6l12 12M18 6L6 18" />

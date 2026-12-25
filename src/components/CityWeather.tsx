@@ -77,7 +77,15 @@ export function useCityForecast(cityId: string) {
   return { entry, ready };
 }
 
-export function CityWeather({ cityId, cities }: { cityId: string; cities: City[] }) {
+export function CityWeather({
+  cityId,
+  cities,
+  accentVar,
+}: {
+  cityId: string;
+  cities: City[];
+  accentVar?: string;
+}) {
   const { entry, ready } = useCityForecast(cityId);
   const { unit, toggle } = useTemperatureUnit();
   const [here, setHere] = useState<WeatherCity | null>(null);
@@ -121,9 +129,17 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
   return (
     <section
       aria-label="Weather"
-      className="relative mt-3 min-h-20 overflow-hidden rounded-2xl bg-[#1C1C1E] px-3 py-2 tabular-nums [--ink:#fff] [--ink-muted:#c8c8ce] [--surface:#2c2c2e] [--border:#ffffff14]"
+      className="relative mt-3 min-h-20 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 tabular-nums"
+      style={
+        accentVar
+          ? {
+              borderTopWidth: 2,
+              borderTopColor: `color-mix(in srgb, ${accentVar} 70%, transparent)`,
+            }
+          : undefined
+      }
     >
-      <img src="/images/icon-fuji.png" alt="Mount Fuji" className="absolute right-0 bottom-0 w-48 h-auto mix-blend-lighten opacity-90 pointer-events-none select-none" />
+      <img src="/images/icon-fuji.png" alt="Mount Fuji" className="dark-asset-blend pointer-events-none absolute right-0 bottom-0 h-auto w-48 select-none opacity-90" />
       {!ready && !shown ? (
         <div className="relative h-11 animate-pulse rounded-xl bg-[var(--surface)]" aria-busy="true" />
       ) : shown ? (

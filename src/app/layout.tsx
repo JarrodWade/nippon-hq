@@ -32,8 +32,14 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "try{var t=localStorage.getItem('nippon-hq:theme')==='light'?'light':'dark';document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name=\"theme-color\"]');if(m)m.setAttribute('content',t==='light'?'#f2f2f7':'#000000');}catch(e){}",
+          }}
+        />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta property="og:title" content="Nippon HQ" />
         <meta property="og:image" content="/og.jpg" />

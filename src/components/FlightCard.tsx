@@ -2,6 +2,7 @@
 
 import type { Flight, Member } from "@/lib/contract";
 import { assignedNames } from "@/lib/flight-people";
+import { flagForAirportPlace } from "@/lib/flags";
 import { flightRouteTitle, parseFlightPlace, parseFlightWhen } from "@/lib/flight-display";
 import { DocumentThumbs } from "./DocumentAttach";
 import { MemberAvatar } from "./MemberAvatar";
@@ -24,9 +25,14 @@ function PlaceColumn({
   const parsed = parseFlightPlace(place);
   const clock = parseFlightWhen(when);
   const lead = parsed.code || parsed.city || place;
+  const flag = flagForAirportPlace(place);
   return (
     <div className={`min-w-0 ${align === "right" ? "text-right" : ""}`}>
-      <p className="text-[22px] font-extrabold tracking-tight text-[var(--ink)]">{lead}</p>
+      <p className="inline-flex items-center gap-1 text-[22px] font-extrabold tracking-tight text-[var(--ink)]">
+        {align === "left" && flag ? <span className="text-[17px]" aria-hidden="true">{flag}</span> : null}
+        <span>{lead}</span>
+        {align === "right" && flag ? <span className="text-[17px]" aria-hidden="true">{flag}</span> : null}
+      </p>
       {parsed.code && parsed.city ? (
         <p className="truncate text-xs font-semibold text-[var(--ink-muted)]">{parsed.city}</p>
       ) : null}

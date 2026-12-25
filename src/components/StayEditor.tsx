@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { City, Stay, TripDocument } from "@/lib/contract";
 import { monthHintDate } from "@/lib/date-range";
 import { googleMapsSearchUrl } from "@/lib/places/links";
-import { cityPickerLabel } from "./city-theme";
+import { cityPickerLabel, getCityTheme } from "./city-theme";
 import { apiJson } from "./api";
 import { DateRangeField } from "./DateRangeField";
 import { DocumentAttach, firstImageId } from "./DocumentAttach";
@@ -248,6 +248,15 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
             startLabel="Check-in"
             endLabel="Check-out"
             hintDate={city?.startDate ?? bootstrap?.trip.startDate ?? monthHintDate(bootstrap?.trip.month)}
+            otherRanges={cities
+              .filter((row) => Boolean(row.startDate))
+              .map((row) => ({
+                id: row.id,
+                label: row.name,
+                start: row.startDate!,
+                end: row.endDate ?? row.startDate!,
+                colorVar: getCityTheme(row.name).cssVar,
+              }))}
             onChange={({ start, end }) => {
               setCheckIn(start);
               setCheckOut(end);

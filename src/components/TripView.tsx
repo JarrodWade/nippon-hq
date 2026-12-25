@@ -13,8 +13,9 @@ import {
   formatDayTrainLeg,
   type DayItem,
 } from "@/lib/day-items";
-import { formatDurationMinutes } from "@/lib/duration";
-import { flightDurationMinutes } from "@/lib/flight-display";
+import { clockMinutes, formatDurationMinutes } from "@/lib/duration";
+import { flagForAirportPlace } from "@/lib/flags";
+import { flightDurationMinutes, parseFlightPlace } from "@/lib/flight-display";
 import { googleMapsSearchUrl } from "@/lib/places/links";
 import { trainDurationMinutes } from "@/lib/train-display";
 import { cityForDate, dayDate, nearestCity, stayOnDay, todayForTrip } from "@/lib/trip-day";
@@ -52,6 +53,7 @@ import { JapanStationBadge, ShinkansenIcon, ShinkansenProgressBar } from "./icon
 import { ModalSheet, SafeLinkedText } from "./StationBadge";
 import { BedIcon, CategoryIcon, PinIcon, PlaneIcon, PlusIcon, SectionLabel, TrainIcon } from "./TripIcons";
 import { StayEditor, type StayEditorState } from "./StayEditor";
+import { TaxiCardSheet, type TaxiTarget } from "./TaxiCardSheet";
 import { CategoryBubbles, type CategoryBubbleId } from "./CategoryBubbles";
 import { preferredScrollBehavior } from "./scroll-behavior";
 import { SafariHomeScreenHint } from "./TripShell";
@@ -174,10 +176,12 @@ function IdeaRow({
   idea,
   city,
   onOpen,
+  onTaxi,
 }: {
   idea: Idea;
   city: City | null;
   onOpen: () => void;
+  onTaxi?: () => void;
 }) {
   const mapHref = safeHttpUrl(idea.mapUrl);
   const linkHref = safeHttpUrl(idea.url);
@@ -232,6 +236,15 @@ function IdeaRow({
             Ticket
           </a>
         ) : null}
+        {onTaxi ? (
+          <button
+            type="button"
+            onClick={onTaxi}
+            className="inline-flex min-h-[44px] items-center rounded-full px-2 text-xs font-semibold text-[var(--ink-secondary)]"
+          >
+            🚕 Taxi
+          </button>
+        ) : null}
       </div>
       <DocumentThumbs documents={idea.documents ?? []} />
     </article>
@@ -245,6 +258,7 @@ function DayHotelLine({
   transfer,
   colorVar,
   time,
+  onTaxi,
 }: {
   stay: Stay;
   leaving: boolean;
@@ -252,10 +266,23 @@ function DayHotelLine({
   transfer: boolean;
   colorVar?: string;
   time?: string | null;
+  onTaxi?: () => void;
 }) {
   const station = (
-    <span aria-hidden="true" className="shrink-0">
-      <JapanStationBadge code="G" size={18} />
+    <span className="inline-flex shrink-0 items-center gap-1.5">
+      {onTaxi ? (
+        <button
+          type="button"
+          onClick={onTaxi}
+          aria-label={`Show taxi card for ${stay.name}`}
+          className="inline-flex min-h-[28px] items-center rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-2 text-[11px] font-semibold text-[var(--ink)]"
+        >
+          🚕 Taxi
+        </button>
+      ) : null}
+      <span aria-hidden="true" className="shrink-0">
+        <JapanStationBadge code="G" size={18} />
+      </span>
     </span>
   );
   const clock = formatDayClock(time);
@@ -412,6 +439,7 @@ function DayItemRow({
   onFlight,
   onTrain,
   onIdea,
+  onTaxi,
 }: {
   item: DayItem;
   next: DayItem | undefined;
@@ -422,6 +450,7 @@ function DayItemRow({
   onFlight: (flight: Flight) => void;
   onTrain: (train: Train) => void;
   onIdea: (idea: Idea) => void;
+  onTaxi: (target: TaxiTarget) => void;
 }) {
   if (item.kind === "stay") {
     return (
@@ -432,6 +461,14 @@ function DayItemRow({
         transfer={transfer}
         colorVar={colorVar}
         time={item.time}
+        onTaxi={() =>
+          onTaxi({
+            name: item.stay.name,
+            subtitle: city.name,
+            notes: item.stay.notes || undefined,
+            mapUrl: item.stay.mapUrl,
+          })
+        }
       />
     );
   }
@@ -471,6 +508,14 @@ function DayItemRow({
           if (!requireMember()) return;
           onIdea(item.idea);
         }}
+        onTaxi={() =>
+          onTaxi({
+            name: item.idea.title,
+            subtitle: [item.idea.area, city.name].filter(Boolean).join(" · ") || undefined,
+            notes: item.idea.notes || undefined,
+            mapUrl: item.idea.mapUrl,
+          })
+        }
       />
       {nextIdea ? (
         <HopLine
@@ -562,6 +607,7 @@ export function TripView() {
   const [ideaEditor, setIdeaEditor] = useState<IdeaEditorState>({ open: false });
   const [flightEditor, setFlightEditor] = useState<FlightEditorState>({ open: false });
   const [trainEditor, setTrainEditor] = useState<TrainEditorState>({ open: false });
+  const [taxiTarget, setTaxiTarget] = useState<TaxiTarget | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [unmatchedOpen, setUnmatchedOpen] = useState(false);
   const reviewPrompted = useRef(false);
@@ -729,6 +775,29 @@ export function TripView() {
   const tonightStay = selectedCity
     ? stayOnDay(cityStays, selectedCity.id, today && cityForDate(cities, today)?.id === selectedCity.id ? today : selectedCity.startDate)
     : null;
+  const quickStay = tonightStay ?? cityStays[0] ?? null;
+  const nextTransit = (() => {
+    if (!selectedCity) return null;
+    const cityNameLower = selectedCity.name.trim().toLowerCase();
+    const matchedFlight = flights.find((f) => {
+      const from = parseFlightPlace(f.fromPlace);
+      const to = parseFlightPlace(f.toPlace);
+      return (
+        from.city.toLowerCase().includes(cityNameLower) ||
+        to.city.toLowerCase().includes(cityNameLower) ||
+        f.fromPlace.toLowerCase().includes(cityNameLower) ||
+        f.toPlace.toLowerCase().includes(cityNameLower)
+      );
+    }) ?? flights[0] ?? null;
+    const matchedTrain = trains.find(
+      (t) =>
+        t.origin.toLowerCase().includes(cityNameLower) ||
+        t.destination.toLowerCase().includes(cityNameLower),
+    ) ?? trains[0] ?? null;
+    if (matchedFlight) return { kind: "flight" as const, flight: matchedFlight };
+    if (matchedTrain) return { kind: "train" as const, train: matchedTrain };
+    return null;
+  })();
 
   const readyToJump = Boolean(bootstrap);
   useEffect(() => {
@@ -865,6 +934,14 @@ export function TripView() {
                   if (!requireMember()) return;
                   setIdeaEditor({ open: true, idea });
                 }}
+                onTaxi={() =>
+                  setTaxiTarget({
+                    name: idea.title,
+                    subtitle: [idea.area, selectedCity?.name].filter(Boolean).join(" · ") || undefined,
+                    notes: idea.notes || undefined,
+                    mapUrl: idea.mapUrl,
+                  })
+                }
               />
             ))}
           </div>
@@ -873,7 +950,18 @@ export function TripView() {
     ) : null;
 
   return (
-    <main className="flex-1 safe-x pt-4 pb-10">
+    <main className="relative flex-1 safe-x pt-4 pb-10 overflow-x-clip">
+      {/* Ambient city-color glow wash */}
+      {theme && !wholeTrip ? (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-56"
+          style={{
+            background: `radial-gradient(ellipse 85% 75% at 50% 0%, color-mix(in srgb, ${theme.cssVar} 14%, transparent) 0%, transparent 72%)`,
+          }}
+        />
+      ) : null}
+      <div className="relative">
       <SafariHomeScreenHint />
 
       {loading && !bootstrap ? (
@@ -904,13 +992,13 @@ export function TripView() {
                     onClick={() => selectCity(city.id)}
                     aria-pressed={active}
                     className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-2xl border px-2.5 py-1.5 text-left ${
-                      active ? "border-[#FF453A]/40 bg-[#FF453A]/15 text-white" : "border-white/[0.08] bg-[#1C1C1E] text-[var(--ink)]"
+                      active ? "border-[var(--tokyo)]/45 bg-[var(--tokyo)]/15 text-[var(--ink)]" : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
                     }`}
                   >
                     <CityPhoto name={city.name} size={32} />
                     <span className="flex flex-col">
                     <span className="text-sm font-bold tracking-tight">{city.name}</span>
-                    <span className={`text-[11px] tabular-nums ${active ? "text-white/85" : "text-[var(--ink-muted)]"}`}>
+                    <span className={`text-[11px] tabular-nums ${active ? "text-[var(--ink-secondary)]" : "text-[var(--ink-muted)]"}`}>
                       {dates ?? cityPickerLabel(city, cities)}
                     </span>
                     </span>
@@ -925,17 +1013,17 @@ export function TripView() {
                   if (!requireMember()) return;
                   setCityEditor({ open: true, mode: "create" });
                 }}
-                className="group inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-white/[0.09] bg-[#1C1C1E] px-3.5 text-sm font-bold tracking-tight text-white transition-colors hover:bg-[#2C2C2E]"
+                className="group inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-sm font-bold tracking-tight text-[var(--ink)] transition-colors hover:bg-[var(--surface-elevated)]"
               >
-                <PlusIcon className="h-4 w-4 text-white/85" />
+                <PlusIcon className="h-4 w-4 text-[var(--ink-secondary)]" />
                 Add city
               </button>
               <button
                 type="button"
                 onClick={() => router.push(`/trips/${tripId}/trains`)}
-                className="group inline-flex min-h-[44px] items-center gap-2 rounded-full border border-white/[0.09] bg-[#1C1C1E] px-3.5 text-sm font-bold tracking-tight text-white transition-colors hover:bg-[#2C2C2E]"
+                className="group inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-sm font-bold tracking-tight text-[var(--ink)] transition-colors hover:bg-[var(--surface-elevated)]"
               >
-                <img src="/images/icon-trains.png" alt="Trains" className="w-14 h-8 object-contain mix-blend-lighten group-hover:translate-x-0.5 transition-transform select-none pointer-events-none" />
+                <img src="/images/icon-trains.png" alt="Trains" className="dark-asset-blend pointer-events-none h-8 w-14 select-none object-contain transition-transform group-hover:translate-x-0.5" />
                 Trains
               </button>
             </div>
@@ -1022,7 +1110,7 @@ export function TripView() {
                 </p>
               ) : null}
 
-              <CityWeather cityId={selectedCity.id} cities={cities} />
+              <CityWeather cityId={selectedCity.id} cities={cities} accentVar={theme?.cssVar} />
               <DateStrip
                 dayCount={dayCount}
                 startDate={selectedCity.startDate}
@@ -1033,11 +1121,89 @@ export function TripView() {
                 onPick={pickDay}
               />
 
-              {tonightStay ? (
-                <p className="mt-3 flex items-center gap-1.5 text-sm font-semibold text-[var(--ink)]">
-                  <BedIcon className="h-4 w-4 text-[var(--ink-muted)]" />
-                  Tonight: {tonightStay.name}
-                </p>
+              {/* Quick-Glance Check-in / Next Departure Strip */}
+              {quickStay || nextTransit ? (
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  {quickStay ? (
+                    <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5">
+                      <div className="min-w-0">
+                        <p className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                          <BedIcon className="h-3 w-3" />
+                          <span>{tonightStay ? "Tonight" : "Stay"}</span>
+                        </p>
+                        <p className="mt-0.5 truncate text-sm font-bold text-[var(--ink)]">{quickStay.name}</p>
+                        {quickStay.checkInTime ? (
+                          <p className="text-[11px] tabular-nums text-[var(--ink-muted)]">
+                            Check-in {formatDayClock(quickStay.checkInTime)}
+                          </p>
+                        ) : null}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTaxiTarget({
+                            name: quickStay.name,
+                            subtitle: selectedCity.name,
+                            notes: quickStay.notes || undefined,
+                            mapUrl: quickStay.mapUrl,
+                          })
+                        }
+                        className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 text-xs font-bold text-[var(--ink)] active:scale-95"
+                      >
+                        <span aria-hidden="true">🚕</span>
+                        <span>Taxi</span>
+                      </button>
+                    </div>
+                  ) : null}
+
+                  {nextTransit ? (
+                    <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5">
+                      <div className="min-w-0">
+                        <p className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                          {nextTransit.kind === "flight" ? <PlaneIcon className="h-3 w-3" /> : <TrainIcon className="h-3 w-3" />}
+                          <span>{nextTransit.kind === "flight" ? "Next Flight" : "Next Train"}</span>
+                        </p>
+                        {nextTransit.kind === "flight" ? (
+                          <p className="mt-0.5 truncate text-sm font-bold text-[var(--ink)]">
+                            {flagForAirportPlace(nextTransit.flight.fromPlace) ?? ""}{" "}
+                            {parseFlightPlace(nextTransit.flight.fromPlace).code || nextTransit.flight.fromPlace} →{" "}
+                            {parseFlightPlace(nextTransit.flight.toPlace).code || nextTransit.flight.toPlace}{" "}
+                            {flagForAirportPlace(nextTransit.flight.toPlace) ?? ""}
+                          </p>
+                        ) : (
+                          <p className="mt-0.5 truncate text-sm font-bold text-[var(--ink)]">
+                            {nextTransit.train.origin} → {nextTransit.train.destination}
+                          </p>
+                        )}
+                        <p className="text-[11px] tabular-nums text-[var(--ink-muted)]">
+                          {nextTransit.kind === "flight"
+                            ? flightDayCode(nextTransit.flight)
+                            : [nextTransit.train.trainName, nextTransit.train.departTime].filter(Boolean).join(" · ") || "Transit"}
+                        </p>
+                      </div>
+                      {(nextTransit.kind === "flight" ? nextTransit.flight.confirmation : nextTransit.train.confirmation) ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const code =
+                              nextTransit.kind === "flight"
+                                ? nextTransit.flight.confirmation
+                                : nextTransit.train.confirmation;
+                            void navigator.clipboard
+                              ?.writeText(code)
+                              .then(() => showToast(`Copied ${code}`))
+                              .catch(() => showToast("Could not copy confirmation", { tone: "error" }));
+                          }}
+                          className="min-h-[36px] shrink-0 rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2.5 font-mono text-[11px] font-bold text-[var(--ink)] active:scale-95"
+                        >
+                          {nextTransit.kind === "flight"
+                            ? nextTransit.flight.confirmation
+                            : nextTransit.train.confirmation}
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
               ) : null}
 
               <div id="days-section" ref={daysRef} className="mt-5">
@@ -1079,7 +1245,7 @@ export function TripView() {
                           key={n}
                           id={`day-${n}`}
                           data-trip-day={n}
-                          className={`rounded-2xl border border-white/[0.09] bg-[#1C1C1E] p-4 transition-transform active:scale-[0.99] [--ink:#fff] [--ink-muted:#b9b9c0] [--surface:#1c1c1e] [--surface-elevated:#2c2c2e] [--bg:#1c1c1e] [--border:#ffffff14] [--osaka:#64b5ff] ${
+                          className={`rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 transition-transform active:scale-[0.99] ${
                             visibleDay === n || date === today ? "ring-1 ring-[var(--tokyo)]" : ""
                           }`}
                         >
@@ -1122,14 +1288,44 @@ export function TripView() {
                           </button>
                           <CollapsePanel id={`day-panel-${n}`} open={open}>
                             {items.length > 0 ? (
-                              <div className="mt-3 space-y-2 border-t border-white/[0.06] pt-2.5">
+                              <div className="relative mt-3 border-t border-[var(--border)] pt-3">
+                                <div
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute bottom-4 left-[7px] top-5 w-[2px] rounded-full"
+                                  style={{
+                                    background: theme
+                                      ? `color-mix(in srgb, ${theme.cssVar} 35%, var(--border-strong))`
+                                      : "var(--border-strong)",
+                                  }}
+                                />
+                                <div className="space-y-2.5">
                                 {items.map((item, index) => {
                                   const next = items[index + 1];
                                   const showMaps = Boolean(next) && !(item.kind === "idea" && next?.kind === "idea");
                                   const from = dayStopQueries(item, selectedCity);
                                   const to = next ? dayStopQueries(next, selectedCity) : null;
+                                  const curMin = item.time ? clockMinutes(item.time) : null;
+                                  const nextMin = next?.time ? clockMinutes(next.time) : null;
+                                  const gapMinutes =
+                                    curMin !== null && nextMin !== null && nextMin > curMin
+                                      ? nextMin - curMin
+                                      : null;
+                                  const showBuffer = gapMinutes !== null && gapMinutes >= 15 && gapMinutes <= 360;
+                                  const nodeColor =
+                                    item.kind === "flight"
+                                      ? "var(--osaka)"
+                                      : item.kind === "train"
+                                        ? "var(--rail-teal)"
+                                        : item.kind === "stay"
+                                          ? "var(--rail-amber)"
+                                          : theme?.cssVar ?? "var(--tokyo)";
                                   return (
-                                    <div key={item.id}>
+                                    <div key={item.id} className="relative pl-6">
+                                      <span
+                                        aria-hidden="true"
+                                        className="absolute left-[3px] top-4 h-2.5 w-2.5 rounded-full ring-2 ring-[var(--surface)]"
+                                        style={{ background: nodeColor }}
+                                      />
                                       <DayItemRow
                                         item={item}
                                         next={next}
@@ -1140,11 +1336,22 @@ export function TripView() {
                                         onFlight={(flight) => setFlightEditor({ open: true, flight })}
                                         onTrain={(train) => setTrainEditor({ open: true, train })}
                                         onIdea={(idea) => setIdeaEditor({ open: true, idea })}
+                                        onTaxi={(target) => setTaxiTarget(target)}
                                       />
-                                      {showMaps && to ? <MapsDirLink from={from.leave} to={to.arrive} toLabel={to.label} /> : null}
+                                      {showBuffer || (showMaps && to) ? (
+                                        <div className="mt-1 flex flex-wrap items-center gap-2">
+                                          {showBuffer && gapMinutes !== null ? (
+                                            <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-input)] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[var(--ink-muted)]">
+                                              {formatDurationMinutes(gapMinutes)} window
+                                            </span>
+                                          ) : null}
+                                          {showMaps && to ? <MapsDirLink from={from.leave} to={to.arrive} toLabel={to.label} /> : null}
+                                        </div>
+                                      ) : null}
                                     </div>
                                   );
                                 })}
+                                </div>
                               </div>
                             ) : null}
                           </CollapsePanel>
@@ -1203,6 +1410,7 @@ export function TripView() {
       <IdeaEditor state={ideaEditor} cities={cities} onClose={() => setIdeaEditor({ open: false })} />
       <FlightEditor state={flightEditor} onClose={() => setFlightEditor({ open: false })} />
       <TrainEditor state={trainEditor} onClose={() => setTrainEditor({ open: false })} />
+      <TaxiCardSheet open={Boolean(taxiTarget)} target={taxiTarget} onClose={() => setTaxiTarget(null)} />
       <UnmatchedMailSheet
         open={unmatchedOpen}
         mail={unmatchedMail}
@@ -1278,6 +1486,7 @@ export function TripView() {
           </button>
         </div>
       </ModalSheet>
+      </div>
     </main>
   );
 }
