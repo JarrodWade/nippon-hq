@@ -82,7 +82,10 @@ export function FlightCard({
               {flight.travelers.trim() || "Everyone"}
             </span>
           ) : (
-            people.map((name) => <MemberAvatar key={name} name={name} size={22} />)
+            people.map((name) => {
+              const member = members.find((row) => row.name === name);
+              return <MemberAvatar key={name} id={member?.id} name={name} photoUrl={member?.photoUrl} size={22} />;
+            })
           )}
         </div>
       </div>

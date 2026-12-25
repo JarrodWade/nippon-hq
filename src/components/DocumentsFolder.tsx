@@ -1,11 +1,13 @@
 "use client";
 
+import { usePathname, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import type { TripFolderDocument } from "@/lib/contract";
 import { documentTypeLabel } from "@/lib/documents";
 import { apiJson } from "./api";
 import { KabukiYoooPeek } from "./icons/JapanUIElements";
 import { isKeptDocumentFile, prepareTripPhoto } from "./photo";
+import { currentAppPath, profileHref } from "./profile-return";
 import { ModalSheet } from "./StationBadge";
 import { FolderIcon, PlusIcon, SectionLabel } from "./TripIcons";
 import { useTrip } from "./TripProvider";
@@ -163,6 +165,8 @@ function AddDocumentsSheet({
   onReview: () => void;
 }) {
   const { requireMember, refresh } = useTrip();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [emailText, setEmailText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -233,7 +237,7 @@ function AddDocumentsSheet({
           <p className="text-sm text-[var(--ink)]">
             You can forward emails to bookings at nipponhq.app and we'll read them in and add them to your itinerary.
           </p>
-          <a href="/profile" className="inline-flex min-h-[44px] items-center text-sm font-semibold text-[var(--osaka)]">
+          <a href={profileHref(currentAppPath(pathname, searchParams.toString()))} className="inline-flex min-h-[44px] items-center text-sm font-semibold text-[var(--osaka)]">
             Add your forwarding addresses here
           </a>
         </div>

@@ -530,6 +530,7 @@ export function TripView() {
     upsertCityLocal,
     toastUndo,
     showToast,
+    setNamePickerOpen,
   } = useTrip();
 
   const cities = bootstrap?.cities ?? [];
@@ -906,13 +907,21 @@ export function TripView() {
             </button>
             <div className="flex min-w-0 items-center gap-2">
               {tripRange ? <p className="truncate text-xs font-semibold tabular-nums text-[var(--ink-muted)]">{tripRange}</p> : null}
-              {members.length > 0 ? (
-                <div className="flex items-center -space-x-1.5" aria-label="Trip members">
-                  {members.map((member) => (
-                    <MemberAvatar key={member.id} name={member.name} size={22} />
-                  ))}
-                </div>
-              ) : null}
+              <button
+                type="button"
+                onClick={() => setNamePickerOpen(true)}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[var(--border)] px-2.5"
+                aria-label="Trip members"
+              >
+                {members.length > 0 ? (
+                  <span className="flex items-center -space-x-1.5">
+                    {members.map((member) => (
+                      <MemberAvatar key={member.id} id={member.id} name={member.name} photoUrl={member.photoUrl} size={22} />
+                    ))}
+                  </span>
+                ) : null}
+                <span className="text-xs font-semibold text-[var(--ink-muted)]">Members</span>
+              </button>
             </div>
           </div>
 

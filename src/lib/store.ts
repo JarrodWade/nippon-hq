@@ -8,7 +8,7 @@ import { listTripMembers } from "./trips";
 
 const WELCOME = "Welcome to Nippon HQ. Ask about a city, add an activity, or send a receipt when you have one.";
 
-const MESSAGE_SELECT = `select m.id, m.author_id, mem.name as author_name, m.role, m.text, m.image_id, m.expense_id, m.actions, m.is_demo, m.created_at::text
+const MESSAGE_SELECT = `select m.id, m.author_id, mem.name as author_name, mem.photo_mime as author_photo_mime, m.role, m.text, m.image_id, m.expense_id, m.actions, m.is_demo, m.created_at::text
          from chat_messages m
          left join users mem on mem.id = m.author_id`;
 
@@ -77,6 +77,7 @@ type MessageRow = {
   id: string;
   author_id: string | null;
   author_name: string | null;
+  author_photo_mime: string | null;
   role: "user" | "assistant";
   text: string;
   image_id: string | null;
@@ -90,7 +91,14 @@ function mapMessage(row: MessageRow): ChatMessage {
   const actions = typeof row.actions === "string" ? (JSON.parse(row.actions) as ChatAction[]) : row.actions;
   return {
     id: row.id,
-    author: row.author_id && row.author_name ? { id: row.author_id, name: row.author_name } : null,
+    author:
+      row.author_id && row.author_name
+        ? {
+            id: row.author_id,
+            name: row.author_name,
+            photoUrl: row.author_photo_mime ? `/api/profile-photos/${row.author_id}` : null,
+          }
+        : null,
     role: row.role,
     text: row.text,
     imageUrl: row.image_id ? `/api/images/${row.image_id}` : null,

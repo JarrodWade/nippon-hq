@@ -193,13 +193,21 @@ export async function requirePerson(request: Request): Promise<Person> {
   return { sub: identity.sub, email: identity.email, name: identity.name };
 }
 
+function memberFromProfile(profile: { id: string; name: string; hasPhoto: boolean }): Member {
+  return {
+    id: profile.id,
+    name: profile.name,
+    photoUrl: profile.hasPhoto ? `/api/profile-photos/${profile.id}` : null,
+  };
+}
+
 export async function getSession(request: Request): Promise<Session | null> {
   try {
     const person = await requirePerson(request);
     const profile = await getProfileBySub(person.sub);
     return {
       tokenHash: person.sub,
-      member: profile?.ready ? { id: profile.id, name: profile.name } : null,
+      member: profile?.ready ? memberFromProfile(profile) : null,
     };
   } catch (error) {
     const status = typeof error === "object" && error && "status" in error ? Number((error as { status: number }).status) : 500;
@@ -226,7 +234,7 @@ export async function getPageSession(): Promise<Session | null> {
   const profile = await getProfileBySub(person.sub);
   return {
     tokenHash: person.sub,
-    member: profile?.ready ? { id: profile.id, name: profile.name } : null,
+    member: profile?.ready ? memberFromProfile(profile) : null,
   };
 }
 
@@ -238,7 +246,7 @@ export async function requireSession(request: Request): Promise<Session> {
   }
   return {
     tokenHash: person.sub,
-    member: { id: profile.id, name: profile.name },
+    member: memberFromProfile(profile),
   };
 }
 

@@ -231,7 +231,7 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
                     on ? "border-transparent bg-[var(--ink)] text-[var(--bg)]" : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
                   }`}
                 >
-                  <MemberAvatar name={member.name} size={20} />
+                  <MemberAvatar id={member.id} name={member.name} photoUrl={member.photoUrl} size={20} />
                   {member.name}
                 </button>
               );
