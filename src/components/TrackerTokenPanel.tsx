@@ -77,9 +77,8 @@ export function TrackerTokenPanel() {
         Your token for {JOEL_TRACKER_NAME}
       </p>
       <p className="mt-1 text-xs leading-relaxed text-[var(--ink-muted)]">
-        Each person needs their own token from {JOEL_TRACKER_NAME}. In that tracker, open Payments,
-        Paste from notes, and let it send drafts here. {TRACKER_CONFIRM_DISCLOSURE} It does not add a
-        payment.
+        Tokens can still be saved here. Confirming does not send expense details to {JOEL_TRACKER_NAME}.
+        {TRACKER_CONFIRM_DISCLOSURE}
       </p>
       {saved ? (
         <div className="mt-2.5 flex flex-wrap items-center gap-2">

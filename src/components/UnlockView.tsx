@@ -3,6 +3,7 @@
 import { useSignIn, useSignUp } from "@clerk/nextjs";
 import { useEffect, useState, type FormEvent } from "react";
 import { NipponLogoBadge } from "./StationBadge";
+import { safeNextPath } from "@/lib/safe-next";
 
 export function UnlockView({
   nextPath = "/",
@@ -105,7 +106,7 @@ function ClerkUnlock({ nextPath, ticket }: { nextPath: string; ticket: string })
     await target.finalize({
       navigate: ({ session, decorateUrl }) => {
         if (session?.currentTask) return;
-        const url = decorateUrl(nextPath);
+        const url = decorateUrl(safeNextPath(nextPath));
         window.location.href = url;
       },
     });

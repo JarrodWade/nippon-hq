@@ -2,7 +2,7 @@
 export function safeReturnPath(value: string | null | undefined): string | null {
   if (!value) return null;
   const trimmed = value.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("://")) return null;
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("\\") || trimmed.includes("://")) return null;
   if (trimmed === "/profile" || trimmed.startsWith("/profile?") || trimmed.startsWith("/profile/")) return null;
   return trimmed;
 }

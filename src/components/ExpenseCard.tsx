@@ -306,11 +306,9 @@ export function ExpenseCard({
       );
       applyUpdated(res.expense);
       if (res.expense.status === "logged") {
-        showToast("Logged in test mode (not sent to tracker)");
-      } else if (res.expense.status === "sent") {
-        showToast("A draft is waiting for review in the payment tracker");
+        showToast("Expense logged");
       } else if (res.expense.status === "failed") {
-        setActionError(res.expense.error ?? "Tracker request failed.");
+        setActionError(res.expense.error ?? "Could not confirm expense.");
       }
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Could not confirm expense.");
