@@ -162,7 +162,7 @@ export function ProfileView() {
       </div>
       <div className="mb-6 flex items-center gap-3">
         <NipponLogoBadge size={40} />
-        <h1 className="text-xl font-extrabold">My profile</h1>
+        <h1 className="text-xl font-extrabold">Profile</h1>
       </div>
       {error ? (
         <div role="alert" className="mb-4 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]">
@@ -182,6 +182,7 @@ export function ProfileView() {
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
+              aria-label="Name"
               className="min-h-[48px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base"
             />
             <button type="submit" disabled={busy} className="min-h-[44px] rounded-xl bg-[var(--tokyo)] px-4 text-sm font-bold text-white disabled:opacity-60">
@@ -239,10 +240,7 @@ export function ProfileView() {
         </button>
       </section>
 
-      <details className="mb-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
-        <summary className="min-h-[44px] cursor-pointer text-base font-bold">Forwarding mail</summary>
-        <div className="mt-3 space-y-3">
-        <h2 className="text-base font-bold">Forwarding addresses</h2>
+      <section className="mb-4 space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
         <p className="text-sm text-[var(--ink-muted)]">
           Add each mailbox you forward bookings from. Confirm the link we send before mail from that address can wait for your approval.
         </p>
@@ -312,6 +310,7 @@ export function ProfileView() {
             value={newEmail}
             onChange={(e) => setNewEmail(e.target.value)}
             placeholder="Email you forward from"
+            aria-label="Forwarding email"
             inputMode="email"
             autoComplete="email"
             className="min-h-[48px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base"
@@ -320,15 +319,9 @@ export function ProfileView() {
             Add address
           </button>
         </form>
-        </div>
-      </details>
+      </section>
 
-      <details className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4" open={pending.length > 0}>
-        <summary className="min-h-[44px] cursor-pointer text-base font-bold">
-          Forwarded mail{pending.length > 0 ? ` (${pending.length})` : ""}
-        </summary>
-        <div className="mt-3 space-y-3">
-        <h2 className="sr-only">Forwarded mail</h2>
+      <section className="space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
         <p className="text-sm text-[var(--ink-muted)]">Nothing attaches to a flight, hotel, train, or other booking until you approve it.</p>
         {pending.length === 0 ? <p className="text-sm text-[var(--ink-muted)]">No forwarded mail waiting for you.</p> : null}
         <ul className="space-y-3">
@@ -384,8 +377,7 @@ export function ProfileView() {
             </li>
           ))}
         </ul>
-        </div>
-      </details>
+      </section>
     </main>
   );
 }
