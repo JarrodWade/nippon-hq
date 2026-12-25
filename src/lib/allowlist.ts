@@ -3,7 +3,7 @@
  * Replace the remaining placeholder address when Robby sends theirs.
  */
 export const ALLOWED_EMAILS = [
-  "jrodwade98@gmail.com",
+  "jayrodwade98@gmail.com",
   "joeljw00@gmail.com",
   "robby@placeholder.com",
   "srmennella@outlook.com",
