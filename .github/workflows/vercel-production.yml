@@ -1,0 +1,64 @@
+name: Vercel production
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vercel-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Require GitHub secrets
+        run: node scripts/require-github-secrets.mjs
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run test suite
+        run: npm test
+
+      - name: Next.js build
+        run: npm run build
+
+      - name: Install Vercel CLI
+        run: npm install --global vercel@latest
+
+      - name: Pull Vercel production settings
+        run: vercel pull --yes --environment=production
+
+      - name: Require Vercel production env vars
+        run: |
+          set -euo pipefail
+          vercel env ls --environment production > /tmp/vercel-env-ls.txt
+          pulled=""
+          if [ -f .vercel/.env.production.local ]; then
+            pulled=".vercel/.env.production.local"
+          fi
+          node scripts/require-production-env.mjs /tmp/vercel-env-ls.txt "$pulled"
+          rm -f /tmp/vercel-env-ls.txt
+
+      - name: Build for Vercel production
+        run: vercel build --prod
+
+      - name: Deploy to Vercel production
+        run: vercel deploy --prebuilt --prod
