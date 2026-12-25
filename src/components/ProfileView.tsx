@@ -18,6 +18,7 @@ import { prepareTripPhoto } from "./photo";
 import { safeReturnPath } from "./profile-return";
 import { NipponLogoBadge } from "./StationBadge";
 import { setProfileTemperatureDefault } from "./temperature-unit";
+import { useThemeMode } from "./theme-mode";
 
 type EmailRow = { id: string; email: string; verified: boolean };
 type Pending = { id: string; subject: string; fromEmail: string; createdAt: string };
@@ -58,7 +59,7 @@ function SectionHeading({
   children: React.ReactNode;
 }) {
   return (
-    <h2 className="mb-2 flex items-center gap-1.5 px-1 text-[11.5px] font-semibold uppercase tracking-[0.08em] text-[#a1a1aa]">
+    <h2 className="mb-2 flex items-center gap-1.5 px-1 text-[11.5px] font-semibold uppercase tracking-[0.08em] text-[var(--ink-muted)]">
       <span className="text-[var(--tokyo)]">{icon}</span>
       <span>{children}</span>
     </h2>
@@ -123,6 +124,7 @@ export function ProfileView() {
   const [darumaEyes, setDarumaEyes] = useState<DarumaEyes>(1);
   const [darumaPop, setDarumaPop] = useState(false);
   const [fortune, setFortune] = useState<Fortune | null>(null);
+  const { theme, setTheme } = useThemeMode();
   const router = useRouter();
   const searchParams = useSearchParams();
   const returnPath = safeReturnPath(searchParams.get("return"));
@@ -292,7 +294,7 @@ export function ProfileView() {
   const shownPhoto = previewUrl || photoUrl;
 
   return (
-    <div className="relative flex min-h-dvh w-full flex-col overflow-x-clip bg-[#000000] text-[var(--ink)]">
+    <div className="relative flex min-h-dvh w-full flex-col overflow-x-clip bg-[var(--bg)] text-[var(--ink)]">
       {/* Subtle drifting sakura petals */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
         {PROFILE_PETALS.map((petal) => (
@@ -313,7 +315,7 @@ export function ProfileView() {
 
       {/* Sticky header tuned for iOS status bar safe area */}
       <header
-        className="sticky top-0 z-30 w-full bg-[#000000]/92 backdrop-blur-md"
+        className="sticky top-0 z-30 w-full bg-[var(--header-bg)] backdrop-blur-md"
         style={{ paddingTop: "max(14px, var(--app-safe-top))" }}
       >
         <div
@@ -341,10 +343,10 @@ export function ProfileView() {
             )}
             <NipponLogoBadge size={36} />
             <div className="min-w-0">
-              <h1 className="truncate text-[20px] font-extrabold leading-tight tracking-tight text-white">
+              <h1 className="truncate text-[20px] font-extrabold leading-tight tracking-tight text-[var(--ink)]">
                 My Profile
               </h1>
-              <p className="flex items-center gap-1 whitespace-nowrap text-[10.5px] font-medium uppercase tracking-[0.04em] text-[#a1a1aa]">
+              <p className="flex items-center gap-1 whitespace-nowrap text-[10.5px] font-medium uppercase tracking-[0.04em] text-[var(--ink-muted)]">
                 <span>Traveler Pass • 旅券</span>
               </p>
             </div>
@@ -354,7 +356,7 @@ export function ProfileView() {
             onClick={cycleDaruma}
             aria-label={`Daruma wish charm (${darumaEyes} of 2 eyes painted). Tap to make or fulfill a wish.`}
             title="Tap the Daruma to paint its eyes"
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-[#181818] transition-transform active:scale-90"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] transition-transform active:scale-90"
           >
             <span className={darumaPop ? "daruma-wobble" : "inline-flex"}>
               <DarumaIcon size={28} eyes={darumaEyes} />
@@ -374,7 +376,7 @@ export function ProfileView() {
         {error ? (
           <div
             role="alert"
-            className="mb-4 rounded-2xl border border-[var(--tokyo)]/35 bg-[#261412] px-4 py-3 text-sm text-[#ff8b7d]"
+            className="mb-4 rounded-2xl border border-[var(--danger)]/35 bg-[var(--danger-bg)] px-4 py-3 text-sm text-[var(--danger)]"
           >
             {error}
           </div>
@@ -383,7 +385,7 @@ export function ProfileView() {
         {notice && !error ? (
           <div
             role="status"
-            className="pointer-events-none fixed left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/[0.12] bg-[#1e1e20]/95 px-4 py-2.5 text-[13.5px] font-semibold text-white shadow-xl backdrop-blur-md"
+            className="pointer-events-none fixed left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full border border-[var(--border-strong)] bg-[var(--surface)]/95 px-4 py-2.5 text-[13.5px] font-semibold text-[var(--ink)] shadow-xl backdrop-blur-md"
             style={{ bottom: "max(18px, calc(env(safe-area-inset-bottom, 0px) + 12px))" }}
           >
             {notice}
@@ -391,7 +393,7 @@ export function ProfileView() {
         ) : null}
 
         {/* Passport / Traveler Hero Card */}
-        <section className="mb-6 overflow-hidden rounded-[22px] border border-white/[0.08] bg-[#181818]">
+        <section className="mb-6 overflow-hidden rounded-[22px] border border-[var(--border)] bg-[var(--surface)]">
           <div className="p-4">
             <div className="flex items-center gap-3.5">
               {/* Avatar with corner upload badge */}
@@ -403,7 +405,7 @@ export function ProfileView() {
                   ) : (
                     <MemberAvatar id={profileId} name={name} size={68} />
                   )}
-                  <span className="absolute -bottom-0.5 -right-0.5 inline-flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#181818] bg-[var(--tokyo)] text-white shadow-sm">
+                  <span className="absolute -bottom-0.5 -right-0.5 inline-flex h-7 w-7 items-center justify-center rounded-full border-2 border-[var(--surface)] bg-[var(--tokyo)] text-white shadow-sm">
                     <CameraIcon className="h-3.5 w-3.5" />
                   </span>
                   <input
@@ -421,7 +423,7 @@ export function ProfileView() {
 
               <form onSubmit={(e) => void saveName(e)} className="min-w-0 flex-1 space-y-2">
                 <label className="block">
-                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#a1a1aa]">
+                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
                     Traveler name
                   </span>
                   <div className="mt-1 flex items-center gap-2">
@@ -429,7 +431,7 @@ export function ProfileView() {
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       aria-label="Name"
-                      className="apple-form-control min-h-[42px] min-w-0 flex-1 rounded-xl border border-white/[0.08] bg-[#0f0f10] px-3 text-[16px] font-semibold text-white focus:border-[var(--tokyo)] focus:outline-none"
+                      className="apple-form-control min-h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface-input)] px-3 text-[16px] font-semibold text-[var(--ink)] focus:border-[var(--tokyo)] focus:outline-none"
                     />
                     <button
                       type="submit"
@@ -466,7 +468,7 @@ export function ProfileView() {
                         .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not remove that photo."))
                         .finally(() => setBusy(false));
                     }}
-                    className="min-h-[38px] rounded-xl border border-white/[0.08] px-3.5 text-[12.5px] font-semibold text-[#ff8b7d] active:scale-95"
+                    className="min-h-[38px] rounded-xl border border-[var(--border)] px-3.5 text-[12.5px] font-semibold text-[var(--danger)] active:scale-95"
                   >
                     Remove picture
                   </button>
@@ -475,12 +477,12 @@ export function ProfileView() {
             ) : null}
           </div>
 
-          <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] bg-white/[0.02] px-4 py-2.5 text-[10.5px] font-medium uppercase tracking-[0.08em] text-[#a1a1aa]">
+          <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface-input)]/60 px-4 py-2.5 text-[10.5px] font-medium uppercase tracking-[0.08em] text-[var(--ink-muted)]">
             <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
               <SakuraIcon className="h-3.5 w-3.5 shrink-0" />
               <span>Member Pass • 日本</span>
             </span>
-            <span className="whitespace-nowrap text-[#d4d4d8]">
+            <span className="whitespace-nowrap text-[var(--ink-secondary)]">
               {darumaEyes === 0 ? "Make a wish" : darumaEyes === 1 ? "Wish active" : "Wish fulfilled"}
             </span>
           </div>
@@ -491,16 +493,49 @@ export function ProfileView() {
           <SectionHeading icon={<ToriiIcon className="h-3.5 w-3.5" />}>
             Preferences & Charm
           </SectionHeading>
-          <div className="divide-y divide-white/[0.08] overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#181818]">
+          <div className="divide-y divide-[var(--border)] overflow-hidden rounded-[20px] border border-[var(--border)] bg-[var(--surface)]">
             <div className="flex min-h-[60px] items-center justify-between gap-3 px-4 py-3">
               <div className="min-w-0">
-                <p className="text-[15px] font-semibold text-white">Temperature</p>
-                <p className="text-[12.5px] text-[#a1a1aa]">Default unit for city forecasts</p>
+                <p className="text-[15px] font-semibold text-[var(--ink)]">Appearance</p>
+                <p className="text-[12.5px] text-[var(--ink-muted)]">Dark OLED default or bright Light mode</p>
+              </div>
+              <div
+                role="group"
+                aria-label="Appearance theme"
+                className="inline-flex shrink-0 rounded-[10px] border border-[var(--border)] bg-[var(--surface-input)] p-1"
+              >
+                {(["dark", "light"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={theme === mode}
+                    onClick={() => {
+                      if (theme === mode) return;
+                      setTheme(mode);
+                      setError(null);
+                      setNotice(mode === "light" ? "Light mode enabled." : "Dark mode enabled.");
+                    }}
+                    className={`min-h-[32px] min-w-[54px] rounded-[7px] px-2.5 text-[13px] font-bold transition-colors ${
+                      theme === mode
+                        ? "bg-[var(--tokyo)] text-white"
+                        : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                    }`}
+                  >
+                    {mode === "dark" ? "Dark" : "Light"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex min-h-[60px] items-center justify-between gap-3 px-4 py-3">
+              <div className="min-w-0">
+                <p className="text-[15px] font-semibold text-[var(--ink)]">Temperature</p>
+                <p className="text-[12.5px] text-[var(--ink-muted)]">Default unit for city forecasts</p>
               </div>
               <div
                 role="group"
                 aria-label="Default temperature unit"
-                className="inline-flex shrink-0 rounded-[10px] border border-white/[0.08] bg-[#0f0f10] p-1"
+                className="inline-flex shrink-0 rounded-[10px] border border-[var(--border)] bg-[var(--surface-input)] p-1"
               >
                 {(["c", "f"] as const).map((unit) => (
                   <button
@@ -529,7 +564,7 @@ export function ProfileView() {
                     className={`min-h-[32px] min-w-[42px] rounded-[7px] px-2.5 text-[13.5px] font-bold transition-colors disabled:opacity-60 ${
                       temperatureUnit === unit
                         ? "bg-[var(--tokyo)] text-white"
-                        : "text-[#a1a1aa] hover:text-white"
+                        : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
                     }`}
                   >
                     °{unit.toUpperCase()}
@@ -545,14 +580,14 @@ export function ProfileView() {
                     <OmikujiIcon className="h-4 w-4" />
                   </span>
                   <div className="min-w-0">
-                    <p className="text-[15px] font-semibold text-white">Omikuji • おみくじ</p>
-                    <p className="text-[12.5px] text-[#a1a1aa]">Pull a quick Japan travel fortune</p>
+                    <p className="text-[15px] font-semibold text-[var(--ink)]">Omikuji • おみくじ</p>
+                    <p className="text-[12.5px] text-[var(--ink-muted)]">Pull a quick Japan travel fortune</p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={drawFortune}
-                  className="min-h-[34px] shrink-0 rounded-full border border-white/[0.12] bg-white/[0.06] px-3.5 text-[12.5px] font-semibold text-white active:scale-95"
+                  className="min-h-[34px] shrink-0 rounded-full border border-[var(--border-strong)] bg-[var(--surface-input)] px-3.5 text-[12.5px] font-semibold text-[var(--ink)] active:scale-95"
                 >
                   {fortune ? "Draw again" : "Draw"}
                 </button>
@@ -563,10 +598,10 @@ export function ProfileView() {
                     {fortune.kanji}
                   </span>
                   <div className="min-w-0">
-                    <p className="text-[12px] font-bold uppercase tracking-[0.06em] text-[#ff9b8f]">
+                    <p className="text-[12px] font-bold uppercase tracking-[0.06em] text-[var(--tokyo)]">
                       {fortune.tier}
                     </p>
-                    <p className="text-[13px] leading-snug text-[#f5f5f7]">{fortune.tip}</p>
+                    <p className="text-[13px] leading-snug text-[var(--ink)]">{fortune.tip}</p>
                   </div>
                 </div>
               ) : null}
@@ -579,16 +614,16 @@ export function ProfileView() {
           <SectionHeading icon={<SakuraIcon className="h-3.5 w-3.5" />}>
             Forwarding Emails
           </SectionHeading>
-          <div className="overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#181818]">
-            <p className="border-b border-white/[0.08] px-4 py-3 text-[13px] leading-relaxed text-[#a1a1aa]">
+          <div className="overflow-hidden rounded-[20px] border border-[var(--border)] bg-[var(--surface)]">
+            <p className="border-b border-[var(--border)] px-4 py-3 text-[13px] leading-relaxed text-[var(--ink-muted)]">
               Add each mailbox you forward bookings from. Confirm the link we send before mail from that address waits here for approval.
             </p>
             {emails.length > 0 ? (
-              <ul className="divide-y divide-white/[0.08]">
+              <ul className="divide-y divide-[var(--border)]">
                 {emails.map((row) => (
                   <li key={row.id} className="flex items-center justify-between gap-2 px-4 py-3">
                     <span className="min-w-0">
-                      <span className="block truncate text-[14.5px] font-semibold text-white">
+                      <span className="block truncate text-[14.5px] font-semibold text-[var(--ink)]">
                         {row.email}
                       </span>
                       <span className="mt-0.5 inline-flex items-center gap-1.5 text-[12px]">
@@ -597,7 +632,7 @@ export function ProfileView() {
                             row.verified ? "bg-[var(--success)]" : "bg-[var(--amber-ink)]"
                           }`}
                         />
-                        <span className={row.verified ? "text-[#86efac]" : "text-[var(--amber-ink)]"}>
+                        <span className={row.verified ? "text-[var(--success)]" : "text-[var(--amber-ink)]"}>
                           {resentId === row.id
                             ? "Confirmation sent"
                             : row.verified
@@ -611,7 +646,7 @@ export function ProfileView() {
                         <button
                           type="button"
                           disabled={resendBusyId === row.id || resendSecondsLeft(resendUntil[row.id] ?? 0, now) > 0}
-                          className="min-h-[36px] rounded-lg border border-white/[0.1] px-2.5 text-[12px] font-semibold text-[#e4e4e7] disabled:opacity-50"
+                          className="min-h-[36px] rounded-lg border border-[var(--border-strong)] px-2.5 text-[12px] font-semibold text-[var(--ink-secondary)] disabled:opacity-50"
                           onClick={() => {
                             const left = resendSecondsLeft(resendUntil[row.id] ?? 0, Date.now());
                             if (left > 0 || resendBusyId === row.id) return;
@@ -638,7 +673,7 @@ export function ProfileView() {
                       ) : null}
                       <button
                         type="button"
-                        className="min-h-[36px] px-1.5 text-[12px] font-semibold text-[#ff8b7d]"
+                        className="min-h-[36px] px-1.5 text-[12px] font-semibold text-[var(--danger)]"
                         onClick={() => {
                           void apiJson<{ emails: EmailRow[] }>("/api/profile/emails", {
                             method: "POST",
@@ -657,7 +692,7 @@ export function ProfileView() {
             ) : null}
             <form
               onSubmit={(e) => void addEmail(e)}
-              className="flex items-center gap-2 border-t border-white/[0.08] bg-white/[0.02] p-3"
+              className="flex items-center gap-2 border-t border-[var(--border)] bg-[var(--surface-input)]/50 p-3"
             >
               <input
                 value={newEmail}
@@ -666,12 +701,12 @@ export function ProfileView() {
                 aria-label="Forwarding email"
                 inputMode="email"
                 autoComplete="email"
-                className="apple-form-control min-h-[44px] min-w-0 flex-1 rounded-xl border border-white/[0.08] bg-[#0f0f10] px-3 text-[16px] text-white placeholder:text-[#6e6e73] focus:border-[var(--tokyo)] focus:outline-none"
+                className="apple-form-control min-h-[44px] min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface-input)] px-3 text-[16px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--tokyo)] focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={busy || !newEmail.trim()}
-                className="min-h-[44px] shrink-0 rounded-xl bg-white/[0.1] px-4 text-[13.5px] font-bold text-white active:scale-95 disabled:opacity-45"
+                className="min-h-[44px] shrink-0 rounded-xl bg-[var(--surface-elevated)] px-4 text-[13.5px] font-bold text-[var(--ink)] active:scale-95 disabled:opacity-45"
               >
                 Add
               </button>
@@ -684,28 +719,28 @@ export function ProfileView() {
           <SectionHeading icon={<DarumaIcon size={15} eyes={pending.length > 0 ? 1 : 2} />}>
             Waiting for Approval {pending.length > 0 ? `(${pending.length})` : ""}
           </SectionHeading>
-          <div className="overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#181818]">
+          <div className="overflow-hidden rounded-[20px] border border-[var(--border)] bg-[var(--surface)]">
             {pending.length === 0 ? (
               <div className="flex flex-col items-center px-5 py-7 text-center">
                 <DarumaIcon size={38} eyes={2} />
-                <p className="mt-2.5 text-[14.5px] font-semibold text-white">All caught up • 準備万端</p>
-                <p className="mt-1 text-[12.5px] text-[#a1a1aa]">
+                <p className="mt-2.5 text-[14.5px] font-semibold text-[var(--ink)]">All caught up • 準備万端</p>
+                <p className="mt-1 text-[12.5px] text-[var(--ink-muted)]">
                   No forwarded mail waiting. Nothing attaches to a booking until you approve it.
                 </p>
               </div>
             ) : (
-              <ul className="divide-y divide-white/[0.08]">
+              <ul className="divide-y divide-[var(--border)]">
                 {pending.map((mail) => (
                   <li key={mail.id} className="space-y-2.5 p-4">
                     <div>
-                      <p className="text-[15px] font-semibold text-white">{mail.subject}</p>
-                      <p className="text-[12.5px] text-[#a1a1aa]">{mail.fromEmail}</p>
+                      <p className="text-[15px] font-semibold text-[var(--ink)]">{mail.subject}</p>
+                      <p className="text-[12.5px] text-[var(--ink-muted)]">{mail.fromEmail}</p>
                     </div>
                     {trips.length > 1 ? (
                       <select
                         value={tripPick[mail.id] ?? trips[0]?.id ?? ""}
                         onChange={(e) => setTripPick((current) => ({ ...current, [mail.id]: e.target.value }))}
-                        className="apple-form-control min-h-[44px] w-full rounded-xl border border-white/[0.08] bg-[#0f0f10] px-3 text-[16px] text-white"
+                        className="apple-form-control min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-input)] px-3 text-[16px] text-[var(--ink)]"
                       >
                         {trips.map((trip) => (
                           <option key={trip.id} value={trip.id}>
@@ -736,7 +771,7 @@ export function ProfileView() {
                       </button>
                       <button
                         type="button"
-                        className="min-h-[44px] flex-1 rounded-xl border border-white/[0.1] text-[14px] font-semibold text-[#e4e4e7] active:scale-[0.99]"
+                        className="min-h-[44px] flex-1 rounded-xl border border-[var(--border-strong)] text-[14px] font-semibold text-[var(--ink-secondary)] active:scale-[0.99]"
                         onClick={() => {
                           void apiJson("/api/inbound", { method: "POST", body: JSON.stringify({ discardId: mail.id }) })
                             .then(() => load())
@@ -755,14 +790,14 @@ export function ProfileView() {
 
         {/* Account */}
         <section>
-          <div className="overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#181818]">
+          <div className="overflow-hidden rounded-[20px] border border-[var(--border)] bg-[var(--surface)]">
             <button
               type="button"
               disabled={busy}
               onClick={() => {
                 window.location.assign("/sign-out");
               }}
-              className="flex min-h-[52px] w-full items-center justify-between px-4 text-left text-[15px] font-semibold text-[#ff8b7d] active:bg-white/[0.04] disabled:opacity-60"
+              className="flex min-h-[52px] w-full items-center justify-between px-4 text-left text-[15px] font-semibold text-[var(--danger)] active:bg-[var(--surface-elevated)] disabled:opacity-60"
             >
               <span>Sign out</span>
               <SignOutIcon className="h-4 w-4" />

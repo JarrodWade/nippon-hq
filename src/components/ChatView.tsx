@@ -433,7 +433,7 @@ export function ChatView() {
                 <div className="mb-1 flex items-center gap-1.5 px-1 text-[11px] font-semibold text-[var(--ink-muted)]">
                   <span>Nippon HQ</span>
                 </div>
-                <div className="flex max-w-[92%] items-center gap-2.5 rounded-2xl rounded-tl-md border border-white/[0.08] bg-[#181818] px-3.5 py-2.5 text-[15px] text-[var(--ink)] shadow-xs">
+                <div className="flex max-w-[92%] items-center gap-2.5 rounded-2xl rounded-tl-md border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-[15px] text-[var(--ink)] shadow-xs">
                   <DarumaLoader label="Thinking…" sublabel="考え中…" size={28} />
                 </div>
               </div>
@@ -441,7 +441,7 @@ export function ChatView() {
           </div>
         )}
         {awaitingReply && (loading || messages.length === 0 || error) ? (
-          <div className="mt-3 flex items-center gap-2.5 rounded-2xl border border-white/[0.08] bg-[#181818] px-3.5 py-2.5 text-sm text-[var(--ink)]" aria-live="polite" aria-busy="true">
+          <div className="mt-3 flex items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm text-[var(--ink)]" aria-live="polite" aria-busy="true">
             <DarumaLoader label="Thinking…" sublabel="考え中…" size={26} />
           </div>
         ) : null}

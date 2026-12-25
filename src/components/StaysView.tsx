@@ -10,6 +10,7 @@ import { DocumentThumbs } from "./DocumentAttach";
 import { ShinkansenProgressBar } from "./icons/JapanUIElements";
 import { safeHttpUrl } from "./safe-url";
 import { StayEditor, type StayEditorState } from "./StayEditor";
+import { TaxiCardSheet, type TaxiTarget } from "./TaxiCardSheet";
 import { BedIcon, PlusIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
 
@@ -28,6 +29,7 @@ export function StaysView() {
   const cities = bootstrap?.cities ?? [];
   const stays = useMemo(() => sortStays(bootstrap?.stays ?? []), [bootstrap?.stays]);
   const [stayEditor, setStayEditor] = useState<StayEditorState>({ open: false });
+  const [taxiTarget, setTaxiTarget] = useState<TaxiTarget | null>(null);
 
   return (
     <main className="flex-1 safe-x pt-4 pb-10">
@@ -97,7 +99,21 @@ export function StaysView() {
                     </span>
                   </span>
                 </button>
-                <div className="mt-1 flex items-center justify-end">
+                <div className="mt-1 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTaxiTarget({
+                        name: stay.name,
+                        subtitle: city ? city.name : undefined,
+                        notes: stay.notes || undefined,
+                        mapUrl: stay.mapUrl,
+                      })
+                    }
+                    className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-[var(--border)] px-3 text-xs font-semibold text-[var(--ink)]"
+                  >
+                    🚕 Taxi
+                  </button>
                   <a
                     href={mapsHref}
                     target="_blank"
@@ -115,6 +131,7 @@ export function StaysView() {
       )}
 
       <StayEditor state={stayEditor} onClose={() => setStayEditor({ open: false })} />
+      <TaxiCardSheet open={Boolean(taxiTarget)} target={taxiTarget} onClose={() => setTaxiTarget(null)} />
     </main>
   );
 }

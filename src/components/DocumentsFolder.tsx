@@ -35,9 +35,9 @@ export function DocumentsFolder({
   const unmatched = bootstrap?.unmatchedMail.length ?? 0;
 
   return (
-    <section className="relative mt-14 rounded-2xl border border-white/[0.09] bg-[#1C1C1E] px-3 py-2">
+    <section className="relative mt-14 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
       <KabukiYoooPeek onClick={() => showToast("ヨォォォ! Safe travels!")} />
-      <div className="flex items-center gap-2 [--ink:#fff] [--ink-muted:#b9b9c0]">
+      <div className="flex items-center gap-2">
         <button
           type="button"
           aria-expanded={expanded}
@@ -134,7 +134,7 @@ function DocumentEntries({ documents }: { documents: TripFolderDocument[] }) {
 
   return (
     <>
-      <div className="mt-1 border-t border-white/[0.06] pt-1 [--ink:#fff] [--ink-muted:#b9b9c0] [--danger:#ff7875]">
+      <div className="mt-1 border-t border-[var(--border)] pt-1">
         {err ? <p className="mb-2 text-sm text-[var(--danger)]">{err}</p> : null}
         <ul>
           {rows.map((doc) => (

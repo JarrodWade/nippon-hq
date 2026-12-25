@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { City, GeocodeResult } from "@/lib/contract";
 import { monthHintDate } from "@/lib/date-range";
 import { apiJson } from "./api";
-import { countSpanDays } from "./city-theme";
+import { countSpanDays, getCityTheme } from "./city-theme";
 import { DateRangeField } from "./DateRangeField";
 import { FormActions, FormGroup, FormInput, FormRow, FormStack, FormTextarea, iosField } from "./FormBits";
 import { CityLineMark, ModalSheet } from "./StationBadge";
@@ -295,6 +295,15 @@ export function CityEditor({
                 .filter((value): value is string => Boolean(value))
                 .sort()[0] ?? bootstrap?.trip.startDate ?? monthHintDate(bootstrap?.trip.month)
             }
+            otherRanges={(bootstrap?.cities ?? [])
+              .filter((row) => row.id !== city?.id && Boolean(row.startDate))
+              .map((row) => ({
+                id: row.id,
+                label: row.name,
+                start: row.startDate!,
+                end: row.endDate ?? row.startDate!,
+                colorVar: getCityTheme(row.name).cssVar,
+              }))}
             onChange={({ start, end }) => {
               setStartDate(start);
               setEndDate(end);
