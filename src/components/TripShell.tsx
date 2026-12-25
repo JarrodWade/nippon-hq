@@ -7,7 +7,7 @@ import { useParams, usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Member, Trip } from "@/lib/contract";
 import { apiJson } from "./api";
-import { monthLabel, tripDateLabel } from "./city-theme";
+import { deriveTripDateRange, formatWhen, monthLabel, tripDateLabel } from "./city-theme";
 import { FormActions, FormGroup, FormInput, FormRow, iosField } from "./FormBits";
 import { HistorySheet } from "./HistorySheet";
 import { MemberAvatar } from "./MemberAvatar";
@@ -236,16 +236,29 @@ function NamePickerModal() {
             Create invite link
           </button>
           {inviteUrl ? (
-            <p className="break-all rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs">{inviteUrl}</p>
+            <div className="flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2">
+              <p className="min-w-0 flex-1 break-all text-xs">{inviteUrl}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(inviteUrl)
+                    .then(() => showToast("Invite link copied"))
+                    .catch(() => showToast("Could not copy invite link", { tone: "error" }));
+                }}
+                className="min-h-[36px] shrink-0 rounded-lg bg-[var(--tokyo)] px-3 text-xs font-bold text-white"
+              >
+                Copy
+              </button>
+            </div>
           ) : null}
           {invites.filter((invite) => !invite.revoked).map((invite) => (
             <button
               key={invite.id}
               type="button"
               onClick={() => void revoke(invite.id)}
-              className="min-h-[44px] w-full rounded-xl border border-[var(--border)] text-sm font-semibold"
+              className="min-h-[44px] w-full rounded-xl border border-[var(--border)] px-3 text-sm font-semibold"
             >
-              Revoke invite
+              Revoke invite{invite.expiresAt ? ` · expires ${formatWhen(invite.expiresAt)}` : ""}
             </button>
           ))}
         </div>
@@ -410,7 +423,7 @@ export function TripShell({ children }: { children: ReactNode }) {
   const trip = bootstrap?.trip;
   const me = bootstrap?.me;
   const pendingDrafts = expenses.filter((e) => e.status === "draft" || e.status === "failed").length;
-  const month = tripDateLabel(trip) ?? monthLabel(trip?.month ?? null);
+  const month = tripDateLabel(trip) ?? deriveTripDateRange(bootstrap?.cities ?? []) ?? monthLabel(trip?.month ?? null);
   const activeTab = tabs.find((tab) => tab.match(pathname));
   const subtitle = activeTab?.label === "Trip"
     ? [trip?.windowNote, month].filter(Boolean).join(" · ")

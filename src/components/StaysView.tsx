@@ -80,8 +80,9 @@ export function StaysView() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (!requireMember() || !city) return;
-                    setStayEditor({ open: true, mode: "edit", city, stay });
+                    if (!requireMember()) return;
+                    const targetCity = city ?? cities[0] ?? null;
+                    setStayEditor({ open: true, mode: "edit", city: targetCity, stay });
                   }}
                   className="flex min-h-[44px] w-full items-start gap-3 text-left"
                 >

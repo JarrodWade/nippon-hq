@@ -13,7 +13,12 @@ function monthTitle(year: number, month: number): string {
 }
 
 function fallbackMonth(start: string, hint: string | null | undefined): { year: number; month: number } {
-  return parseYearMonth(start) ?? parseYearMonth(hint ?? "") ?? parseYearMonth(new Date().toISOString().slice(0, 10)) ?? {
+  const localToday = new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+  return parseYearMonth(start) ?? parseYearMonth(hint ?? "") ?? parseYearMonth(localToday) ?? {
     year: 2027,
     month: 5,
   };

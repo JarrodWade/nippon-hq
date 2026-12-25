@@ -5,7 +5,7 @@ import {
   CITY_DAYS_MAX, cityCreateSchema, cityPatchSchema, flightCreateSchema, ideaCreateSchema,
   importItemSchema, stayCreateSchema, trainCreateSchema, tripPatchSchema, type City, type ImportItem,
 } from "./contract";
-import { daysBetween, isCalendarDate } from "./dates";
+import { daysBetween, isCalendarDate, tripDateContext, type ImportDateContext } from "./dates";
 import { transaction } from "./db";
 import { attachTripDocumentIfClear } from "./document-attach";
 import { categoryForImportItems, DOCUMENT_CATEGORIES } from "./document-category";
@@ -33,7 +33,7 @@ function calendar(value: string | null) {
   return value && isCalendarDate(value) ? value : null;
 }
 
-async function saveItems(items: ImportItem[], assigned: Map<number, City>, actor: Actor) {
+async function saveItems(items: ImportItem[], assigned: Map<number, City>, actor: Actor, dates: ImportDateContext) {
   const flights = items.some(item => item.kind === "flight") ? await listFlights() : [];
   const trains = items.some(item => item.kind === "train") ? await listTrains() : [];
   for (const [index, item] of items.entries()) {
@@ -52,13 +52,13 @@ async function saveItems(items: ImportItem[], assigned: Map<number, City>, actor
         flights.push((await createFlight(input, actor)).value);
       }
     } else if (item.kind === "train") {
-      const date = trainDateFromWhen(item.departAt) ?? calendar(item.checkIn);
+      const date = trainDateFromWhen(item.departAt, dates) ?? calendar(item.checkIn);
       const departTime = trainTimeFromWhen(item.departAt);
       const arriveTime = trainTimeFromWhen(item.arriveAt);
       const input = trainCreateSchema.parse({
         ...booking, origin: item.fromPlace || item.title, destination: item.toPlace || "TBD",
         date, departTime, arriveTime,
-        arriveDate: trainDateFromWhen(item.arriveAt) ?? overnightArriveDate(date, departTime, arriveTime),
+        arriveDate: trainDateFromWhen(item.arriveAt, dates) ?? overnightArriveDate(date, departTime, arriveTime),
         seat: item.seat ?? "", trainName: item.trainName ?? "", trainNumber: item.trainNumber ?? "", car: item.car ?? "",
       });
       if (!trains.some(existing => sameTrainBooking(existing, input))) {
@@ -130,11 +130,18 @@ export async function saveImport(input: ImportSave) {
         }
         for (const index of stop.indexes) assigned.set(index, city);
       }
+      const currentTrip = await getTrip();
       if (approved.includes("trip")) {
-        const range = expandedDates(await getTrip(), items.flatMap(bookingDates));
+        const range = expandedDates(currentTrip, items.flatMap(bookingDates));
         if (range) await patchTrip(tripPatchSchema.parse(range), actor);
       }
-      await saveItems(items, assigned, actor);
+      const dates = tripDateContext({
+        cities: await listCities(),
+        tripMonth: currentTrip.month,
+        tripStartDate: currentTrip.startDate,
+        tripEndDate: currentTrip.endDate,
+      });
+      await saveItems(items, assigned, actor, dates);
       return null;
     });
     if (prior) return prior;

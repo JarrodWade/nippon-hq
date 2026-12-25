@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { Member } from "@/lib/contract";
 import type { TripCardSummary } from "@/lib/trips";
+import { calendarDateInZone } from "@/lib/dates";
 import { apiJson } from "./api";
 import { countSpanDays, formatDateRange, getCityTheme, monthLabel } from "./city-theme";
 import { DateRangeField } from "./DateRangeField";
@@ -23,14 +24,6 @@ const BG_PETALS = [
   { left: "78%", top: "76px", size: 12, rotate: -40, delay: "-3.5s" },
   { left: "58%", top: "24px", size: 11, rotate: 52, delay: "-6s" },
 ];
-
-function localTodayIso(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
 
 function getTripBucket(trip: TripCardSummary, today: string): TripTab {
   if (trip.endDate && trip.endDate < today) return "past";
@@ -352,6 +345,7 @@ export function TripListView() {
   const [me, setMe] = useState<Member | null>(null);
   const [tab, setTab] = useState<TripTab>("mine");
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetSubtitle, setSheetSubtitle] = useState("Plan a new itinerary in Nippon HQ");
   const [moreOpen, setMoreOpen] = useState(false);
   const [name, setName] = useState("");
   const [windowNote, setWindowNote] = useState("");
@@ -361,7 +355,7 @@ export function TripListView() {
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
 
-  const today = useMemo(() => localTodayIso(), []);
+  const today = useMemo(() => calendarDateInZone("Asia/Tokyo"), []);
 
   const refresh = async () => {
     const data = await apiJson<{ trips: TripCardSummary[]; me: Member }>("/api/trips");
@@ -393,8 +387,9 @@ export function TripListView() {
   const visibleTrips = tab === "mine" ? mine : tab === "past" ? past : shared;
   const primaryTripId = mine[0]?.id ?? shared[0]?.id ?? past[0]?.id ?? null;
 
-  const openCreateSheet = () => {
+  const openCreateSheet = (subtitle = "Plan a new itinerary in Nippon HQ") => {
     setCreateError(null);
+    setSheetSubtitle(subtitle);
     setSheetOpen(true);
   };
 
@@ -479,10 +474,6 @@ export function TripListView() {
             <span className="inline-flex rounded-full ring-1 ring-white/15">
               <MemberAvatar id={me?.id} name={me?.name} photoUrl={me?.photoUrl} size={38} />
             </span>
-            <span
-              className="absolute right-0.5 top-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#000000] bg-[#a1a1aa]"
-              aria-hidden="true"
-            />
           </Link>
         </div>
       </header>
@@ -592,7 +583,7 @@ export function TripListView() {
             {tab === "mine" ? (
               <button
                 type="button"
-                onClick={openCreateSheet}
+                onClick={() => openCreateSheet()}
                 className="mt-5 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-[var(--tokyo)] px-5 text-[14px] font-bold text-white active:scale-95"
               >
                 <PlusIcon className="h-4 w-4" />
@@ -620,7 +611,7 @@ export function TripListView() {
         <RailwayTrackDecor />
         <button
           type="button"
-          onClick={openCreateSheet}
+          onClick={() => openCreateSheet()}
           className="pointer-events-auto relative z-10 inline-flex min-h-[50px] items-center justify-center gap-2 rounded-full bg-[var(--tokyo)] px-7 text-[16px] font-bold text-white shadow-[0_6px_20px_rgba(240,90,70,0.34)] transition-transform active:scale-[0.97]"
         >
           <PlusIcon className="h-5 w-5" />
@@ -660,7 +651,8 @@ export function TripListView() {
           ) : (
             <button
               type="button"
-              onClick={openCreateSheet}
+              aria-label="Create a trip to open Chat"
+              onClick={() => openCreateSheet("Create a trip first to use Chat")}
               className="flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-medium text-[#71717a]"
             >
               <ChatIcon className="h-5 w-5" />
@@ -679,7 +671,8 @@ export function TripListView() {
           ) : (
             <button
               type="button"
-              onClick={openCreateSheet}
+              aria-label="Create a trip to open Expenses"
+              onClick={() => openCreateSheet("Create a trip first to track Expenses")}
               className="flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-medium text-[#71717a]"
             >
               <ReceiptIcon className="h-5 w-5" />
@@ -702,7 +695,7 @@ export function TripListView() {
       <ModalSheet
         open={sheetOpen}
         title="Create a trip"
-        subtitle="Plan a new itinerary in Nippon HQ"
+        subtitle={sheetSubtitle}
         icon={<NipponLogoBadge size={28} />}
         onClose={() => {
           if (!creating) setSheetOpen(false);

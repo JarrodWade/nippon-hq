@@ -224,7 +224,9 @@ export function formatHistoryDate(iso: string): string {
 }
 
 export function tripDateLabel(trip?: { startDate?: string | null; endDate?: string | null }) {
-  if (!trip?.startDate || !trip.endDate) return null;
+  const start = parseUtcDate(trip?.startDate);
+  const end = parseUtcDate(trip?.endDate);
+  if (!start || !end) return null;
   const format = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-  return format.formatRange(new Date(trip.startDate), new Date(trip.endDate));
+  return format.formatRange(start, end);
 }

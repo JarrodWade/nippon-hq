@@ -5,8 +5,8 @@ import { formatStationNumber, getCityTheme } from "./city-theme";
 import { tokenizeTextWithUrls } from "./safe-url";
 
 /**
- * Timeless Nippon HQ crest: vermilion hanko/station seal ring with a crisp
- * vermilion Torii gate cleanly separated over minimalist Mt. Fuji.
+ * Timeless Nippon HQ crest: vermilion hanko/station seal ring with a minimal
+ * black cat perched atop a vermilion Torii gate over minimalist Mt. Fuji.
  * Scales cleanly from 28px to 72px+ without any version number.
  */
 export function NipponLogoBadge({ size = 36 }: { size?: number }) {
@@ -25,27 +25,45 @@ export function NipponLogoBadge({ size = 36 }: { size?: number }) {
 
       {/* Minimal charcoal Mt. Fuji clipped smoothly inside lower arc */}
       <path
-        d="M8.8 34.4C13.6 30.8 18.2 26.2 20.9 22.2H27.1C29.8 26.2 34.4 30.8 39.2 34.4C35.9 39.3 30.3 42.3 24 42.3C17.7 42.3 12.1 39.3 8.8 34.4Z"
+        d="M9.2 35C13.8 31.6 18.4 27.6 21 24.1H27C29.6 27.6 34.2 31.6 38.8 35C35.5 39.6 30.1 42.3 24 42.3C17.9 42.3 12.5 39.6 9.2 35Z"
         fill="#18181B"
       />
-      {/* Clean simple snowcap triangle */}
+      {/* Clean simple snowcap */}
       <path
-        d="M20.9 22.2H27.1L29.6 25.9L26.8 24.8L24 26.3L21.2 24.8L18.4 25.9L20.9 22.2Z"
+        d="M21 24.1H27L29.3 27.3L26.6 26.3L24 27.7L21.4 26.3L18.7 27.3L21 24.1Z"
         fill="#FFFFFF"
       />
 
       {/* White knockout halo behind Torii so pillars stay razor-sharp over Fuji */}
-      <path d="M13 13.8C17.9 15.6 30.1 15.6 35 13.8" stroke="#FFFFFF" strokeWidth="5.4" strokeLinecap="round" />
-      <path d="M15.8 18.6H32.2" stroke="#FFFFFF" strokeWidth="4.2" strokeLinecap="round" />
-      <path d="M18.6 15.4V34.2M29.4 15.4V34.2" stroke="#FFFFFF" strokeWidth="4.6" strokeLinecap="round" />
+      <path d="M12.8 17.6C17.8 19.3 30.2 19.3 35.2 17.6" stroke="#FFFFFF" strokeWidth="5.2" strokeLinecap="round" />
+      <path d="M15.8 22.1H32.2" stroke="#FFFFFF" strokeWidth="4.1" strokeLinecap="round" />
+      <path d="M18.6 19V35.2M29.4 19V35.2" stroke="#FFFFFF" strokeWidth="4.5" strokeLinecap="round" />
 
       {/* Iconic vermilion Torii gate */}
-      <path d="M13.2 13.8C18 15.6 30 15.6 34.8 13.8" stroke="var(--tokyo)" strokeWidth="3.1" strokeLinecap="round" />
-      <path d="M16 18.6H32" stroke="var(--tokyo)" strokeWidth="2.3" strokeLinecap="round" />
-      <path d="M18.6 15.2V34M29.4 15.2V34" stroke="var(--tokyo)" strokeWidth="2.6" strokeLinecap="round" />
-      <path d="M24 15.2V18.6" stroke="var(--tokyo)" strokeWidth="2.1" strokeLinecap="round" />
+      <path d="M13 17.6C17.9 19.3 30.1 19.3 35 17.6" stroke="var(--tokyo)" strokeWidth="3" strokeLinecap="round" />
+      <path d="M16 22.1H32" stroke="var(--tokyo)" strokeWidth="2.2" strokeLinecap="round" />
+      <path d="M18.6 18.8V35M29.4 18.8V35" stroke="var(--tokyo)" strokeWidth="2.5" strokeLinecap="round" />
+      <path d="M24 18.8V22.1" stroke="var(--tokyo)" strokeWidth="2" strokeLinecap="round" />
       {/* Subtle dark kasagi cap line */}
-      <path d="M13.2 13C18 14.8 30 14.8 34.8 13" stroke="#18181B" strokeWidth="1.2" strokeLinecap="round" />
+      <path d="M13 16.8C17.9 18.5 30.1 18.5 35 16.8" stroke="#18181B" strokeWidth="1.1" strokeLinecap="round" />
+
+      {/* Apple-minimalist black cat perched on top center of the Torii beam */}
+      <path
+        d="M26.9 17.1C29.4 16.8 30.5 15.1 29.6 13.7"
+        stroke="#18181B"
+        strokeWidth="1.65"
+        strokeLinecap="round"
+      />
+      {/* Sitting body resting cleanly on kasagi */}
+      <path
+        d="M20.8 18.2C20.5 15.5 21.8 13.3 24 13.3C26.2 13.3 27.5 15.5 27.2 18.2H20.8Z"
+        fill="#18181B"
+      />
+      {/* Rounded cat head */}
+      <circle cx="24" cy="11.2" r="3.2" fill="#18181B" />
+      {/* Crisp pointed ears */}
+      <path d="M21 10.6L20.4 7.3L23.1 9Z" fill="#18181B" />
+      <path d="M27 10.6L27.6 7.3L24.9 9Z" fill="#18181B" />
     </svg>
   );
 }

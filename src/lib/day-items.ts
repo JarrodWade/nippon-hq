@@ -1,6 +1,7 @@
 import { lookupAirport } from "./airports";
 import type { City, Flight, Idea, Stay, Train } from "./contract";
-import { parseFlightPlace, parseFlightWhen } from "./flight-display";
+import { flightsOnDay, parseFlightPlace, parseFlightWhen } from "./flight-display";
+export { flightsOnDay };
 import { cityMatchesStation, trainArriveDate, trainsOnDay } from "./train-display";
 import { staysOnDay, type DayStay } from "./trip-day";
 
@@ -76,33 +77,6 @@ export function cityMatchesFlightPlace(city: City, place: string): boolean {
   const airportCity = key(airport.city);
   const municipality = key(airport.municipality);
   return airportCity === cityKey || municipality === cityKey || airportCity.includes(cityKey) || cityKey.includes(airportCity);
-}
-
-function cityCoversDate(city: City, date: string): boolean {
-  if (!city.startDate) return false;
-  const end = city.endDate ?? city.startDate;
-  return city.startDate <= date && date <= end;
-}
-
-function flightHitsTripCity(cities: City[], flight: Flight): boolean {
-  return cities.some(
-    (city) => cityMatchesFlightPlace(city, flight.fromPlace) || cityMatchesFlightPlace(city, flight.toPlace),
-  );
-}
-
-/** Flights for one city day: departures from that city, arrivals into it, or unmatched flights on a covered date. */
-export function flightsOnDay(flights: Flight[], city: City, date: string | null, cities: City[] = []): Flight[] {
-  if (!date) return [];
-  const tripCities = cities.length > 0 ? cities : [city];
-  return flights.filter((flight) => {
-    const departDay = parseFlightWhen(flight.departAt).date;
-    const arriveDay = parseFlightWhen(flight.arriveAt).date;
-    const originHit = cityMatchesFlightPlace(city, flight.fromPlace) && departDay === date;
-    const destHit = cityMatchesFlightPlace(city, flight.toPlace) && arriveDay === date;
-    if (originHit || destHit) return true;
-    const unmatched = !flightHitsTripCity(tripCities, flight);
-    return unmatched && cityCoversDate(city, date) && (departDay === date || arriveDay === date);
-  });
 }
 
 function stayDayTime(entry: DayStay): string | null {

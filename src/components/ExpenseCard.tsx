@@ -67,7 +67,7 @@ function statusBadge(status: Expense["status"]): {
       };
     case "sent":
       return {
-        label: "Draft waiting for review",
+        label: "Logged",
         className: "border-[var(--success)]/30 bg-[var(--success-bg)] text-[var(--success)]",
       };
     case "logged":
@@ -403,7 +403,7 @@ export function ExpenseCard({
   }, 0);
 
   const canConfirm = expense.status === "draft" || expense.status === "failed";
-  const canEdit = expense.status === "draft";
+  const canEdit = expense.status === "draft" || expense.status === "failed";
   const canDiscard = expense.status === "draft" || expense.status === "failed";
 
   return (
