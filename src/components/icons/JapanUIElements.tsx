@@ -265,3 +265,131 @@ export const ShinkansenProgressBar: React.FC<{
     ) : null}
   </div>
 );
+
+export const WavingNekoIcon: React.FC<{
+  size?: number;
+  className?: string;
+}> = ({ size = 40, className = '' }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 48 48"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+    className={`shrink-0 select-none ${className}`}
+    aria-hidden="true"
+  >
+    {/* Waving raised left paw (viewer's right), anchored deep inside torso so rotation never opens a gap */}
+    <g className="neko-wave-paw">
+      <path
+        d="M27.6 29.2L32.8 25.4C34.2 24.4 34.8 22.8 34.7 20.4C34.6 18 35.8 15.8 38.2 15.5C40.5 15.2 42 16.9 41.7 19.1C41.4 21 40.3 22.4 40 24.7C39.6 28.9 37.6 32.8 34.2 35.3C31.8 37.1 28.9 37.4 27.4 36Z"
+        fill="#FFFFFF"
+        stroke="var(--neko-outline)"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      {/* Delicate inner-paw curl crease */}
+      <path
+        d="M36.3 19.3C37.1 20.2 38.6 20.3 39.4 19.4"
+        stroke="#18181B"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </g>
+
+    {/* Sitting plump body */}
+    <path
+      d="M14.2 24.8C11.1 28.4 9.2 33.8 9.4 38.6C9.5 41.7 11.4 43.4 14.3 43.4H28.7C31.7 43.4 33.5 41.4 33.4 37.8C33.3 33.2 31.4 28.4 28.1 24.8Z"
+      fill="#FFFFFF"
+      stroke="var(--neko-outline)"
+      strokeWidth="1.2"
+      strokeLinejoin="round"
+    />
+
+    {/* Crisp minimalist front-leg creases (two continuous strokes) */}
+    <path
+      d="M14.5 33.6C15 36.8 15.5 39.8 15.9 42.5"
+      stroke="#18181B"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+    />
+    <path
+      d="M20.6 33.2C20.6 36.4 20.5 39.1 20.4 40.9C20.4 42.2 21.4 42.8 23.2 42.8H24.6"
+      stroke="#18181B"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+
+    {/* Vermilion curved collar */}
+    <path
+      d="M13 24.2C17.2 27.6 24.8 27.6 29 24.2L28.5 27C24.4 30.2 17.6 30.2 13.5 27Z"
+      fill="#F05A46"
+    />
+
+    {/* Clean flat gold bell */}
+    <circle cx="21" cy="29.3" r="2.8" fill="#F5B82E" />
+
+    {/* Seamless head + rounded pointed ears */}
+    <path
+      d="M21 9.5C22.9 9.5 24.5 9.7 25.4 10C27.2 7.6 29.2 5.6 30.3 5.4C31.4 5.2 31.9 7.8 31.8 11.4C31.8 12.6 31.7 13.5 31.6 14.2C32.4 15.8 32.7 17.6 32.4 19.6C31.7 23.8 27.2 26.6 21 26.6C14.8 26.6 10.3 23.8 9.6 19.6C9.3 17.6 9.6 15.8 10.4 14.2C10.3 13.5 10.2 12.6 10.2 11.4C10.1 7.8 10.6 5.2 11.7 5.4C12.8 5.6 14.8 7.6 16.6 10C17.5 9.7 19.1 9.5 21 9.5Z"
+      fill="#FFFFFF"
+      stroke="var(--neko-outline)"
+      strokeWidth="1.2"
+      strokeLinejoin="round"
+    />
+
+    {/* Vermilion rounded-triangle inner ears */}
+    <path
+      d="M12.2 8Q12.5 7.3 13.1 7.8L16.1 10.7Q16.6 11.2 15.9 11.6L12.7 12.8Q12 13 12 12.3Z"
+      fill="#F05A46"
+    />
+    <path
+      d="M29.8 8Q29.5 7.3 28.9 7.8L25.9 10.7Q25.4 11.2 26.1 11.6L29.3 12.8Q30 13 30 12.3Z"
+      fill="#F05A46"
+    />
+
+    {/* Happy arched eyes (^ ^) */}
+    <path
+      d="M14.3 17.3C15.2 15.3 17.7 15.3 18.6 17.3"
+      stroke="#18181B"
+      strokeWidth="2"
+      strokeLinecap="round"
+    />
+    <path
+      d="M23.4 17.3C24.3 15.3 26.8 15.3 27.7 17.3"
+      stroke="#18181B"
+      strokeWidth="2"
+      strokeLinecap="round"
+    />
+
+    {/* Minimalist rounded nose + connected w smile */}
+    <path
+      d="M19.8 19.1C20.4 18.8 21.6 18.8 22.2 19.1C22.4 19.4 21.6 20.5 21 20.6C20.4 20.5 19.6 19.4 19.8 19.1Z"
+      fill="#18181B"
+    />
+    <path
+      d="M17.5 21.6C18.4 23 20.1 23 21 21.1C21.9 23 23.6 23 24.5 21.6"
+      stroke="#18181B"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+export const WavingNekoLoader: React.FC<{
+  label?: string;
+  sublabel?: string;
+  size?: number;
+}> = ({ label = 'Opening chat…', sublabel = 'いらっしゃいませ', size = 38 }) => (
+  <span className="inline-flex items-center gap-3" aria-live="polite" aria-busy="true">
+    <WavingNekoIcon size={size} />
+    <span className="flex flex-col text-left leading-tight">
+      <span className="text-[14.5px] font-semibold text-[var(--ink)]">{label}</span>
+      {sublabel ? (
+        <span className="mt-0.5 text-[11px] text-[var(--ink-muted)]">{sublabel}</span>
+      ) : null}
+    </span>
+  </span>
+);

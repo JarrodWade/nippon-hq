@@ -74,9 +74,9 @@ export function TaxiCardSheet({
     >
       {/* Top Bar */}
       <div className="flex items-center justify-between gap-3">
-        <span className="inline-flex items-center gap-2 rounded-full border border-[var(--tokyo)]/35 bg-[var(--tokyo)]/12 px-3.5 py-1.5 text-[12px] font-bold tracking-wide text-[var(--tokyo)]">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--tokyo)]/35 bg-[var(--tokyo)]/12 px-3.5 py-1.5 text-[12px] font-bold tracking-wide text-[var(--tokyo)]">
           <span aria-hidden="true">🚕</span>
-          <span>運転手さんへ • Show Taxi Driver</span>
+          <span>運転手さんへ</span>
         </span>
         <button
           type="button"
@@ -93,10 +93,7 @@ export function TaxiCardSheet({
       {/* Center Oversized Destination Card (great in portrait or landscape!) */}
       <div className="my-auto flex flex-col items-center justify-center py-6 text-center">
         <div className="w-full max-w-2xl rounded-[28px] border border-[var(--border-strong)] bg-[var(--surface)] px-6 py-8 shadow-xl sm:px-10 sm:py-12">
-          <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-[var(--ink-muted)]">
-            Destination • 目的地
-          </p>
-          <h2 className="mt-3 break-words text-[34px] font-black leading-[1.08] tracking-tight text-[var(--ink)] sm:text-[52px]">
+          <h2 className="break-words text-[34px] font-black leading-[1.08] tracking-tight text-[var(--ink)] sm:text-[52px]">
             {target.name}
           </h2>
           {target.address ? (

@@ -26,10 +26,8 @@ const BG_PETALS = [
   { left: "58%", top: "24px", size: 11, rotate: 52, delay: "-6s" },
 ];
 
-function getTripBucket(trip: TripCardSummary, today: string): TripTab {
-  if (trip.endDate && trip.endDate < today) return "past";
-  if (trip.role === "member") return "shared";
-  return "mine";
+function isPastTrip(trip: TripCardSummary, today: string): boolean {
+  return Boolean(trip.endDate && trip.endDate < today);
 }
 
 function isTripOngoing(trip: TripCardSummary, today: string): boolean {
@@ -529,7 +527,7 @@ export function TripListView() {
   const [me, setMe] = useState<Member | null>(null);
   const [tab, setTab] = useState<TripTab>("mine");
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [sheetSubtitle, setSheetSubtitle] = useState("Plan a new itinerary in Nippon HQ");
+  const [sheetSubtitle, setSheetSubtitle] = useState("New Japan itinerary");
   const [moreOpen, setMoreOpen] = useState(false);
   const [name, setName] = useState("");
   const [windowNote, setWindowNote] = useState("");
@@ -551,11 +549,6 @@ export function TripListView() {
     const data = await apiJson<{ trips: TripCardSummary[]; me: Member }>("/api/trips");
     setTrips(data.trips);
     setMe(data.me);
-    const hasMine = data.trips.some((t) => getTripBucket(t, today) === "mine");
-    const hasShared = data.trips.some((t) => getTripBucket(t, today) === "shared");
-    if (!hasMine && hasShared) {
-      setTab("shared");
-    }
   };
 
   useEffect(() => {
@@ -567,17 +560,26 @@ export function TripListView() {
   }, []);
 
   const { mine, past, shared } = useMemo(() => {
-    const grouped: Record<TripTab, TripCardSummary[]> = { mine: [], past: [], shared: [] };
+    const active: TripCardSummary[] = [];
+    const ended: TripCardSummary[] = [];
+    const collab: TripCardSummary[] = [];
     for (const trip of trips) {
-      grouped[getTripBucket(trip, today)].push(trip);
+      if (isPastTrip(trip, today)) {
+        ended.push(trip);
+      } else {
+        active.push(trip);
+        if (trip.role === "member" || (trip.memberCount ?? 1) > 1) {
+          collab.push(trip);
+        }
+      }
     }
-    return grouped;
+    return { mine: active, past: ended, shared: collab };
   }, [trips, today]);
 
   const visibleTrips = tab === "mine" ? mine : tab === "past" ? past : shared;
   const primaryTripId = mine[0]?.id ?? shared[0]?.id ?? past[0]?.id ?? null;
 
-  const openCreateSheet = (subtitle = "Plan a new itinerary in Nippon HQ") => {
+  const openCreateSheet = (subtitle = "New Japan itinerary") => {
     setCreateError(null);
     setSheetSubtitle(subtitle);
     setSheetOpen(true);
@@ -774,10 +776,10 @@ export function TripListView() {
             </p>
             <p className="mt-1.5 text-[13.5px] text-[var(--ink-muted)]">
               {tab === "mine"
-                ? "Tap + New Trip below to start planning your next Japan adventure."
+                ? "Tap + New Trip to start planning."
                 : tab === "past"
-                  ? "Completed trips will appear here after their end date."
-                  : "Trips someone invites you to will show up here."}
+                  ? "Past trips appear after their end date."
+                  : "Shared trips show up here."}
             </p>
             {tab === "mine" ? (
               <button

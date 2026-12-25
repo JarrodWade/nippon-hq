@@ -104,7 +104,7 @@ export function SafariHomeScreenHint() {
       <div className="min-w-0 pt-0.5">
         <p className="font-semibold text-[var(--ink)]">Add to Home Screen</p>
         <p className="mt-0.5 text-xs leading-relaxed text-[var(--ink-muted)]">
-          In Safari, tap Share then Add to Home Screen. Home Screen apps don&apos;t share Safari cookies, so you&apos;ll unlock once more there.
+          Tap Share → Add to Home Screen for the full-screen app. Sign in once more there.
         </p>
       </div>
       <button

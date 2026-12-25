@@ -309,14 +309,14 @@ function AddDocumentsSheet({
     <ModalSheet
       open
       title="Add documents"
-      subtitle="Add a photo, PDF, Word file, or email. Clear matches attach to the trip. Anything else waits for review. Files stay in Documents."
+      subtitle="Photos, PDFs, or booking emails. Clear matches attach automatically."
       onClose={onClose}
     >
       <div className="space-y-3">
         <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
-          <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
             <p className="text-sm text-[var(--ink)]">
-              You can forward emails to <span className="font-semibold">bookings@nipponhq.app</span> and we&apos;ll read them in and add them to your itinerary.
+              Forward bookings to <span className="font-semibold">bookings@nipponhq.app</span>
             </p>
             <button
               type="button"
@@ -330,8 +330,8 @@ function AddDocumentsSheet({
               Copy
             </button>
           </div>
-          <a href={profileHref(currentAppPath(pathname, searchParams.toString()))} className="inline-flex min-h-[44px] items-center text-sm font-semibold text-[var(--osaka)]">
-            Add your forwarding addresses here
+          <a href={profileHref(currentAppPath(pathname, searchParams.toString()))} className="inline-flex min-h-[36px] items-center text-sm font-semibold text-[var(--osaka)]">
+            Manage addresses
           </a>
         </div>
         <label className="relative flex min-h-[48px] w-full cursor-pointer items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-bold text-[var(--ink)]">
