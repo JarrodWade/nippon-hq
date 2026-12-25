@@ -3,12 +3,14 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { RESEND_COOLDOWN_MS, resendSecondsLeft } from "@/lib/resend-cooldown";
+import { parseTemperatureUnit, type TemperatureUnit } from "@/lib/temperature";
 import { apiJson } from "./api";
 import { BackButton } from "./BackButton";
 import { MemberAvatar } from "./MemberAvatar";
 import { prepareTripPhoto } from "./photo";
 import { safeReturnPath } from "./profile-return";
 import { NipponLogoBadge } from "./StationBadge";
+import { setProfileTemperatureDefault } from "./temperature-unit";
 
 type EmailRow = { id: string; email: string; verified: boolean };
 type Pending = { id: string; subject: string; fromEmail: string; createdAt: string };
@@ -21,6 +23,7 @@ function savedPhotoUrl(id: string, stamp: number): string {
 export function ProfileView() {
   const [profileId, setProfileId] = useState<string | null>(null);
   const [name, setName] = useState("");
+  const [temperatureUnit, setTemperatureUnit] = useState<TemperatureUnit>("c");
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [pendingPhoto, setPendingPhoto] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -41,13 +44,14 @@ export function ProfileView() {
 
   const load = async () => {
     const data = await apiJson<{
-      profile: { id: string; name: string; hasPhoto: boolean } | null;
+      profile: { id: string; name: string; hasPhoto: boolean; temperatureUnit?: unknown } | null;
       emails: EmailRow[];
       pendingMail: Pending[];
       trips: Trip[];
     }>("/api/profile");
     setProfileId(data.profile?.id ?? null);
     setName(data.profile?.name ?? "");
+    setTemperatureUnit(parseTemperatureUnit(data.profile?.temperatureUnit));
     setPhotoUrl(data.profile?.hasPhoto ? savedPhotoUrl(data.profile.id, Date.now()) : null);
     setEmails(data.emails);
     setPending(data.pendingMail);
@@ -238,6 +242,43 @@ export function ProfileView() {
         >
           Sign out
         </button>
+      </section>
+
+      <section className="mb-4 space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
+        <p className="text-sm text-[var(--ink-muted)]">Default temperature for forecasts. The weather card can still switch units for this visit.</p>
+        <div className="grid grid-cols-2 gap-2">
+          {(["c", "f"] as const).map((unit) => (
+            <button
+              key={unit}
+              type="button"
+              disabled={busy}
+              aria-pressed={temperatureUnit === unit}
+              onClick={() => {
+                if (unit === temperatureUnit) return;
+                setBusy(true);
+                setError(null);
+                void apiJson<{ profile: { temperatureUnit?: unknown } }>("/api/profile", {
+                  method: "POST",
+                  body: JSON.stringify({ action: "temperature", temperatureUnit: unit }),
+                })
+                  .then((data) => {
+                    const next = parseTemperatureUnit(data.profile.temperatureUnit, unit);
+                    setTemperatureUnit(next);
+                    setProfileTemperatureDefault(next);
+                  })
+                  .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not save that temperature unit."))
+                  .finally(() => setBusy(false));
+              }}
+              className={`min-h-[48px] rounded-xl text-sm font-bold disabled:opacity-60 ${
+                temperatureUnit === unit
+                  ? "bg-[var(--tokyo)] text-white"
+                  : "border border-[var(--border)]"
+              }`}
+            >
+              {unit === "c" ? "Celsius" : "Fahrenheit"}
+            </button>
+          ))}
+        </div>
       </section>
 
       <section className="mb-4 space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">

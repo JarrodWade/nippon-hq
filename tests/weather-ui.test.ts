@@ -43,4 +43,11 @@ describe("weather UI helpers", () => {
     expect(dayForecastLabel(sample, "2026-12-25")).toBe("Rain · 8°/4°");
     expect(dayForecastLabel(sample, "2027-04-01")).toBe("Typical April: 18°/10°");
   });
+
+  it("converts day labels to Fahrenheit without changing the stored Celsius values", () => {
+    expect(dayForecastLabel(sample, "2026-12-25", "f")).toBe("Rain · 46°/39°");
+    expect(dayForecastLabel(sample, "2027-04-01", "f")).toBe("Typical April: 64°/50°");
+    expect(sample.days[0]?.highC).toBe(8);
+  });
 });
+

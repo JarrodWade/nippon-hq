@@ -8,6 +8,7 @@ import {
   getProfileBySub,
   listProfileEmails,
   listUnboundProfiles,
+  saveTemperatureUnit,
 } from "@/lib/profile";
 import { listPendingMailFor, pullReceivedMailQuietly } from "@/lib/inbound-mail";
 import { listTripsForUser } from "@/lib/trips";
@@ -40,6 +41,7 @@ export async function POST(request: Request) {
       name?: unknown;
       userId?: unknown;
       pin?: unknown;
+      temperatureUnit?: unknown;
     };
     const action = typeof body.action === "string" ? body.action : "";
     if (action === "create") {
@@ -59,6 +61,11 @@ export async function POST(request: Request) {
       if (!profile) return error("Create or bind a profile first", 400);
       const name = typeof body.name === "string" ? body.name : profile.name;
       return json({ profile: await finishProfile(profile.id, name) });
+    }
+    if (action === "temperature") {
+      const profile = await getProfileBySub(person.sub);
+      if (!profile) return error("Create or bind a profile first", 400);
+      return json({ profile: await saveTemperatureUnit(profile.id, body.temperatureUnit) });
     }
     return error("Unknown profile action", 400);
   } catch (err) {
