@@ -8,6 +8,21 @@ export type TripSummary = Trip & {
   role: "owner" | "member";
 };
 
+export type TripCardMember = {
+  id: string;
+  name: string;
+  photoUrl: string | null;
+  role: "owner" | "member";
+};
+
+export type TripCardSummary = TripSummary & {
+  ownerName?: string;
+  memberCount?: number;
+  members?: TripCardMember[];
+  cityNames?: string[];
+  dayCount?: number;
+};
+
 export type TripMembership = {
   tripId: string;
   userId: string;
@@ -27,6 +42,59 @@ export async function listTripsForUser(userId: string): Promise<TripSummary[]> {
      order by t.created_at, t.id`,
     [userId],
   );
+}
+
+export async function listTripCardsForUser(userId: string): Promise<TripCardSummary[]> {
+  const trips = await listTripsForUser(userId);
+  if (trips.length === 0) return [];
+  const ids = trips.map((trip) => trip.id);
+  const [members, cities] = await Promise.all([
+    sql<{ tripId: string; id: string; name: string; role: "owner" | "member"; photoUrl: string | null }>(
+      `select m.trip_id as "tripId", u.id, u.name, m.role,
+              case when u.photo_mime is not null then '/api/profile-photos/' || u.id else null end as "photoUrl"
+       from trip_members m
+       join users u on u.id = m.user_id
+       where m.trip_id = any($1::text[])
+       order by case when m.role = 'owner' then 0 else 1 end, u.name`,
+      [ids],
+    ),
+    sql<{ tripId: string; name: string; dayCount: number }>(
+      `select trip_id as "tripId", name, day_count as "dayCount"
+       from cities
+       where trip_id = any($1::text[]) and deleted_at is null
+       order by sort_order, created_at, id`,
+      [ids],
+    ),
+  ]);
+
+  const membersByTrip = new Map<string, TripCardMember[]>();
+  for (const row of members) {
+    const list = membersByTrip.get(row.tripId) ?? [];
+    list.push({ id: row.id, name: row.name, photoUrl: row.photoUrl, role: row.role });
+    membersByTrip.set(row.tripId, list);
+  }
+
+  const citiesByTrip = new Map<string, { names: string[]; dayCount: number }>();
+  for (const row of cities) {
+    const entry = citiesByTrip.get(row.tripId) ?? { names: [], dayCount: 0 };
+    if (row.name.trim()) entry.names.push(row.name.trim());
+    entry.dayCount += Number(row.dayCount) || 0;
+    citiesByTrip.set(row.tripId, entry);
+  }
+
+  return trips.map((trip) => {
+    const tripMembers = membersByTrip.get(trip.id) ?? [];
+    const owner = tripMembers.find((m) => m.role === "owner") ?? tripMembers[0];
+    const cityInfo = citiesByTrip.get(trip.id);
+    return {
+      ...trip,
+      ownerName: owner?.name,
+      memberCount: tripMembers.length,
+      members: tripMembers,
+      cityNames: cityInfo?.names ?? [],
+      dayCount: cityInfo?.dayCount ?? 0,
+    };
+  });
 }
 
 export async function getTripMembership(tripId: string, userId: string): Promise<TripMembership | null> {

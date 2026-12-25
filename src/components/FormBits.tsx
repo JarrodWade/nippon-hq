@@ -88,7 +88,7 @@ export function FormGroup({
           {mark ? <span className="ml-auto inline-flex">{mark}</span> : null}
         </p>
       ) : null}
-      <div className="overflow-hidden rounded-2xl bg-[var(--surface)] divide-y divide-[var(--border)]">{children}</div>
+      <div className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] divide-y divide-[var(--border)]">{children}</div>
     </div>
   );
 }

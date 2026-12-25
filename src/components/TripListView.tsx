@@ -1,120 +1,786 @@
 "use client";
 
-import { DateRangeField } from "./DateRangeField";
-import { tripDateLabel } from "./city-theme";
-
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
-import { apiJson } from "./api";
-import { profileHref } from "./profile-return";
-import { NipponLogoBadge } from "./StationBadge";
-
-import type { TripSummary } from "@/lib/trips";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { Member } from "@/lib/contract";
+import type { TripCardSummary } from "@/lib/trips";
+import { apiJson } from "./api";
+import { countSpanDays, formatDateRange, getCityTheme, monthLabel } from "./city-theme";
+import { DateRangeField } from "./DateRangeField";
+import { FormGroup, FormInput, FormRow, iosField } from "./FormBits";
+import { SakuraIcon, SakuraPetal, ShinkansenIcon } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
+import { profileHref } from "./profile-return";
+import { ModalSheet, NipponLogoBadge } from "./StationBadge";
+import { ChatIcon, PlusIcon, ReceiptIcon } from "./TripIcons";
+
+type TripTab = "mine" | "past" | "shared";
+
+const BG_PETALS = [
+  { left: "4%", top: "102px", size: 14, rotate: -22, delay: "0s" },
+  { left: "92%", top: "172px", size: 14, rotate: 34, delay: "-2.5s" },
+  { left: "31%", top: "162px", size: 12, rotate: 18, delay: "-5s" },
+  { left: "78%", top: "76px", size: 12, rotate: -40, delay: "-3.5s" },
+  { left: "58%", top: "24px", size: 11, rotate: 52, delay: "-6s" },
+];
+
+function localTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function getTripBucket(trip: TripCardSummary, today: string): TripTab {
+  if (trip.endDate && trip.endDate < today) return "past";
+  if (trip.role === "member") return "shared";
+  return "mine";
+}
+
+function isTripOngoing(trip: TripCardSummary, today: string): boolean {
+  if (!trip.startDate || !trip.endDate) return false;
+  return trip.startDate <= today && today <= trip.endDate;
+}
+
+function shortUpperMonth(trip: TripCardSummary): string | null {
+  if (trip.startDate) {
+    const monthIndex = Number(trip.startDate.slice(5, 7));
+    const label = monthLabel(monthIndex);
+    if (label) return label.slice(0, 3).toUpperCase();
+  }
+  const label = monthLabel(trip.month);
+  return label ? label.slice(0, 3).toUpperCase() : null;
+}
+
+function compactDateRange(trip: TripCardSummary): string | null {
+  if (!trip.startDate) return null;
+  const formatted = formatDateRange(trip.startDate, trip.endDate ?? trip.startDate);
+  return formatted ? formatted.replace("–", " – ") : null;
+}
+
+function tripDayCountLabel(trip: TripCardSummary): string | null {
+  if (trip.startDate && trip.endDate) {
+    const span = countSpanDays(trip.startDate, trip.endDate);
+    if (span && span > 0) return `${span} ${span === 1 ? "Day" : "Days"}`;
+  }
+  if (trip.dayCount && trip.dayCount > 0) {
+    return `${trip.dayCount} ${trip.dayCount === 1 ? "Day" : "Days"}`;
+  }
+  return null;
+}
+
+function tripMetaLine(trip: TripCardSummary): string {
+  const parts: string[] = [];
+  const dates = compactDateRange(trip);
+  if (dates) parts.push(dates);
+  if (trip.cityNames && trip.cityNames.length > 0) {
+    parts.push(trip.cityNames.join(", "));
+  }
+  const days = tripDayCountLabel(trip);
+  if (days) parts.push(days);
+  if (parts.length > 0) return parts.join(" • ");
+  if (trip.month) {
+    const m = monthLabel(trip.month);
+    if (m) return m;
+  }
+  return trip.role === "owner" ? "Dates not set yet" : "Shared trip";
+}
+
+function TripThumbnail({ cityName }: { cityName?: string }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [cityName]);
+
+  const theme = getCityTheme(cityName ?? "");
+
+  return (
+    <div className="relative h-[72px] w-[72px] shrink-0 overflow-hidden rounded-[14px] border border-white/[0.08] bg-[#222222]">
+      {cityName && !failed ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={`/api/city-photo?name=${encodeURIComponent(cityName)}`}
+          alt=""
+          loading="lazy"
+          onError={() => setFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <div
+          className="relative flex h-full w-full flex-col items-center justify-start overflow-hidden pt-2.5"
+          style={{
+            background: "linear-gradient(160deg, #2a2a2c 0%, #1a1a1c 62%, #141414 100%)",
+          }}
+          aria-hidden="true"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/images/icon-fuji.png"
+            alt=""
+            className="absolute inset-x-0 bottom-0 h-11 w-full object-cover opacity-50 mix-blend-lighten select-none"
+          />
+          <span className="relative z-10 text-[12px] font-extrabold tracking-[0.14em] text-white/90 drop-shadow-sm">
+            {cityName ? theme.code : "JP"}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SmallStationMark({ code }: { code: string }) {
+  return (
+    <span
+      className="inline-flex h-[26px] w-[26px] shrink-0 flex-col items-center justify-center rounded-full bg-white text-[#141416] select-none"
+      style={{ border: "2.5px solid #de6394", lineHeight: 1 }}
+      aria-hidden="true"
+    >
+      <span className="text-[6.5px] font-extrabold tracking-tight">{code}</span>
+      <span className="text-[8px] font-black tabular-nums">01</span>
+    </span>
+  );
+}
+
+function TripCard({
+  trip,
+  today,
+  fallbackMember,
+}: {
+  trip: TripCardSummary;
+  today: string;
+  fallbackMember: Member | null;
+}) {
+  const ongoing = isTripOngoing(trip, today);
+  const past = Boolean(trip.endDate && trip.endDate < today);
+  const monthShort = shortUpperMonth(trip);
+  const firstCity = trip.cityNames?.[0];
+  const cityTheme = firstCity ? getCityTheme(firstCity) : null;
+  const members = trip.members && trip.members.length > 0
+    ? trip.members
+    : fallbackMember
+      ? [{ id: fallbackMember.id, name: fallbackMember.name, photoUrl: fallbackMember.photoUrl ?? null, role: trip.role }]
+      : [];
+  const memberCount = trip.memberCount ?? members.length;
+  const ownerName = (trip.ownerName ?? (trip.role === "owner" ? fallbackMember?.name : undefined))?.toUpperCase();
+  const visibleMembers = members.slice(0, 3);
+  const extraMembers = Math.max(0, memberCount - visibleMembers.length);
+
+  const footerTop = [
+    ownerName || null,
+    memberCount > 0 ? `${memberCount} ${memberCount === 1 ? "member" : "members"}` : null,
+  ]
+    .filter(Boolean)
+    .join(" • ");
+
+  const footerBottom =
+    trip.windowNote.trim() ||
+    (trip.cityNames && trip.cityNames.length > 1
+      ? trip.cityNames.join(" → ")
+      : trip.role === "owner"
+        ? "Japan itinerary"
+        : "Shared with you");
+
+  return (
+    <Link
+      href={`/trips/${trip.id}`}
+      className="block overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#181818] transition-transform active:scale-[0.99] hover:border-white/[0.14]"
+    >
+      <div className="px-4 pt-3.5 pb-3">
+        {/* Status badge row */}
+        <div className="mb-3 flex items-center gap-2">
+          {ongoing ? (
+            <>
+              <span className="inline-flex items-center rounded-full bg-[var(--tokyo)] px-3 py-1 text-[11px] font-bold uppercase tracking-[0.06em] text-white">
+                Ongoing
+              </span>
+              {cityTheme ? <SmallStationMark code={cityTheme.code} /> : null}
+            </>
+          ) : past ? (
+            <span className="inline-flex items-center rounded-full bg-[#2a2a2d] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#a1a1aa]">
+              {monthShort ? `Past • ${monthShort}` : "Past"}
+            </span>
+          ) : (
+            <span className="inline-flex items-center rounded-full bg-[#323236] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#e4e4e7]">
+              {monthShort ? `Upcoming • ${monthShort}` : "Upcoming"}
+            </span>
+          )}
+        </div>
+
+        {/* Main Tripsy-style row */}
+        <div className="flex items-center gap-3.5">
+          <TripThumbnail cityName={firstCity} />
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-[19px] font-bold leading-snug tracking-tight text-white">
+              {trip.name}
+            </h2>
+            <p className="mt-0.5 line-clamp-2 text-[13.5px] leading-[1.38] text-[#a1a1aa] tabular-nums">
+              {tripMetaLine(trip)}
+            </p>
+          </div>
+          <svg
+            viewBox="0 0 24 24"
+            className="h-5 w-5 shrink-0 text-[#71717a]"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="m9 6 6 6-6 6" />
+          </svg>
+        </div>
+      </div>
+
+      {/* Hairline divider + Footer */}
+      <div className="mx-4 border-t border-white/[0.08]" />
+      <div className="flex items-center justify-between gap-3 px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {visibleMembers.length > 0 ? (
+            <div className="flex shrink-0 -space-x-2">
+              {visibleMembers.map((member) => (
+                <span key={member.id} className="inline-flex rounded-full ring-2 ring-[#181818]">
+                  <MemberAvatar
+                    id={member.id}
+                    name={member.name}
+                    photoUrl={member.photoUrl}
+                    size={26}
+                  />
+                </span>
+              ))}
+              {extraMembers > 0 ? (
+                <span className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-full bg-[#2a2a2d] text-[10px] font-bold text-[#e4e4e7] ring-2 ring-[#181818]">
+                  +{extraMembers}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+          <div className="min-w-0">
+            {footerTop ? (
+              <p className="truncate text-[12.5px] leading-tight text-[#a1a1aa]">{footerTop}</p>
+            ) : null}
+            <p className="mt-0.5 truncate text-[12.5px] leading-tight text-[#d4d4d8]">
+              {footerBottom}
+            </p>
+          </div>
+        </div>
+        <span className="shrink-0 text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[#d4d4d8]">
+          {trip.role}
+        </span>
+      </div>
+    </Link>
+  );
+}
+
+function TripsTabIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className ?? "h-5 w-5"}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="4" y="7" width="16" height="13" rx="3" />
+      <path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2" />
+      <path d="M12 11v5m-3-3h6" />
+    </svg>
+  );
+}
+
+function MoreDotsIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className ?? "h-5 w-5"}
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <circle cx="6" cy="12" r="1.8" />
+      <circle cx="12" cy="12" r="1.8" />
+      <circle cx="18" cy="12" r="1.8" />
+    </svg>
+  );
+}
+
+function RailwayTrackDecor() {
+  return (
+    <div
+      className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2"
+      aria-hidden="true"
+    >
+      <div className="mx-auto max-w-lg safe-x">
+        <div className="relative flex items-center justify-between px-1">
+          <div className="absolute inset-x-1 top-1/2 h-[2px] -translate-y-1/2 bg-white/[0.14]" />
+          <div className="relative flex items-center gap-6">
+            <span className="flex flex-col items-center">
+              <span className="flex h-7 w-7 flex-col items-center justify-center rounded-full border-2 border-white/25 bg-[#0a0a0a] text-[7px] font-bold leading-none text-white/60">
+                <span>NV</span>
+                <span className="tabular-nums">03</span>
+              </span>
+            </span>
+            <span className="flex flex-col items-center">
+              <span className="flex h-7 w-7 flex-col items-center justify-center rounded-full border-2 border-white/25 bg-[#0a0a0a] text-[7px] font-bold leading-none text-white/60">
+                <span>TY</span>
+                <span className="tabular-nums">01</span>
+              </span>
+            </span>
+          </div>
+          <div className="relative flex items-center gap-6 pr-2">
+            <span className="flex h-7 w-7 flex-col items-center justify-center rounded-full border-2 border-white/20 bg-[#0a0a0a] text-[7px] font-bold leading-none text-white/50">
+              <span>HK</span>
+              <span className="tabular-nums">02</span>
+            </span>
+          </div>
+        </div>
+        <div className="mt-1 flex items-center justify-between px-1 text-[9.5px] tracking-wide text-white/32">
+          <span className="pl-12">改札口</span>
+          <span className="pr-1">次の駅</span>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function TripListView() {
-  const [trips, setTrips] = useState<TripSummary[]>([]);
+  const [trips, setTrips] = useState<TripCardSummary[]>([]);
   const [me, setMe] = useState<Member | null>(null);
+  const [tab, setTab] = useState<TripTab>("mine");
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [name, setName] = useState("");
+  const [windowNote, setWindowNote] = useState("");
   const [dates, setDates] = useState({ start: "", end: "" });
   const [error, setError] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
 
+  const today = useMemo(() => localTodayIso(), []);
+
   const refresh = async () => {
-    const data = await apiJson<{ trips: TripSummary[]; me: Member }>("/api/trips");
+    const data = await apiJson<{ trips: TripCardSummary[]; me: Member }>("/api/trips");
     setTrips(data.trips);
     setMe(data.me);
+    const hasMine = data.trips.some((t) => getTripBucket(t, today) === "mine");
+    const hasShared = data.trips.some((t) => getTripBucket(t, today) === "shared");
+    if (!hasMine && hasShared) {
+      setTab("shared");
+    }
   };
 
   useEffect(() => {
     void refresh()
       .catch((err) => setError(err instanceof Error ? err.message : "Could not load trips."))
       .finally(() => setLoading(false));
+    // Initial trip list load runs once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const { mine, past, shared } = useMemo(() => {
+    const grouped: Record<TripTab, TripCardSummary[]> = { mine: [], past: [], shared: [] };
+    for (const trip of trips) {
+      grouped[getTripBucket(trip, today)].push(trip);
+    }
+    return grouped;
+  }, [trips, today]);
+
+  const visibleTrips = tab === "mine" ? mine : tab === "past" ? past : shared;
+  const primaryTripId = mine[0]?.id ?? shared[0]?.id ?? past[0]?.id ?? null;
+
+  const openCreateSheet = () => {
+    setCreateError(null);
+    setSheetOpen(true);
+  };
 
   const create = async (e: FormEvent) => {
     e.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setCreateError("Enter a trip name.");
+      return;
+    }
     setCreating(true);
-    setError(null);
+    setCreateError(null);
     try {
-      const res = await apiJson<{ trip: TripSummary }>("/api/trips", {
+      const res = await apiJson<{ trip: TripCardSummary }>("/api/trips", {
         method: "POST",
         body: JSON.stringify({
-          name: name.trim(),
+          name: trimmed,
+          windowNote: windowNote.trim() || undefined,
           startDate: dates.start || null,
           endDate: dates.end || dates.start || null,
         }),
       });
       window.location.assign(`/trips/${res.trip.id}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create the trip.");
+      setCreateError(err instanceof Error ? err.message : "Could not create the trip.");
       setCreating(false);
     }
   };
 
   return (
-    <main className="flex min-h-dvh w-full flex-col bg-[var(--bg)] pb-6 text-[var(--ink)] safe-bottom">
-      <header className="app-top-bar mb-6 border-b border-[var(--border)] pb-3">
-        <div className="mx-auto flex w-full max-w-lg items-center justify-between gap-3 px-4 pt-3">
-          <div className="flex items-center gap-3">
-            <NipponLogoBadge size={40} />
-            <div>
-              <h1 className="text-xl font-extrabold tracking-tight">Nippon HQ</h1>
-              <p className="text-sm text-[var(--ink-muted)]">{me ? me.name : "Your trips"}</p>
+    <div className="relative flex min-h-dvh w-full flex-col overflow-x-clip bg-[#000000] text-[var(--ink)]">
+      {/* Subtle drifting sakura petals */}
+      <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
+        {BG_PETALS.map((petal) => (
+          <span
+            key={petal.left + petal.top}
+            className="petal-drift absolute opacity-45"
+            style={{
+              left: petal.left,
+              top: petal.top,
+              animationDelay: petal.delay,
+              transform: `rotate(${petal.rotate}deg)`,
+            }}
+          >
+            <SakuraPetal className={petal.size >= 15 ? "h-4 w-4" : "h-3 w-3"} />
+          </span>
+        ))}
+      </div>
+
+      {/* Top header tuned for iOS status bar safe area */}
+      <header
+        className="sticky top-0 z-30 w-full bg-[#000000]/92 backdrop-blur-md"
+        style={{
+          paddingTop: "max(14px, var(--app-safe-top))",
+        }}
+      >
+        <div
+          className="mx-auto flex w-full max-w-lg items-center justify-between gap-3 py-3"
+          style={{
+            paddingLeft: "max(16px, env(safe-area-inset-left, 0px))",
+            paddingRight: "max(16px, env(safe-area-inset-right, 0px))",
+          }}
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <NipponLogoBadge size={42} />
+            <div className="min-w-0">
+              <h1 className="truncate text-[22px] font-extrabold leading-tight tracking-tight text-white">
+                Nippon HQ
+              </h1>
+              <p className="mt-0.5 flex items-center gap-1.5 text-[12.5px] font-medium uppercase tracking-[0.06em] text-[#a1a1aa]">
+                <span className="truncate">{me ? me.name : "Your trips"}</span>
+                <SakuraIcon className="h-3.5 w-3.5 shrink-0" />
+              </p>
             </div>
           </div>
-          <Link href={profileHref("/")} aria-label="My profile" className="grid size-11 place-items-center rounded-full">
-            <MemberAvatar {...me} size={36} />
+
+          <Link
+            href={profileHref("/")}
+            aria-label="My profile"
+            className="relative grid h-11 w-11 shrink-0 place-items-center rounded-full active:scale-95"
+          >
+            <span className="inline-flex rounded-full ring-1 ring-white/15">
+              <MemberAvatar id={me?.id} name={me?.name} photoUrl={me?.photoUrl} size={38} />
+            </span>
+            <span
+              className="absolute right-0.5 top-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#000000] bg-[#a1a1aa]"
+              aria-hidden="true"
+            />
           </Link>
         </div>
       </header>
-      <div className="mx-auto flex w-full max-w-lg flex-1 flex-col px-4">
 
-      {error ? (
-        <div role="alert" className="mb-4 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]">
-          {error}
-        </div>
-      ) : null}
-
-      {loading ? <p className="text-sm text-[var(--ink-muted)]">Loading trips...</p> : null}
-
-      <ul className="space-y-3">
-        {trips.map((trip) => (
-          <li key={trip.id}>
-            <Link
-              href={`/trips/${trip.id}`}
-              className="flex min-h-[72px] items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3"
-            >
-              <div className="min-w-0">
-                <p className="font-bold">{trip.name}</p>
-                <p className="text-sm text-[var(--ink-muted)]">{[tripDateLabel(trip), trip.windowNote].filter(Boolean).join(" · ") || (trip.role === "owner" ? "Your trip" : "Shared with you")}</p>
+      {/* Main content area */}
+      <main
+        className="relative z-10 mx-auto flex w-full max-w-lg flex-1 flex-col pt-2"
+        style={{
+          paddingLeft: "max(16px, env(safe-area-inset-left, 0px))",
+          paddingRight: "max(16px, env(safe-area-inset-right, 0px))",
+          paddingBottom: "calc(168px + env(safe-area-inset-bottom, 0px))",
+        }}
+      >
+        {/* Segmented control: My Trips / Past / Shared */}
+        <div
+          role="tablist"
+          aria-label="Trip categories"
+          className="mb-5 grid grid-cols-3 items-center rounded-[12px] border border-white/[0.08] bg-[#181818] p-1"
+        >
+          {(
+            [
+              { id: "mine", label: `My Trips (${mine.length})` },
+              { id: "past", label: past.length > 0 ? `Past (${past.length})` : "Past" },
+              { id: "shared", label: shared.length > 0 ? `Shared (${shared.length})` : "Shared" },
+            ] as const
+          ).map((item, idx) => {
+            const active = tab === item.id;
+            const showDividerBefore = idx > 0 && !active && (
+              (idx === 1 && tab !== "mine") || (idx === 2 && tab !== "past")
+            );
+            return (
+              <div key={item.id} className="relative flex items-center">
+                {showDividerBefore ? (
+                  <span
+                    className="pointer-events-none absolute left-0 h-4 w-px bg-white/[0.12]"
+                    aria-hidden="true"
+                  />
+                ) : null}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setTab(item.id)}
+                  className={`min-h-[34px] w-full rounded-[9px] px-2 text-[13.5px] leading-none transition-colors ${
+                    active
+                      ? "bg-[#3f3f42] font-semibold text-white shadow-xs"
+                      : "font-medium text-[#d4d4d8] hover:text-white"
+                  }`}
+                >
+                  {item.label}
+                </button>
               </div>
-              <span className="shrink-0 text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">{trip.role}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
+            );
+          })}
+        </div>
 
-      {!loading && trips.length === 0 ? (
-        <p className="mt-4 text-sm text-[var(--ink-muted)]">No trips yet. Create one to start a plan.</p>
-      ) : null}
+        {error ? (
+          <div
+            role="alert"
+            className="mb-4 rounded-2xl border border-[var(--tokyo)]/35 bg-[#261412] px-4 py-3 text-sm text-[#ff8b7d]"
+          >
+            {error}
+          </div>
+        ) : null}
 
-      <form onSubmit={(e) => void create(e)} className="mt-8 space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
-        <h2 className="text-base font-bold">Create a trip</h2>
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          aria-label="Trip name" maxLength={80} required placeholder="Trip name"
-          className="min-h-[48px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base"
+        {loading ? (
+          <div className="space-y-4" aria-busy="true" aria-label="Loading trips">
+            {[0, 1].map((i) => (
+              <div
+                key={i}
+                className="h-[172px] animate-pulse rounded-[20px] border border-white/[0.08] bg-[#181818]"
+              />
+            ))}
+          </div>
+        ) : null}
+
+        {!loading && visibleTrips.length > 0 ? (
+          <ul className="space-y-4">
+            {visibleTrips.map((trip) => (
+              <li key={trip.id}>
+                <TripCard trip={trip} today={today} fallbackMember={me} />
+              </li>
+            ))}
+          </ul>
+        ) : null}
+
+        {!loading && visibleTrips.length === 0 ? (
+          <div className="rounded-[20px] border border-dashed border-white/[0.12] bg-[#181818] px-5 py-10 text-center">
+            <p className="text-[16px] font-bold text-white">
+              {tab === "mine"
+                ? "No trips yet"
+                : tab === "past"
+                  ? "No past trips yet"
+                  : "No shared trips yet"}
+            </p>
+            <p className="mt-1.5 text-[13.5px] text-[#a1a1aa]">
+              {tab === "mine"
+                ? "Tap + New Trip below to start planning your next Japan adventure."
+                : tab === "past"
+                  ? "Completed trips will appear here after their end date."
+                  : "Trips someone invites you to will show up here."}
+            </p>
+            {tab === "mine" ? (
+              <button
+                type="button"
+                onClick={openCreateSheet}
+                className="mt-5 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-[var(--tokyo)] px-5 text-[14px] font-bold text-white active:scale-95"
+              >
+                <PlusIcon className="h-4 w-4" />
+                <span>Create a trip</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </main>
+
+      {/* Railway track motif + Floating + New Trip button */}
+      <div
+        className="pointer-events-none fixed inset-x-0 z-20 flex items-center justify-center py-2"
+        style={{
+          bottom: "calc(62px + max(8px, env(safe-area-inset-bottom, 0px)) + 8px)",
+        }}
+      >
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-0 -top-6 bottom-0"
+          style={{
+            background: "linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.82) 55%, #000000 100%)",
+          }}
         />
-        <DateRangeField id="new-trip-dates" label="Trip dates" {...dates} onChange={setDates} />
-        <button type="submit" disabled={creating || !name.trim()} className="min-h-[48px] w-full rounded-xl bg-[var(--tokyo)] px-4 text-base font-bold text-white disabled:opacity-60">
-          {creating ? "Creating..." : "Create trip"}
+        <RailwayTrackDecor />
+        <button
+          type="button"
+          onClick={openCreateSheet}
+          className="pointer-events-auto relative z-10 inline-flex min-h-[50px] items-center justify-center gap-2 rounded-full bg-[var(--tokyo)] px-7 text-[16px] font-bold text-white shadow-[0_6px_20px_rgba(240,90,70,0.34)] transition-transform active:scale-[0.97]"
+        >
+          <PlusIcon className="h-5 w-5" />
+          <span>New Trip</span>
+          <ShinkansenIcon className="ml-0.5 h-4 w-6 text-white/95" />
         </button>
-      </form>
       </div>
-    </main>
+
+      {/* Bottom Tab Navigation tuned for iOS Home Indicator */}
+      <nav
+        aria-label="Primary"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-white/[0.08] bg-[#0e0e10]/95 backdrop-blur-md"
+        style={{
+          paddingBottom: "max(8px, env(safe-area-inset-bottom, 0px))",
+          paddingLeft: "max(8px, env(safe-area-inset-left, 0px))",
+          paddingRight: "max(8px, env(safe-area-inset-right, 0px))",
+        }}
+      >
+        <div className="mx-auto grid max-w-lg grid-cols-4 gap-1 pt-1.5">
+          <Link
+            href="/"
+            aria-current="page"
+            className="flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-semibold text-[var(--tokyo)]"
+          >
+            <TripsTabIcon className="h-5 w-5" />
+            <span>Trips</span>
+          </Link>
+
+          {primaryTripId ? (
+            <Link
+              href={`/trips/${primaryTripId}/chat`}
+              className="flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-medium text-[#a1a1aa] hover:text-white"
+            >
+              <ChatIcon className="h-5 w-5" />
+              <span>Chat</span>
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={openCreateSheet}
+              className="flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-medium text-[#71717a]"
+            >
+              <ChatIcon className="h-5 w-5" />
+              <span>Chat</span>
+            </button>
+          )}
+
+          {primaryTripId ? (
+            <Link
+              href={`/trips/${primaryTripId}/expenses`}
+              className="flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-medium text-[#a1a1aa] hover:text-white"
+            >
+              <ReceiptIcon className="h-5 w-5" />
+              <span>Expenses</span>
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={openCreateSheet}
+              className="flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-medium text-[#71717a]"
+            >
+              <ReceiptIcon className="h-5 w-5" />
+              <span>Expenses</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setMoreOpen(true)}
+            className="flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-medium text-[#a1a1aa] hover:text-white"
+          >
+            <MoreDotsIcon className="h-5 w-5" />
+            <span>More</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* iOS-style slide-up Create Trip sheet */}
+      <ModalSheet
+        open={sheetOpen}
+        title="Create a trip"
+        subtitle="Plan a new itinerary in Nippon HQ"
+        icon={<NipponLogoBadge size={28} />}
+        onClose={() => {
+          if (!creating) setSheetOpen(false);
+        }}
+        dismissible={!creating}
+      >
+        <form onSubmit={(e) => void create(e)} className="space-y-4">
+          {createError ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-[var(--tokyo)]/35 bg-[#261412] px-3.5 py-2.5 text-sm text-[#ff8b7d]"
+            >
+              {createError}
+            </div>
+          ) : null}
+
+          <FormGroup>
+            <FormRow label="Trip name" htmlFor="new-trip-name">
+              <FormInput
+                id="new-trip-name"
+                {...iosField.words}
+                maxLength={80}
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Nippon V4"
+              />
+            </FormRow>
+            <DateRangeField id="new-trip-dates" label="Dates" {...dates} onChange={setDates} />
+            <FormRow label="Note" htmlFor="new-trip-note">
+              <FormInput
+                id="new-trip-note"
+                {...iosField.sentences}
+                maxLength={120}
+                value={windowNote}
+                onChange={(e) => setWindowNote(e.target.value)}
+                placeholder="e.g. JR Shinkansen"
+              />
+            </FormRow>
+          </FormGroup>
+
+          <button
+            type="submit"
+            disabled={creating || !name.trim()}
+            className="flex min-h-[50px] w-full items-center justify-center rounded-[16px] bg-[var(--tokyo)] px-4 text-[16px] font-bold text-white shadow-[0_8px_24px_rgba(240,90,70,0.28)] active:scale-[0.99] disabled:opacity-50"
+          >
+            {creating ? "Creating…" : "Create trip"}
+          </button>
+        </form>
+      </ModalSheet>
+
+      {/* More slide-up sheet */}
+      <ModalSheet open={moreOpen} title="More" onClose={() => setMoreOpen(false)}>
+        <div className="divide-y divide-white/[0.08] overflow-hidden rounded-[18px] border border-white/[0.08] bg-[#181818]">
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false);
+              openCreateSheet();
+            }}
+            className="flex min-h-[52px] w-full items-center justify-between px-4 text-left text-[15px] font-medium text-white active:bg-white/[0.04]"
+          >
+            <span>New trip</span>
+            <PlusIcon className="h-4 w-4 text-[var(--tokyo)]" />
+          </button>
+          <Link
+            href={profileHref("/")}
+            onClick={() => setMoreOpen(false)}
+            className="flex min-h-[52px] items-center justify-between px-4 text-[15px] font-medium text-white active:bg-white/[0.04]"
+          >
+            <span>My profile</span>
+            <span className="text-[13px] text-[#a1a1aa]">{me?.name ?? ""}</span>
+          </Link>
+          <Link
+            href="/sign-out"
+            onClick={() => setMoreOpen(false)}
+            className="flex min-h-[52px] items-center justify-between px-4 text-[15px] font-medium text-[#ff8b7d] active:bg-white/[0.04]"
+          >
+            <span>Sign out</span>
+          </Link>
+        </div>
+      </ModalSheet>
+    </div>
   );
 }
