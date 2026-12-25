@@ -310,7 +310,12 @@ export function CityEditor({
               id="city-days"
               {...iosField.numeric}
               value={dayCount}
-              onChange={(e) => setDayCount(e.target.value.replace(/\D/g, "").slice(0, 2))}
+              onChange={(e) => {
+                const digits = e.target.value.replace(/\D/g, "").slice(0, 2);
+                endChosen.current = false;
+                setEndDate("");
+                setDayCount(digits);
+              }}
             />
           </FormRow>
           <FormStack label="Notes" htmlFor="city-notes">

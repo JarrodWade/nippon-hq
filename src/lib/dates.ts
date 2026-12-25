@@ -89,13 +89,20 @@ function monthNumber(name: string): number | null {
 export function tripDateContext(input: {
   cities: { startDate: string | null; endDate: string | null }[];
   tripMonth: number | null;
+  tripStartDate?: string | null;
+  tripEndDate?: string | null;
   now?: Date;
 }): ImportDateContext {
-  const starts = input.cities.map((city) => city.startDate).filter((value): value is string => Boolean(value)).sort();
-  const ends = input.cities
-    .map((city) => city.endDate ?? city.startDate)
-    .filter((value): value is string => Boolean(value))
-    .sort();
+  const starts = [
+    ...(input.tripStartDate ? [input.tripStartDate] : []),
+    ...input.cities.map((city) => city.startDate).filter((value): value is string => Boolean(value)),
+  ].sort();
+  const ends = [
+    ...(input.tripEndDate || input.tripStartDate ? [input.tripEndDate ?? input.tripStartDate!] : []),
+    ...input.cities
+      .map((city) => city.endDate ?? city.startDate)
+      .filter((value): value is string => Boolean(value)),
+  ].sort();
   const windowStart = starts[0] ?? null;
   const windowEnd = ends[ends.length - 1] ?? null;
   const now = input.now ?? new Date();
@@ -114,30 +121,79 @@ export function tripDateContext(input: {
   };
 }
 
+const NO_CONTEXT_LOOKBACK_DAYS = 30;
+
 function inferYear(month: number, day: number, context?: ImportDateContext): number | null {
   const now = context?.now ?? new Date();
-  const years = new Set<number>();
-  if (context?.tripYear) {
-    years.add(context.tripYear - 1);
-    years.add(context.tripYear);
-    years.add(context.tripYear + 1);
-  } else {
-    years.add(now.getUTCFullYear());
-    years.add(now.getUTCFullYear() + 1);
+  const hasTripContext = Boolean(context?.tripYear || context?.windowStart);
+  if (hasTripContext) {
+    const years = new Set<number>();
+    if (context?.tripYear) {
+      years.add(context.tripYear - 1);
+      years.add(context.tripYear);
+      years.add(context.tripYear + 1);
+    } else {
+      years.add(now.getUTCFullYear());
+      years.add(now.getUTCFullYear() + 1);
+    }
+    const target =
+      context?.windowStart ??
+      `${context!.tripYear}-${pad2(context!.tripMonth ?? 1)}-01`;
+    let best: { year: number; distance: number } | null = null;
+    for (const year of years) {
+      const candidate = calendarOrNull(year, month, day);
+      if (!candidate) continue;
+      const distance = Math.abs(daysBetween(target, candidate));
+      if (!best || distance < best.distance) best = { year, distance };
+    }
+    return best?.year ?? null;
   }
-  const target =
-    context?.windowStart ??
-    (context?.tripYear && context.tripMonth
-      ? `${context.tripYear}-${pad2(context.tripMonth)}-01`
-      : calendarDateInZone("UTC", now));
-  let best: { year: number; distance: number } | null = null;
-  for (const year of years) {
+
+  // Without trip/city/month context, prefer upcoming dates with a 30-day lookback grace window.
+  const today = calendarDateInZone("UTC", now);
+  const currentYear = now.getUTCFullYear();
+  const candidates = [currentYear - 1, currentYear, currentYear + 1];
+  let bestEligible: { year: number; diff: number } | null = null;
+  let fallback: { year: number; distance: number } | null = null;
+  for (const year of candidates) {
     const candidate = calendarOrNull(year, month, day);
     if (!candidate) continue;
-    const distance = Math.abs(daysBetween(target, candidate));
-    if (!best || distance < best.distance) best = { year, distance };
+    const diff = daysBetween(today, candidate);
+    if (diff >= -NO_CONTEXT_LOOKBACK_DAYS && (!bestEligible || diff < bestEligible.diff)) {
+      bestEligible = { year, diff };
+    }
+    const distance = Math.abs(diff);
+    if (!fallback || distance < fallback.distance) fallback = { year, distance };
   }
-  return best?.year ?? null;
+  return bestEligible?.year ?? fallback?.year ?? null;
+}
+
+function parseNumericOrJapaneseDate(text: string, context?: ImportDateContext): string | null {
+  const jp = text.match(/(?:(20\d{2})\s*年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
+  if (jp) {
+    const month = Number(jp[2]);
+    const day = Number(jp[3]);
+    const year = jp[1] ? Number(jp[1]) : inferYear(month, day, context);
+    if (year) return calendarOrNull(year, month, day);
+  }
+  const ymd = text.match(/\b(20\d{2})[/.](\d{1,2})[/.](\d{1,2})\b/);
+  if (ymd) {
+    return calendarOrNull(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]));
+  }
+  const mdy = text.match(/\b(\d{1,2})\/(\d{1,2})\/(20\d{2})\b/);
+  if (mdy) {
+    return calendarOrNull(Number(mdy[3]), Number(mdy[1]), Number(mdy[2]));
+  }
+  const md = text.match(/(?<![\d/.-])(\d{1,2})\/(\d{1,2})(?![\d/.-])/);
+  if (md) {
+    const month = Number(md[1]);
+    const day = Number(md[2]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const year = inferYear(month, day, context);
+      if (year) return calendarOrNull(year, month, day);
+    }
+  }
+  return null;
 }
 
 function parseNamedDate(text: string, context?: ImportDateContext): string | null {
@@ -165,14 +221,45 @@ function parseNamedDate(text: string, context?: ImportDateContext): string | nul
   return null;
 }
 
-/** Turn a booking date into YYYY-MM-DD, including values such as "Sun, Feb 21". */
+/** Turn a booking date into YYYY-MM-DD, including named, numeric slash/dot, and Japanese dates. */
 export function normalizeImportDate(value: string | null | undefined, context?: ImportDateContext): string | null {
   if (!value) return null;
   const text = value.trim();
   if (!text) return null;
   const iso = text.match(/(20\d{2}-\d{2}-\d{2})/);
   if (iso && isCalendarDate(iso[1]!)) return iso[1]!;
-  return parseNamedDate(text, context);
+  return parseNamedDate(text, context) ?? parseNumericOrJapaneseDate(text, context);
+}
+
+/** Extract all valid calendar dates (ISO, named, numeric, or Japanese) from free-form text. */
+export function extractImportDates(text: string, context?: ImportDateContext): string[] {
+  const found = new Set<string>();
+  const add = (value: string | null) => {
+    if (value && isCalendarDate(value)) found.add(value);
+  };
+  for (const match of text.matchAll(/\b(20\d{2}-\d{2}-\d{2})\b/g)) {
+    add(match[1] ?? null);
+  }
+  const namedRe = new RegExp(
+    `\\b(?:${WEEKDAY},?\\s+)?(?:${MONTH_NAME})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+20\\d{2})?\\b`,
+    "gi",
+  );
+  for (const match of text.matchAll(namedRe)) add(parseNamedDate(match[0], context));
+  const dayFirstRe = new RegExp(
+    `\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:${MONTH_NAME})\\.?(?:,?\\s+20\\d{2})?\\b`,
+    "gi",
+  );
+  for (const match of text.matchAll(dayFirstRe)) add(parseNamedDate(match[0], context));
+  for (const match of text.matchAll(/(?:20\d{2}\s*年\s*)?\d{1,2}\s*月\s*\d{1,2}\s*日/g)) {
+    add(parseNumericOrJapaneseDate(match[0], context));
+  }
+  for (const match of text.matchAll(/\b20\d{2}[/.]\d{1,2}[/.]\d{1,2}\b/g)) {
+    add(parseNumericOrJapaneseDate(match[0], context));
+  }
+  for (const match of text.matchAll(/\b\d{1,2}\/\d{1,2}\/20\d{2}\b/g)) {
+    add(parseNumericOrJapaneseDate(match[0], context));
+  }
+  return [...found];
 }
 
 const CHECK_IN_LABEL = /^check[\s-]*in\b[:\s]*(.*)$/i;

@@ -166,7 +166,12 @@ export async function previewImport(input: {
   const cities = await listCities();
   const members = await listMembers();
   const trip = await getTrip();
-  const dates = tripDateContext({ cities: trip.startDate ? [{ startDate: trip.startDate, endDate: trip.endDate ?? trip.startDate }] : cities, tripMonth: trip.month });
+  const dates = tripDateContext({
+    cities,
+    tripMonth: trip.month,
+    tripStartDate: trip.startDate,
+    tripEndDate: trip.endDate,
+  });
   const imageDataUrls = [...(input.imageDataUrls ?? []), ...(input.imageDataUrl ? [input.imageDataUrl] : [])];
   const prepared = input.text.trim() || input.filename ? prepareImportText(input.text, input.filename ?? "") : { text: "", whatsapp: false, truncated: false };
   if (!llmConfigured()) {
@@ -354,10 +359,10 @@ function classifyTrain(item: ImportItem, sourceText: string, dates: ImportDateCo
 
 function normalizeTrainItem(item: ImportItem, dates: ImportDateContext): ImportItem {
   const date = trainDateFromWhen(item.departAt, dates) ?? trainDateFromWhen(item.checkIn, dates);
-  const arriveDate = trainDateFromWhen(item.arriveAt, dates) ?? date;
+  const parsedArrive = trainDateFromWhen(item.arriveAt, dates);
   const departTime = trainTimeFromWhen(item.departAt);
   const arriveTime = trainTimeFromWhen(item.arriveAt);
-  const resolvedArrive = overnightArriveDate(date, departTime, arriveTime) ?? arriveDate;
+  const resolvedArrive = parsedArrive ?? overnightArriveDate(date, departTime, arriveTime) ?? date;
   return {
     ...item,
     kind: "train",

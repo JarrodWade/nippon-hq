@@ -21,8 +21,10 @@ export function TrackerTokenPanel() {
     try {
       const res = await apiJson<{ saved: boolean }>("/api/tracker-token");
       setSaved(res.saved);
+      setError(null);
     } catch {
       setSaved(false);
+      setError("Could not check token status.");
     }
   }, [memberId]);
 

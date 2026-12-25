@@ -235,8 +235,9 @@ type SetRow = {
 const LABELS: Record<string, string> = {
   title: "Title", name: "Name", area: "Area", notes: "Notes", category: "Type", day: "Day", start_time: "Time",
   url: "Link", map_url: "Map link", reservation_url: "Reservation link", ticket_url: "Ticket link",
-  start_date: "Start", day_count: "Days", check_in: "Check-in", check_out: "Check-out",
+  start_date: "Start", end_date: "End", day_count: "Days", check_in: "Check-in", check_out: "Check-out",
   check_in_time: "Check-in time", check_out_time: "Check-out time", window_note: "When",
+  ride_date: "Date", arrive_date: "Arrival date", depart_time: "Departs", arrive_time: "Arrives",
   region: "Region", month: "Month", confirmation_url: "Confirmation", confirmation: "Confirmation",
   airline: "Airline", flight_number: "Flight", from_place: "From", to_place: "To", depart_at: "Departs",
   arrive_at: "Arrives", travelers: "Travelers", documents: "Documents",

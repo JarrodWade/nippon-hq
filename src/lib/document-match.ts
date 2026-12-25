@@ -1,6 +1,6 @@
 import type { City, Flight, Idea, Stay } from "./contract";
 import { mentionedCity } from "./city-match";
-import { isCalendarDate } from "./dates";
+import { extractImportDates, tripDateContext } from "./dates";
 import { cityForDate, dayDate } from "./trip-day";
 
 export type DocumentMatchKind = "stay" | "flight" | "idea" | "city" | "day";
@@ -86,15 +86,13 @@ function matchIdeas(text: string, ideas: Idea[]): Idea | null {
   return uniqueById(ideas.filter((idea) => mentionsName(text, idea.title)));
 }
 
-function datesIn(text: string): string[] {
-  return [...text.matchAll(/\b(20\d{2}-\d{2}-\d{2})\b/g)]
-    .map((match) => match[1]!)
-    .filter((value) => isCalendarDate(value));
+function datesIn(text: string, cities: City[]): string[] {
+  return extractImportDates(text, tripDateContext({ cities, tripMonth: null }));
 }
 
 function matchDay(text: string, cities: City[]): DocumentMatch | null {
   const hits: { city: City; day: number }[] = [];
-  for (const date of datesIn(text)) {
+  for (const date of datesIn(text, cities)) {
     const city = cityForDate(cities, date);
     if (!city?.startDate) continue;
     const day = citiesDayNumber(city, date);

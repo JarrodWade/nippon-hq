@@ -244,7 +244,7 @@ function AddDocumentsSheet({
   onClose: () => void;
   onReview: () => void;
 }) {
-  const { requireMember, refresh } = useTrip();
+  const { requireMember, refresh, showToast } = useTrip();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [emailText, setEmailText] = useState("");
@@ -314,9 +314,22 @@ function AddDocumentsSheet({
     >
       <div className="space-y-3">
         <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
-          <p className="text-sm text-[var(--ink)]">
-            You can forward emails to bookings at nipponhq.app and we'll read them in and add them to your itinerary.
-          </p>
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-sm text-[var(--ink)]">
+              You can forward emails to <span className="font-semibold">bookings@nipponhq.app</span> and we&apos;ll read them in and add them to your itinerary.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText("bookings@nipponhq.app")
+                  .then(() => showToast("Forwarding address copied"))
+                  .catch(() => setErr("Could not copy address."));
+              }}
+              className="min-h-[36px] shrink-0 rounded-lg border border-[var(--border)] px-2.5 text-xs font-semibold text-[var(--ink)]"
+            >
+              Copy
+            </button>
+          </div>
           <a href={profileHref(currentAppPath(pathname, searchParams.toString()))} className="inline-flex min-h-[44px] items-center text-sm font-semibold text-[var(--osaka)]">
             Add your forwarding addresses here
           </a>

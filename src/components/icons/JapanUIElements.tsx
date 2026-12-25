@@ -143,10 +143,11 @@ export const SakuraPetal: React.FC<{ className?: string }> = ({ className = 'w-3
   </svg>
 );
 
-export const KabukiYoooPeek: React.FC<{ onClick?: () => void }> = ({ onClick }) => (
+export const KabukiYoooPeek: React.FC<{ onClick?: () => void; ariaLabel?: string }> = ({ onClick, ariaLabel = 'Play Kabuki greeting' }) => (
   <button
     type="button"
     onClick={onClick}
+    aria-label={ariaLabel}
     title="ヨォォォ！"
     className="absolute bottom-full right-16 mb-[-1px] z-20 translate-y-[4px] select-none focus:outline-none"
   >

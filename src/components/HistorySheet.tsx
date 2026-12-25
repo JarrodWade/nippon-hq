@@ -1,5 +1,6 @@
 "use client";
 
+import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Change, ChangesResponse, RestorePreview } from "@/lib/contract";
 import { apiJson } from "./api";
@@ -8,6 +9,7 @@ import { ModalSheet } from "./StationBadge";
 import { useTrip } from "./TripProvider";
 
 export function HistorySheet() {
+  const tripId = useParams<{ tripId: string }>().tripId;
   const { historyOpen, setHistoryOpen, requireMember, refresh, toastUndo, showToast, undoChange } = useTrip();
   const [changes, setChanges] = useState<Change[]>([]);
   const [nextBefore, setNextBefore] = useState<number | null>(null);
@@ -118,7 +120,7 @@ export function HistorySheet() {
       <ModalSheet open={historyOpen} title="History" onClose={() => setHistoryOpen(false)}>
         <div className="mb-3 flex items-center justify-between gap-2">
           <a
-            href={`/api/export?trip=${encodeURIComponent(typeof window === "undefined" ? "" : window.location.pathname.split("/")[2] ?? "")}`}
+            href={`/api/export?trip=${encodeURIComponent(tripId ?? "")}`}
             className="inline-flex min-h-[44px] items-center text-sm font-semibold text-[var(--osaka)]"
           >
             Download a copy

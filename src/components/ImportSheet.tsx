@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import type { City, ImportItem, TripFolderDocument } from "@/lib/contract";
-import { IMPORT_FILE_MAX, bookingDates, expandedDates, importStops } from "@/lib/import-itinerary";
+import { IMPORT_FILE_MAX, activityDay, bookingDates, expandedDates, importStops } from "@/lib/import-itinerary";
 import { CITY_DAYS_MAX } from "@/lib/contract";
 import { tripDateLabel } from "./city-theme";
 import { cityLabel } from "@/lib/city-match";
@@ -227,6 +227,24 @@ export function ImportSheet({
     return { key, ...stop, range: tooLong ? null : range, tooLong };
   });
   const needsCity = missing.length > 0 || proposals.some(p => !p.city && !approved[p.key]);
+  const droppedActivityDates = proposals.some(({ key, city, range, indexes }) => {
+    const effectiveStart = approved[key] && range ? range.startDate : city?.startDate ?? null;
+    const effectiveDays = approved[key] && range
+      ? daysBetween(range.startDate, range.endDate) + 1
+      : city?.dayCount ?? 0;
+    const effectiveCity = city
+      ? { ...city, startDate: effectiveStart, dayCount: effectiveDays }
+      : effectiveStart
+        ? ({ id: "", name: "", startDate: effectiveStart, dayCount: effectiveDays } as City)
+        : undefined;
+    return indexes.some((idx) => {
+      const item = items?.[idx];
+      return item && item.kind === "idea" && bookingDates(item).length > 0 && activityDay(effectiveCity, item) === null;
+    });
+  });
+  const uncheckedDateChanges =
+    Boolean(tripDates && !approved.trip) ||
+    proposals.some(({ key, city, range }) => Boolean(city && range && !approved[key]));
 
   const save = async (leaveOnly = false) => {
     if ((!leaveOnly && (!items || needsCity)) || !requireMember()) return;
@@ -379,7 +397,17 @@ export function ImportSheet({
             ) : (
               <p className="text-xs text-[var(--ink-muted)]">You can also paste photos into this sheet.</p>
             )}
-            {note ? <p className="text-xs text-[var(--ink-muted)]">{note}</p> : null}
+            {droppedActivityDates ? (
+            <p className="rounded-xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3 py-2 text-xs text-[var(--amber-ink)]">
+              Some activity dates fall outside the city&apos;s dates and will be saved to backlog unless you update city dates above.
+            </p>
+          ) : null}
+          {!droppedActivityDates && uncheckedDateChanges ? (
+            <p className="text-xs text-[var(--ink-muted)]">
+              Unchecked date expansions will save bookings outside the current trip or city dates.
+            </p>
+          ) : null}
+          {note ? <p className="text-xs text-[var(--ink-muted)]">{note}</p> : null}
             {bootstrap?.status.llm === "demo" ? (
               <p className="text-xs text-[var(--ink-muted)]">Paste the confirmation text. Screenshot reading needs the trip assistant.</p>
             ) : null}
@@ -477,6 +505,16 @@ export function ImportSheet({
               {bootstrap?.trip.startDate ? "Extend" : "Set"} trip dates · {tripDateLabel(tripDates)}
             </label>
           )}
+          {droppedActivityDates ? (
+            <p className="rounded-xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3 py-2 text-xs text-[var(--amber-ink)]">
+              Some activity dates fall outside the city&apos;s dates and will be saved to backlog unless you update city dates above.
+            </p>
+          ) : null}
+          {!droppedActivityDates && uncheckedDateChanges ? (
+            <p className="text-xs text-[var(--ink-muted)]">
+              Unchecked date expansions will save bookings outside the current trip or city dates.
+            </p>
+          ) : null}
           {note ? <p className="text-xs text-[var(--ink-muted)]">{note}</p> : null}
           {err ? <p className="text-sm text-[var(--danger)]">{err}</p> : null}
           {items.length > 0 ? (

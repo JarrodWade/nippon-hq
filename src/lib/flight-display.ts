@@ -184,7 +184,10 @@ function cityHitsFlightPlace(city: City, place: string): boolean {
   const cityName = city.name.trim().toLowerCase();
   if (!cityName) return false;
   const parsed = parseFlightPlace(place);
-  const names = [parsed.city, parsed.code, place].map((value) => value.trim().toLowerCase()).filter(Boolean);
+  const airport = parsed.code ? lookupAirport(parsed.code) : null;
+  const names = [parsed.city, airport?.city ?? "", parsed.code, place]
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
   return names.some((name) => name === cityName || name.includes(cityName) || cityName.includes(name));
 }
 
@@ -221,7 +224,7 @@ export function flightsOnDay(flights: Flight[], city: City, date: string | null,
 function zonedLocalToUtcMs(date: string, time: string, timeZone: string): number | null {
   const utcGuess = Date.parse(`${date}T${time}:00Z`);
   if (Number.isNaN(utcGuess)) return null;
-  const parts = new Intl.DateTimeFormat("en-US", {
+  const fmt = new Intl.DateTimeFormat("en-US", {
     timeZone,
     hourCycle: "h23",
     year: "numeric",
@@ -230,10 +233,15 @@ function zonedLocalToUtcMs(date: string, time: string, timeZone: string): number
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
-  }).formatToParts(new Date(utcGuess));
-  const read = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((part) => part.type === type)?.value ?? "0");
-  const asIfUtc = Date.UTC(read("year"), read("month") - 1, read("day"), read("hour"), read("minute"), read("second"));
-  return utcGuess - (asIfUtc - utcGuess);
+  });
+  const offsetAt = (ms: number) => {
+    const parts = fmt.formatToParts(new Date(ms));
+    const read = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((part) => part.type === type)?.value ?? "0");
+    const asIfUtc = Date.UTC(read("year"), read("month") - 1, read("day"), read("hour"), read("minute"), read("second"));
+    return asIfUtc - ms;
+  };
+  const first = utcGuess - offsetAt(utcGuess);
+  return utcGuess - offsetAt(first);
 }
 
 function flightDepartSortKey(flight: { departAt: string | null; fromPlace?: string }): string {

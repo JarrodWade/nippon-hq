@@ -225,14 +225,25 @@ export function ProfileView() {
     if (!file) return;
     setBusy(true);
     setError(null);
-    setNotice(null);
+    setNotice("Saving picture…");
+    let localPreview: string | null = null;
     try {
       const prepared = await prepareTripPhoto(file);
       if (previewUrl) URL.revokeObjectURL(previewUrl);
+      localPreview = URL.createObjectURL(prepared);
       setPendingPhoto(prepared);
-      setPreviewUrl(URL.createObjectURL(prepared));
+      setPreviewUrl(localPreview);
+      const form = new FormData();
+      form.append("file", prepared, prepared.name);
+      await apiJson("/api/profile/photo", { method: "POST", body: form });
+      URL.revokeObjectURL(localPreview);
+      setPendingPhoto(null);
+      setPreviewUrl(null);
+      await load();
+      setNotice("Picture saved.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not read that photo.");
+      setError(err instanceof Error ? err.message : "Could not save that photo.");
+      setNotice(null);
     } finally {
       setBusy(false);
     }
