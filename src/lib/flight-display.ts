@@ -1,4 +1,6 @@
+import type { City, Flight } from "./contract";
 import { airportCity, airportTimeZone, looksLikeCityPlace, lookupAirport } from "./airports";
+import { clockMinutes } from "./duration";
 
 export { airportCity };
 
@@ -144,6 +146,76 @@ export function flightRouteTitle(fromPlace: string, toPlace: string): string {
   const left = from.city || from.code || fromPlace;
   const right = to.city || to.code || toPlace;
   return `${left} to ${right}`;
+}
+
+/** Booked flight length from saved local clocks and airport time zones. */
+export function flightDurationMinutes(
+  flight: Pick<Flight, "fromPlace" | "toPlace" | "departAt" | "arriveAt">,
+): number | null {
+  const depart = parseFlightWhen(flight.departAt);
+  const arrive = parseFlightWhen(flight.arriveAt);
+  if (!depart.time || !arrive.time) return null;
+
+  const fromZone = airportTimeZone(parseFlightPlace(flight.fromPlace).code);
+  const toZone = airportTimeZone(parseFlightPlace(flight.toPlace).code);
+  if (depart.date && arrive.date && fromZone && toZone) {
+    const start = zonedLocalToUtcMs(depart.date, depart.time, fromZone);
+    const end = zonedLocalToUtcMs(arrive.date, arrive.time, toZone);
+    if (start == null || end == null) return null;
+    const minutes = Math.round((end - start) / 60_000);
+    return minutes > 0 ? minutes : null;
+  }
+
+  const start = clockMinutes(depart.time);
+  const end = clockMinutes(arrive.time);
+  if (start == null || end == null) return null;
+  if (depart.date && arrive.date) {
+    const startMs = Date.parse(`${depart.date}T${depart.time}:00Z`);
+    const endMs = Date.parse(`${arrive.date}T${arrive.time}:00Z`);
+    if (Number.isNaN(startMs) || Number.isNaN(endMs)) return null;
+    const minutes = Math.round((endMs - startMs) / 60_000);
+    return minutes > 0 ? minutes : null;
+  }
+  const minutes = end >= start ? end - start : end + 24 * 60 - start;
+  return minutes > 0 ? minutes : null;
+}
+
+function cityHitsFlightPlace(city: City, place: string): boolean {
+  const cityName = city.name.trim().toLowerCase();
+  if (!cityName) return false;
+  const parsed = parseFlightPlace(place);
+  const names = [parsed.city, parsed.code, place].map((value) => value.trim().toLowerCase()).filter(Boolean);
+  return names.some((name) => name === cityName || name.includes(cityName) || cityName.includes(name));
+}
+
+function flightHitsTripCity(cities: City[], place: string): boolean {
+  return cities.some((city) => cityHitsFlightPlace(city, place));
+}
+
+function cityCoversDate(city: City, date: string): boolean {
+  if (!city.startDate) return false;
+  const end = city.endDate ?? city.startDate;
+  return city.startDate <= date && date <= end;
+}
+
+/**
+ * Flights for one city day. A flight shows on the leaving city and the arriving city
+ * when that city's calendar includes the matching date.
+ */
+export function flightsOnDay(flights: Flight[], city: City, date: string | null, cities: City[] = []): Flight[] {
+  if (!date) return [];
+  const tripCities = cities.length > 0 ? cities : [city];
+  return flights
+    .filter((flight) => {
+      const departDay = parseFlightWhen(flight.departAt).date;
+      const arriveDay = parseFlightWhen(flight.arriveAt).date || departDay;
+      const originHit = Boolean(departDay) && cityHitsFlightPlace(city, flight.fromPlace) && departDay === date;
+      const destHit = Boolean(arriveDay) && cityHitsFlightPlace(city, flight.toPlace) && arriveDay === date;
+      if (originHit || destHit) return true;
+      const unmatched = !flightHitsTripCity(tripCities, flight.fromPlace) && !flightHitsTripCity(tripCities, flight.toPlace);
+      return unmatched && cityCoversDate(city, date) && (departDay === date || arriveDay === date);
+    })
+    .sort(compareFlightsByDeparture);
 }
 
 function zonedLocalToUtcMs(date: string, time: string, timeZone: string): number | null {

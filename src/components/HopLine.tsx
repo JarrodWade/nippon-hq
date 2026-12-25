@@ -1,14 +1,25 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { mapsDirUrl } from "@/lib/hop";
 import { apiJson } from "./api";
 import { TrainIcon } from "./TripIcons";
 
+const hopClass = "flex min-h-[44px] items-center gap-1.5 px-2 text-[11px] font-semibold text-[var(--ink-muted)]";
+
+export function MapsDirLink({ from, to, toLabel }: { from: string; to: string; toLabel?: string }) {
+  if (!from.trim() || !to.trim() || from.trim() === to.trim()) return null;
+  return (
+    <a href={mapsDirUrl(from, to)} target="_blank" rel="noopener noreferrer" className={hopClass}>
+      <TrainIcon className="h-3.5 w-3.5" />
+      Maps to {toLabel ?? to}
+    </a>
+  );
+}
+
 export function HopLine({ from, to, toLabel }: { from: string; to: string; toLabel?: string }) {
   const [label, setLabel] = useState("Route");
-  const [href, setHref] = useState(
-    `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(from)}&destination=${encodeURIComponent(to)}&travelmode=transit`,
-  );
+  const [href, setHref] = useState(mapsDirUrl(from, to));
 
   useEffect(() => {
     let cancelled = false;
@@ -27,12 +38,7 @@ export function HopLine({ from, to, toLabel }: { from: string; to: string; toLab
   }, [from, to]);
 
   return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="flex min-h-[44px] items-center gap-1.5 px-2 text-[11px] font-semibold text-[var(--ink-muted)]"
-    >
+    <a href={href} target="_blank" rel="noopener noreferrer" className={hopClass}>
       <TrainIcon className="h-3.5 w-3.5" />
       {label} to {toLabel ?? to}
     </a>
