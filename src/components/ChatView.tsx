@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { ChatAction, ChatMessage } from "@/lib/contract";
 import { apiJson } from "./api";
 import { ChatComposer } from "./ChatComposer";
@@ -8,6 +8,7 @@ import type { ChatApiResult, TripMemoryFact } from "./chat-wait";
 import { ExpenseCard } from "./ExpenseCard";
 import { MemberAvatar } from "./MemberAvatar";
 import { SafeLinkedText } from "./StationBadge";
+import { preferredScrollBehavior } from "./scroll-behavior";
 import { useTrip } from "./TripProvider";
 import { WorkingSpinner } from "./WorkingSpinner";
 
@@ -34,22 +35,115 @@ function mergeMessages(prev: ChatMessage[], incoming: ChatMessage[]): ChatMessag
   );
 }
 
+function PhotoPreview({ url, opener, onClose }: { url: string; opener: HTMLElement; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    dialog.showModal();
+    closeRef.current?.focus({ preventScroll: true });
+    return () => {
+      dialog.close();
+      document.body.style.overflow = previousOverflow;
+      if (opener.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [opener]);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-label="Photo preview"
+      className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden bg-black/90 p-4 text-white backdrop:bg-black"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <button
+        ref={closeRef}
+        type="button"
+        onClick={onClose}
+        aria-label="Close photo preview"
+        className="absolute right-[max(1rem,env(safe-area-inset-right))] top-[calc(1rem+var(--app-safe-top))] inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-xl font-bold"
+      >
+        ×
+      </button>
+      <img
+        src={url}
+        alt="Full size uploaded photo"
+        className="absolute left-1/2 top-1/2 max-h-[calc(100%-8rem-var(--app-safe-top)-var(--app-safe-bottom))] max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl object-contain"
+      />
+    </dialog>
+  );
+}
+
+function scrollToLatest(behavior: ScrollBehavior) {
+  window.scrollTo({ top: document.documentElement.scrollHeight, behavior });
+}
+
 export function ChatView() {
   const { bootstrap, expenses, refresh, showToast, undoChange } = useTrip();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [doneActions, setDoneActions] = useState<Record<string, string>>({});
-  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<{ url: string; opener: HTMLElement } | null>(null);
+  const [keyboardOffset, setKeyboardOffset] = useState(0);
+  const [composerHeight, setComposerHeight] = useState(65);
   const [awaitingReply, setAwaitingReply] = useState(false);
   const [memory, setMemory] = useState<TripMemoryFact[]>([]);
   const [hasArchive, setHasArchive] = useState(false);
   const [archiveMessages, setArchiveMessages] = useState<ChatMessage[]>([]);
   const lastIdRef = useRef<string | null>(null);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLDivElement | null>(null);
+  const viewportInsetRef = useRef<number | null>(null);
   const initialScrolledRef = useRef(false);
   const awaitingReplyRef = useRef(false);
   const localSendRef = useRef(false);
+
+  useLayoutEffect(() => {
+    const composer = composerRef.current;
+    if (!composer) return;
+    const measure = () => setComposerHeight(composer.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(composer);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const update = () => {
+      const offset = window.innerHeight - viewport.height - viewport.offsetTop;
+      setKeyboardOffset(viewport.scale === 1 && offset > 40 ? offset : 0);
+    };
+    update();
+    viewport.addEventListener("resize", update);
+    viewport.addEventListener("scroll", update);
+    return () => {
+      viewport.removeEventListener("resize", update);
+      viewport.removeEventListener("scroll", update);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const composer = composerRef.current;
+    if (!composer) return;
+    const inset = composerHeight + (keyboardOffset || parseFloat(getComputedStyle(composer).bottom));
+    const previousInset = viewportInsetRef.current;
+    viewportInsetRef.current = inset;
+    if (previousInset === null || inset <= previousInset) return;
+
+    const previousScrollEnd = document.documentElement.scrollHeight - window.innerHeight - (inset - previousInset);
+    if (window.scrollY >= previousScrollEnd - 24) scrollToLatest("instant");
+  }, [composerHeight, keyboardOffset]);
 
   const setWaiting = useCallback((pending: boolean) => {
     awaitingReplyRef.current = pending;
@@ -130,7 +224,7 @@ export function ChatView() {
   useEffect(() => {
     if (!loading && (messages.length > 0 || archiveMessages.length > 0) && !initialScrolledRef.current) {
       initialScrolledRef.current = true;
-      bottomRef.current?.scrollIntoView({ behavior: "instant" });
+      scrollToLatest("instant");
     }
   }, [loading, messages.length, archiveMessages.length]);
 
@@ -177,8 +271,15 @@ export function ChatView() {
   }, [hasArchive]);
 
   return (
-    <>
-      <main className="flex flex-1 flex-col safe-x pt-3 pb-28">
+    <div
+      className="chat-layout flex flex-1 flex-col"
+      data-keyboard-open={keyboardOffset > 0 ? true : undefined}
+      style={{
+        "--chat-composer-h": `${composerHeight}px`,
+        "--chat-keyboard-offset": `${keyboardOffset}px`,
+      } as CSSProperties}
+    >
+      <main className="chat-content flex flex-1 flex-col safe-x pt-3">
         {bootstrap?.status.llm === "demo" ? (
           <p className="mb-2 truncate text-xs text-[var(--ink-muted)]">
             <span className="font-bold text-[var(--ink)]">Demo assistant</span> · Ask about the trip or draft an expense.
@@ -274,9 +375,12 @@ export function ChatView() {
                     {msg.imageUrl ? (
                       <button
                         type="button"
-                        onClick={() => setLightboxUrl(msg.imageUrl)}
+                        onClick={(event) => {
+                          if (msg.imageUrl) setPhotoPreview({ url: msg.imageUrl, opener: event.currentTarget });
+                        }}
                         className="mb-2 block overflow-hidden rounded-xl border border-black/10"
                         aria-label="View full photo"
+                        aria-haspopup="dialog"
                       >
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
@@ -333,7 +437,6 @@ export function ChatView() {
                 </div>
               </div>
             ) : null}
-            <div ref={bottomRef} />
           </div>
         )}
         {awaitingReply && (loading || messages.length === 0 || error) ? (
@@ -344,73 +447,60 @@ export function ChatView() {
         ) : null}
       </main>
 
-      <ChatComposer
-        waiting={awaitingReply}
-        onSendStart={(draft) => {
-          const local: ChatMessage = {
-            id: `${LOCAL_MESSAGE_PREFIX}${Date.now()}`,
-            author: me ? { id: me.id, name: me.name, photoUrl: me.photoUrl } : null,
-            role: "user",
-            text: draft.text,
-            imageUrl: draft.imageUrl,
-            expenseId: null,
-            actions: [],
-            isDemo: false,
-            createdAt: new Date().toISOString(),
-          };
-          setMessages((prev) => [...prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX)), local]);
-          localSendRef.current = true;
-          setWaiting(true);
-          setTimeout(() => {
-            bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-          }, 60);
-        }}
-        onAccepted={(accepted) => {
-          localSendRef.current = false;
-          applyMessages(accepted, true, true);
-        }}
-        onSent={(sent) => {
-          localSendRef.current = false;
-          setMessages((prev) => prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX)));
-          applyMessages(sent, true, false);
-          void loadMessages(true);
-          setTimeout(() => {
-            bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-          }, 60);
-        }}
-        onSendFailed={() => {
-          localSendRef.current = false;
-          setMessages((prev) => prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX)));
-          setWaiting(false);
-        }}
-      />
+      <div
+        ref={composerRef}
+        className="chat-composer fixed inset-x-0 z-30 border-t border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-md"
+      >
+        <ChatComposer
+          waiting={awaitingReply}
+          onSendStart={(draft) => {
+            const local: ChatMessage = {
+              id: `${LOCAL_MESSAGE_PREFIX}${Date.now()}`,
+              author: me ? { id: me.id, name: me.name, photoUrl: me.photoUrl } : null,
+              role: "user",
+              text: draft.text,
+              imageUrl: draft.imageUrl,
+              expenseId: null,
+              actions: [],
+              isDemo: false,
+              createdAt: new Date().toISOString(),
+            };
+            setMessages((prev) => [...prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX)), local]);
+            localSendRef.current = true;
+            setWaiting(true);
+            setTimeout(() => {
+              scrollToLatest(preferredScrollBehavior());
+            }, 60);
+          }}
+          onAccepted={(accepted) => {
+            localSendRef.current = false;
+            applyMessages(accepted, true, true);
+          }}
+          onSent={(sent) => {
+            localSendRef.current = false;
+            setMessages((prev) => prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX)));
+            applyMessages(sent, true, false);
+            void loadMessages(true);
+            setTimeout(() => {
+              scrollToLatest(preferredScrollBehavior());
+            }, 60);
+          }}
+          onSendFailed={() => {
+            localSendRef.current = false;
+            setMessages((prev) => prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX)));
+            setWaiting(false);
+          }}
+        />
 
-      {lightboxUrl ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Photo preview"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4"
-          onClick={() => setLightboxUrl(null)}
-        >
-          <button
-            type="button"
-            onClick={() => setLightboxUrl(null)}
-            aria-label="Close photo preview"
-            className="fixed right-4 inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-xl font-bold text-white"
-            style={{ top: "calc(1rem + var(--app-safe-top))" }}
-          >
-            ×
-          </button>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={lightboxUrl}
-            alt="Full size uploaded photo"
-            className="max-h-[85dvh] max-w-full rounded-2xl object-contain"
-            onClick={(e) => e.stopPropagation()}
-          />
-        </div>
+      </div>
+
+      {photoPreview ? (
+        <PhotoPreview
+          url={photoPreview.url}
+          opener={photoPreview.opener}
+          onClose={() => setPhotoPreview(null)}
+        />
       ) : null}
-    </>
+    </div>
   );
 }

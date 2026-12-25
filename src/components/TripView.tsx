@@ -1,7 +1,7 @@
 "use client";
 
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { City, Flight, Idea, IdeaCategory, Stay, Train } from "@/lib/contract";
 import { flightHopQueries, ideaMapsQuery, stayMapsQuery, trainHopQueries } from "@/lib/day-hops";
 import {
@@ -53,7 +53,7 @@ import { ModalSheet, SafeLinkedText } from "./StationBadge";
 import { BedIcon, CategoryIcon, PinIcon, PlaneIcon, PlusIcon, SectionLabel, TrainIcon } from "./TripIcons";
 import { StayEditor, type StayEditorState } from "./StayEditor";
 import { CategoryBubbles, type CategoryBubbleId } from "./CategoryBubbles";
-import { BackButton } from "./BackButton";
+import { preferredScrollBehavior } from "./scroll-behavior";
 import { SafariHomeScreenHint } from "./TripShell";
 import { useTrip } from "./TripProvider";
 
@@ -63,46 +63,12 @@ function ideasFor(ideas: Idea[], cityId: string | null): Idea[] {
   return ideas.filter((idea) => idea.cityId === cityId);
 }
 
-function CollapsePanel({ open, children }: { open: boolean; children: ReactNode }) {
+function CollapsePanel({ id, open, children }: { id: string; open: boolean; children: ReactNode }) {
   return (
-    <div className="collapse-panel" data-open={open ? "true" : "false"}>
+    <div id={id} inert={!open} className="collapse-panel" data-open={open ? "true" : "false"}>
       <div>{children}</div>
     </div>
   );
-}
-
-function scrollDayIntoPlace(day: number) {
-  const el = document.getElementById(`day-${day}`);
-  const anchor = document.getElementById("date-strip-anchor");
-  if (!el) return;
-  const header = document.querySelector("header.app-top-bar");
-  const toast = document.querySelector("[role='status']");
-  const strip = document.getElementById("date-strip");
-  const stripInHeader = Boolean(header && strip && header.contains(strip));
-  const stickLine =
-    (header?.getBoundingClientRect().bottom ?? 0) +
-    (toast?.getBoundingClientRect().height ?? 0) +
-    (stripInHeader ? 0 : (strip?.offsetHeight ?? 0));
-  if (anchor) {
-    const tabs = document.querySelector("header.app-top-bar nav[aria-label='Primary']");
-    const dockLine = tabs?.getBoundingClientRect().bottom ?? stickLine;
-    const stickAt = window.scrollY + (anchor.getBoundingClientRect().top - dockLine);
-    if (stickAt > window.scrollY) window.scrollTo({ top: stickAt });
-  }
-  requestAnimationFrame(() => {
-    const dayEl = document.getElementById(`day-${day}`);
-    if (!dayEl) return;
-    const headerNow = document.querySelector("header.app-top-bar");
-    const toastNow = document.querySelector("[role='status']");
-    const stripNow = document.getElementById("date-strip");
-    const stripNowInHeader = Boolean(headerNow && stripNow && headerNow.contains(stripNow));
-    const line =
-      (headerNow?.getBoundingClientRect().bottom ?? 0) +
-      (toastNow?.getBoundingClientRect().height ?? 0) +
-      (stripNowInHeader ? 0 : (stripNow?.offsetHeight ?? 0));
-    const top = dayEl.getBoundingClientRect().top + window.scrollY - line;
-    window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
-  });
 }
 
 function Chevron({ open }: { open: boolean }) {
@@ -549,24 +515,40 @@ export function TripView() {
   const today = todayForTrip(cities);
   const todayCity = cityForDate(cities, today);
 
-  const selectedKey = useMemo(() => {
-    if (cityParam === WHOLE) return WHOLE;
-    if (cityParam && cities.some((c) => c.id === cityParam)) return cityParam;
-    if (cities.length === 1) return cities[0]!.id;
-    if (todayCity) return todayCity.id;
-    if (cities.length > 1) return cities[0]!.id;
-    return null;
-  }, [cityParam, cities, todayCity]);
+  const [locationCityId, setLocationCityId] = useState<string | null>(null);
+  const locationRequestRef = useRef<AbortController | null>(null);
+  const hasChosenCityRef = useRef(false);
+  const latestCitiesRef = useRef(cities);
+  const canLocateCity = cityParam === null && cities.length > 1;
+  const selectedKey = cityParam === WHOLE
+    ? WHOLE
+    : cities.find((city) => city.id === cityParam)?.id
+      ?? (cityParam === null ? cities.find((city) => city.id === locationCityId)?.id : null)
+      ?? todayCity?.id
+      ?? cities[0]?.id
+      ?? null;
 
-  useEffect(() => {
-    if (!bootstrap) return;
-    if (cities.length === 1 && cityParam !== cities[0]!.id && cityParam !== WHOLE) {
-      router.replace(`/trips/${tripId}/?city=${encodeURIComponent(cities[0]!.id)}`);
-    } else if (cities.length > 1 && !cityParam) {
-      const pick = todayCity ?? cities[0]!;
-      router.replace(`/trips/${tripId}/?city=${encodeURIComponent(pick.id)}`);
-    }
-  }, [bootstrap, cities, cityParam, router, todayCity?.id]);
+  useLayoutEffect(() => {
+    latestCitiesRef.current = cities;
+  }, [cities]);
+
+  useLayoutEffect(() => {
+    if (!canLocateCity || hasChosenCityRef.current) return;
+    const request = new AbortController();
+    locationRequestRef.current = request;
+
+    void requestRoundedLocationWhenPossible({ signal: request.signal })
+      .then((coords) => {
+        if (request.signal.aborted) return;
+        const near = nearestCity(latestCitiesRef.current, coords);
+        if (near) setLocationCityId(near.id);
+      })
+      .catch(() => {
+        // The itinerary dates provide the default city.
+      });
+
+    return () => request.abort();
+  }, [canLocateCity]);
 
   const selectedCity = selectedKey && selectedKey !== WHOLE ? cities.find((c) => c.id === selectedKey) ?? null : null;
   const wholeTrip = selectedKey === WHOLE;
@@ -589,10 +571,12 @@ export function TripView() {
   const [quickCategory, setQuickCategory] = useState<IdeaCategory>("food");
   const [adding, setAdding] = useState(false);
   const [addingDay, setAddingDay] = useState(false);
-  const [activeDay, setActiveDay] = useState<number | null>(null);
+  const [visibleDay, setVisibleDay] = useState<number | null>(null);
   const [collapsedDays, setCollapsedDays] = useState<Set<number>>(new Set());
   const [addChoiceOpen, setAddChoiceOpen] = useState(false);
-  const locatedRef = useRef(false);
+  const dayJumpFrame = useRef<number | null>(null);
+  const dayCount = selectedCity?.dayCount ?? 0;
+  const daysRef = useRef<HTMLDivElement | null>(null);
   const jump = searchParams.get("jump");
 
   useEffect(() => {
@@ -611,27 +595,85 @@ export function TripView() {
 
   useEffect(() => {
     setCategoryFilter("all");
-    setActiveDay(null);
     setCollapsedDays(new Set());
     // Only reset when the selected city changes, not on every poll.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedKey]);
 
-  useEffect(() => {
-    if (!bootstrap || cityParam || locatedRef.current || cities.length === 0) return;
-    locatedRef.current = true;
-    void requestRoundedLocationWhenPossible()
-      .then((coords) => {
-        const near = nearestCity(cities, coords);
-        if (near) router.replace(`/trips/${tripId}/?city=${encodeURIComponent(near.id)}`);
-      })
-      .catch(() => {
-        // Keep the city already chosen from today's dates.
-      });
-  }, [bootstrap, cities, cityParam, router]);
+  useLayoutEffect(() => {
+    const days = daysRef.current;
+    const strip = document.getElementById("date-strip");
+    if (!days || !strip || dayCount === 0) {
+      setVisibleDay(null);
+      return;
+    }
+    const cards = Array.from(days.querySelectorAll<HTMLElement>("[data-trip-day]"));
+    const tabs = document.querySelector(".trip-bottom-tabs");
+    let frame = 0;
 
-  const selectCity = (key: string) => {
-    router.push(`/trips/${tripId}/?city=${encodeURIComponent(key)}`);
+    const syncVisibleDay = () => {
+      frame = 0;
+      const stripRect = strip.getBoundingClientRect();
+      const daysEnd = days.getBoundingClientRect().bottom;
+      const top = Math.min(stripRect.bottom, daysEnd) + 8;
+      const viewportBottom = window.visualViewport
+        ? window.visualViewport.offsetTop + window.visualViewport.height
+        : window.innerHeight;
+      const bottom = Math.min(tabs?.getBoundingClientRect().top ?? viewportBottom, viewportBottom);
+      const visible = cards.find((card) => {
+        const rect = card.getBoundingClientRect();
+        return rect.bottom > top && rect.top < bottom;
+      });
+      setVisibleDay(visible ? Number(visible.dataset.tripDay) : null);
+    };
+
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(syncVisibleDay);
+    };
+    const observer = new ResizeObserver(schedule);
+    observer.observe(days);
+    observer.observe(strip);
+    const header = document.querySelector(".trip-shell .app-top-bar");
+    if (header) observer.observe(header);
+
+    syncVisibleDay();
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    window.visualViewport?.addEventListener("resize", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      if (dayJumpFrame.current !== null) cancelAnimationFrame(dayJumpFrame.current);
+      dayJumpFrame.current = null;
+      observer.disconnect();
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      window.visualViewport?.removeEventListener("resize", schedule);
+    };
+  }, [selectedKey, dayCount]);
+
+  const selectCity = (key: string, jumpToDays = false) => {
+    hasChosenCityRef.current = true;
+    locationRequestRef.current?.abort();
+    router.push(`/trips/${tripId}/?city=${encodeURIComponent(key)}${jumpToDays ? "&jump=days" : ""}`);
+  };
+
+  const pickDay = (day: number) => {
+    setCollapsedDays((prev) => {
+      if (!prev.has(day)) return prev;
+      const next = new Set(prev);
+      next.delete(day);
+      return next;
+    });
+    if (dayJumpFrame.current !== null) cancelAnimationFrame(dayJumpFrame.current);
+    dayJumpFrame.current = requestAnimationFrame(() => {
+      dayJumpFrame.current = null;
+      const card = document.getElementById(`day-${day}`);
+      if (!card) return;
+      const strip = document.getElementById("date-strip");
+      const stickyTop = strip ? parseFloat(getComputedStyle(strip).top) || 0 : 0;
+      const top = card.getBoundingClientRect().top + window.scrollY - stickyTop - (strip?.offsetHeight ?? 0) - 8;
+      window.scrollTo({ top, behavior: preferredScrollBehavior() });
+    });
   };
 
   const filteredBacklog = categoryFilter === "all" ? backlog : backlog.filter((idea) => idea.category === categoryFilter);
@@ -688,15 +730,16 @@ export function TripView() {
     ? stayOnDay(cityStays, selectedCity.id, today && cityForDate(cities, today)?.id === selectedCity.id ? today : selectedCity.startDate)
     : null;
 
+  const readyToJump = Boolean(bootstrap);
   useEffect(() => {
-    if (!jump || !bootstrap) return;
+    if (!jump || !readyToJump) return;
     const target = jump === "places" ? "backlog" : jump === "days" ? "days-section" : null;
     if (!target) return;
     const timer = window.setTimeout(() => {
-      document.getElementById(target)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      document.getElementById(target)?.scrollIntoView({ behavior: preferredScrollBehavior(), block: "start" });
     }, 80);
     return () => window.clearTimeout(timer);
-  }, [jump, bootstrap, selectedKey]);
+  }, [jump, readyToJump, selectedKey]);
 
   const pickBubble = (id: CategoryBubbleId) => {
     if (id === "flights") {
@@ -708,15 +751,15 @@ export function TripView() {
       return;
     }
     if (id === "places") {
-      document.getElementById("backlog")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      document.getElementById("backlog")?.scrollIntoView({ behavior: preferredScrollBehavior(), block: "start" });
       return;
     }
     if (id === "days") {
       if (!selectedCity && cities[0]) {
-        router.push(`/trips/${tripId}/?city=${encodeURIComponent(cities[0].id)}&jump=days`);
+        selectCity(cities[0].id, true);
         return;
       }
-      document.getElementById("days-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      document.getElementById("days-section")?.scrollIntoView({ behavior: preferredScrollBehavior(), block: "start" });
       return;
     }
     setAddChoiceOpen(true);
@@ -724,7 +767,7 @@ export function TripView() {
 
   const backlogSection =
     selectedCity || wholeTrip ? (
-      <section id="backlog" className="mt-5 scroll-mt-32">
+      <section id="backlog" className="mt-5 scroll-mt-2">
         <div className="flex items-center justify-between gap-2">
           <h2>
             <SectionLabel icon={<PinIcon />}>Backlog</SectionLabel>
@@ -832,9 +875,6 @@ export function TripView() {
   return (
     <main className="flex-1 safe-x pt-4 pb-10">
       <SafariHomeScreenHint />
-      <div className="mb-3">
-        <BackButton href="/" label="My Trips" />
-      </div>
 
       {loading && !bootstrap ? (
         <div className="space-y-3" aria-busy="true">
@@ -861,6 +901,7 @@ export function TripView() {
                     key={city.id}
                     type="button"
                     onClick={() => selectCity(city.id)}
+                    aria-pressed={active}
                     className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-2xl border px-2.5 py-1.5 text-left ${
                       active ? "border-[#FF453A]/40 bg-[#FF453A]/15 text-white" : "border-white/[0.08] bg-[#1C1C1E] text-[var(--ink)]"
                     }`}
@@ -902,6 +943,7 @@ export function TripView() {
             <button
               type="button"
               onClick={() => selectCity(WHOLE)}
+              aria-pressed={wholeTrip}
               className={`inline-flex min-h-[44px] items-center text-sm font-semibold ${
                 wholeTrip ? "text-[var(--ink)]" : "text-[var(--ink-muted)]"
               }`}
@@ -951,7 +993,7 @@ export function TripView() {
           <DocumentsFolder documents={documents} onReview={() => setReviewOpen(true)} />
 
           {selectedCity ? (
-          <section className="mt-4 scroll-mt-32">
+          <section className="mt-4" key={selectedCity.id}>
             <div className="flex items-start justify-between gap-2">
               <div className="flex min-w-0 items-start gap-3">
                 <CityPhoto key={selectedCity.id} name={selectedCity.name} size={52} credit />
@@ -981,23 +1023,13 @@ export function TripView() {
 
               <CityWeather cityId={selectedCity.id} cities={cities} />
               <DateStrip
-                dayCount={selectedCity.dayCount}
+                dayCount={dayCount}
                 startDate={selectedCity.startDate}
                 cityName={selectedCity.name}
                 plannedDays={new Set(cityIdeas.filter((idea) => idea.day !== null).map((idea) => idea.day!))}
                 today={today}
-                activeDay={activeDay}
-                onPick={(day) => {
-                  setCollapsedDays((prev) => {
-                    const next = new Set(prev);
-                    next.delete(day);
-                    return next;
-                  });
-                  setActiveDay(day);
-                  requestAnimationFrame(() => {
-                    scrollDayIntoPlace(day);
-                  });
-                }}
+                visibleDay={visibleDay}
+                onPick={pickDay}
               />
 
               {tonightStay ? (
@@ -1007,7 +1039,7 @@ export function TripView() {
                 </p>
               ) : null}
 
-              <div id="days-section" className="mt-5 scroll-mt-32">
+              <div id="days-section" ref={daysRef} className="mt-5">
                 <div className="flex min-h-[44px] items-center justify-between">
                   <h2 className="text-sm font-bold text-[var(--ink)]">Days</h2>
                   {placedCount > 0 ? <span className="text-xs font-semibold text-[var(--ink-muted)]">{placedCount} placed</span> : null}
@@ -1045,14 +1077,15 @@ export function TripView() {
                         <div
                           key={n}
                           id={`day-${n}`}
-                          data-snap-start=""
-                          className={`scroll-mt-3 rounded-2xl border border-white/[0.09] bg-[#1C1C1E] p-4 transition-transform active:scale-[0.99] [--ink:#fff] [--ink-muted:#b9b9c0] [--surface:#1c1c1e] [--surface-elevated:#2c2c2e] [--bg:#1c1c1e] [--border:#ffffff14] [--osaka:#64b5ff] ${
-                            activeDay === n || date === today ? "ring-1 ring-[var(--tokyo)]" : ""
+                          data-trip-day={n}
+                          className={`rounded-2xl border border-white/[0.09] bg-[#1C1C1E] p-4 transition-transform active:scale-[0.99] [--ink:#fff] [--ink-muted:#b9b9c0] [--surface:#1c1c1e] [--surface-elevated:#2c2c2e] [--bg:#1c1c1e] [--border:#ffffff14] [--osaka:#64b5ff] ${
+                            visibleDay === n || date === today ? "ring-1 ring-[var(--tokyo)]" : ""
                           }`}
                         >
                           <button
                             type="button"
                             aria-expanded={open}
+                            aria-controls={`day-panel-${n}`}
                             onClick={() =>
                               setCollapsedDays((prev) => {
                                 const next = new Set(prev);
@@ -1086,7 +1119,7 @@ export function TripView() {
                             ) : null}
                             <Chevron open={open} />
                           </button>
-                          <CollapsePanel open={open}>
+                          <CollapsePanel id={`day-panel-${n}`} open={open}>
                             {items.length > 0 ? (
                               <div className="mt-3 space-y-2 border-t border-white/[0.06] pt-2.5">
                                 {items.map((item, index) => {
@@ -1128,7 +1161,6 @@ export function TripView() {
                   </div>
                 )}
               </div>
-              {backlogSection}
             </section>
           ) : null}
 
@@ -1157,7 +1189,7 @@ export function TripView() {
             </section>
           ) : null}
 
-          {wholeTrip ? backlogSection : null}
+          {backlogSection}
         </>
       )}
 

@@ -22,6 +22,31 @@ function Svg({ className, children }: IconProps & { children: ReactNode }) {
   );
 }
 
+export function CalendarIcon({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <rect x="3" y="5" width="18" height="16" rx="3" />
+      <path d="M7 3v4m10-4v4M3 10h18m-13 5h3m2 0h3" />
+    </Svg>
+  );
+}
+
+export function ChatIcon({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l1.5-4.5a8.5 8.5 0 1 1 15.5-4zM8 11h8" />
+    </Svg>
+  );
+}
+
+export function ReceiptIcon({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M5 3l2 2 2-2 3 2 3-2 2 2 2-2v18l-2-2-2 2-3-2-3 2-2-2-2 2V3zm4 7h6m-6 4h6" />
+    </Svg>
+  );
+}
+
 export function PlaneIcon({ className }: IconProps) {
   return (
     <Svg className={className}>

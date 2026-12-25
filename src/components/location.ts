@@ -25,21 +25,42 @@ export function requestRoundedLocation(
 }
 
 /** Ask now, and if the browser waits for a tap, ask again on the next pointer press. */
-export function requestRoundedLocationWhenPossible(
+export function requestRoundedLocationWhenPossible({
   timeout = 12000,
   maximumAge = 0,
-): Promise<{ latitude: number; longitude: number }> {
-  return requestRoundedLocation(timeout, maximumAge).catch(
-    () =>
-      new Promise((resolve, reject) => {
-        if (typeof window === "undefined") {
-          reject(new Error("Location is unavailable."));
-          return;
-        }
-        const retry = () => {
-          void requestRoundedLocation(timeout, maximumAge).then(resolve, reject);
-        };
+  signal,
+}: {
+  timeout?: number;
+  maximumAge?: number;
+  signal?: AbortSignal;
+} = {}): Promise<{ latitude: number; longitude: number }> {
+  if (signal?.aborted) return Promise.reject(signal.reason);
+
+  return new Promise((resolve, reject) => {
+    const finish = () => {
+      signal?.removeEventListener("abort", cancel);
+      if (typeof window !== "undefined") window.removeEventListener("pointerdown", retry);
+    };
+    const onSuccess = (coords: { latitude: number; longitude: number }) => {
+      finish();
+      resolve(coords);
+    };
+    const onError = (error: unknown) => {
+      finish();
+      reject(error);
+    };
+    const cancel = () => onError(signal?.reason);
+    const retry = () => {
+      void requestRoundedLocation(timeout, maximumAge).then(onSuccess, onError);
+    };
+
+    signal?.addEventListener("abort", cancel, { once: true });
+    void requestRoundedLocation(timeout, maximumAge).then(onSuccess, (error) => {
+      if (signal?.aborted || typeof window === "undefined" || !navigator.geolocation) {
+        onError(error);
+      } else {
         window.addEventListener("pointerdown", retry, { once: true });
-      }),
-  );
+      }
+    });
+  });
 }

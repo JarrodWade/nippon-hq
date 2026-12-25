@@ -14,7 +14,7 @@ import { JapanStationBadge } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
 import { currentAppPath, profileHref } from "./profile-return";
 import { ModalSheet, NipponLogoBadge } from "./StationBadge";
-import { TrainIcon } from "./TripIcons";
+import { CalendarIcon, ChatIcon, ReceiptIcon, TrainIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
 
 function navTabs(tripId: string) {
@@ -23,6 +23,7 @@ function navTabs(tripId: string) {
     {
       href: base,
       label: "Trip",
+      icon: CalendarIcon,
       match: (p: string) =>
         p === base ||
         p === `${base}/` ||
@@ -30,8 +31,8 @@ function navTabs(tripId: string) {
         p.startsWith(`${base}/stays`) ||
         p.startsWith(`${base}/trains`),
     },
-    { href: `${base}/chat`, label: "Chat", match: (p: string) => p.startsWith(`${base}/chat`) },
-    { href: `${base}/expenses`, label: "Expenses", match: (p: string) => p.startsWith(`${base}/expenses`) },
+    { href: `${base}/chat`, label: "Chat", icon: ChatIcon, match: (p: string) => p.startsWith(`${base}/chat`) },
+    { href: `${base}/expenses`, label: "Expenses", icon: ReceiptIcon, match: (p: string) => p.startsWith(`${base}/expenses`) },
   ] as const;
 }
 
@@ -411,7 +412,10 @@ export function TripShell({ children }: { children: ReactNode }) {
   const me = bootstrap?.me;
   const pendingDrafts = expenses.filter((e) => e.status === "draft" || e.status === "failed").length;
   const month = tripDateLabel(trip) ?? monthLabel(trip?.month ?? null);
-  const subtitle = [trip?.windowNote, month].filter(Boolean).join(" · ") || "Japan trip";
+  const activeTab = tabs.find((tab) => tab.match(pathname));
+  const subtitle = activeTab?.label === "Trip"
+    ? [trip?.windowNote, month].filter(Boolean).join(" · ")
+    : activeTab?.label;
   const headerRef = useRef<HTMLElement | null>(null);
   const toastRef = useRef<HTMLDivElement | null>(null);
 
@@ -419,52 +423,60 @@ export function TripShell({ children }: { children: ReactNode }) {
     const root = document.documentElement;
     const apply = () => {
       const headerH = headerRef.current?.getBoundingClientRect().height ?? 0;
-      const dockH = document.getElementById("date-strip-dock")?.getBoundingClientRect().height ?? 0;
-      const toastH = toast ? (toastRef.current?.getBoundingClientRect().height ?? 0) : 0;
-      // The docked chips sit inside the header. Keep --app-header-h as the title and tabs only.
-      root.style.setProperty("--app-header-h", `${Math.max(0, headerH - dockH)}px`);
-      root.style.setProperty("--app-chrome-h", `${headerH}px`);
+      const toastH = toastRef.current?.getBoundingClientRect().height ?? 0;
+      root.style.setProperty("--app-header-h", `${headerH}px`);
       root.style.setProperty("--app-toast-h", `${toastH}px`);
     };
     apply();
     const observer = new ResizeObserver(apply);
     if (headerRef.current) observer.observe(headerRef.current);
     if (toastRef.current) observer.observe(toastRef.current);
-    const dock = document.getElementById("date-strip-dock");
-    if (dock) observer.observe(dock);
     return () => {
       observer.disconnect();
-      root.style.setProperty("--app-toast-h", "0px");
+      root.style.removeProperty("--app-header-h");
+      root.style.removeProperty("--app-toast-h");
     };
-  }, [toast]);
+  }, []);
 
   return (
-    <div className="flex min-h-dvh flex-col bg-[#000000] text-[var(--ink)]">
+    <div className="trip-shell flex min-h-dvh flex-col bg-[#000000] text-[var(--ink)]">
       <header
         ref={headerRef}
         className="app-top-bar shrink-0 border-b border-white/[0.08] bg-[#000000]"
       >
         <div className="mx-auto max-w-lg safe-x">
-          <div className="relative flex h-14 items-center justify-between gap-2">
+          <div className="relative flex min-h-13 items-center gap-2">
             <HeaderPetals />
+            <Link
+              href="/"
+              className="-ml-1 inline-flex min-h-11 shrink-0 items-center gap-0.5 pr-1 text-xs font-semibold text-[var(--ink)]"
+            >
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m15 6-6 6 6 6" />
+              </svg>
+              All trips
+            </Link>
             <button
               type="button"
               onClick={() => setTripMenuOpen(true)}
-              className="relative flex min-h-[44px] min-w-0 items-center gap-2.5 text-left active:opacity-80"
-              aria-label="Trip menu"
+              className="relative flex min-h-11 min-w-0 flex-1 items-center gap-1.5 text-left active:opacity-80"
+              aria-label={`Trip menu for ${trip?.name ?? "Nippon HQ"}`}
+              aria-haspopup="dialog"
             >
               <span className="inline-flex shrink-0" aria-hidden="true">
-                <JapanStationBadge code="NV" number="03" color="#E60012" />
+                <JapanStationBadge code="NV" number="03" color="#E60012" size={30} />
               </span>
-              <div className="min-w-0">
-                <div className="flex items-center">
-                  <span className="truncate text-base font-extrabold tracking-tight text-[var(--ink)]">
+              <span className="min-w-0">
+                <span className="flex items-center">
+                  <span className="truncate text-sm font-extrabold tracking-tight text-[var(--ink)]">
                     {trip?.name ?? "Nippon HQ"}
                   </span>
-                  <img src="/images/icon-sakura.png" alt="Sakura" className="w-4 h-4 inline-block ml-1.5 -mt-0.5 object-contain mix-blend-lighten opacity-80 select-none pointer-events-none" />
-                </div>
-                <p className="truncate text-xs tabular-nums text-[var(--ink-muted)]">{subtitle}</p>
-              </div>
+                  <svg viewBox="0 0 24 24" className="ml-1 h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="m6 9 6 6 6-6" />
+                  </svg>
+                </span>
+                {subtitle ? <span className="block truncate text-xs tabular-nums text-[var(--ink-muted)]">{subtitle}</span> : null}
+              </span>
             </button>
 
             <Link
@@ -475,84 +487,84 @@ export function TripShell({ children }: { children: ReactNode }) {
               <MemberAvatar id={me?.id} name={me?.name} photoUrl={me?.photoUrl} size={28} />
             </Link>
           </div>
-
-          <nav aria-label="Primary" className="mb-2 grid grid-cols-3 gap-1 rounded-xl border border-white/[0.08] bg-[#1C1C1E] p-1">
-            {tabs.map((tab) => {
-              const active = tab.match(pathname);
-              const showBadge = tab.href.endsWith("/expenses") && pendingDrafts > 0;
-              return (
-                <Link
-                  key={tab.href}
-                  href={tab.href}
-                  aria-current={active ? "page" : undefined}
-                  className={`flex min-h-[44px] items-center justify-center gap-1 rounded-lg px-2 text-sm font-semibold tracking-tight transition-colors ${
-                    active
-                      ? "bg-[#2C2C2E] text-white shadow-sm"
-                      : "text-[var(--ink-muted)] hover:text-white"
-                  }`}
-                >
-                  <span>{tab.label}</span>
-                  {showBadge ? (
-                    <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--tokyo)] px-1.5 text-[11px] font-bold tabular-nums text-white">
-                      {pendingDrafts}
-                    </span>
-                  ) : null}
-                </Link>
-              );
-            })}
-          </nav>
-          <div id="date-strip-dock" />
         </div>
       </header>
 
-      {toast ? (
-        <div
-          ref={toastRef}
-          role="status"
-          aria-live="polite"
-          className="sticky z-40 shrink-0 border-b border-[var(--border)] bg-[var(--bg)]"
-          style={{ top: "var(--app-chrome-h)" }}
-        >
-          <div className="mx-auto max-w-lg safe-x py-2">
-            <div
-              className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-2 text-sm font-medium ${
-                toast.tone === "error"
-                  ? "border-[var(--danger)]/40 bg-[var(--danger-bg)] text-[var(--danger)]"
-                  : "border-[var(--border)] bg-[var(--ink)] text-[var(--bg)]"
-              }`}
-            >
-              <span className="min-w-0 flex-1 break-words">{toast.message}</span>
-              {toast.action ? (
+      <div ref={toastRef} className="sticky z-40 shrink-0" style={{ top: "var(--app-header-h)" }}>
+        {toast ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="border-b border-[var(--border)] bg-[var(--bg)]"
+          >
+            <div className="mx-auto max-w-lg safe-x py-2">
+              <div
+                className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-2 text-sm font-medium ${
+                  toast.tone === "error"
+                    ? "border-[var(--danger)]/40 bg-[var(--danger-bg)] text-[var(--danger)]"
+                    : "border-[var(--border)] bg-[var(--ink)] text-[var(--bg)]"
+                }`}
+              >
+                <span className="min-w-0 flex-1 break-words">{toast.message}</span>
+                {toast.action ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const fn = toast.action?.onAction;
+                      dismissToast();
+                      if (fn) void fn();
+                    }}
+                    className="min-h-[44px] shrink-0 rounded-lg bg-[var(--tokyo)] px-3 text-xs font-bold text-white"
+                  >
+                    {toast.action.label}
+                  </button>
+                ) : null}
                 <button
                   type="button"
-                  onClick={() => {
-                    const fn = toast.action?.onAction;
-                    dismissToast();
-                    if (fn) void fn();
-                  }}
-                  className="min-h-[44px] shrink-0 rounded-lg bg-[var(--tokyo)] px-3 text-xs font-bold text-white"
+                  onClick={dismissToast}
+                  aria-label="Dismiss notification"
+                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full opacity-75 hover:opacity-100"
                 >
-                  {toast.action.label}
+                  ×
                 </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={dismissToast}
-                aria-label="Dismiss notification"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full opacity-75 hover:opacity-100"
-              >
-                ×
-              </button>
+              </div>
             </div>
           </div>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
 
-      <div id="app-scroll" className="flex-1">
-        <div className="mx-auto flex min-h-full w-full max-w-lg flex-col">
+      <div id="app-scroll" className="flex flex-1 flex-col">
+        <div className="mx-auto flex w-full max-w-lg flex-1 flex-col">
           {children}
         </div>
       </div>
+
+      <nav aria-label="Primary" className="trip-bottom-tabs fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.1] bg-[#141416]/95 backdrop-blur-md safe-bottom">
+        <div className="mx-auto grid max-w-lg grid-cols-3 gap-1 safe-x">
+          {tabs.map((tab) => {
+            const active = tab === activeTab;
+            const pending = tab.label === "Expenses" ? pendingDrafts : 0;
+            return (
+              <Link
+                key={tab.href}
+                href={tab.href}
+                aria-current={active ? "page" : undefined}
+                className={`relative flex min-h-13 flex-col items-center justify-center gap-0.5 rounded-lg px-2 text-[11px] font-semibold focus-visible:outline-offset-[-2px] ${
+                  active ? "text-[#ff7865]" : "text-[var(--ink-muted)] hover:text-white"
+                }`}
+              >
+                <tab.icon className="h-5 w-5" />
+                <span>{tab.label}</span>
+                {pending > 0 ? (
+                  <span className="absolute left-[calc(50%+0.5rem)] top-0.5 inline-flex min-h-4 min-w-4 items-center justify-center rounded-full bg-[var(--tokyo)] px-1 text-[10px] font-bold leading-none tabular-nums text-black">
+                    {pending}<span className="sr-only"> pending</span>
+                  </span>
+                ) : null}
+              </Link>
+            );
+          })}
+        </div>
+      </nav>
 
       <NamePickerModal />
       <TripMenuSheet />
