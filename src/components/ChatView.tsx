@@ -378,7 +378,7 @@ export function ChatView() {
                         onClick={(event) => {
                           if (msg.imageUrl) setPhotoPreview({ url: msg.imageUrl, opener: event.currentTarget });
                         }}
-                        className="mb-2 block overflow-hidden rounded-xl border border-black/10"
+                        className="mb-2 block aspect-[4/3] w-[260px] max-w-[65vw] overflow-hidden rounded-xl border border-black/10"
                         aria-label="View full photo"
                         aria-haspopup="dialog"
                       >
@@ -386,7 +386,9 @@ export function ChatView() {
                         <img
                           src={msg.imageUrl}
                           alt="Uploaded receipt or trip photo"
-                          className="max-h-64 w-full max-w-[260px] object-cover"
+                          width={260}
+                          height={195}
+                          className="h-full w-full object-cover"
                         />
                       </button>
                     ) : null}
