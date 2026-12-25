@@ -132,7 +132,7 @@ function UnlockShell({
           />
         </div>
 
-        {/* Circular NV 03 badge overlapping the hero bottom edge */}
+        {/* Circular Nippon HQ crest overlapping the hero bottom edge */}
         <div className="relative z-10 -mt-10 flex justify-center">
           <div className="rounded-full bg-[#000000] p-0.5 shadow-[0_6px_28px_rgba(240,90,70,0.28)]">
             <NipponLogoBadge size={72} />

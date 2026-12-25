@@ -6,6 +6,13 @@ import { RESEND_COOLDOWN_MS, resendSecondsLeft } from "@/lib/resend-cooldown";
 import { parseTemperatureUnit, type TemperatureUnit } from "@/lib/temperature";
 import { apiJson } from "./api";
 import { BackButton } from "./BackButton";
+import {
+  DarumaIcon,
+  OmikujiIcon,
+  SakuraIcon,
+  SakuraPetal,
+  ToriiIcon,
+} from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
 import { prepareTripPhoto } from "./photo";
 import { safeReturnPath } from "./profile-return";
@@ -15,9 +22,83 @@ import { setProfileTemperatureDefault } from "./temperature-unit";
 type EmailRow = { id: string; email: string; verified: boolean };
 type Pending = { id: string; subject: string; fromEmail: string; createdAt: string };
 type Trip = { id: string; name: string };
+type DarumaEyes = 0 | 1 | 2;
+
+type Fortune = {
+  kanji: string;
+  tier: string;
+  tip: string;
+};
+
+const OMIKUJI_FORTUNES: Fortune[] = [
+  { kanji: "大吉", tier: "Great Blessing", tip: "Clear skies over Mt. Fuji on your window side." },
+  { kanji: "中吉", tier: "Good Luck", tip: "The hidden ramen counter down the alley has no line." },
+  { kanji: "吉", tier: "Blessing", tip: "You catch the Shinkansen right as the chime starts." },
+  { kanji: "小吉", tier: "Small Luck", tip: "Your favorite konbini onigiri is freshly restocked." },
+  { kanji: "末吉", tier: "Future Luck", tip: "A surprise shrine stamp awaits off the main road." },
+];
+
+const DARUMA_STORAGE_KEY = "nippon-hq:daruma-eyes";
+
+const PROFILE_PETALS = [
+  { left: "6%", top: "110px", rotate: -18, delay: "0s" },
+  { left: "92%", top: "86px", rotate: 32, delay: "-2.8s" },
+  { left: "84%", top: "240px", rotate: -40, delay: "-5s" },
+];
 
 function savedPhotoUrl(id: string, stamp: number): string {
   return `/api/profile-photos/${id}?t=${stamp}`;
+}
+
+function SectionHeading({
+  icon,
+  children,
+}: {
+  icon: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <h2 className="mb-2 flex items-center gap-1.5 px-1 text-[11.5px] font-semibold uppercase tracking-[0.08em] text-[#a1a1aa]">
+      <span className="text-[var(--tokyo)]">{icon}</span>
+      <span>{children}</span>
+    </h2>
+  );
+}
+
+function CameraIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className ?? "h-3.5 w-3.5"}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+      <circle cx="12" cy="13" r="4" />
+    </svg>
+  );
+}
+
+function SignOutIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className ?? "h-4 w-4"}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <path d="m16 17 5-5-5-5M21 12H9" />
+    </svg>
+  );
 }
 
 export function ProfileView() {
@@ -39,9 +120,23 @@ export function ProfileView() {
   const [resendUntil, setResendUntil] = useState<Record<string, number>>({});
   const [resendBusyId, setResendBusyId] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [darumaEyes, setDarumaEyes] = useState<DarumaEyes>(1);
+  const [darumaPop, setDarumaPop] = useState(false);
+  const [fortune, setFortune] = useState<Fortune | null>(null);
   const router = useRouter();
   const searchParams = useSearchParams();
   const returnPath = safeReturnPath(searchParams.get("return"));
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(DARUMA_STORAGE_KEY);
+      if (saved === "0" || saved === "1" || saved === "2") {
+        setDarumaEyes(Number(saved) as DarumaEyes);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   const load = async () => {
     const data = await apiJson<{
@@ -83,6 +178,32 @@ export function ProfileView() {
     const timer = window.setTimeout(() => setNotice(null), 3200);
     return () => window.clearTimeout(timer);
   }, [notice]);
+
+  const cycleDaruma = () => {
+    const next = ((darumaEyes + 1) % 3) as DarumaEyes;
+    setDarumaEyes(next);
+    setDarumaPop(true);
+    window.setTimeout(() => setDarumaPop(false), 500);
+    try {
+      localStorage.setItem(DARUMA_STORAGE_KEY, String(next));
+    } catch {
+      // ignore storage errors
+    }
+    const messages: Record<DarumaEyes, string> = {
+      0: "Daruma ready for a new Japan wish.",
+      1: "Left eye painted — wish set! いってらっしゃい",
+      2: "Both eyes painted — wish fulfilled! おめでとう!",
+    };
+    setError(null);
+    setNotice(messages[next]);
+  };
+
+  const drawFortune = () => {
+    const pick = OMIKUJI_FORTUNES[Math.floor(Math.random() * OMIKUJI_FORTUNES.length)]!;
+    setFortune(pick);
+    setError(null);
+    setNotice(`${pick.kanji} • ${pick.tier}`);
+  };
 
   const saveName = async (e: FormEvent) => {
     e.preventDefault();
@@ -160,286 +281,484 @@ export function ProfileView() {
   const shownPhoto = previewUrl || photoUrl;
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-lg flex-col px-4 pb-10 pt-[max(1.5rem,calc(var(--app-safe-top)+1rem))] text-[var(--ink)] safe-bottom">
-      <div className="mb-3">
-        {returnPath ? (
-          <BackButton href={returnPath} label="Back" />
-        ) : (
-          <BackButton
-            label="Back"
-            onClick={() => {
-              const referrer = document.referrer;
-              if (referrer && new URL(referrer).origin === window.location.origin) {
-                router.back();
-                return;
-              }
-              router.push("/");
+    <div className="relative flex min-h-dvh w-full flex-col overflow-x-clip bg-[#000000] text-[var(--ink)]">
+      {/* Subtle drifting sakura petals */}
+      <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
+        {PROFILE_PETALS.map((petal) => (
+          <span
+            key={petal.left + petal.top}
+            className="petal-drift absolute opacity-40"
+            style={{
+              left: petal.left,
+              top: petal.top,
+              animationDelay: petal.delay,
+              transform: `rotate(${petal.rotate}deg)`,
             }}
-          />
-        )}
+          >
+            <SakuraPetal className="h-3.5 w-3.5" />
+          </span>
+        ))}
       </div>
-      <div className="mb-6 flex items-center gap-3">
-        <NipponLogoBadge size={40} />
-        <h1 className="text-xl font-extrabold">Profile</h1>
-      </div>
-      {error ? (
-        <div role="alert" className="mb-4 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]">
-          {error}
-        </div>
-      ) : null}
-      {notice && !error ? (
-        <div role="status" className="pointer-events-none fixed bottom-[calc(env(safe-area-inset-bottom)+1rem)] left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full bg-[var(--ink)] px-4 py-3 text-sm font-semibold text-[var(--bg)] shadow-lg">
-          {notice}
-        </div>
-      ) : null}
 
-      <section className="mb-4 space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
-        <div className="flex items-center gap-3">
-          {shownPhoto ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={shownPhoto} alt="" className="h-14 w-14 rounded-full object-cover" />
-          ) : (
-            <MemberAvatar id={profileId} name={name} size={56} />
-          )}
-          <form onSubmit={(e) => void saveName(e)} className="min-w-0 flex-1 space-y-2">
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              aria-label="Name"
-              className="min-h-[48px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base"
-            />
-            <button type="submit" disabled={busy} className="min-h-[44px] rounded-xl bg-[var(--tokyo)] px-4 text-sm font-bold text-white disabled:opacity-60">
-              Save name
-            </button>
-          </form>
-        </div>
-        <label className="relative flex min-h-[48px] w-full cursor-pointer items-center justify-center rounded-xl border border-[var(--border)] text-sm font-bold">
-          {photoUrl || previewUrl ? "Replace picture" : "Add picture"}
-          <input
-            type="file"
-            accept="image/*"
-            className="absolute inset-0 cursor-pointer opacity-0"
-            onChange={(e) => {
-              void choosePhoto(e.target.files?.[0] ?? null);
-              e.target.value = "";
-            }}
-          />
-        </label>
-        {pendingPhoto ? (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void savePhoto()}
-            className="min-h-[48px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-white disabled:opacity-60"
-          >
-            Save picture
-          </button>
-        ) : null}
-        {photoUrl && !pendingPhoto ? (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              setBusy(true);
-              void apiJson("/api/profile/photo", { method: "DELETE" })
-                .then(() => load())
-                .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not remove that photo."))
-                .finally(() => setBusy(false));
-            }}
-            className="min-h-[44px] w-full text-sm font-semibold text-[var(--danger)]"
-          >
-            Remove picture
-          </button>
-        ) : null}
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            window.location.assign("/sign-out");
+      {/* Sticky header tuned for iOS status bar safe area */}
+      <header
+        className="sticky top-0 z-30 w-full bg-[#000000]/92 backdrop-blur-md"
+        style={{ paddingTop: "max(14px, var(--app-safe-top))" }}
+      >
+        <div
+          className="mx-auto flex w-full max-w-lg items-center justify-between gap-3 py-3"
+          style={{
+            paddingLeft: "max(16px, env(safe-area-inset-left, 0px))",
+            paddingRight: "max(16px, env(safe-area-inset-right, 0px))",
           }}
-          className="min-h-[48px] w-full rounded-xl border border-[var(--border)] text-sm font-semibold disabled:opacity-60"
         >
-          Sign out
-        </button>
-      </section>
-
-      <section className="mb-4 space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
-        <p className="text-sm text-[var(--ink-muted)]">Default temperature for forecasts. The weather card can still switch units for this visit.</p>
-        <div role="group" aria-label="Default temperature unit" className="inline-flex w-fit rounded-xl border border-[var(--border)] bg-[var(--bg)] p-1">
-          {(["c", "f"] as const).map((unit) => (
-            <button
-              key={unit}
-              type="button"
-              disabled={busy}
-              aria-pressed={temperatureUnit === unit}
-              onClick={() => {
-                if (unit === temperatureUnit) return;
-                setBusy(true);
-                setError(null);
-                setNotice(null);
-                void apiJson<{ profile: { temperatureUnit?: unknown } }>("/api/profile", {
-                  method: "POST",
-                  body: JSON.stringify({ action: "temperature", temperatureUnit: unit }),
-                })
-                  .then((data) => {
-                    const next = parseTemperatureUnit(data.profile.temperatureUnit, unit);
-                    setTemperatureUnit(next);
-                    setProfileTemperatureDefault(next);
-                    setNotice(`Default set to ${next === "f" ? "°F" : "°C"}.`);
-                  })
-                  .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not save that temperature unit."))
-                  .finally(() => setBusy(false));
-              }}
-              className={`min-h-[36px] min-w-[48px] rounded-lg px-3 text-sm font-bold disabled:opacity-60 ${
-                temperatureUnit === unit
-                  ? "bg-[var(--tokyo)] text-white"
-                  : "border border-[var(--border)]"
-              }`}
-            >
-              °{unit.toUpperCase()}
-            </button>
-          ))}
+          <div className="flex min-w-0 items-center gap-2.5">
+            {returnPath ? (
+              <BackButton href={returnPath} label="Back" />
+            ) : (
+              <BackButton
+                label="Back"
+                onClick={() => {
+                  const referrer = document.referrer;
+                  if (referrer && new URL(referrer).origin === window.location.origin) {
+                    router.back();
+                    return;
+                  }
+                  router.push("/");
+                }}
+              />
+            )}
+            <NipponLogoBadge size={36} />
+            <div className="min-w-0">
+              <h1 className="truncate text-[20px] font-extrabold leading-tight tracking-tight text-white">
+                My Profile
+              </h1>
+              <p className="flex items-center gap-1 whitespace-nowrap text-[10.5px] font-medium uppercase tracking-[0.04em] text-[#a1a1aa]">
+                <span>Traveler Pass • 旅券</span>
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={cycleDaruma}
+            aria-label={`Daruma wish charm (${darumaEyes} of 2 eyes painted). Tap to make or fulfill a wish.`}
+            title="Tap the Daruma to paint its eyes"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-[#181818] transition-transform active:scale-90"
+          >
+            <span className={darumaPop ? "daruma-wobble" : "inline-flex"}>
+              <DarumaIcon size={28} eyes={darumaEyes} />
+            </span>
+          </button>
         </div>
-      </section>
+      </header>
 
-      <section className="mb-4 space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
-        <p className="text-sm text-[var(--ink-muted)]">
-          Add each mailbox you forward bookings from. Confirm the link we send before mail from that address can wait for your approval.
-        </p>
-        <ul className="space-y-2">
-          {emails.map((row) => (
-            <li key={row.id} className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] px-3 py-2">
-              <span className="min-w-0">
-                <span className="block truncate text-sm font-semibold">{row.email}</span>
-                <span className="text-xs text-[var(--ink-muted)]">
-                  {resentId === row.id
-                    ? "Confirmation sent"
-                    : row.verified
-                      ? "Confirmed"
-                      : "Check that inbox for the confirmation link"}
-                </span>
-              </span>
-              <span className="flex shrink-0 gap-2">
-                {!row.verified ? (
+      <main
+        className="relative z-10 mx-auto flex w-full max-w-lg flex-1 flex-col pt-2"
+        style={{
+          paddingLeft: "max(16px, env(safe-area-inset-left, 0px))",
+          paddingRight: "max(16px, env(safe-area-inset-right, 0px))",
+          paddingBottom: "max(2.5rem, calc(env(safe-area-inset-bottom, 0px) + 1.5rem))",
+        }}
+      >
+        {error ? (
+          <div
+            role="alert"
+            className="mb-4 rounded-2xl border border-[var(--tokyo)]/35 bg-[#261412] px-4 py-3 text-sm text-[#ff8b7d]"
+          >
+            {error}
+          </div>
+        ) : null}
+
+        {notice && !error ? (
+          <div
+            role="status"
+            className="pointer-events-none fixed left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/[0.12] bg-[#1e1e20]/95 px-4 py-2.5 text-[13.5px] font-semibold text-white shadow-xl backdrop-blur-md"
+            style={{ bottom: "max(18px, calc(env(safe-area-inset-bottom, 0px) + 12px))" }}
+          >
+            {notice}
+          </div>
+        ) : null}
+
+        {/* Passport / Traveler Hero Card */}
+        <section className="mb-6 overflow-hidden rounded-[22px] border border-white/[0.08] bg-[#181818]">
+          <div className="p-4">
+            <div className="flex items-center gap-3.5">
+              {/* Avatar with corner upload badge */}
+              <div className="relative shrink-0">
+                <label className="relative block cursor-pointer rounded-full ring-2 ring-[var(--tokyo)]/60">
+                  {shownPhoto ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={shownPhoto} alt="" className="h-[68px] w-[68px] rounded-full object-cover" />
+                  ) : (
+                    <MemberAvatar id={profileId} name={name} size={68} />
+                  )}
+                  <span className="absolute -bottom-0.5 -right-0.5 inline-flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#181818] bg-[var(--tokyo)] text-white shadow-sm">
+                    <CameraIcon className="h-3.5 w-3.5" />
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    aria-label={photoUrl || previewUrl ? "Replace picture" : "Add picture"}
+                    className="absolute inset-0 cursor-pointer opacity-0"
+                    onChange={(e) => {
+                      void choosePhoto(e.target.files?.[0] ?? null);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              </div>
+
+              <form onSubmit={(e) => void saveName(e)} className="min-w-0 flex-1 space-y-2">
+                <label className="block">
+                  <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[#a1a1aa]">
+                    Traveler name
+                  </span>
+                  <div className="mt-1 flex items-center gap-2">
+                    <input
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      aria-label="Name"
+                      className="apple-form-control min-h-[42px] min-w-0 flex-1 rounded-xl border border-white/[0.08] bg-[#0f0f10] px-3 text-[16px] font-semibold text-white focus:border-[var(--tokyo)] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="min-h-[42px] shrink-0 rounded-xl bg-[var(--tokyo)] px-4 text-[14px] font-bold text-white active:scale-95 disabled:opacity-60"
+                    >
+                      Save
+                    </button>
+                  </div>
+                </label>
+              </form>
+            </div>
+
+            {pendingPhoto || photoUrl ? (
+              <div className="mt-3 flex items-center gap-2">
+                {pendingPhoto ? (
                   <button
                     type="button"
-                    disabled={resendBusyId === row.id || resendSecondsLeft(resendUntil[row.id] ?? 0, now) > 0}
-                    className="min-h-[44px] text-xs font-semibold disabled:opacity-60"
-                    onClick={() => {
-                      const left = resendSecondsLeft(resendUntil[row.id] ?? 0, Date.now());
-                      if (left > 0 || resendBusyId === row.id) return;
-                      setResendBusyId(row.id);
-                      setError(null);
-                      void apiJson<{ emails: EmailRow[] }>("/api/profile/emails", {
-                        method: "POST",
-                        body: JSON.stringify({ resendId: row.id }),
-                      })
-                        .then((data) => {
-                          setEmails(data.emails);
-                          setResentId(row.id);
-                          setResendUntil((current) => ({ ...current, [row.id]: Date.now() + RESEND_COOLDOWN_MS }));
-                          setNow(Date.now());
-                        })
-                        .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not resend that link."))
-                        .finally(() => setResendBusyId((current) => (current === row.id ? null : current)));
-                    }}
+                    disabled={busy}
+                    onClick={() => void savePhoto()}
+                    className="min-h-[40px] flex-1 rounded-xl bg-[var(--tokyo)] text-[13.5px] font-bold text-white active:scale-[0.99] disabled:opacity-60"
                   >
-                    {resendSecondsLeft(resendUntil[row.id] ?? 0, now) > 0
-                      ? `Resend in ${resendSecondsLeft(resendUntil[row.id] ?? 0, now)}s`
-                      : "Resend"}
+                    Save new picture
                   </button>
                 ) : null}
-                <button
-                  type="button"
-                  className="min-h-[44px] text-xs font-semibold text-[var(--danger)]"
-                  onClick={() => {
-                    void apiJson<{ emails: EmailRow[] }>("/api/profile/emails", {
-                      method: "POST",
-                      body: JSON.stringify({ removeId: row.id }),
-                    })
-                      .then((data) => { setEmails(data.emails); setNotice("Address removed."); })
-                      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not remove that address."));
-                  }}
-                >
-                  Remove
-                </button>
-              </span>
-            </li>
-          ))}
-        </ul>
-        <form onSubmit={(e) => void addEmail(e)} className="space-y-2">
-          <input
-            value={newEmail}
-            onChange={(e) => setNewEmail(e.target.value)}
-            placeholder="Email you forward from"
-            aria-label="Forwarding email"
-            inputMode="email"
-            autoComplete="email"
-            className="min-h-[48px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base"
-          />
-          <button type="submit" disabled={busy || !newEmail.trim()} className="min-h-[48px] w-full rounded-xl border border-[var(--border)] text-sm font-bold disabled:opacity-60">
-            Add address
-          </button>
-        </form>
-      </section>
+                {photoUrl && !pendingPhoto ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setBusy(true);
+                      void apiJson("/api/profile/photo", { method: "DELETE" })
+                        .then(() => load())
+                        .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not remove that photo."))
+                        .finally(() => setBusy(false));
+                    }}
+                    className="min-h-[38px] rounded-xl border border-white/[0.08] px-3.5 text-[12.5px] font-semibold text-[#ff8b7d] active:scale-95"
+                  >
+                    Remove picture
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
 
-      <section className="space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
-        <p className="text-sm text-[var(--ink-muted)]">Nothing attaches to a flight, hotel, train, or other booking until you approve it.</p>
-        {pending.length === 0 ? <p className="text-sm text-[var(--ink-muted)]">No forwarded mail waiting for you.</p> : null}
-        <ul className="space-y-3">
-          {pending.map((mail) => (
-            <li key={mail.id} className="space-y-2 rounded-xl border border-[var(--border)] p-3">
-              <p className="font-semibold">{mail.subject}</p>
-              <p className="text-xs text-[var(--ink-muted)]">{mail.fromEmail}</p>
-              {trips.length > 1 ? (
-                <select
-                  value={tripPick[mail.id] ?? trips[0]?.id ?? ""}
-                  onChange={(e) => setTripPick((current) => ({ ...current, [mail.id]: e.target.value }))}
-                  className="min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base"
-                >
-                  {trips.map((trip) => (
-                    <option key={trip.id} value={trip.id}>
-                      {trip.name}
-                    </option>
-                  ))}
-                </select>
-              ) : null}
-              <div className="flex gap-2">
+          <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] bg-white/[0.02] px-4 py-2.5 text-[10.5px] font-medium uppercase tracking-[0.08em] text-[#a1a1aa]">
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <SakuraIcon className="h-3.5 w-3.5 shrink-0" />
+              <span>Member Pass • 日本</span>
+            </span>
+            <span className="whitespace-nowrap text-[#d4d4d8]">
+              {darumaEyes === 0 ? "Make a wish" : darumaEyes === 1 ? "Wish active" : "Wish fulfilled"}
+            </span>
+          </div>
+        </section>
+
+        {/* Preferences + Daily Omikuji */}
+        <section className="mb-6">
+          <SectionHeading icon={<ToriiIcon className="h-3.5 w-3.5" />}>
+            Preferences & Charm
+          </SectionHeading>
+          <div className="divide-y divide-white/[0.08] overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#181818]">
+            <div className="flex min-h-[60px] items-center justify-between gap-3 px-4 py-3">
+              <div className="min-w-0">
+                <p className="text-[15px] font-semibold text-white">Temperature</p>
+                <p className="text-[12.5px] text-[#a1a1aa]">Default unit for city forecasts</p>
+              </div>
+              <div
+                role="group"
+                aria-label="Default temperature unit"
+                className="inline-flex shrink-0 rounded-[10px] border border-white/[0.08] bg-[#0f0f10] p-1"
+              >
+                {(["c", "f"] as const).map((unit) => (
+                  <button
+                    key={unit}
+                    type="button"
+                    disabled={busy}
+                    aria-pressed={temperatureUnit === unit}
+                    onClick={() => {
+                      if (unit === temperatureUnit) return;
+                      setBusy(true);
+                      setError(null);
+                      setNotice(null);
+                      void apiJson<{ profile: { temperatureUnit?: unknown } }>("/api/profile", {
+                        method: "POST",
+                        body: JSON.stringify({ action: "temperature", temperatureUnit: unit }),
+                      })
+                        .then((data) => {
+                          const next = parseTemperatureUnit(data.profile.temperatureUnit, unit);
+                          setTemperatureUnit(next);
+                          setProfileTemperatureDefault(next);
+                          setNotice(`Default set to ${next === "f" ? "°F" : "°C"}.`);
+                        })
+                        .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not save that temperature unit."))
+                        .finally(() => setBusy(false));
+                    }}
+                    className={`min-h-[32px] min-w-[42px] rounded-[7px] px-2.5 text-[13.5px] font-bold transition-colors disabled:opacity-60 ${
+                      temperatureUnit === unit
+                        ? "bg-[var(--tokyo)] text-white"
+                        : "text-[#a1a1aa] hover:text-white"
+                    }`}
+                  >
+                    °{unit.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2.5 px-4 py-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--tokyo)]/15 text-[var(--tokyo)]">
+                    <OmikujiIcon className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[15px] font-semibold text-white">Omikuji • おみくじ</p>
+                    <p className="text-[12.5px] text-[#a1a1aa]">Pull a quick Japan travel fortune</p>
+                  </div>
+                </div>
                 <button
                   type="button"
-                  className="min-h-[44px] flex-1 rounded-xl bg-[var(--tokyo)] text-sm font-bold text-white"
-                  onClick={() => {
-                    const tripId = tripPick[mail.id] || trips[0]?.id;
-                    if (!tripId) {
-                      setError("Join a trip before approving mail.");
-                      return;
-                    }
-                    void apiJson("/api/inbound", {
-                      method: "POST",
-                      body: JSON.stringify({ approveId: mail.id, tripId }),
-                    })
-                      .then(() => load())
-                      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not approve that mail."));
-                  }}
+                  onClick={drawFortune}
+                  className="min-h-[34px] shrink-0 rounded-full border border-white/[0.12] bg-white/[0.06] px-3.5 text-[12.5px] font-semibold text-white active:scale-95"
                 >
-                  Approve
-                </button>
-                <button
-                  type="button"
-                  className="min-h-[44px] flex-1 rounded-xl border border-[var(--border)] text-sm font-semibold"
-                  onClick={() => {
-                    void apiJson("/api/inbound", { method: "POST", body: JSON.stringify({ discardId: mail.id }) })
-                      .then(() => load())
-                      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not discard that mail."));
-                  }}
-                >
-                  Discard
+                  {fortune ? "Draw again" : "Draw"}
                 </button>
               </div>
-            </li>
-          ))}
-        </ul>
-      </section>
-    </main>
+              {fortune ? (
+                <div className="flex items-center gap-3 rounded-xl border border-[var(--tokyo)]/25 bg-[var(--tokyo)]/10 px-3.5 py-2.5">
+                  <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--tokyo)] text-[14px] font-black text-white">
+                    {fortune.kanji}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[12px] font-bold uppercase tracking-[0.06em] text-[#ff9b8f]">
+                      {fortune.tier}
+                    </p>
+                    <p className="text-[13px] leading-snug text-[#f5f5f7]">{fortune.tip}</p>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </section>
+
+        {/* Forwarding Emails */}
+        <section className="mb-6">
+          <SectionHeading icon={<SakuraIcon className="h-3.5 w-3.5" />}>
+            Forwarding Emails
+          </SectionHeading>
+          <div className="overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#181818]">
+            <p className="border-b border-white/[0.08] px-4 py-3 text-[13px] leading-relaxed text-[#a1a1aa]">
+              Add each mailbox you forward bookings from. Confirm the link we send before mail from that address waits here for approval.
+            </p>
+            {emails.length > 0 ? (
+              <ul className="divide-y divide-white/[0.08]">
+                {emails.map((row) => (
+                  <li key={row.id} className="flex items-center justify-between gap-2 px-4 py-3">
+                    <span className="min-w-0">
+                      <span className="block truncate text-[14.5px] font-semibold text-white">
+                        {row.email}
+                      </span>
+                      <span className="mt-0.5 inline-flex items-center gap-1.5 text-[12px]">
+                        <span
+                          className={`inline-block h-1.5 w-1.5 rounded-full ${
+                            row.verified ? "bg-[var(--success)]" : "bg-[var(--amber-ink)]"
+                          }`}
+                        />
+                        <span className={row.verified ? "text-[#86efac]" : "text-[var(--amber-ink)]"}>
+                          {resentId === row.id
+                            ? "Confirmation sent"
+                            : row.verified
+                              ? "Confirmed"
+                              : "Pending confirmation"}
+                        </span>
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      {!row.verified ? (
+                        <button
+                          type="button"
+                          disabled={resendBusyId === row.id || resendSecondsLeft(resendUntil[row.id] ?? 0, now) > 0}
+                          className="min-h-[36px] rounded-lg border border-white/[0.1] px-2.5 text-[12px] font-semibold text-[#e4e4e7] disabled:opacity-50"
+                          onClick={() => {
+                            const left = resendSecondsLeft(resendUntil[row.id] ?? 0, Date.now());
+                            if (left > 0 || resendBusyId === row.id) return;
+                            setResendBusyId(row.id);
+                            setError(null);
+                            void apiJson<{ emails: EmailRow[] }>("/api/profile/emails", {
+                              method: "POST",
+                              body: JSON.stringify({ resendId: row.id }),
+                            })
+                              .then((data) => {
+                                setEmails(data.emails);
+                                setResentId(row.id);
+                                setResendUntil((current) => ({ ...current, [row.id]: Date.now() + RESEND_COOLDOWN_MS }));
+                                setNow(Date.now());
+                              })
+                              .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not resend that link."))
+                              .finally(() => setResendBusyId((current) => (current === row.id ? null : current)));
+                          }}
+                        >
+                          {resendSecondsLeft(resendUntil[row.id] ?? 0, now) > 0
+                            ? `${resendSecondsLeft(resendUntil[row.id] ?? 0, now)}s`
+                            : "Resend"}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="min-h-[36px] px-1.5 text-[12px] font-semibold text-[#ff8b7d]"
+                        onClick={() => {
+                          void apiJson<{ emails: EmailRow[] }>("/api/profile/emails", {
+                            method: "POST",
+                            body: JSON.stringify({ removeId: row.id }),
+                          })
+                            .then((data) => { setEmails(data.emails); setNotice("Address removed."); })
+                            .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not remove that address."));
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <form
+              onSubmit={(e) => void addEmail(e)}
+              className="flex items-center gap-2 border-t border-white/[0.08] bg-white/[0.02] p-3"
+            >
+              <input
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                placeholder="Email you forward from"
+                aria-label="Forwarding email"
+                inputMode="email"
+                autoComplete="email"
+                className="apple-form-control min-h-[44px] min-w-0 flex-1 rounded-xl border border-white/[0.08] bg-[#0f0f10] px-3 text-[16px] text-white placeholder:text-[#6e6e73] focus:border-[var(--tokyo)] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={busy || !newEmail.trim()}
+                className="min-h-[44px] shrink-0 rounded-xl bg-white/[0.1] px-4 text-[13.5px] font-bold text-white active:scale-95 disabled:opacity-45"
+              >
+                Add
+              </button>
+            </form>
+          </div>
+        </section>
+
+        {/* Pending Mail */}
+        <section className="mb-6">
+          <SectionHeading icon={<DarumaIcon size={15} eyes={pending.length > 0 ? 1 : 2} />}>
+            Waiting for Approval {pending.length > 0 ? `(${pending.length})` : ""}
+          </SectionHeading>
+          <div className="overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#181818]">
+            {pending.length === 0 ? (
+              <div className="flex flex-col items-center px-5 py-7 text-center">
+                <DarumaIcon size={38} eyes={2} />
+                <p className="mt-2.5 text-[14.5px] font-semibold text-white">All caught up • 準備万端</p>
+                <p className="mt-1 text-[12.5px] text-[#a1a1aa]">
+                  No forwarded mail waiting. Nothing attaches to a booking until you approve it.
+                </p>
+              </div>
+            ) : (
+              <ul className="divide-y divide-white/[0.08]">
+                {pending.map((mail) => (
+                  <li key={mail.id} className="space-y-2.5 p-4">
+                    <div>
+                      <p className="text-[15px] font-semibold text-white">{mail.subject}</p>
+                      <p className="text-[12.5px] text-[#a1a1aa]">{mail.fromEmail}</p>
+                    </div>
+                    {trips.length > 1 ? (
+                      <select
+                        value={tripPick[mail.id] ?? trips[0]?.id ?? ""}
+                        onChange={(e) => setTripPick((current) => ({ ...current, [mail.id]: e.target.value }))}
+                        className="apple-form-control min-h-[44px] w-full rounded-xl border border-white/[0.08] bg-[#0f0f10] px-3 text-[16px] text-white"
+                      >
+                        {trips.map((trip) => (
+                          <option key={trip.id} value={trip.id}>
+                            {trip.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : null}
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        className="min-h-[44px] flex-1 rounded-xl bg-[var(--tokyo)] text-[14px] font-bold text-white active:scale-[0.99]"
+                        onClick={() => {
+                          const tripId = tripPick[mail.id] || trips[0]?.id;
+                          if (!tripId) {
+                            setError("Join a trip before approving mail.");
+                            return;
+                          }
+                          void apiJson("/api/inbound", {
+                            method: "POST",
+                            body: JSON.stringify({ approveId: mail.id, tripId }),
+                          })
+                            .then(() => load())
+                            .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not approve that mail."));
+                        }}
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        className="min-h-[44px] flex-1 rounded-xl border border-white/[0.1] text-[14px] font-semibold text-[#e4e4e7] active:scale-[0.99]"
+                        onClick={() => {
+                          void apiJson("/api/inbound", { method: "POST", body: JSON.stringify({ discardId: mail.id }) })
+                            .then(() => load())
+                            .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not discard that mail."));
+                        }}
+                      >
+                        Discard
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+
+        {/* Account */}
+        <section>
+          <div className="overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#181818]">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                window.location.assign("/sign-out");
+              }}
+              className="flex min-h-[52px] w-full items-center justify-between px-4 text-left text-[15px] font-semibold text-[#ff8b7d] active:bg-white/[0.04] disabled:opacity-60"
+            >
+              <span>Sign out</span>
+              <SignOutIcon className="h-4 w-4" />
+            </button>
+          </div>
+        </section>
+      </main>
+    </div>
   );
 }

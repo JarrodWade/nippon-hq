@@ -7,6 +7,7 @@ import { groupFlightsByPerson } from "@/lib/flight-people";
 import { BackButton } from "./BackButton";
 import { FlightCard } from "./FlightCard";
 import { FlightEditor, type FlightEditorState } from "./FlightEditor";
+import { ShinkansenProgressBar } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
 import { PlusIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
@@ -39,7 +40,10 @@ export function FlightsView() {
       </div>
 
       {loading && !bootstrap ? (
-        <div className="mt-4 h-40 animate-pulse rounded-3xl bg-[var(--surface)]" aria-busy="true" />
+        <div className="mt-4 space-y-3" aria-busy="true">
+          <ShinkansenProgressBar label="Loading flights…" />
+          <div className="h-36 animate-pulse rounded-3xl border border-[var(--border)] bg-[var(--surface)]" />
+        </div>
       ) : error && !bootstrap ? (
         <div role="alert" className="mt-4 rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] p-4 text-sm text-[var(--danger)]">
           <p className="font-semibold">Could not load flights</p>
