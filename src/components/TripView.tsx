@@ -32,6 +32,7 @@ import {
 } from "./city-theme";
 import { CityEditor, type CityEditorState } from "./CityEditor";
 import { CityWeather, dayForecastLabel, useCityForecast } from "./CityWeather";
+import { useTemperatureUnit } from "./temperature-unit";
 import { DateStrip } from "./DateStrip";
 import { requestRoundedLocationWhenPossible } from "./location";
 import { IdeaEditor, type IdeaEditorState } from "./IdeaEditor";
@@ -605,6 +606,7 @@ export function TripView() {
     setReviewOpen(true);
   }, [bootstrap, unmatchedMail.length, waitingDocuments.length]);
   const { entry: forecast } = useCityForecast(selectedCity?.id ?? "");
+  const { unit: temperatureUnit } = useTemperatureUnit();
 
   useEffect(() => {
     setCategoryFilter("all");
@@ -1036,7 +1038,7 @@ export function TripView() {
                       const transfer =
                         items.some((item) => item.kind === "stay" && item.leaving) &&
                         items.some((item) => item.kind === "stay" && item.arriving);
-                      const weatherLine = dayForecastLabel(forecast, date);
+                      const weatherLine = dayForecastLabel(forecast, date, temperatureUnit);
                       const open = !collapsedDays.has(n);
                       return (
                         <div

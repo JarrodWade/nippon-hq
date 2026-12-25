@@ -4,6 +4,7 @@ import { newId, newToken } from "./ids";
 import { sha256 } from "./auth";
 import { isPin, pinMatches } from "./pins";
 import { assertImage } from "./photos";
+import { isTemperatureUnit, parseTemperatureUnit, type TemperatureUnit } from "./temperature";
 import { findUserByName } from "./users";
 
 const USER_CAP = 40;
@@ -15,6 +16,7 @@ export type Profile = Member & {
   grokEmail: string | null;
   ready: boolean;
   hasPhoto: boolean;
+  temperatureUnit: TemperatureUnit;
 };
 
 export type ProfileEmail = {
@@ -40,6 +42,7 @@ function asProfile(row: {
   grok_email: string | null;
   profile_ready_at: string | null;
   photo_mime: string | null;
+  temperature_unit: string | null;
 }): Profile {
   return {
     id: row.id,
@@ -48,32 +51,29 @@ function asProfile(row: {
     grokEmail: row.grok_email,
     ready: Boolean(row.profile_ready_at),
     hasPhoto: Boolean(row.photo_mime),
+    temperatureUnit: parseTemperatureUnit(row.temperature_unit),
   };
 }
 
-const PROFILE_SELECT = `id, name, grok_sub, grok_email, profile_ready_at::text, photo_mime`;
+const PROFILE_SELECT = `id, name, grok_sub, grok_email, profile_ready_at::text, photo_mime, temperature_unit`;
+
+type ProfileRow = {
+  id: string;
+  name: string;
+  grok_sub: string | null;
+  grok_email: string | null;
+  profile_ready_at: string | null;
+  photo_mime: string | null;
+  temperature_unit: string | null;
+};
 
 export async function getProfileBySub(sub: string): Promise<Profile | null> {
-  const rows = await sql<{
-    id: string;
-    name: string;
-    grok_sub: string | null;
-    grok_email: string | null;
-    profile_ready_at: string | null;
-    photo_mime: string | null;
-  }>(`select ${PROFILE_SELECT} from users where grok_sub = $1`, [sub]);
+  const rows = await sql<ProfileRow>(`select ${PROFILE_SELECT} from users where grok_sub = $1`, [sub]);
   return rows[0] ? asProfile(rows[0]) : null;
 }
 
 export async function getProfile(id: string): Promise<Profile | null> {
-  const rows = await sql<{
-    id: string;
-    name: string;
-    grok_sub: string | null;
-    grok_email: string | null;
-    profile_ready_at: string | null;
-    photo_mime: string | null;
-  }>(`select ${PROFILE_SELECT} from users where id = $1`, [id]);
+  const rows = await sql<ProfileRow>(`select ${PROFILE_SELECT} from users where id = $1`, [id]);
   return rows[0] ? asProfile(rows[0]) : null;
 }
 
@@ -142,6 +142,14 @@ export async function bindProfileToSub(input: {
   ]);
   const profile = await getProfile(row.id);
   if (!profile?.grokSub) throw Object.assign(new Error("That profile is already bound"), { status: 409 });
+  return profile;
+}
+
+export async function saveTemperatureUnit(userId: string, unit: unknown): Promise<Profile> {
+  if (!isTemperatureUnit(unit)) throw badRequest("Pick Celsius or Fahrenheit");
+  await sql("update users set temperature_unit = $2 where id = $1", [userId, unit]);
+  const profile = await getProfile(userId);
+  if (!profile) throw Object.assign(new Error("Unknown profile"), { status: 404 });
   return profile;
 }
 

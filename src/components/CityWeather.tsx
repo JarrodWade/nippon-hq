@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { City, WeatherCity, WeatherResponse } from "@/lib/contract";
+import { formatTemp, temperatureUnitLabel, type TemperatureUnit } from "@/lib/temperature";
 import { nearestCity } from "@/lib/trip-day";
 import { apiJson } from "./api";
 import { requestRoundedLocationWhenPossible } from "./location";
+import { useTemperatureUnit } from "./temperature-unit";
 
 /** Weather payloads should always include `days`, but a missing array must not take down the trip page. */
 export function weatherDays(entry: { days?: WeatherCity["days"] | null } | null | undefined): WeatherCity["days"] {
@@ -27,10 +29,6 @@ export function describeWmoCode(code: number): string {
   return "Cloudy";
 }
 
-function formatTemp(c: number): string {
-  return `${Math.round(c)}°`;
-}
-
 function formatShortDay(isoDate: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate);
   if (!match) return isoDate;
@@ -39,13 +37,17 @@ function formatShortDay(isoDate: string): string {
   return new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" }).format(d);
 }
 
-export function dayForecastLabel(entry: WeatherCity | null, date: string | null): string | null {
+export function dayForecastLabel(
+  entry: WeatherCity | null,
+  date: string | null,
+  unit: TemperatureUnit = "c",
+): string | null {
   if (!entry) return null;
   const days = weatherDays(entry);
   const day = date ? days.find((row) => row.date === date) : days[0];
-  if (day) return `${describeWmoCode(day.weatherCode)} · ${formatTemp(day.highC)}/${formatTemp(day.lowC)}`;
+  if (day) return `${describeWmoCode(day.weatherCode)} · ${formatTemp(day.highC, unit)}/${formatTemp(day.lowC, unit)}`;
   if (entry.typical) {
-    return `Typical ${entry.typical.monthLabel}: ${formatTemp(entry.typical.highC)}/${formatTemp(entry.typical.lowC)}`;
+    return `Typical ${entry.typical.monthLabel}: ${formatTemp(entry.typical.highC, unit)}/${formatTemp(entry.typical.lowC, unit)}`;
   }
   return null;
 }
@@ -77,6 +79,7 @@ export function useCityForecast(cityId: string) {
 
 export function CityWeather({ cityId, cities }: { cityId: string; cities: City[] }) {
   const { entry, ready } = useCityForecast(cityId);
+  const { unit, toggle } = useTemperatureUnit();
   const [here, setHere] = useState<WeatherCity | null>(null);
   const [hereLabel, setHereLabel] = useState<string | null>(null);
   const [openDays, setOpenDays] = useState(false);
@@ -129,7 +132,7 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
           <p className="min-w-0 text-sm text-[var(--ink)]">
             {place ? <span className="font-semibold">{place} · </span> : null}
             {shown.current ? (
-              <span className="font-semibold tabular-nums">{formatTemp(shown.current.tempC)}</span>
+              <span className="font-semibold tabular-nums">{formatTemp(shown.current.tempC, unit)}</span>
             ) : (
               <span className="text-[var(--ink-muted)]">No live reading</span>
             )}
@@ -139,7 +142,7 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
             {today ? (
               <span className="text-[var(--ink-muted)]">
                 {" "}
-                · {formatTemp(today.highC)}/{formatTemp(today.lowC)}
+                · {formatTemp(today.highC, unit)}/{formatTemp(today.lowC, unit)}
               </span>
             ) : null}
             {shown.isStale ? (
@@ -148,13 +151,23 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
               </span>
             ) : null}
           </p>
-          <button
-            type="button"
-            onClick={() => setOpenDays((v) => !v)}
-            className="inline-flex min-h-[44px] shrink-0 items-center text-xs font-semibold text-white"
-          >
-            {openDays ? "Hide" : "Next days"}
-          </button>
+          <span className="flex shrink-0 items-center">
+            <button
+              type="button"
+              onClick={toggle}
+              aria-label={unit === "c" ? "Show Fahrenheit" : "Show Celsius"}
+              className="inline-flex min-h-[44px] items-center px-1.5 text-xs font-semibold text-white"
+            >
+              {temperatureUnitLabel(unit)}
+            </button>
+            <button
+              type="button"
+              onClick={() => setOpenDays((v) => !v)}
+              className="inline-flex min-h-[44px] items-center text-xs font-semibold text-white"
+            >
+              {openDays ? "Hide" : "Next days"}
+            </button>
+          </span>
         </div>
       ) : !here ? (
         <p className="relative py-5 text-sm text-[var(--ink-muted)]">Weather unavailable</p>
@@ -172,8 +185,8 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
                   >
                     <span className="text-[11px] font-semibold text-[var(--ink-muted)]">{formatShortDay(day.date)}</span>
                     <span className="mt-1 text-xs font-bold tabular-nums text-[var(--ink)]">
-                      {formatTemp(day.highC)}
-                      <span className="font-normal text-[var(--ink-muted)]">/{formatTemp(day.lowC)}</span>
+                      {formatTemp(day.highC, unit)}
+                      <span className="font-normal text-[var(--ink-muted)]">/{formatTemp(day.lowC, unit)}</span>
                     </span>
                     <span className="mt-0.5 text-[10px] text-[var(--ink-muted)]">{describeWmoCode(day.weatherCode)}</span>
                   </div>
@@ -182,7 +195,7 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
             ) : null}
             {shown.typical ? (
               <p className="text-xs text-[var(--ink-muted)]">
-                Average for {shown.typical.monthLabel}: {formatTemp(shown.typical.highC)} / {formatTemp(shown.typical.lowC)}
+                Average for {shown.typical.monthLabel}: {formatTemp(shown.typical.highC, unit)} / {formatTemp(shown.typical.lowC, unit)}
                 {shown.typical.precipitationMm ? ` · ${Math.round(shown.typical.precipitationMm)} mm rain` : ""}
               </p>
             ) : null}
@@ -192,7 +205,7 @@ export function CityWeather({ cityId, cities }: { cityId: string; cities: City[]
 
       {shown?.typical && !openDays ? (
         <p className="relative text-xs text-[var(--ink-muted)]">
-          Average for {shown.typical.monthLabel}: {formatTemp(shown.typical.highC)} / {formatTemp(shown.typical.lowC)}
+          Average for {shown.typical.monthLabel}: {formatTemp(shown.typical.highC, unit)} / {formatTemp(shown.typical.lowC, unit)}
         </p>
       ) : null}
     </section>
