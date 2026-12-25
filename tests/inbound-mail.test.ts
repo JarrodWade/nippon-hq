@@ -6,6 +6,7 @@ import { GET as inboundList, POST as inboundAction } from "../src/app/api/inboun
 import { POST as resendWebhook } from "../src/app/api/inbound/resend/route";
 import { POST as register } from "../src/app/api/register/route";
 import { POST as createTrip } from "../src/app/api/trips/route";
+import { POST as verifyEmail } from "../src/app/api/verify-email/route";
 import { pdfWithText } from "../src/lib/pdf-text";
 import { signResendPayload } from "../src/lib/resend-webhook";
 import { cookieFrom, mutateHeaders, openTestSession, readHeaders } from "./helpers";
@@ -28,6 +29,39 @@ function signedRequest(payload: string, secret = WEBHOOK_SECRET, signature?: str
     },
     body: payload,
   });
+}
+
+async function saveAndConfirmEmail(cookie: string, email: string): Promise<void> {
+  process.env.BOOKING_FORWARD_ADDRESS = "bookings@abcd.resend.app";
+  let confirmUrl = "";
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/emails") && init?.method === "POST") {
+      const body = JSON.parse(String(init.body ?? "{}")) as { text?: string };
+      confirmUrl = body.text?.match(/https?:\/\/\S+/)?.[0] ?? "";
+      return Response.json({ id: "email-confirm" });
+    }
+    return new Response("missing", { status: 404 });
+  });
+  const savedEmail = await inboundAction(
+    new Request("http://local/api/inbound", {
+      method: "POST",
+      headers: mutateHeaders(cookie),
+      body: JSON.stringify({ memberEmail: email }),
+    }),
+  );
+  expect(savedEmail.status).toBe(200);
+  expect(await savedEmail.json()).toMatchObject({ memberEmail: email, memberEmailVerified: false });
+  const token = confirmUrl.split("/verify-email/")[1] ?? "";
+  expect(token).toBeTruthy();
+  const confirmed = await verifyEmail(
+    new Request("http://local/api/verify-email", {
+      method: "POST",
+      headers: mutateHeaders(),
+      body: JSON.stringify({ token }),
+    }),
+  );
+  expect(confirmed.status).toBe(200);
 }
 
 function receivedEvent(emailId: string, from: string, subject: string): string {
@@ -191,14 +225,7 @@ describe("inbound booking mail", () => {
     process.env.RESEND_WEBHOOK_SECRET = WEBHOOK_SECRET;
     process.env.RESEND_API_KEY = "re_test_local";
     const cookie = await openTestSession("Jarrod");
-    const savedEmail = await inboundAction(
-      new Request("http://local/api/inbound", {
-        method: "POST",
-        headers: mutateHeaders(cookie),
-        body: JSON.stringify({ memberEmail: "jarrod@example.com" }),
-      }),
-    );
-    expect(savedEmail.status).toBe(200);
+    await saveAndConfirmEmail(cookie, "jarrod-match@example.com");
 
     vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -206,7 +233,7 @@ describe("inbound booking mail", () => {
       if (url.includes("/emails/receiving/email-match")) {
         return Response.json({
           id: "email-match",
-          from: "Jarrod <jarrod@example.com>",
+          from: "Jarrod <jarrod-match@example.com>",
           subject: "NH 61 HND CTS",
           text: "Flight NH 61 from HND to CTS",
           html: "",
@@ -216,7 +243,7 @@ describe("inbound booking mail", () => {
     });
 
     const posted = await resendWebhook(
-      signedRequest(receivedEvent("email-match", "jarrod@example.com", "NH 61 HND CTS")),
+      signedRequest(receivedEvent("email-match", "jarrod-match@example.com", "NH 61 HND CTS")),
     );
     expect(posted.status).toBe(200);
     expect(await posted.json()).toMatchObject({ ok: true, status: "placed" });
@@ -238,13 +265,7 @@ describe("inbound booking mail", () => {
     process.env.RESEND_WEBHOOK_SECRET = WEBHOOK_SECRET;
     process.env.RESEND_API_KEY = "re_test_local";
     const cookie = await openTestSession("Jarrod");
-    await inboundAction(
-      new Request("http://local/api/inbound", {
-        method: "POST",
-        headers: mutateHeaders(cookie),
-        body: JSON.stringify({ memberEmail: "jarrod@example.com" }),
-      }),
-    );
+    await saveAndConfirmEmail(cookie, "jarrod-multi@example.com");
     const created = await createTrip(
       new Request("http://local/api/trips", {
         method: "POST",
@@ -260,7 +281,7 @@ describe("inbound booking mail", () => {
       if (url.includes("/emails/receiving/email-multi")) {
         return Response.json({
           id: "email-multi",
-          from: "jarrod@example.com",
+          from: "jarrod-multi@example.com",
           subject: "Second trip hotel",
           text: "Hotel stay",
           html: "",
@@ -270,7 +291,7 @@ describe("inbound booking mail", () => {
     });
 
     const posted = await resendWebhook(
-      signedRequest(receivedEvent("email-multi", "jarrod@example.com", "Second trip hotel")),
+      signedRequest(receivedEvent("email-multi", "jarrod-multi@example.com", "Second trip hotel")),
     );
     expect(posted.status).toBe(200);
     expect(await posted.json()).toMatchObject({ status: "unmatched" });
@@ -310,7 +331,42 @@ describe("inbound booking mail", () => {
     expect(typed.status).toBe(400);
   });
 
-  it("hides waiting forwarded mail from a new account that is not on the home trip", async () => {
+  it("does not auto-file mail from an unconfirmed saved address", async () => {
+    process.env.RESEND_WEBHOOK_SECRET = WEBHOOK_SECRET;
+    process.env.RESEND_API_KEY = "re_test_local";
+    process.env.BOOKING_FORWARD_ADDRESS = "bookings@abcd.resend.app";
+    const cookie = await openTestSession("Jarrod");
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/emails") && init?.method === "POST") return Response.json({ id: "email-confirm" });
+      if (url.includes("/attachments")) return Response.json({ data: [] });
+      if (url.includes("/emails/receiving/email-unconfirmed")) {
+        return Response.json({
+          id: "email-unconfirmed",
+          from: "jarrod-unconfirmed@example.com",
+          subject: "Unconfirmed hotel",
+          text: "Hotel stay",
+          html: "",
+        });
+      }
+      return new Response("missing", { status: 404 });
+    });
+    const savedEmail = await inboundAction(
+      new Request("http://local/api/inbound", {
+        method: "POST",
+        headers: mutateHeaders(cookie),
+        body: JSON.stringify({ memberEmail: "jarrod-unconfirmed@example.com" }),
+      }),
+    );
+    expect(savedEmail.status).toBe(200);
+    const posted = await resendWebhook(
+      signedRequest(receivedEvent("email-unconfirmed", "jarrod-unconfirmed@example.com", "Unconfirmed hotel")),
+    );
+    expect(posted.status).toBe(200);
+    expect(await posted.json()).toMatchObject({ status: "unmatched" });
+  });
+
+  it("hides waiting forwarded mail from a new account on its own trip", async () => {
     process.env.RESEND_WEBHOOK_SECRET = WEBHOOK_SECRET;
     process.env.RESEND_API_KEY = "re_test_local";
     vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
@@ -349,7 +405,9 @@ describe("inbound booking mail", () => {
     expect(created.status).toBe(200);
     const solo = (await created.json()) as { trip: { id: string } };
 
-    const listed = await inboundList(new Request("http://local/api/inbound", { headers: readHeaders(cookie) }));
+    const listed = await inboundList(
+      new Request("http://local/api/inbound", { headers: readHeaders(cookie, solo.trip.id) }),
+    );
     expect(listed.status).toBe(200);
     expect(((await listed.json()) as { unmatched: unknown[] }).unmatched).toEqual([]);
 

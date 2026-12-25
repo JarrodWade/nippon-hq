@@ -267,8 +267,11 @@ function AddDocumentsSheet({
         ) : null}
         <div className="space-y-2">
           <p className="text-sm text-[var(--ink-muted)]">
-            Save the email you forward from. If you belong to exactly one trip, the next forward from that address lands there as waiting.
+            Save the email you forward from. Confirm it from the message we send. After that, if you belong to exactly one trip, the next forward from that address lands there as waiting. Until then, members of the trip can still assign waiting mail by hand.
           </p>
+          {bootstrap?.memberEmail && !bootstrap.memberEmailVerified ? (
+            <p className="text-sm text-[var(--ink-muted)]">Check that inbox for the confirmation link.</p>
+          ) : null}
           <input
             value={memberEmail || bootstrap?.memberEmail || ""}
             onChange={(e) => setMemberEmail(e.target.value)}

@@ -334,6 +334,7 @@ export const bootstrapSchema = z.object({
   documents: z.array(tripFolderDocumentSchema),
   forwardingAddress: z.string().nullable(),
   memberEmail: z.string().nullable(),
+  memberEmailVerified: z.boolean(),
   unmatchedMail: z.array(unmatchedMailSchema),
   status: appStatusSchema,
 });
