@@ -133,7 +133,7 @@ describe("inbound booking mail", () => {
           return Response.json({
             data: [
               {
-                filename: "folio.pdf",
+                filename: "宿泊確認.pdf",
                 content_type: "application/pdf",
                 download_url: "https://cdn.resend.app/folio.pdf",
               },
@@ -159,7 +159,7 @@ describe("inbound booking mail", () => {
           return receivedEmail(
             "email-wait",
             "stranger@example.com",
-            "Park Hyatt Tokyo",
+            "Fwd: fwd: Park Hyatt Tokyo",
             "Check-in 2027-05-12\nSee https://tracker.example/pixel.png",
             '<p>Check-in</p><img src="https://tracker.example/pixel.gif">',
           );
@@ -215,7 +215,16 @@ describe("inbound booking mail", () => {
     expect(email?.status).toBe("waiting");
     expect(email?.body).toContain("Check-in 2027-05-12");
     expect(email?.body).not.toContain("tracker.example");
-    expect(folder.documents.some((doc) => doc.mime === "application/pdf" && doc.status === "waiting")).toBe(true);
+    const folio = folder.documents.find((doc) => doc.mime === "application/pdf" && doc.status === "waiting");
+    expect(folio?.name).toBe("宿泊確認.pdf");
+    expect(folio?.imageId).toBeTruthy();
+    const pdfPreview = await readImage(new Request(`http://local/api/images/${folio!.imageId}`, { headers: readHeaders(cookie) }), {
+      params: Promise.resolve({ id: folio!.imageId! }),
+    });
+    expect(pdfPreview.status).toBe(200);
+    expect(pdfPreview.headers.get("content-type")).toBe("application/pdf");
+    expect(pdfPreview.headers.get("content-disposition")).toContain(`filename*=UTF-8''${encodeURIComponent("宿泊確認.pdf")}`);
+    expect(Buffer.from(await pdfPreview.arrayBuffer()).equals(pdf)).toBe(true);
     const photo = folder.documents.find((doc) => doc.mime === "image/jpeg" && doc.status === "waiting");
     expect(photo?.name).toBe("ticket.jpg");
     expect(photo?.imageId).toBeTruthy();
@@ -372,8 +381,21 @@ describe("inbound booking mail", () => {
       ),
     );
     expect(savedEmail.status).toBe(200);
-    expect(confirmUrl.startsWith("https://nippon-hq.apps.grok.bot/verify-email/")).toBe(true);
-    expect(confirmUrl).not.toContain("vercel.app");
+    expect(confirmUrl.startsWith("https://nipponhq.app/verify-email/")).toBe(true);
+
+    const saved = (await savedEmail.json()) as { emails: { email: string; id: string }[] };
+    const resendId = saved.emails.find((row) => row.email === "jarrod-live-link@example.com")?.id;
+    expect(resendId).toBeDefined();
+    confirmUrl = "";
+    const resentEmail = await saveProfileEmail(
+      new Request("https://nipponhq.app/api/profile/emails", {
+        method: "POST",
+        headers: mutateHeaders(cookie),
+        body: JSON.stringify({ resendId }),
+      }),
+    );
+    expect(resentEmail.status).toBe(200);
+    expect(confirmUrl.startsWith("https://nipponhq.app/verify-email/")).toBe(true);
   });
 
   it("shows a configured forwarding address and keeps manual email save", async () => {

@@ -209,17 +209,23 @@ export async function getIdea(id: string, memberId: string | null = null): Promi
 }
 
 export async function getTrip(): Promise<Trip> {
-  const rows = await sql<{ name: string; window_note: string; month: number | null }>(
-    "select name, window_note, month from trips where id = $1",
+  const rows = await sql<{ name: string; window_note: string; month: number | null; start_date: string | null; end_date: string | null }>(
+    "select name, window_note, month, start_date, end_date from trips where id = $1",
     [currentTripId()],
   );
   const row = rows[0];
-  return { name: row?.name ?? "Trip", windowNote: row?.window_note ?? "", month: row?.month ?? null };
+  return { name: row?.name ?? "Trip", windowNote: row?.window_note ?? "", startDate: row?.start_date, endDate: row?.end_date, month: row?.month ?? null };
 }
 
 export async function patchTrip(patch: TripPatch, actor: Actor): Promise<Changed<Trip>> {
   const { changeId } = await change(actor, "plan", async (w) => {
-    await w.update("trip", currentTripId(), { name: patch.name, window_note: patch.windowNote, month: patch.month });
+    await w.update("trip", currentTripId(), {
+      name: patch.name,
+      window_note: patch.windowNote,
+      start_date: patch.startDate,
+      end_date: patch.endDate,
+      month: patch.startDate ? Number(patch.startDate.slice(5, 7)) : patch.startDate === null ? null : patch.month,
+    });
     return { summary: "Edited the trip details", result: null };
   });
   return { value: await getTrip(), changeId };

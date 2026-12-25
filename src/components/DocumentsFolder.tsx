@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { TripFolderDocument } from "@/lib/contract";
 import { documentTypeLabel } from "@/lib/documents";
 import { apiJson } from "./api";
@@ -28,6 +28,8 @@ export function DocumentsFolder({
 }) {
   const { requireMember, bootstrap, showToast } = useTrip();
   const [addOpen, setAddOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const entriesId = useId();
   const waiting = documents.filter((doc) => doc.status === "waiting");
   const kept = keptDocuments(documents);
   const unmatched = bootstrap?.unmatchedMail.length ?? 0;
@@ -36,9 +38,15 @@ export function DocumentsFolder({
     <section className="relative mt-14 rounded-2xl border border-white/[0.09] bg-[#1C1C1E] px-3 py-2">
       <KabukiYoooPeek onClick={() => showToast("ヨォォォ! Safe travels!")} />
       <div className="flex items-center gap-2 [--ink:#fff] [--ink-muted:#b9b9c0]">
-        <div className="flex min-h-[44px] min-w-0 flex-1 items-center justify-between gap-2">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={entriesId}
+          onClick={() => setExpanded(!expanded)}
+          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2"
+        >
           <SectionLabel icon={<FolderIcon />}>Documents</SectionLabel>
-          <span className="text-xs font-semibold text-[var(--ink-muted)]">
+          <span className="ml-auto text-xs font-semibold text-[var(--ink-muted)]">
             {unmatched > 0
               ? `${unmatched} unmatched`
               : waiting.length > 0
@@ -47,7 +55,17 @@ export function DocumentsFolder({
                   ? "None yet"
                   : `${kept.length} ${kept.length === 1 ? "file" : "files"}`}
           </span>
-        </div>
+          <svg
+            viewBox="0 0 24 24"
+            className={`h-4 w-4 shrink-0 text-[var(--ink-muted)] transition-transform ${expanded ? "rotate-180" : ""}`}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            aria-hidden="true"
+          >
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
         {waiting.length > 0 ? (
           <button
             type="button"
@@ -72,7 +90,9 @@ export function DocumentsFolder({
           <PlusIcon className="h-6 w-6" />
         </button>
       </div>
-      <DocumentEntries documents={documents} />
+      <div id={entriesId} hidden={!expanded}>
+        {expanded ? <DocumentEntries documents={documents} /> : null}
+      </div>
       <AddDocumentsSheet
         open={addOpen}
         documents={documents}
@@ -90,9 +110,11 @@ function DocumentEntries({ documents }: { documents: TripFolderDocument[] }) {
   const { requireMember, refresh } = useTrip();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
   const waiting = documents.filter((doc) => doc.status === "waiting");
   const kept = keptDocuments(documents);
   const rows = [...waiting, ...kept];
+  const preview = rows.find((doc) => doc.id === previewId);
 
   const remove = async (id: string) => {
     if (!requireMember()) return;
@@ -111,45 +133,103 @@ function DocumentEntries({ documents }: { documents: TripFolderDocument[] }) {
   if (rows.length === 0) return null;
 
   return (
-    <div className="mt-1 border-t border-white/[0.06] pt-1 [--ink:#fff] [--ink-muted:#b9b9c0] [--danger:#ff7875]">
-      {err ? <p className="mb-2 text-sm text-[var(--danger)]">{err}</p> : null}
-      <ul>
-        {rows.map((doc) => (
-          <li key={doc.id} className="flex items-center gap-3 py-1">
-            <span className="w-12 shrink-0 text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-              {documentTypeLabel(doc)}
-            </span>
-            <span className="min-w-0 flex-1">
-              {doc.imageId ? (
-                <a
-                  href={`/api/images/${encodeURIComponent(doc.imageId)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block truncate text-sm font-semibold text-[var(--ink)]"
-                >
-                  {doc.name}
-                </a>
-              ) : (
+    <>
+      <div className="mt-1 border-t border-white/[0.06] pt-1 [--ink:#fff] [--ink-muted:#b9b9c0] [--danger:#ff7875]">
+        {err ? <p className="mb-2 text-sm text-[var(--danger)]">{err}</p> : null}
+        <ul>
+          {rows.map((doc) => (
+            <li key={doc.id} className="flex items-center gap-3 py-1">
+              <span className="w-12 shrink-0 text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                {documentTypeLabel(doc)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPreviewId(doc.id)}
+                aria-haspopup="dialog"
+                className="min-h-[44px] min-w-0 flex-1 text-left"
+              >
                 <span className="block truncate text-sm font-semibold text-[var(--ink)]">{doc.name}</span>
-              )}
-              {doc.status === "waiting" || doc.attachedLabel ? (
-                <span className="block truncate text-xs text-[var(--ink-muted)]">
-                  {doc.status === "waiting" ? "Waiting for review" : `On ${doc.attachedLabel}`}
-                </span>
-              ) : null}
-            </span>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void remove(doc.id)}
-              className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--danger)] disabled:opacity-50"
-            >
-              Remove
-            </button>
-          </li>
-        ))}
-      </ul>
-    </div>
+                {doc.status === "waiting" || doc.attachedLabel ? (
+                  <span className="block truncate text-xs text-[var(--ink-muted)]">
+                    {doc.status === "waiting" ? "Waiting for review" : `On ${doc.attachedLabel}`}
+                  </span>
+                ) : null}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void remove(doc.id)}
+                className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--danger)] disabled:opacity-50"
+              >
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+      {preview ? <DocumentPreview key={preview.id} document={preview} onClose={() => setPreviewId(null)} /> : null}
+    </>
+  );
+}
+
+function DocumentPreview({ document, onClose }: { document: TripFolderDocument; onClose: () => void }) {
+  const { id, kind, mime, name, imageId } = document;
+  const fileUrl = imageId ? `/api/images/${encodeURIComponent(imageId)}` : null;
+  const [content, setContent] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const textPreview = kind === "email" || mime === "text/csv" || mime === "text/plain";
+
+  useEffect(() => {
+    if (!textPreview) return;
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    const load = async () => {
+      if (kind === "email") {
+        const { document } = await apiJson<{ document: TripFolderDocument }>(`/api/documents/${encodeURIComponent(id)}`, options);
+        return document.body;
+      }
+      if (!fileUrl) throw new Error("File unavailable");
+      const response = await fetch(fileUrl, options);
+      if (!response.ok) throw new Error("File unavailable");
+      return (await response.text()).slice(0, 200_000);
+    };
+    void load().then(setContent).catch(() => {
+      if (!controller.signal.aborted) setFailed(true);
+    });
+    return () => controller.abort();
+  }, [fileUrl, id, kind, textPreview]);
+
+  return (
+    <ModalSheet open title={name} subtitle={documentTypeLabel(document)} onClose={onClose}>
+      {failed ? (
+        <p role="status" className="text-sm text-[var(--ink-muted)]">Could not load the preview.</p>
+      ) : textPreview ? (
+        content === null ? (
+          <p role="status" className="text-sm text-[var(--ink-muted)]">Loading preview…</p>
+        ) : (
+          <p className="max-h-[55dvh] overflow-auto whitespace-pre-wrap break-words text-sm text-[var(--ink)]">
+            {content || "This document is empty."}
+          </p>
+        )
+      ) : fileUrl && mime.startsWith("image/") ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={fileUrl} alt={name} onError={() => setFailed(true)} className="mx-auto max-h-[55dvh] max-w-full object-contain" />
+      ) : fileUrl && mime === "application/pdf" ? (
+        <iframe src={fileUrl} title={name} className="h-[55dvh] w-full rounded-lg border border-[var(--border)]" />
+      ) : (
+        <p className="text-sm text-[var(--ink-muted)]">Preview unavailable for this file type.</p>
+      )}
+      {fileUrl ? (
+        <a
+          href={fileUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-2 inline-flex min-h-[44px] items-center text-sm font-semibold text-[var(--osaka)]"
+        >
+          Open original
+        </a>
+      ) : null}
+    </ModalSheet>
   );
 }
 

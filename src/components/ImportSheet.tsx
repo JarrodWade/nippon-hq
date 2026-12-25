@@ -2,9 +2,12 @@
 
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import type { City, ImportItem, Train, TripFolderDocument } from "@/lib/contract";
-import { findCity, mentionedCity } from "@/lib/city-match";
+import { activityDay, bookingDates, expandedDates, importStops } from "@/lib/import-itinerary";
+import { CITY_DAYS_MAX } from "@/lib/contract";
+import { tripDateLabel } from "./city-theme";
+import { cityLabel } from "@/lib/city-match";
 import { sameFlightBooking } from "@/lib/flight-display";
-import { isCalendarDate } from "@/lib/dates";
+import { daysBetween, isCalendarDate } from "@/lib/dates";
 import { categoryForImportItems } from "@/lib/document-category";
 import { overnightArriveDate, sameTrainBooking } from "@/lib/train-display";
 import { trainDateFromWhen, trainTimeFromWhen } from "@/lib/train-import";
@@ -16,10 +19,6 @@ import { useTrip } from "./TripProvider";
 
 function calendarOrNull(value: string | null): string | null {
   return value && isCalendarDate(value) ? value : null;
-}
-
-function stayWhen(item: { checkIn?: string | null; checkOut?: string | null }) {
-  return { start: item.checkIn ?? null, end: item.checkOut ?? null };
 }
 
 const IMPORT_ACCEPT = "image/*,application/pdf,.pdf";
@@ -42,6 +41,8 @@ export function ImportSheet({
   const [exportFile, setExportFile] = useState<File | null>(null);
   const [previewUrls, setPreviewUrls] = useState<string[]>([]);
   const [items, setItems] = useState<ImportItem[] | null>(null);
+  const [choices, setChoices] = useState<Record<number, string>>({});
+  const [approved, setApproved] = useState<Record<string, boolean>>({});
   const [picked, setPicked] = useState<boolean[]>([]);
   const [sourceDocuments, setSourceDocuments] = useState<TripFolderDocument[]>([]);
   const [busy, setBusy] = useState(false);
@@ -93,6 +94,8 @@ export function ImportSheet({
         method: "POST",
         body: form,
       });
+      setChoices({});
+      setApproved({});
       setItems(res.items);
       setPicked(res.items.map(() => true));
       setSourceDocuments(res.documents ?? waitingDocuments);
@@ -198,6 +201,8 @@ export function ImportSheet({
           body: form,
         },
       );
+      setChoices({});
+      setApproved({});
       setItems(res.items);
       setPicked(res.items.map(() => true));
       setSourceDocuments(res.documents ?? []);
@@ -224,8 +229,17 @@ export function ImportSheet({
     }
   };
 
+  const { stops, missing } = importStops(items ?? [], picked, cities, choices);
+  const tripDates = expandedDates(bootstrap?.trip, (items ?? []).filter((_, i) => picked[i]).flatMap(bookingDates));
+  const proposals = Array.from(stops, ([key, stop]) => {
+    const range = expandedDates(stop.city, stop.dates, stop.city?.dayCount);
+    const tooLong = range && daysBetween(range.startDate, range.endDate) >= CITY_DAYS_MAX;
+    return { key, ...stop, range: tooLong ? null : range, tooLong };
+  });
+  const needsCity = missing.length > 0 || proposals.some(p => !p.city && !approved[p.key]);
+
   const save = async () => {
-    if (!items || !requireMember()) return;
+    if (!items || needsCity || !requireMember()) return;
     setBusy(true);
     setErr(null);
     try {
@@ -233,6 +247,22 @@ export function ImportSheet({
       const existingFlights = [...(bootstrap?.flights ?? [])];
       const existingTrains = [...(bootstrap?.trains ?? [])];
       const selected = items.filter((_, index) => picked[index]);
+      const assigned = new Map<number, City>();
+      for (const stop of proposals) {
+        let city = stop.city;
+        if (approved[stop.key] && (!city || stop.range)) {
+          const path = city ? "/api/cities/" + encodeURIComponent(city.id) : "/api/cities";
+          const result = await apiJson<{ city: City }>(path, {
+            method: city ? "PATCH" : "POST",
+            body: JSON.stringify(city ? stop.range : { name: stop.name, ...stop.range }),
+          });
+          city = result.city;
+        }
+        if (city) for (const index of stop.indexes) assigned.set(index, city);
+      }
+      if (tripDates && approved.trip) {
+        await apiJson("/api/trip", { method: "PATCH", body: JSON.stringify(tripDates) });
+      }
       for (const [index, item] of items.entries()) {
         if (!picked[index]) continue;
         if (item.kind === "flight") {
@@ -281,11 +311,7 @@ export function ImportSheet({
             updatedBy: null,
           });
         } else if (item.kind === "hotel") {
-          const when = stayWhen(item);
-          const city =
-            (item.city && findCity(cities, item.city, when)) ||
-            mentionedCity(cities, `${item.title} ${item.notes} ${item.city ?? ""}`, when) ||
-            cities[0];
+          const city = assigned.get(index);
           if (!city) throw new Error("Add a city before importing a hotel.");
           const res = await apiJson<{ changeId: number | null }>("/api/stays", {
             method: "POST",
@@ -357,14 +383,12 @@ export function ImportSheet({
             updatedBy: null,
           } satisfies Train);
         } else {
-          const city =
-            (item.city ? findCity(cities, item.city) : null) ||
-            mentionedCity(cities, `${item.title} ${item.notes} ${item.city ?? ""}`) ||
-            cities[0];
+          const city = assigned.get(index);
           const res = await apiJson<{ changeId: number | null }>("/api/ideas", {
             method: "POST",
             body: JSON.stringify({
               cityId: city?.id ?? null,
+              day: activityDay(city, item),
               category: item.category ?? "events",
               title: item.title.slice(0, 200),
               area: item.area ?? "",
@@ -381,6 +405,7 @@ export function ImportSheet({
       onClose();
       void refresh();
     } catch (error) {
+      void refresh();
       setErr(error instanceof Error ? error.message : "Could not save the import.");
     } finally {
       setBusy(false);
@@ -539,11 +564,13 @@ export function ImportSheet({
         <div className="space-y-3">
           {items.length === 0 ? <p className="text-sm text-[var(--ink-muted)]">Nothing clear enough to import.</p> : null}
           {items.map((item, index) => (
-            <label key={`${item.kind}-${item.title}-${index}`} className="flex items-start gap-2 rounded-xl border border-[var(--border)] p-3">
+            <div key={index} className="rounded-xl border border-[var(--border)] p-3">
+            <label className="flex items-start gap-2">
               <input
                 type="checkbox"
                 checked={picked[index] ?? false}
-                onChange={(e) => setPicked((prev) => prev.map((value, i) => (i === index ? e.target.checked : value)))}
+                disabled={busy}
+                onChange={(e) => { setApproved({}); setPicked(picked.map((value, i) => i === index ? e.target.checked : value)); }}
                 className="mt-1"
               />
               <span>
@@ -587,11 +614,44 @@ export function ImportSheet({
                 )}
               </span>
             </label>
+            {picked[index] && (item.kind === "hotel" || item.kind === "idea") && (
+              <label className="mt-2 block text-xs font-semibold">
+                City {item.kind === "idea" ? "(optional)" : ""}
+                <input className="mt-1 block min-h-11 w-full rounded-lg bg-[var(--bg)] px-2 text-base"
+                  list="import-cities" maxLength={80} disabled={busy} placeholder="Choose or type a city"
+                  value={choices[index] ?? item.city ?? ""}
+                  onChange={e => { setChoices({ ...choices, [index]: e.target.value }); setApproved({}); }} />
+              </label>
+            )}
+            </div>
           ))}
+          <datalist id="import-cities">
+            {cities.map(city => <option key={city.id} value={cityLabel(cities, city)} />)}
+          </datalist>
+          {missing.length > 0 && <p className="text-sm">Choose a city for each selected hotel or uncheck it.</p>}
+          {proposals.map(({ key, city, name, range, tooLong }) => (
+            <div key={key} hidden={!!city && !range && !tooLong}>
+              {(!city || range) && (
+                <label className="flex min-h-11 items-center gap-2 text-sm font-semibold">
+                  <input type="checkbox" disabled={busy} checked={approved[key] ?? false}
+                    onChange={e => setApproved({ ...approved, [key]: e.target.checked })} />
+                  {city ? "Update dates for" : "Add new city"} {name}{range ? " · " + tripDateLabel(range) : ""}
+                </label>
+              )}
+              {tooLong && <p className="text-sm">This spans more than {CITY_DAYS_MAX} days. Split the visit to schedule these dates.</p>}
+            </div>
+          ))}
+          {tripDates && (
+            <label className="flex min-h-11 items-center gap-2 text-sm font-semibold">
+              <input type="checkbox" disabled={busy} checked={approved.trip ?? false}
+                onChange={e => setApproved({ ...approved, trip: e.target.checked })} />
+              {bootstrap?.trip.startDate ? "Extend" : "Set"} trip dates · {tripDateLabel(tripDates)}
+            </label>
+          )}
           {note ? <p className="text-xs text-[var(--ink-muted)]">{note}</p> : null}
           {err ? <p className="text-sm text-[var(--danger)]">{err}</p> : null}
           {items.length > 0 ? (
-            <button type="button" disabled={busy} onClick={() => void save()} className="min-h-[44px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-white disabled:opacity-50">
+            <button type="button" disabled={busy || needsCity || !picked.some(Boolean)} onClick={() => void save()} className="min-h-[44px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-white disabled:opacity-50">
               {busy ? "Saving..." : "Save selected"}
             </button>
           ) : null}

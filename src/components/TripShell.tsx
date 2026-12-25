@@ -1,12 +1,14 @@
 "use client";
 
+import { DateRangeField } from "./DateRangeField";
+
 import Link from "next/link";
 import { useParams, usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Member, Trip } from "@/lib/contract";
 import { apiJson } from "./api";
-import { monthLabel } from "./city-theme";
-import { FormActions, FormGroup, FormInput, FormRow, FormSelect, iosField } from "./FormBits";
+import { monthLabel, tripDateLabel } from "./city-theme";
+import { FormActions, FormGroup, FormInput, FormRow, iosField } from "./FormBits";
 import { HistorySheet } from "./HistorySheet";
 import { JapanStationBadge } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
@@ -63,21 +65,7 @@ function HeaderPetals() {
 
 const A2HS_STORAGE_KEY = "nippon-hq:a2hs-dismissed";
 
-const MONTHS = [
-  { value: "", label: "Not set" },
-  { value: "1", label: "January" },
-  { value: "2", label: "February" },
-  { value: "3", label: "March" },
-  { value: "4", label: "April" },
-  { value: "5", label: "May" },
-  { value: "6", label: "June" },
-  { value: "7", label: "July" },
-  { value: "8", label: "August" },
-  { value: "9", label: "September" },
-  { value: "10", label: "October" },
-  { value: "11", label: "November" },
-  { value: "12", label: "December" },
-];
+
 
 export function SafariHomeScreenHint() {
   const [visible, setVisible] = useState(false);
@@ -320,7 +308,7 @@ function TripEditorModal() {
   const trip = bootstrap?.trip;
   const [name, setName] = useState("");
   const [windowNote, setWindowNote] = useState("");
-  const [month, setMonth] = useState("");
+  const [dates, setDates] = useState({ start: "", end: "" });
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const openedRef = useRef(false);
@@ -330,7 +318,7 @@ function TripEditorModal() {
       openedRef.current = true;
       setName(trip.name);
       setWindowNote(trip.windowNote);
-      setMonth(trip.month ? String(trip.month) : "");
+      setDates({ start: trip.startDate ?? "", end: trip.endDate ?? "" });
       setErr(null);
     }
     if (!tripEditorOpen) openedRef.current = false;
@@ -352,7 +340,8 @@ function TripEditorModal() {
         body: JSON.stringify({
           name: trimmedName,
           windowNote: windowNote.trim(),
-          month: month ? Number(month) : null,
+          startDate: dates.start || (trip?.startDate ? null : undefined),
+          endDate: dates.end || dates.start || (trip?.startDate ? null : undefined),
         }),
       });
       setTripLocal(res.trip);
@@ -395,15 +384,7 @@ function TripEditorModal() {
               onChange={(e) => setWindowNote(e.target.value)}
             />
           </FormRow>
-          <FormRow label="Month" htmlFor="trip-month">
-            <FormSelect id="trip-month" value={month} onChange={(e) => setMonth(e.target.value)}>
-              {MONTHS.map((m) => (
-                <option key={m.value || "none"} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </FormSelect>
-          </FormRow>
+          <DateRangeField id="trip-dates" label="Trip dates" {...dates} onChange={setDates} />
         </FormGroup>
 
         <FormActions saving={saving} />
@@ -429,7 +410,7 @@ export function TripShell({ children }: { children: ReactNode }) {
   const trip = bootstrap?.trip;
   const me = bootstrap?.me;
   const pendingDrafts = expenses.filter((e) => e.status === "draft" || e.status === "failed").length;
-  const month = monthLabel(trip?.month ?? null);
+  const month = tripDateLabel(trip) ?? monthLabel(trip?.month ?? null);
   const subtitle = [trip?.windowNote, month].filter(Boolean).join(" · ") || "Japan trip";
   const headerRef = useRef<HTMLElement | null>(null);
   const toastRef = useRef<HTMLDivElement | null>(null);
@@ -488,11 +469,10 @@ export function TripShell({ children }: { children: ReactNode }) {
 
             <Link
               href={profileLink}
-              className="relative inline-flex min-h-[44px] max-w-[160px] shrink-0 items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#1C1C1E] px-3 text-sm font-semibold text-[var(--ink)] active:scale-95"
+              className="relative inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-[#1C1C1E] p-2 text-sm font-semibold text-[var(--ink)] active:scale-95"
               aria-label="My profile"
             >
-              <MemberAvatar id={me?.id} name={me?.name} photoUrl={me?.photoUrl} size={22} />
-              <span className="truncate">My profile</span>
+              <MemberAvatar id={me?.id} name={me?.name} photoUrl={me?.photoUrl} size={28} />
             </Link>
           </div>
 

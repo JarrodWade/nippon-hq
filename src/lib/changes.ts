@@ -9,7 +9,7 @@ export type Actor = { name: string | null; via: ChangeVia };
 
 const COMMON = ["updated_by", "deleted_at"];
 const TABLES: Record<Entity, { table: string; columns: string[] }> = {
-  trip: { table: "trips", columns: ["name", "window_note", "month"] },
+  trip: { table: "trips", columns: ["name", "window_note", "month", "start_date", "end_date"] },
   city: {
     table: "cities",
     columns: [

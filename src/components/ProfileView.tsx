@@ -33,6 +33,7 @@ export function ProfileView() {
   const [newEmail, setNewEmail] = useState("");
   const [tripPick, setTripPick] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [resentId, setResentId] = useState<string | null>(null);
   const [resendUntil, setResendUntil] = useState<Record<string, number>>({});
@@ -77,13 +78,21 @@ export function ProfileView() {
     };
   }, [previewUrl]);
 
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
   const saveName = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       await apiJson("/api/profile", { method: "POST", body: JSON.stringify({ action: "finish", name }) });
       await load();
+      setNotice("Name saved.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save that name.");
     } finally {
@@ -95,6 +104,7 @@ export function ProfileView() {
     if (!file) return;
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const prepared = await prepareTripPhoto(file);
       if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -119,6 +129,7 @@ export function ProfileView() {
       setPendingPhoto(null);
       setPreviewUrl(null);
       await load();
+      setNotice("Picture saved.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save that photo.");
     } finally {
@@ -137,6 +148,7 @@ export function ProfileView() {
       });
       setEmails(data.emails);
       setNewEmail("");
+      setNotice("Email address saved.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save that address.");
       await load().catch(() => undefined);
@@ -173,6 +185,11 @@ export function ProfileView() {
       {error ? (
         <div role="alert" className="mb-4 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]">
           {error}
+        </div>
+      ) : null}
+      {notice && !error ? (
+        <div role="status" className="pointer-events-none fixed bottom-[calc(env(safe-area-inset-bottom)+1rem)] left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full bg-[var(--ink)] px-4 py-3 text-sm font-semibold text-[var(--bg)] shadow-lg">
+          {notice}
         </div>
       ) : null}
 
@@ -248,7 +265,7 @@ export function ProfileView() {
 
       <section className="mb-4 space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
         <p className="text-sm text-[var(--ink-muted)]">Default temperature for forecasts. The weather card can still switch units for this visit.</p>
-        <div className="grid grid-cols-2 gap-2">
+        <div role="group" aria-label="Default temperature unit" className="inline-flex w-fit rounded-xl border border-[var(--border)] bg-[var(--bg)] p-1">
           {(["c", "f"] as const).map((unit) => (
             <button
               key={unit}
@@ -259,6 +276,7 @@ export function ProfileView() {
                 if (unit === temperatureUnit) return;
                 setBusy(true);
                 setError(null);
+                setNotice(null);
                 void apiJson<{ profile: { temperatureUnit?: unknown } }>("/api/profile", {
                   method: "POST",
                   body: JSON.stringify({ action: "temperature", temperatureUnit: unit }),
@@ -267,17 +285,18 @@ export function ProfileView() {
                     const next = parseTemperatureUnit(data.profile.temperatureUnit, unit);
                     setTemperatureUnit(next);
                     setProfileTemperatureDefault(next);
+                    setNotice(`Default set to ${next === "f" ? "°F" : "°C"}.`);
                   })
                   .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not save that temperature unit."))
                   .finally(() => setBusy(false));
               }}
-              className={`min-h-[48px] rounded-xl text-sm font-bold disabled:opacity-60 ${
+              className={`min-h-[36px] min-w-[48px] rounded-lg px-3 text-sm font-bold disabled:opacity-60 ${
                 temperatureUnit === unit
                   ? "bg-[var(--tokyo)] text-white"
                   : "border border-[var(--border)]"
               }`}
             >
-              {unit === "c" ? "Celsius" : "Fahrenheit"}
+              °{unit.toUpperCase()}
             </button>
           ))}
         </div>
@@ -338,7 +357,7 @@ export function ProfileView() {
                       method: "POST",
                       body: JSON.stringify({ removeId: row.id }),
                     })
-                      .then((data) => setEmails(data.emails))
+                      .then((data) => { setEmails(data.emails); setNotice("Address removed."); })
                       .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not remove that address."));
                   }}
                 >

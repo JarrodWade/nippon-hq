@@ -11,11 +11,15 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
     const membership = await getTripMembership(image.tripId, session.member.id);
     if (!membership) return error("Image not found", 404);
     if (!(await imageVisibleTo(id, image.tripId, session.member.id))) return error("Image not found", 404);
-    const filename = image.filename?.replace(/["\r\n]/g, "") || (image.mime === "application/pdf" ? "document.pdf" : "photo");
+    const filename = image.filename?.replace(/[\u0000-\u001f\u007f]/g, "").toWellFormed()
+      || (image.mime === "application/pdf" ? "document.pdf" : "photo");
+    const asciiFilename = filename.replace(/[^\u0020-\u007e]|["\\]/g, "_");
+    const utf8Filename = encodeURIComponent(filename).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16)}`);
     return new Response(new Uint8Array(image.bytes), {
       headers: {
         "content-type": image.mime,
-        "content-disposition": `inline; filename="${filename}"`,
+        "content-disposition": `inline; filename="${asciiFilename}"; filename*=UTF-8''${utf8Filename}`,
+        "x-content-type-options": "nosniff",
         "cache-control": "private, max-age=3600",
       },
     });

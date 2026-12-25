@@ -1,6 +1,6 @@
 import type { Member } from "./contract";
 import { sql, transaction } from "./db";
-import { parseSavedEmail } from "./email-text";
+import { parseSavedEmail, stripForwardPrefix } from "./email-text";
 import { extractEmailAddress } from "./forward-address";
 import { newId } from "./ids";
 import { sniffImage, sniffPdf } from "./photos";
@@ -134,7 +134,7 @@ export async function listUnmatchedMail(): Promise<UnmatchedMail[]> {
   );
   return rows.map((row) => ({
     id: row.id,
-    subject: row.subject || "Forwarded email",
+    subject: stripForwardPrefix(row.subject) || "Forwarded email",
     fromEmail: row.from_email,
     createdAt: row.created_at,
   }));
@@ -150,7 +150,7 @@ export async function listPendingMailFor(userId: string): Promise<PendingMail[]>
   );
   return rows.map((row) => ({
     id: row.id,
-    subject: row.subject || "Forwarded email",
+    subject: stripForwardPrefix(row.subject) || "Forwarded email",
     fromEmail: row.from_email,
     returnPath: row.return_path,
     createdAt: row.created_at,
@@ -258,6 +258,7 @@ export async function matchSenderTrip(fromEmail: string): Promise<{ tripId: stri
 }
 
 function emailBody(subject: string, text: string, html: string): { name: string; body: string } {
+  subject = stripForwardPrefix(subject) || "Forwarded email";
   const raw = text.trim()
     ? `Subject: ${subject}\n\n${text}`
     : html.trim()
@@ -265,7 +266,7 @@ function emailBody(subject: string, text: string, html: string): { name: string;
       : `Subject: ${subject}\n\n(No plain text in this email)`;
   const parsed = parseSavedEmail(raw);
   const body = (parsed.body.trim() || "(No plain text in this email)").slice(0, EMAIL_BODY_MAX);
-  return { name: (subject.trim() || parsed.name || "Forwarded email").slice(0, 160), body };
+  return { name: subject.slice(0, 160), body };
 }
 
 function keptAttachments(attachments: ReceivedAttachment[]): { name: string; mime: string; bytes: Buffer }[] {

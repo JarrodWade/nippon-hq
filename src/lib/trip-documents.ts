@@ -1,7 +1,7 @@
 import type { TripDocument, TripFolderDocument } from "./contract";
 import { sql } from "./db";
 import { isDocumentCategory, type DocumentCategory } from "./document-category";
-import { parseSavedEmail } from "./email-text";
+import { parseSavedEmail, stripForwardPrefix } from "./email-text";
 import { newId } from "./ids";
 import { extractPdfText } from "./pdf-text";
 import { currentTripId, currentUser } from "./trip-context";
@@ -41,7 +41,7 @@ function attachedKind(value: string | null): TripFolderDocument["attachedKind"] 
 export function folderDocumentFromRow(row: DocumentRow, includeBody = false): TripFolderDocument {
   return {
     id: row.id,
-    name: row.name,
+    name: row.kind === "email" ? stripForwardPrefix(row.name) || "Saved email" : row.name,
     mime: row.mime,
     kind: row.kind,
     status: row.status === "placed" ? "kept" : row.status,
@@ -111,7 +111,7 @@ export async function addTripEmail(input: {
   if (!body) throw Object.assign(new Error("Paste the email text"), { status: 400 });
   return insertDocument({
     imageId: null,
-    name: (input.name?.trim() || parsed.name).slice(0, 160),
+    name: (stripForwardPrefix(input.name ?? "") || parsed.name).slice(0, 160),
     mime: "text/plain",
     kind: "email",
     body: body.slice(0, EMAIL_BODY_MAX),
