@@ -114,8 +114,14 @@ function hotelTitleFromText(text: string): string | null {
 function demoImport(text: string, cities: City[], dates: ImportDateContext): ImportItem[] {
   const items: ImportItem[] = [];
   const labeledStay = parseLabeledStayDates(text, dates);
+  const hotelWord = /(?:hotel|stay|inn)\b/i.test(text);
+  const hotelTitle = hotelTitleFromText(text);
+  const flightMatch = text.match(/\b([A-Za-z]{2})\s?(\d{1,4})\b.*?\b([A-Za-z]{3})\b.*?\b([A-Za-z]{3})\b/);
+  const hasHotelBooking = Boolean(hotelTitle && (hotelWord || labeledStay.checkIn || labeledStay.checkOut));
   const isEventTicket = looksLikeEventTicket(text) && !hasExplicitRailSignal(text);
-  if (isEventTicket && !labeledStay.checkIn && !labeledStay.checkOut) {
+  // Dedicated concert notices stay events. Mixed chats that also book a hotel or flight
+  // must keep those items, even if a line mentions TeamLab or another venue.
+  if (isEventTicket && !hasHotelBooking && !flightMatch && !labeledStay.checkIn && !labeledStay.checkOut) {
     const jpDateMatch = text.match(/(20\d{2})年\s*(\d{1,2})月\s*(\d{1,2})日/);
     const jpDate = jpDateMatch
       ? `${jpDateMatch[1]}-${jpDateMatch[2]!.padStart(2, "0")}-${jpDateMatch[3]!.padStart(2, "0")}`
@@ -149,8 +155,7 @@ function demoImport(text: string, cities: City[], dates: ImportDateContext): Imp
     );
     return items;
   }
-  const hotelWord = /(?:hotel|stay|inn)\b/i.test(text);
-  const title = hotelTitleFromText(text);
+  const title = hotelTitle;
   if (title && (hotelWord || labeledStay.checkIn || labeledStay.checkOut)) {
     const isoDates = [...text.matchAll(/\b(20\d{2}-\d{2}-\d{2})\b/g)].map((match) => match[1]!);
     items.push(
@@ -173,16 +178,15 @@ function demoImport(text: string, cities: City[], dates: ImportDateContext): Imp
   }
   const train = items.length === 0 ? parseTrainTicket(text, dates) : null;
   if (train) items.push(train);
-  const flight = text.match(/\b([A-Za-z]{2})\s?(\d{1,4})\b.*?\b([A-Za-z]{3})\b.*?\b([A-Za-z]{3})\b/);
-  if (flight) {
+  if (flightMatch) {
     items.push(
       blankItem({
         kind: "flight",
-        title: `${flight[1]!.toUpperCase()}${flight[2]}`,
-        airline: flight[1]!.toUpperCase(),
-        flightNumber: flight[2] ?? null,
-        fromPlace: flight[3]!.toUpperCase(),
-        toPlace: flight[4]!.toUpperCase(),
+        title: `${flightMatch[1]!.toUpperCase()}${flightMatch[2]}`,
+        airline: flightMatch[1]!.toUpperCase(),
+        flightNumber: flightMatch[2] ?? null,
+        fromPlace: flightMatch[3]!.toUpperCase(),
+        toPlace: flightMatch[4]!.toUpperCase(),
       }),
     );
   }
