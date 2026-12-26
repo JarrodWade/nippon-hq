@@ -8,7 +8,10 @@ import { listTripMembers } from "./trips";
 
 const WELCOME = "Welcome to Nippon HQ. Ask about a city, translate a photo, or update the trip plan.";
 
-const MESSAGE_SELECT = `select m.id, m.request_id, m.turn_status, m.tool_results, m.author_id, mem.name as author_name, mem.photo_mime as author_photo_mime, m.role, m.text, m.image_id, m.expense_id, m.actions, m.is_demo, m.created_at::text
+const MESSAGE_SELECT = `select m.id, m.request_id, m.turn_status,
+         case when m.progress_stage is not null and m.reply_deadline > clock_timestamp()
+           then m.progress_stage end as progress_stage,
+         m.tool_results, m.author_id, mem.name as author_name, mem.photo_mime as author_photo_mime, m.role, m.text, m.image_id, m.expense_id, m.actions, m.is_demo, m.created_at::text
          from chat_messages m
          left join users mem on mem.id = m.author_id`;
 
@@ -75,6 +78,7 @@ export async function getImage(
 
 type MessageRow = {
   request_id: string | null;
+  progress_stage: string | null;
   turn_status: ChatMessage["turnStatus"] | null;
   tool_results: { actions: ChatAction[]; expenseId?: string | null }[];
   id: string;
@@ -205,20 +209,33 @@ export async function imageVisibleTo(imageId: string, tripId: string, userId: st
 
 export async function failChatTurn(requestId?: string) {
   await sql(
-    `update chat_messages set turn_status = 'failed', failed_at = clock_timestamp()
+    `update chat_messages set turn_status = 'failed', progress_stage = null, failed_at = clock_timestamp()
      where trip_id = $1 and thread_user_id = $2 and turn_status = 'pending'
        and (request_id = $3 or reply_deadline <= clock_timestamp())`,
     [currentTripId(), currentUser().id, requestId ?? null],
   );
 }
 
-export async function chatReplyPending() {
-  const rows = await sql(
-    `select 1 from chat_messages where trip_id = $1 and thread_user_id = $2
-     and turn_status = 'pending' limit 1`,
+function pendingState(row?: Pick<MessageRow, "request_id" | "progress_stage">) {
+  // Never pass database text or tool results through as progress.
+  const label = row?.progress_stage === "weather" ? "Checking weather"
+    : row?.progress_stage === "updated" ? "Trip updated" : null;
+  return {
+    pending: !!row,
+    progress: row?.request_id && label ? { requestId: row.request_id, label } : null,
+  };
+}
+
+// Incremental polls can have an empty message list while a tool runs.
+export async function chatPendingState() {
+  const [row] = await sql<Pick<MessageRow, "request_id" | "progress_stage">>(
+    `select request_id, progress_stage from chat_messages
+     where trip_id = $1 and thread_user_id = $2 and turn_status = 'pending'
+       and reply_deadline > clock_timestamp()
+     order by created_at desc, id desc limit 1`,
     [currentTripId(), currentUser().id],
   );
-  return rows.length > 0;
+  return pendingState(row);
 }
 
 export async function turnMessages(requestId: string) {
@@ -227,7 +244,10 @@ export async function turnMessages(requestId: string) {
      order by m.created_at, m.id`,
     [currentTripId(), currentUser().id, requestId],
   );
-  return rows.map(mapMessage);
+  return {
+    messages: rows.map(mapMessage),
+    ...pendingState(rows.find((row) => row.turn_status === "pending")),
+  };
 }
 
 export async function insertMessage(input: {

@@ -22,7 +22,7 @@ export async function finishAssistantReply(input: AssistantTurnInput) {
     const reply = await assistantTurn(input);
     await transaction(async (q) => {
       const claimed = await q(
-        `update chat_messages set turn_status = 'completed'
+        `update chat_messages set turn_status = 'completed', progress_stage = null
          where trip_id = $1 and thread_user_id = $2 and request_id = $3
            and turn_status = 'pending' and reply_deadline > clock_timestamp() returning id`,
         [currentTripId(), currentUser().id, input.requestId],
