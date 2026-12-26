@@ -1,4 +1,4 @@
-import { runTurnWrite } from "./chat-turn";
+import { runTurnWrite, setWeatherProgress } from "./chat-turn";
 import {
   flightCreateSchema,
   flightPatchSchema,
@@ -406,6 +406,7 @@ function tripSnapshot(
 }
 
 async function runTool(
+  requestId: string,
   name: string,
   raw: unknown,
   me: string,
@@ -424,12 +425,15 @@ async function runTool(
   }
 
   if (name === "read_weather") {
+    await setWeatherProgress(requestId, true).catch(() => undefined);
     try {
       const weather = await getTripWeather();
       const summary = formatWeatherSummary(weather).trim();
       return { result: { summary: summary || "Weather unavailable", cities: weather.cities } };
     } catch {
       return { result: "Weather unavailable" };
+    } finally {
+      await setWeatherProgress(requestId, false).catch(() => undefined);
     }
   }
 
@@ -978,7 +982,7 @@ export async function assistantTurn(input: {
               error: "Web search already ran this turn. Ask the person before changing the trip.",
             };
           } else {
-            const run = () => runTool(call.name, parsed, input.me);
+            const run = () => runTool(input.requestId, call.name, parsed, input.me);
             const memory = call.name === "remember_group_fact";
             const ran = WRITE_TOOLS.has(call.name) || memory
               ? await runTurnWrite(input.requestId, run, memory)

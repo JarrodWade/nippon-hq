@@ -8,7 +8,7 @@ import { resolveTimeZone } from "@/lib/dates";
 import { error, json, withTrip } from "@/lib/http";
 import { assertImage } from "@/lib/photos";
 import {
-  chatReplyPending,
+  chatPendingState,
   hasArchiveMessages,
   insertMessage,
   failChatTurn,
@@ -25,13 +25,11 @@ export const maxDuration = 300;
 
 async function chatPayload(afterId: string | null, requestId: string | null) {
   await failChatTurn();
-  const messages = requestId ? await turnMessages(requestId) : await listMessages(afterId);
-  const pending = requestId
-    ? messages.some((message) => message.turnStatus === "pending")
-    : await chatReplyPending();
+  const turn = requestId
+    ? await turnMessages(requestId)
+    : { messages: await listMessages(afterId), ...await chatPendingState() };
   return {
-    messages,
-    pending,
+    ...turn,
     memory: await listTripMemory(),
     hasArchive: await hasArchiveMessages(),
   };
@@ -87,7 +85,7 @@ export async function POST(request: Request) {
     const accepted = await transaction(async (q) => {
       // Serialize concurrent retries before saving a photo or scheduling work.
       await q("select pg_advisory_xact_lock(24, hashtext($1))", [requestId]);
-      if ((await turnMessages(requestId)).length) return null;
+      if ((await turnMessages(requestId)).messages.length) return null;
       const imageId = imageMime && bytes ? await saveImage(imageMime, bytes) : null;
       const user = await insertMessage({ requestId, authorId: member.id, role: "user", text, imageId });
       return { user, imageId };
