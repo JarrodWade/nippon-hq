@@ -10,7 +10,7 @@ import { findVerifiedEmailOwner } from "./profile";
 import { fetchReceivedAttachments, fetchReceivedEmail, listReceivedEmails, type ReceivedAttachment } from "./resend-receiving";
 import { MAY_TRIP_ID, runWithTrip } from "./trip-context";
 import { addTripEmail, addTripFile } from "./trip-documents";
-import { getTripMembership, listTripCardsForUser, listTripsForUser, type TripCardSummary } from "./trips";
+import { getTripMembership, listTripCardsForUser, type TripCardSummary } from "./trips";
 
 export const UNMATCHED_MAIL_MAX = 100;
 const PULL_PAGE_MAX = 3;
@@ -446,14 +446,6 @@ export async function matchVerifiedSender(fromEmail: string, headerFrom: string,
   if (from !== envelope) return null;
   if (header && header !== envelope) return null;
   return findVerifiedEmailOwner(envelope);
-}
-
-export async function matchSenderTrip(fromEmail: string): Promise<{ tripId: string; member: Member } | null> {
-  const owner = await findVerifiedEmailOwner(extractEmailAddress(fromEmail));
-  if (!owner) return null;
-  const trips = await listTripsForUser(owner.id);
-  if (trips.length !== 1) return null;
-  return { tripId: trips[0]!.id, member: owner };
 }
 
 function emailBody(subject: string, text: string, html: string): { name: string; body: string } {

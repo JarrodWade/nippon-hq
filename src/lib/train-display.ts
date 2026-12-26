@@ -130,14 +130,6 @@ export function trainsOnDay(trains: Train[], city: City, date: string | null, ci
     .sort((a, b) => (a.departTime ?? "").localeCompare(b.departTime ?? "") || a.id.localeCompare(b.id));
 }
 
-export function trainsForCity(trains: Train[], city: City, cities: City[] = []): Train[] {
-  const tripCities = cities.length > 0 ? cities : [city];
-  return trains.filter((train) => {
-    if (cityMatchesStation(city, train.origin) || cityMatchesStation(city, train.destination)) return true;
-    return !stationHitsTripCity(tripCities, train.origin) && !stationHitsTripCity(tripCities, train.destination);
-  });
-}
-
 export function overnightArriveDate(date: string | null, departTime: string | null, arriveTime: string | null): string | null {
   if (!date || !departTime || !arriveTime) return date;
   return arriveTime < departTime ? addDays(date, 1) : date;

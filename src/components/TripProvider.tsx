@@ -10,7 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { Bootstrap, City, Expense, Flight, Idea, Member, Stay, Trip } from "@/lib/contract";
+import type { Bootstrap, City, Expense, Idea, Stay, Trip } from "@/lib/contract";
 import { ApiClientError, apiJson } from "./api";
 
 export type ToastAction = {
@@ -42,8 +42,6 @@ type TripContextValue = {
   historyOpen: boolean;
   setHistoryOpen: (open: boolean) => void;
   requireMember: () => boolean;
-  setMe: (member: Member) => void;
-  addMemberLocal: (member: Member) => void;
   setTripLocal: (trip: Trip) => void;
   upsertCityLocal: (city: City) => void;
   removeCityLocal: (cityId: string) => void;
@@ -246,26 +244,6 @@ export function TripProvider({ children }: { children: ReactNode }) {
 
   const requireMember = useCallback(() => Boolean(bootstrap?.me), [bootstrap?.me]);
 
-  const setMe = useCallback((member: Member) => {
-    setBootstrap((prev) => {
-      if (!prev) return prev;
-      const exists = prev.members.some((m) => m.id === member.id);
-      return {
-        ...prev,
-        me: member,
-        members: exists ? prev.members : [...prev.members, member],
-      };
-    });
-  }, []);
-
-  const addMemberLocal = useCallback((member: Member) => {
-    setBootstrap((prev) => {
-      if (!prev) return prev;
-      if (prev.members.some((m) => m.id === member.id)) return prev;
-      return { ...prev, members: [...prev.members, member] };
-    });
-  }, []);
-
   const setTripLocal = useCallback((trip: Trip) => {
     setBootstrap((prev) => (prev ? { ...prev, trip } : prev));
   }, []);
@@ -349,8 +327,6 @@ export function TripProvider({ children }: { children: ReactNode }) {
       historyOpen,
       setHistoryOpen,
       requireMember,
-      setMe,
-      addMemberLocal,
       setTripLocal,
       upsertCityLocal,
       removeCityLocal,
@@ -378,8 +354,6 @@ export function TripProvider({ children }: { children: ReactNode }) {
       tripMenuOpen,
       historyOpen,
       requireMember,
-      setMe,
-      addMemberLocal,
       setTripLocal,
       upsertCityLocal,
       removeCityLocal,

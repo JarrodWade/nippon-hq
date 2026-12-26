@@ -83,8 +83,3 @@ export async function sendChatTurn(
   }
   return accepted;
 }
-
-export async function readChatMessages(afterId: string | null): Promise<ChatApiResult> {
-  const query = afterId ? `?after=${encodeURIComponent(afterId)}` : "";
-  return apiJson<ChatApiResult>(`/api/messages${query}`);
-}

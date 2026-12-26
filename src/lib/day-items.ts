@@ -81,13 +81,6 @@ export function cityMatchesFlightPlace(city: City, place: string): boolean {
   return airportCity === cityKey || municipality === cityKey || airportCity.includes(cityKey) || cityKey.includes(airportCity);
 }
 
-export function flightUsesCityAirport(
-  flight: Pick<Flight, "fromPlace" | "toPlace">,
-  city: City,
-): boolean {
-  return cityMatchesFlightPlace(city, flight.fromPlace) || cityMatchesFlightPlace(city, flight.toPlace);
-}
-
 function stayDayTime(entry: DayStay): string | null {
   if (entry.leaving && !entry.arriving) return clockOrNull(entry.stay.checkOutTime);
   if (entry.arriving) return clockOrNull(entry.stay.checkInTime);
