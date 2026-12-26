@@ -468,21 +468,6 @@ function TripsTabIcon({ className }: { className?: string }) {
   );
 }
 
-function MoreDotsIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      className={className ?? "h-5 w-5"}
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      <circle cx="6" cy="12" r="1.8" />
-      <circle cx="12" cy="12" r="1.8" />
-      <circle cx="18" cy="12" r="1.8" />
-    </svg>
-  );
-}
-
 function RailwayTrackDecor() {
   return (
     <div
@@ -528,7 +513,6 @@ export function TripListView() {
   const [tab, setTab] = useState<TripTab>("mine");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetSubtitle, setSheetSubtitle] = useState("New Japan itinerary");
-  const [moreOpen, setMoreOpen] = useState(false);
   const [name, setName] = useState("");
   const [windowNote, setWindowNote] = useState("");
   const [dates, setDates] = useState({ start: "", end: "" });
@@ -831,7 +815,7 @@ export function TripListView() {
           paddingRight: "max(8px, env(safe-area-inset-right, 0px))",
         }}
       >
-        <div className="mx-auto grid max-w-lg grid-cols-4 gap-1 pt-1.5">
+        <div className="mx-auto grid max-w-lg grid-cols-3 gap-1 pt-1.5">
           <Link
             href="/"
             aria-current="page"
@@ -880,15 +864,6 @@ export function TripListView() {
               <span>Expenses</span>
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={() => setMoreOpen(true)}
-            className="flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]"
-          >
-            <MoreDotsIcon className="h-5 w-5" />
-            <span>More</span>
-          </button>
         </div>
       </nav>
 
@@ -946,38 +921,6 @@ export function TripListView() {
             {creating ? "Creating…" : "Create trip"}
           </button>
         </form>
-      </ModalSheet>
-
-      {/* More slide-up sheet */}
-      <ModalSheet open={moreOpen} title="More" onClose={() => setMoreOpen(false)}>
-        <div className="divide-y divide-[var(--border)] overflow-hidden rounded-[18px] border border-[var(--border)] bg-[var(--surface)]">
-          <button
-            type="button"
-            onClick={() => {
-              setMoreOpen(false);
-              openCreateSheet();
-            }}
-            className="flex min-h-[52px] w-full items-center justify-between px-4 text-left text-[15px] font-medium text-[var(--ink)] active:bg-[var(--surface-elevated)]"
-          >
-            <span>New trip</span>
-            <PlusIcon className="h-4 w-4 text-[var(--tokyo)]" />
-          </button>
-          <Link
-            href={profileHref("/")}
-            onClick={() => setMoreOpen(false)}
-            className="flex min-h-[52px] items-center justify-between px-4 text-[15px] font-medium text-[var(--ink)] active:bg-[var(--surface-elevated)]"
-          >
-            <span>My profile</span>
-            <span className="text-[13px] text-[var(--ink-muted)]">{me?.name ?? ""}</span>
-          </Link>
-          <Link
-            href="/sign-out"
-            onClick={() => setMoreOpen(false)}
-            className="flex min-h-[52px] items-center justify-between px-4 text-[15px] font-medium text-[var(--danger)] active:bg-[var(--surface-elevated)]"
-          >
-            <span>Sign out</span>
-          </Link>
-        </div>
       </ModalSheet>
     </div>
   );
