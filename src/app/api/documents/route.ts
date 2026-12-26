@@ -16,6 +16,7 @@ export async function POST(request: Request) {
     const actor = { name: session.member.name, via: "app" as const };
     const savePasted = (text: string, name?: string) =>
       transaction(async () => {
+        await lockPlanChanges();
         const saved = await addTripEmail({ text, name });
         return json({ document: (await attachTripDocumentIfClear(saved.id, actor)) ?? saved });
       });

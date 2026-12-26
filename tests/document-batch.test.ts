@@ -1,9 +1,11 @@
 import { expect, it, vi } from "vitest";
 import { POST } from "../src/app/api/documents/route";
+import * as changes from "../src/lib/changes";
 import { sql } from "../src/lib/db";
 import * as attachments from "../src/lib/document-attach";
 import { addTripEmail, listTripDocuments, setTripDocumentStatus } from "../src/lib/trip-documents";
-import { openTestSession, readHeaders, TEST_TRIP } from "./helpers";
+import * as documents from "../src/lib/trip-documents";
+import { mutateHeaders, openTestSession, readHeaders, TEST_TRIP } from "./helpers";
 
 function upload(cookie: string, names: string[]) {
   const body = new FormData();
@@ -25,6 +27,26 @@ async function savedNames(names: string[]) {
   );
   return { documents: docs.map((doc) => doc.name).sort(), images: images.map((image) => image.filename).sort() };
 }
+
+it.each(["json", "multipart"])("locks the plan before saving a %s paste to the folder", async (format) => {
+  const cookie = await openTestSession();
+  const form = new FormData();
+  form.set("text", "Pasted itinerary");
+  const lock = vi.spyOn(changes, "lockPlanChanges");
+  const save = vi.spyOn(documents, "addTripEmail");
+  try {
+    const response = await POST(new Request("http://local/api/documents", {
+      method: "POST",
+      headers: format === "json" ? mutateHeaders(cookie) : { ...readHeaders(cookie), "sec-fetch-site": "same-origin" },
+      body: format === "json" ? JSON.stringify(Object.fromEntries(form)) : form,
+    }));
+    expect(response.status).toBe(200);
+    expect(lock).toHaveBeenCalledBefore(save);
+  } finally {
+    save.mockRestore();
+    lock.mockRestore();
+  }
+});
 
 it("rolls back files if matching fails after insertion and accepts a clean retry", async () => {
   const cookie = await openTestSession();
