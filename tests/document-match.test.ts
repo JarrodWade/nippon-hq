@@ -101,4 +101,33 @@ describe("document match", () => {
     expect(matchTripDocument("Travel insurance policy", trip)).toBeNull();
     expect(matchTripDocument("Park Hyatt Tokyo and NH 61 HND CTS", trip)).toBeNull();
   });
+
+  it("does not attach Andaz Tokyo (Feb 21-23) to Sapporo Day 4 or Tokyo (1) when Tokyo (2) does not exist yet", () => {
+    const tokyo1: City = {
+      ...tokyo,
+      id: "city-tokyo-1",
+      name: "Tokyo",
+      startDate: "2027-02-11",
+      endDate: "2027-02-18",
+      dayCount: 8,
+    };
+    const sapporo: City = {
+      ...tokyo,
+      id: "city-sapporo",
+      name: "Sapporo",
+      region: "Hokkaido",
+      startDate: "2027-02-18",
+      endDate: "2027-02-21",
+      dayCount: 4,
+    };
+    const andazText = [
+      "Andaz Tokyo Toranomon Hills",
+      "Check-in: Sun, Feb 21, 2027",
+      "Check-out: Tue, Feb 23, 2027",
+      "Minato-ku, Tokyo, Japan",
+    ].join("\n");
+    expect(
+      matchTripDocument(andazText, { cities: [tokyo1, sapporo], stays: [], flights: [], ideas: [] }),
+    ).toBeNull();
+  });
 });

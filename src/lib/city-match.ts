@@ -185,6 +185,33 @@ export function cityLabel(cities: City[], city: City): string {
   return labelCities(cities).find((entry) => entry.city.id === city.id)?.label ?? city.name;
 }
 
+/**
+ * True when an existing city stop is separated from `when` by at least one other dated city
+ * (for example, Tokyo Feb 11–18 separated from Tokyo Feb 21–23 by Sapporo Feb 18–21).
+ * In that case, a booking must propose a second stop ("Tokyo (2)") rather than stretching Tokyo (1).
+ */
+export function citySeparatedByAnotherStop(cities: City[], target: City, when?: CityWhen): boolean {
+  const range = whenRange(when);
+  if (!range || !target.startDate) return false;
+  const targetStart = target.startDate;
+  const targetEnd = target.endDate ?? target.startDate;
+  if (range.start >= targetStart && range.end <= targetEnd) return false;
+
+  const afterTarget = range.start >= targetEnd;
+  const beforeTarget = range.end <= targetStart;
+  if (!afterTarget && !beforeTarget) return false;
+
+  return cities.some((other) => {
+    if (other.id === target.id || !other.startDate) return false;
+    const otherStart = other.startDate;
+    const otherEnd = other.endDate ?? other.startDate;
+    if (afterTarget) {
+      return otherStart < range.start && otherEnd > targetEnd;
+    }
+    return otherStart < targetStart && otherEnd > range.end;
+  });
+}
+
 export function findCity(cities: City[], name: string, when?: CityWhen): City | null {
   const wanted = key(name);
   if (!wanted) return null;
@@ -193,7 +220,11 @@ export function findCity(cities: City[], name: string, when?: CityWhen): City | 
   if (byLabel && wanted !== key(byLabel.city.name)) return byLabel.city;
 
   const nameHits = cities.filter((city) => key(city.name) === wanted);
-  if (nameHits.length === 1) return nameHits[0] ?? null;
+  if (nameHits.length === 1) {
+    const only = nameHits[0]!;
+    if (when && citySeparatedByAnotherStop(cities, only, when)) return null;
+    return only;
+  }
   if (nameHits.length > 1) return pickByDates(nameHits, when);
   return byLabel?.city ?? null;
 }
@@ -223,6 +254,10 @@ export function mentionedCity(cities: City[], text: string, when?: CityWhen): Ci
   if (hits.length === 0) return pickByDates(cities, when);
   const bestName = hits.sort((a, b) => b.name.length - a.name.length)[0]!;
   const same = hits.filter((city) => key(city.name) === key(bestName.name));
-  if (same.length === 1) return same[0] ?? null;
+  if (same.length === 1) {
+    const only = same[0]!;
+    if (when && citySeparatedByAnotherStop(cities, only, when)) return null;
+    return only;
+  }
   return pickByDates(same, when);
 }

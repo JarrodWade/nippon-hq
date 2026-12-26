@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { City, Flight, Idea, Stay, Train } from "../src/lib/contract";
+import { shouldShowDayMapsLink } from "../src/lib/day-hops";
 import {
   collapsedDaySummary,
   dayItems,
+  flightDayRoute,
   flightsOnDay,
   formatDayClock,
   formatDayTrainLeg,
@@ -221,5 +223,64 @@ describe("day item order", () => {
       title: "Nozomi 23 · Tokyo to Kyoto",
       detail: "10:12 AM → 12:47 PM · Seat 12A",
     });
+  });
+
+  it("shows PHX-LAX route on Tokyo Day 1 without treating it as a Tokyo arrival or adding a Maps hop into Tokyo", () => {
+    const tokyo1 = city({ id: "t1", name: "Tokyo", startDate: "2027-02-11", endDate: "2027-02-18", dayCount: 8 });
+    const phxLax = flight({
+      id: "ua2096",
+      airline: "United Airlines",
+      flightNumber: "UA2096",
+      fromPlace: "PHX Phoenix",
+      toPlace: "LAX Los Angeles",
+      departAt: "2027-02-11T06:45:00",
+      arriveAt: "2027-02-11T07:21:00",
+    });
+    const laxNrt = flight({
+      id: "ua7945",
+      airline: "United Airlines",
+      flightNumber: "UA7945",
+      fromPlace: "LAX Los Angeles",
+      toPlace: "NRT Tokyo",
+      departAt: "2027-02-11T11:30:00",
+      arriveAt: "2027-02-12T16:30:00",
+    });
+    const shibuya = idea({ id: "nadoya", cityId: "t1", title: "nadoya no katte", day: 1, startTime: "19:00" });
+
+    const day1 = dayItems({
+      city: tokyo1,
+      date: "2027-02-11",
+      cities: [tokyo1],
+      stays: [],
+      flights: [phxLax, laxNrt],
+      trains: [],
+      ideas: [shibuya],
+    });
+    const flightItem = day1.find((item) => item.kind === "flight");
+    const ideaItem = day1.find((item) => item.kind === "idea");
+    expect(flightItem?.kind).toBe("flight");
+    if (flightItem?.kind === "flight") {
+      expect(flightItem.inCity).toBe(false);
+      expect(flightItem.arriving).toBe(false);
+      expect(flightItem.departing).toBe(false);
+      expect(flightDayRoute(flightItem.flight)).toBe("PHX → LAX");
+      expect(collapsedDaySummary([flightItem])).toBe("United Airlines UA2096 PHX → LAX");
+      expect(shouldShowDayMapsLink(flightItem, ideaItem, tokyo1)).toBe(false);
+    }
+
+    const day2 = dayItems({
+      city: tokyo1,
+      date: "2027-02-12",
+      cities: [tokyo1],
+      stays: [],
+      flights: [phxLax, laxNrt],
+      trains: [],
+      ideas: [{ ...shibuya, day: 2 }],
+    });
+    const nrtItem = day2.find((item) => item.kind === "flight");
+    const day2Idea = day2.find((item) => item.kind === "idea");
+    expect(nrtItem?.kind === "flight" && nrtItem.inCity).toBe(true);
+    expect(nrtItem?.kind === "flight" && nrtItem.arriving).toBe(true);
+    expect(nrtItem && shouldShowDayMapsLink(nrtItem, day2Idea, tokyo1)).toBe(true);
   });
 });

@@ -21,6 +21,9 @@ export type TripCardSummary = TripSummary & {
   members?: TripCardMember[];
   cityNames?: string[];
   dayCount?: number;
+  waitingDocCount?: number;
+  readingDocCount?: number;
+  readyDocCount?: number;
 };
 
 export type TripMembership = {
@@ -48,7 +51,7 @@ export async function listTripCardsForUser(userId: string): Promise<TripCardSumm
   const trips = await listTripsForUser(userId);
   if (trips.length === 0) return [];
   const ids = trips.map((trip) => trip.id);
-  const [members, cities] = await Promise.all([
+  const [members, cities, docCounts] = await Promise.all([
     sql<{ tripId: string; id: string; name: string; role: "owner" | "member"; photoUrl: string | null }>(
       `select m.trip_id as "tripId", u.id, u.name, m.role,
               case when u.photo_mime is not null then '/api/profile-photos/' || u.id else null end as "photoUrl"
@@ -65,7 +68,26 @@ export async function listTripCardsForUser(userId: string): Promise<TripCardSumm
        order by sort_order, created_at, id`,
       [ids],
     ),
+    sql<{ tripId: string; waitingDocCount: number; readingDocCount: number; readyDocCount: number }>(
+      `select trip_id as "tripId",
+              count(*)::int as "waitingDocCount",
+              (count(*) filter (where extraction_status in ('idle', 'queued', 'reading')))::int as "readingDocCount",
+              (count(*) filter (where extraction_status in ('ready', 'needs_attention')))::int as "readyDocCount"
+       from trip_documents
+       where trip_id = any($1::text[]) and deleted_at is null and status = 'waiting'
+       group by trip_id`,
+      [ids],
+    ),
   ]);
+
+  const docsByTrip = new Map<string, { waitingDocCount: number; readingDocCount: number; readyDocCount: number }>();
+  for (const row of docCounts) {
+    docsByTrip.set(row.tripId, {
+      waitingDocCount: Number(row.waitingDocCount) || 0,
+      readingDocCount: Number(row.readingDocCount) || 0,
+      readyDocCount: Number(row.readyDocCount) || 0,
+    });
+  }
 
   const membersByTrip = new Map<string, TripCardMember[]>();
   for (const row of members) {
@@ -86,6 +108,7 @@ export async function listTripCardsForUser(userId: string): Promise<TripCardSumm
     const tripMembers = membersByTrip.get(trip.id) ?? [];
     const owner = tripMembers.find((m) => m.role === "owner") ?? tripMembers[0];
     const cityInfo = citiesByTrip.get(trip.id);
+    const docInfo = docsByTrip.get(trip.id);
     return {
       ...trip,
       ownerName: owner?.name,
@@ -93,6 +116,9 @@ export async function listTripCardsForUser(userId: string): Promise<TripCardSumm
       members: tripMembers,
       cityNames: cityInfo?.names ?? [],
       dayCount: cityInfo?.dayCount ?? 0,
+      waitingDocCount: docInfo?.waitingDocCount ?? 0,
+      readingDocCount: docInfo?.readingDocCount ?? 0,
+      readyDocCount: docInfo?.readyDocCount ?? 0,
     };
   });
 }

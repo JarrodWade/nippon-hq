@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { RESEND_COOLDOWN_MS, resendSecondsLeft } from "@/lib/resend-cooldown";
@@ -14,6 +15,7 @@ import {
   ToriiIcon,
 } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
+import { defaultTripIdForMail, type ApprovedMailNotice } from "./PendingMailSheet";
 import { prepareTripPhoto } from "./photo";
 import { safeReturnPath } from "./profile-return";
 import { NipponLogoBadge } from "./StationBadge";
@@ -21,7 +23,14 @@ import { setProfileTemperatureDefault } from "./temperature-unit";
 import { useThemeMode } from "./theme-mode";
 
 type EmailRow = { id: string; email: string; verified: boolean };
-type Pending = { id: string; subject: string; fromEmail: string; createdAt: string };
+type Pending = {
+  id: string;
+  subject: string;
+  fromEmail: string;
+  createdAt: string;
+  suggestedTripId?: string | null;
+  matchReason?: string | null;
+};
 type Trip = { id: string; name: string };
 type DarumaEyes = 0 | 1 | 2;
 
@@ -114,6 +123,9 @@ export function ProfileView() {
   const [trips, setTrips] = useState<Trip[]>([]);
   const [newEmail, setNewEmail] = useState("");
   const [tripPick, setTripPick] = useState<Record<string, string>>({});
+  const [lastPickedTripId, setLastPickedTripId] = useState<string | null>(null);
+  const [bulkTripId, setBulkTripId] = useState<string>("");
+  const [approvedNotice, setApprovedNotice] = useState<ApprovedMailNotice | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -155,6 +167,12 @@ export function ProfileView() {
     setEmails(data.emails);
     setPending(data.pendingMail);
     setTrips(data.trips);
+    const suggested =
+      data.pendingMail.find((m) => m.suggestedTripId && data.trips.some((t) => t.id === m.suggestedTripId))
+        ?.suggestedTripId ??
+      data.trips[0]?.id ??
+      "";
+    setBulkTripId((current) => (current && data.trips.some((t) => t.id === current) ? current : suggested));
     setNewEmail((current) => current || data.grokEmail || "");
   };
 
@@ -719,7 +737,80 @@ export function ProfileView() {
           <SectionHeading icon={<DarumaIcon size={15} eyes={pending.length > 0 ? 1 : 2} />}>
             Waiting for Approval {pending.length > 0 ? `(${pending.length})` : ""}
           </SectionHeading>
+          {approvedNotice ? (
+            <div className="mb-3 rounded-[18px] border border-[var(--tokyo)]/35 bg-[var(--tokyo)]/10 p-3.5">
+              <p className="text-[14px] font-semibold text-[var(--ink)]">
+                Reading {approvedNotice.count} {approvedNotice.count === 1 ? "document" : "documents"} in the background…
+              </p>
+              <p className="mt-0.5 text-[12px] text-[var(--ink-muted)]">
+                Review them on {approvedNotice.tripName} before anything is added to the itinerary.
+              </p>
+              <Link
+                href={`/trips/${approvedNotice.tripId}`}
+                className="mt-2.5 inline-flex min-h-[38px] items-center rounded-xl bg-[var(--tokyo)] px-3.5 text-[13px] font-bold text-white"
+              >
+                Open {approvedNotice.tripName} →
+              </Link>
+            </div>
+          ) : null}
           <div className="overflow-hidden rounded-[20px] border border-[var(--border)] bg-[var(--surface)]">
+            {pending.length > 1 && trips.length > 0 ? (
+              <div className="space-y-2 border-b border-[var(--border)] bg-[var(--surface-input)]/45 p-4">
+                <p className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                  Approve all ({pending.length})
+                </p>
+                {trips.length > 1 ? (
+                  <select
+                    aria-label="Trip for all waiting emails"
+                    value={bulkTripId || trips[0]?.id || ""}
+                    onChange={(e) => {
+                      setBulkTripId(e.target.value);
+                      setLastPickedTripId(e.target.value);
+                    }}
+                    className="apple-form-control min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-input)] px-3 text-[16px] text-[var(--ink)]"
+                  >
+                    {trips.map((trip) => (
+                      <option key={trip.id} value={trip.id}>
+                        {trip.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="min-h-[44px] w-full rounded-xl bg-[var(--tokyo)] text-[14px] font-bold text-white active:scale-[0.99] disabled:opacity-50"
+                  onClick={() => {
+                    const targetTripId = bulkTripId || lastPickedTripId || trips[0]?.id;
+                    if (!targetTripId) {
+                      setError("Join a trip before approving mail.");
+                      return;
+                    }
+                    setBusy(true);
+                    setError(null);
+                    void apiJson<{ tripId?: string; documentIds?: string[] }>("/api/inbound", {
+                      method: "POST",
+                      body: JSON.stringify({ approveIds: pending.map((m) => m.id), tripId: targetTripId }),
+                    })
+                      .then(async (res) => {
+                        const finalTripId = res.tripId ?? targetTripId;
+                        const tripName = trips.find((t) => t.id === finalTripId)?.name ?? "Trip";
+                        setLastPickedTripId(finalTripId);
+                        setApprovedNotice({
+                          tripId: finalTripId,
+                          tripName,
+                          count: res.documentIds?.length ?? pending.length,
+                        });
+                        await load();
+                      })
+                      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not approve those emails."))
+                      .finally(() => setBusy(false));
+                  }}
+                >
+                  Approve all ({pending.length}) to {trips.find((t) => t.id === (bulkTripId || trips[0]?.id))?.name ?? "Trip"}
+                </button>
+              </div>
+            ) : null}
             {pending.length === 0 ? (
               <div className="flex flex-col items-center px-5 py-7 text-center">
                 <DarumaIcon size={38} eyes={2} />
@@ -730,59 +821,91 @@ export function ProfileView() {
               </div>
             ) : (
               <ul className="divide-y divide-[var(--border)]">
-                {pending.map((mail) => (
-                  <li key={mail.id} className="space-y-2.5 p-4">
-                    <div>
-                      <p className="text-[15px] font-semibold text-[var(--ink)]">{mail.subject}</p>
-                      <p className="text-[12.5px] text-[var(--ink-muted)]">{mail.fromEmail}</p>
-                    </div>
-                    {trips.length > 1 ? (
-                      <select
-                        value={tripPick[mail.id] ?? trips[0]?.id ?? ""}
-                        onChange={(e) => setTripPick((current) => ({ ...current, [mail.id]: e.target.value }))}
-                        className="apple-form-control min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-input)] px-3 text-[16px] text-[var(--ink)]"
-                      >
-                        {trips.map((trip) => (
-                          <option key={trip.id} value={trip.id}>
-                            {trip.name}
-                          </option>
-                        ))}
-                      </select>
-                    ) : null}
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        className="min-h-[44px] flex-1 rounded-xl bg-[var(--tokyo)] text-[14px] font-bold text-white active:scale-[0.99]"
-                        onClick={() => {
-                          const tripId = tripPick[mail.id] || trips[0]?.id;
-                          if (!tripId) {
-                            setError("Join a trip before approving mail.");
-                            return;
-                          }
-                          void apiJson("/api/inbound", {
-                            method: "POST",
-                            body: JSON.stringify({ approveId: mail.id, tripId }),
-                          })
-                            .then(() => load())
-                            .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not approve that mail."));
-                        }}
-                      >
-                        Approve
-                      </button>
-                      <button
-                        type="button"
-                        className="min-h-[44px] flex-1 rounded-xl border border-[var(--border-strong)] text-[14px] font-semibold text-[var(--ink-secondary)] active:scale-[0.99]"
-                        onClick={() => {
-                          void apiJson("/api/inbound", { method: "POST", body: JSON.stringify({ discardId: mail.id }) })
-                            .then(() => load())
-                            .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not discard that mail."));
-                        }}
-                      >
-                        Discard
-                      </button>
-                    </div>
-                  </li>
-                ))}
+                {pending.map((mail) => {
+                  const selectedTripId =
+                    tripPick[mail.id] ??
+                    defaultTripIdForMail(mail, trips, { lastPickedTripId });
+                  const suggestedTripName = mail.suggestedTripId
+                    ? trips.find((t) => t.id === mail.suggestedTripId)?.name ?? null
+                    : null;
+                  return (
+                    <li key={mail.id} className="space-y-2.5 p-4">
+                      <div>
+                        <p className="text-[15px] font-semibold text-[var(--ink)]">{mail.subject}</p>
+                        <p className="text-[12.5px] text-[var(--ink-muted)]">{mail.fromEmail}</p>
+                        {suggestedTripName && mail.matchReason ? (
+                          <p className="mt-1 inline-flex items-center rounded-full bg-[var(--tokyo)]/15 px-2 py-0.5 text-[11px] font-semibold text-[var(--tokyo)]">
+                            Suggested: {suggestedTripName} · {mail.matchReason}
+                          </p>
+                        ) : null}
+                      </div>
+                      {trips.length > 1 ? (
+                        <select
+                          value={selectedTripId}
+                          onChange={(e) => {
+                            setTripPick((current) => ({ ...current, [mail.id]: e.target.value }));
+                            setLastPickedTripId(e.target.value);
+                          }}
+                          className="apple-form-control min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-input)] px-3 text-[16px] text-[var(--ink)]"
+                        >
+                          {trips.map((trip) => (
+                            <option key={trip.id} value={trip.id}>
+                              {trip.name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : null}
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          className="min-h-[44px] flex-1 rounded-xl bg-[var(--tokyo)] text-[14px] font-bold text-white active:scale-[0.99] disabled:opacity-50"
+                          onClick={() => {
+                            const tripId = selectedTripId || trips[0]?.id;
+                            if (!tripId) {
+                              setError("Join a trip before approving mail.");
+                              return;
+                            }
+                            setBusy(true);
+                            setError(null);
+                            void apiJson<{ tripId?: string; documentIds?: string[] }>("/api/inbound", {
+                              method: "POST",
+                              body: JSON.stringify({ approveId: mail.id, tripId }),
+                            })
+                              .then(async (res) => {
+                                const finalTripId = res.tripId ?? tripId;
+                                const tripName = trips.find((t) => t.id === finalTripId)?.name ?? "Trip";
+                                const addedCount = res.documentIds?.length ?? 1;
+                                setLastPickedTripId(finalTripId);
+                                setApprovedNotice((prev) =>
+                                  prev && prev.tripId === finalTripId
+                                    ? { ...prev, count: prev.count + addedCount }
+                                    : { tripId: finalTripId, tripName, count: addedCount },
+                                );
+                                await load();
+                              })
+                              .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not approve that mail."))
+                              .finally(() => setBusy(false));
+                          }}
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          className="min-h-[44px] flex-1 rounded-xl border border-[var(--border-strong)] text-[14px] font-semibold text-[var(--ink-secondary)] active:scale-[0.99] disabled:opacity-50"
+                          onClick={() => {
+                            void apiJson("/api/inbound", { method: "POST", body: JSON.stringify({ discardId: mail.id }) })
+                              .then(() => load())
+                              .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not discard that mail."));
+                          }}
+                        >
+                          Discard
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

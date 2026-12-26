@@ -94,4 +94,13 @@ describe("city match", () => {
       ),
     ).toBe("t2");
   });
+
+  it("does not match Tokyo (1) for a later Tokyo stay separated by Sapporo", () => {
+    const first = { ...tokyo, id: "t1", startDate: "2027-02-11", endDate: "2027-02-18", dayCount: 8 };
+    const sapporoStop = { ...sapporo, startDate: "2027-02-18", endDate: "2027-02-21", dayCount: 4 };
+    const cities = [first, sapporoStop];
+    expect(findCity(cities, "Tokyo", { start: "2027-02-12", end: "2027-02-18" })?.id).toBe("t1");
+    expect(findCity(cities, "Tokyo", { start: "2027-02-21", end: "2027-02-23" })).toBeNull();
+    expect(mentionedCity(cities, "Andaz Tokyo Toranomon Hills", { start: "2027-02-21", end: "2027-02-23" })).toBeNull();
+  });
 });

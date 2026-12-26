@@ -1,6 +1,8 @@
 import type { City, ImportItem, Trip } from "./contract";
-import { findCity } from "./city-match";
 import { addDays, daysBetween, isCalendarDate } from "./dates";
+import { planImportStops, rangeCrossesAnotherCity, type PlannedImportStop } from "./import-legs";
+
+export { planImportStops, rangeCrossesAnotherCity, type PlannedImportStop };
 
 export function bookingDates(item: ImportItem) {
   return [item.checkIn, item.checkOut, item.departAt?.slice(0, 10), item.arriveAt?.slice(0, 10)]
@@ -16,7 +18,7 @@ export function expandedDates(current: Window | undefined, dates: string[], mini
   const last = all[all.length - 1]!;
   const minimumEnd = addDays(startDate, Math.max(0, minimumDays - 1));
   const endDate = last < minimumEnd ? minimumEnd : last;
-  if (startDate === current?.startDate && endDate === current.endDate) return null;
+  if (startDate === current?.startDate && endDate === current?.endDate) return null;
   return { startDate, endDate };
 }
 
@@ -28,23 +30,7 @@ export function activityDay(city: City | undefined, item: ImportItem) {
 }
 
 export function importStops(items: ImportItem[], picked: boolean[], cities: City[], choices: Record<number, string>) {
-  const stops = new Map<string, { city?: City; name: string; dates: string[]; indexes: number[] }>();
-  const missing: number[] = [];
-  items.forEach((item, index) => {
-    if (!picked[index] || (item.kind !== "hotel" && item.kind !== "idea")) return;
-    const name = (choices[index] ?? item.city ?? "").trim();
-    if (!name) {
-      if (item.kind === "hotel") missing.push(index);
-      return;
-    }
-    const city = findCity(cities, name, { start: item.checkIn, end: item.checkOut }) ?? undefined;
-    const key = city?.id ?? "new:" + name.toLowerCase();
-    const stop = stops.get(key) ?? { city, name, dates: [], indexes: [] };
-    stop.dates.push(...bookingDates(item));
-    stop.indexes.push(index);
-    stops.set(key, stop);
-  });
-  return { stops, missing };
+  return planImportStops(items, picked, cities, choices);
 }
 
 export const IMPORT_FILE_MAX = 8;

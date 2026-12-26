@@ -3,19 +3,19 @@
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { City, Flight, Idea, IdeaCategory, Stay, Train } from "@/lib/contract";
-import { flightHopQueries, ideaMapsQuery, stayMapsQuery, trainHopQueries } from "@/lib/day-hops";
+import { flightHopQueries, ideaMapsQuery, shouldShowDayMapsLink, stayMapsQuery, trainHopQueries } from "@/lib/day-hops";
 import {
   collapsedDaySummary,
   dayItems,
-  flightDayAirport,
   flightDayCode,
+  flightDayRoute,
   formatDayClock,
   formatDayTrainLeg,
   type DayItem,
 } from "@/lib/day-items";
 import { clockMinutes, formatDurationMinutes } from "@/lib/duration";
 import { flagForAirportPlace } from "@/lib/flags";
-import { flightDurationMinutes, parseFlightPlace } from "@/lib/flight-display";
+import { flightDurationMinutes, parseFlightPlace, parseFlightWhen, selectNextTransit } from "@/lib/flight-display";
 import { googleMapsSearchUrl } from "@/lib/places/links";
 import { trainDurationMinutes } from "@/lib/train-display";
 import { cityForDate, dayDate, nearestCity, stayOnDay, todayForTrip } from "@/lib/trip-day";
@@ -43,6 +43,7 @@ import { safeHttpUrl } from "./safe-url";
 import { CityPhoto } from "./CityPhoto";
 import { DocumentThumbs } from "./DocumentAttach";
 import { DocumentsFolder } from "./DocumentsFolder";
+import { PendingMailSheet, type PendingMailTripChoice } from "./PendingMailSheet";
 import { UnmatchedMailSheet } from "./UnmatchedMailSheet";
 import { FlightEditor, type FlightEditorState } from "./FlightEditor";
 import { TrainEditor, type TrainEditorState } from "./TrainEditor";
@@ -338,13 +339,12 @@ function DayHotelLine({
 
 function DayFlightLine({
   flight,
-  departing,
   time,
   colorVar,
   onOpen,
 }: {
   flight: Flight;
-  departing: boolean;
+  departing?: boolean;
   time: string | null;
   colorVar?: string;
   onOpen: () => void;
@@ -367,7 +367,7 @@ function DayFlightLine({
       <p className="mt-0.5 flex items-center gap-1.5 text-sm font-extrabold tabular-nums text-[var(--ink)]">
         <FlightIcon className="h-4 w-4" />
         <span className="min-w-0 flex-1">
-          {[flightDayCode(flight), flightDayAirport(flight, departing), clock, duration ? formatDurationMinutes(duration) : ""]
+          {[flightDayCode(flight), flightDayRoute(flight), clock, duration ? formatDurationMinutes(duration) : ""]
             .filter(Boolean)
             .join(" · ")}
         </span>
@@ -555,6 +555,7 @@ export function TripView() {
   const documents = bootstrap?.documents ?? [];
   const waitingDocuments = documents.filter((doc) => doc.status === "waiting");
   const unmatchedMail = bootstrap?.unmatchedMail ?? [];
+  const pendingMail = bootstrap?.pendingMail ?? [];
   const cityParam = searchParams.get("city");
 
   const today = todayForTrip(cities);
@@ -610,8 +611,11 @@ export function TripView() {
   const [taxiTarget, setTaxiTarget] = useState<TaxiTarget | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [unmatchedOpen, setUnmatchedOpen] = useState(false);
+  const [pendingOpen, setPendingOpen] = useState(false);
+  const [tripChoices, setTripChoices] = useState<PendingMailTripChoice[]>([]);
   const reviewPrompted = useRef(false);
   const unmatchedPrompted = useRef(false);
+  const extractionKickRef = useRef<string>("");
   const [categoryFilter, setCategoryFilter] = useState<"all" | IdeaCategory>("all");
   const [quickTitle, setQuickTitle] = useState("");
   const [quickCategory, setQuickCategory] = useState<IdeaCategory>("food");
@@ -636,6 +640,34 @@ export function TripView() {
     reviewPrompted.current = true;
     setReviewOpen(true);
   }, [bootstrap, unmatchedMail.length, waitingDocuments.length]);
+
+  // Recover any queued/idle waiting documents in the background when opening the trip.
+  useEffect(() => {
+    if (!bootstrap) return;
+    const queuedIds = waitingDocuments
+      .filter((doc) => {
+        const s = doc.extractionStatus ?? "idle";
+        return s === "idle" || s === "queued";
+      })
+      .map((doc) => doc.id);
+    if (queuedIds.length === 0) return;
+    const sig = queuedIds.join(",");
+    if (extractionKickRef.current === sig) return;
+    extractionKickRef.current = sig;
+    void apiJson("/api/documents/extract", {
+      method: "POST",
+      body: JSON.stringify({ documentIds: queuedIds, background: true }),
+    }).catch(() => {
+      // Recovery will retry when opening Review.
+    });
+  }, [bootstrap, waitingDocuments]);
+
+  useEffect(() => {
+    if (!pendingOpen) return;
+    void apiJson<{ trips: PendingMailTripChoice[] }>("/api/trips")
+      .then((data) => setTripChoices(data.trips))
+      .catch(() => setTripChoices(bootstrap?.trip ? [{ id: tripId, name: bootstrap.trip.name }] : []));
+  }, [pendingOpen, tripId, bootstrap?.trip]);
   const { entry: forecast } = useCityForecast(selectedCity?.id ?? "");
   const { unit: temperatureUnit } = useTemperatureUnit();
 
@@ -776,28 +808,7 @@ export function TripView() {
     ? stayOnDay(cityStays, selectedCity.id, today && cityForDate(cities, today)?.id === selectedCity.id ? today : selectedCity.startDate)
     : null;
   const quickStay = tonightStay ?? cityStays[0] ?? null;
-  const nextTransit = (() => {
-    if (!selectedCity) return null;
-    const cityNameLower = selectedCity.name.trim().toLowerCase();
-    const matchedFlight = flights.find((f) => {
-      const from = parseFlightPlace(f.fromPlace);
-      const to = parseFlightPlace(f.toPlace);
-      return (
-        from.city.toLowerCase().includes(cityNameLower) ||
-        to.city.toLowerCase().includes(cityNameLower) ||
-        f.fromPlace.toLowerCase().includes(cityNameLower) ||
-        f.toPlace.toLowerCase().includes(cityNameLower)
-      );
-    }) ?? flights[0] ?? null;
-    const matchedTrain = trains.find(
-      (t) =>
-        t.origin.toLowerCase().includes(cityNameLower) ||
-        t.destination.toLowerCase().includes(cityNameLower),
-    ) ?? trains[0] ?? null;
-    if (matchedFlight) return { kind: "flight" as const, flight: matchedFlight };
-    if (matchedTrain) return { kind: "train" as const, train: matchedTrain };
-    return null;
-  })();
+  const nextTransit = selectedCity ? selectNextTransit({ flights, trains }) : null;
 
   const readyToJump = Boolean(bootstrap);
   useEffect(() => {
@@ -1079,7 +1090,12 @@ export function TripView() {
             <CategoryBubbles onPick={pickBubble} />
           </div>
 
-          <DocumentsFolder documents={documents} onReview={() => setReviewOpen(true)} />
+          <DocumentsFolder
+            documents={documents}
+            tripId={tripId}
+            onReview={() => setReviewOpen(true)}
+            onOpenPendingMail={() => setPendingOpen(true)}
+          />
 
           {selectedCity ? (
           <section className="mt-4" key={selectedCity.id}>
@@ -1161,25 +1177,41 @@ export function TripView() {
                       <div className="min-w-0">
                         <p className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
                           {nextTransit.kind === "flight" ? <FlightIcon className="h-3 w-3" /> : <TrainIcon className="h-3 w-6" />}
-                          <span>{nextTransit.kind === "flight" ? "Next Flight" : "Next Train"}</span>
+                          <span>{nextTransit.label}</span>
                         </p>
                         {nextTransit.kind === "flight" ? (
-                          <p className="mt-0.5 truncate text-sm font-bold text-[var(--ink)]">
-                            {flagForAirportPlace(nextTransit.flight.fromPlace) ?? ""}{" "}
-                            {parseFlightPlace(nextTransit.flight.fromPlace).code || nextTransit.flight.fromPlace} →{" "}
-                            {parseFlightPlace(nextTransit.flight.toPlace).code || nextTransit.flight.toPlace}{" "}
-                            {flagForAirportPlace(nextTransit.flight.toPlace) ?? ""}
-                          </p>
+                          <>
+                            <p className="mt-0.5 truncate text-sm font-bold text-[var(--ink)]">
+                              {flagForAirportPlace(nextTransit.flight.fromPlace) ?? ""}{" "}
+                              {parseFlightPlace(nextTransit.flight.fromPlace).code || nextTransit.flight.fromPlace} →{" "}
+                              {parseFlightPlace(nextTransit.flight.toPlace).code || nextTransit.flight.toPlace}{" "}
+                              {flagForAirportPlace(nextTransit.flight.toPlace) ?? ""}
+                            </p>
+                            <p className="truncate text-[11px] tabular-nums text-[var(--ink-muted)]">
+                              {[
+                                flightDayCode(nextTransit.flight),
+                                parseFlightWhen(nextTransit.flight.departAt).dateLabel.replace(/,\s*\d{4}$/, ""),
+                                parseFlightWhen(nextTransit.flight.departAt).timeLabel,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </p>
+                            {nextTransit.connectingFlight ? (
+                              <p className="truncate text-[11px] font-medium text-[var(--ink-secondary)]">
+                                Then {flightDayRoute(nextTransit.connectingFlight)}
+                              </p>
+                            ) : null}
+                          </>
                         ) : (
-                          <p className="mt-0.5 truncate text-sm font-bold text-[var(--ink)]">
-                            {nextTransit.train.origin} → {nextTransit.train.destination}
-                          </p>
+                          <>
+                            <p className="mt-0.5 truncate text-sm font-bold text-[var(--ink)]">
+                              {nextTransit.train.origin} → {nextTransit.train.destination}
+                            </p>
+                            <p className="text-[11px] tabular-nums text-[var(--ink-muted)]">
+                              {[nextTransit.train.trainName, nextTransit.train.departTime].filter(Boolean).join(" · ") || "Transit"}
+                            </p>
+                          </>
                         )}
-                        <p className="text-[11px] tabular-nums text-[var(--ink-muted)]">
-                          {nextTransit.kind === "flight"
-                            ? flightDayCode(nextTransit.flight)
-                            : [nextTransit.train.trainName, nextTransit.train.departTime].filter(Boolean).join(" · ") || "Transit"}
-                        </p>
                       </div>
                       {(nextTransit.kind === "flight" ? nextTransit.flight.confirmation : nextTransit.train.confirmation) ? (
                         <button
@@ -1301,7 +1333,7 @@ export function TripView() {
                                 <div className="space-y-2.5">
                                 {items.map((item, index) => {
                                   const next = items[index + 1];
-                                  const showMaps = Boolean(next) && !(item.kind === "idea" && next?.kind === "idea");
+                                  const showMaps = shouldShowDayMapsLink(item, next, selectedCity);
                                   const from = dayStopQueries(item, selectedCity);
                                   const to = next ? dayStopQueries(next, selectedCity) : null;
                                   const curMin = item.time ? clockMinutes(item.time) : null;
@@ -1421,6 +1453,22 @@ export function TripView() {
             setUnmatchedOpen(false);
             reviewPrompted.current = false;
           }
+        }}
+      />
+      <PendingMailSheet
+        open={pendingOpen}
+        pendingMail={pendingMail}
+        trips={tripChoices}
+        defaultTripId={tripId}
+        onClose={() => setPendingOpen(false)}
+        onChanged={async () => {
+          await refresh();
+          reviewPrompted.current = false;
+        }}
+        onApproved={(notice) => {
+          showToast(
+            `Reading ${notice.count} ${notice.count === 1 ? "document" : "documents"} in the background…`,
+          );
         }}
       />
       <ImportSheet

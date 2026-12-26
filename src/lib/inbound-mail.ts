@@ -1,15 +1,16 @@
+import { lookupAirport } from "./airports";
 import type { Member } from "./contract";
+import { addDays, extractImportDates, tripDateContext } from "./dates";
 import { sql, transaction } from "./db";
 import { parseSavedEmail, stripForwardPrefix } from "./email-text";
-import { extractEmailAddress } from "./forward-address";
+import { extractEmailAddress, getForwardingAddress } from "./forward-address";
 import { newId } from "./ids";
 import { sniffImage, sniffPdf } from "./photos";
-import { fetchReceivedAttachments, fetchReceivedEmail, listReceivedEmails, type ReceivedAttachment } from "./resend-receiving";
-import { getForwardingAddress } from "./forward-address";
 import { findVerifiedEmailOwner } from "./profile";
+import { fetchReceivedAttachments, fetchReceivedEmail, listReceivedEmails, type ReceivedAttachment } from "./resend-receiving";
 import { MAY_TRIP_ID, runWithTrip } from "./trip-context";
 import { addTripEmail, addTripFile } from "./trip-documents";
-import { getTripMembership, listTripsForUser } from "./trips";
+import { getTripMembership, listTripCardsForUser, listTripsForUser, type TripCardSummary } from "./trips";
 
 export const UNMATCHED_MAIL_MAX = 100;
 const PULL_PAGE_MAX = 3;
@@ -19,15 +20,41 @@ const PDF_MAX_BYTES = 8 * 1024 * 1024;
 const TINY_IMAGE_BYTES = 1024;
 const ATTACHMENT_MAX = 8;
 
+const MONTH_NAMES = [
+  "",
+  "january",
+  "february",
+  "march",
+  "april",
+  "may",
+  "june",
+  "july",
+  "august",
+  "september",
+  "october",
+  "november",
+  "december",
+];
+
+const MONTH_SHORT = ["", "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
 export type UnmatchedMail = {
   id: string;
   subject: string;
   fromEmail: string;
   createdAt: string;
+  suggestedTripId?: string | null;
+  matchReason?: string | null;
 };
 
 export type PendingMail = UnmatchedMail & {
   returnPath: string;
+};
+
+export type PlacedMailResult = {
+  tripId: string;
+  role: "owner" | "member";
+  documentIds: string[];
 };
 
 type InboundRow = {
@@ -50,6 +77,123 @@ type InboundFileRow = {
   mime: string;
   bytes: Buffer | Uint8Array;
 };
+
+export type SuggestTripInput = Pick<TripCardSummary, "id" | "name" | "startDate" | "endDate" | "month" | "cityNames">;
+
+/**
+ * Pure server heuristic that matches a pending email's dates, airports, and city mentions
+ * against the user's trips so approval selectors default to the right trip instead of trips[0].
+ */
+export function suggestTripForPendingMail(
+  mail: { subject: string; body: string },
+  trips: SuggestTripInput[],
+  tripCitiesByTripId?: Map<string, { name: string; startDate: string | null; endDate: string | null }[]>,
+): { suggestedTripId: string | null; matchReason: string | null } {
+  if (trips.length === 0) return { suggestedTripId: null, matchReason: null };
+  if (trips.length === 1) return { suggestedTripId: trips[0]!.id, matchReason: null };
+
+  const text = `${mail.subject}\n${mail.body.slice(0, 12_000)}`;
+  const lower = text.toLowerCase();
+
+  // Extract explicit airport cities mentioned in the email (e.g. NRT/HND -> Tokyo, CTS -> Sapporo).
+  const mentionedCities = new Set<string>();
+  for (const match of text.matchAll(/\b([A-Z]{3})\b/g)) {
+    const airport = lookupAirport(match[1]!);
+    if (airport && airport.country === "JP") {
+      mentionedCities.add(airport.city.toLowerCase());
+      if (airport.municipality) mentionedCities.add(airport.municipality.toLowerCase());
+    }
+  }
+
+  let best: { tripId: string; score: number; reason: string | null } | null = null;
+  let tied = false;
+
+  for (const trip of trips) {
+    let score = 0;
+    const reasons: string[] = [];
+    const cityRows = tripCitiesByTripId?.get(trip.id) ?? [];
+    const cityNames = (trip.cityNames && trip.cityNames.length > 0 ? trip.cityNames : cityRows.map((c) => c.name))
+      .map((name) => name.trim())
+      .filter(Boolean);
+
+    // Date context for this candidate trip
+    const context = tripDateContext({
+      cities: cityRows,
+      tripMonth: trip.month,
+      tripStartDate: trip.startDate,
+      tripEndDate: trip.endDate,
+    });
+    const dates = extractImportDates(text, context);
+    const windowStart = trip.startDate ?? context.windowStart;
+    const windowEnd = trip.endDate ?? context.windowEnd ?? windowStart;
+
+    if (windowStart && windowEnd && dates.length > 0) {
+      const padStart = addDays(windowStart, -2);
+      const padEnd = addDays(windowEnd, 2);
+      const inRange = dates.some((d) => d >= padStart && d <= padEnd);
+      if (inRange) {
+        score += 12;
+        reasons.push("Dates match trip");
+      }
+    }
+
+    // Month match against trip.month, trip.startDate month, or month word in trip name
+    const tripMonths = new Set<number>();
+    if (trip.month && trip.month >= 1 && trip.month <= 12) tripMonths.add(trip.month);
+    if (windowStart) tripMonths.add(Number(windowStart.slice(5, 7)));
+    const tripNameLower = trip.name.toLowerCase();
+    for (let m = 1; m <= 12; m += 1) {
+      const full = MONTH_NAMES[m]!;
+      const short = MONTH_SHORT[m]!;
+      if (
+        new RegExp(`\\b${full}\\b`, "i").test(tripNameLower) ||
+        new RegExp(`\\b${short}\\b`, "i").test(tripNameLower)
+      ) {
+        tripMonths.add(m);
+      }
+    }
+
+    if (dates.length > 0 && tripMonths.size > 0) {
+      const dateMonths = new Set(dates.map((d) => Number(d.slice(5, 7))));
+      const monthHit = [...tripMonths].find((m) => dateMonths.has(m));
+      if (monthHit) {
+        score += 6;
+        if (reasons.length === 0) {
+          const label = MONTH_NAMES[monthHit]!;
+          reasons.push(`${label[0]!.toUpperCase()}${label.slice(1)} dates`);
+        }
+      }
+    }
+
+    // City/airport match (reward cities unique or relevant to this trip)
+    const matchedCities: string[] = [];
+    for (const city of cityNames) {
+      const cityLower = city.toLowerCase();
+      if (
+        mentionedCities.has(cityLower) ||
+        new RegExp(`\\b${cityLower.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(lower)
+      ) {
+        if (!matchedCities.includes(city)) matchedCities.push(city);
+      }
+    }
+    if (matchedCities.length > 0) {
+      score += matchedCities.length * 3;
+      if (reasons.length === 0) reasons.push(`Mentions ${matchedCities[0]}`);
+    }
+
+    if (score > 0) {
+      if (!best || score > best.score) {
+        best = { tripId: trip.id, score, reason: reasons[0] ?? null };
+        tied = false;
+      } else if (score === best.score) {
+        tied = true;
+      }
+    }
+  }
+
+  if (!best || tied) return { suggestedTripId: null, matchReason: null };
+  return { suggestedTripId: best.tripId, matchReason: best.reason };
+}
 
 export async function receiveResendEmail(emailId: string, webhookFrom = "", webhookSubject = ""): Promise<{ status: "pending" | "unmatched" | "duplicate" }> {
   const existing = await sql<{ id: string }>("select id from inbound_mail where resend_email_id = $1", [emailId]);
@@ -148,13 +292,41 @@ export async function listPendingMailFor(userId: string): Promise<PendingMail[]>
      order by created_at, id`,
     [userId],
   );
-  return rows.map((row) => ({
-    id: row.id,
-    subject: stripForwardPrefix(row.subject) || "Forwarded email",
-    fromEmail: row.from_email,
-    returnPath: row.return_path,
-    createdAt: row.created_at,
-  }));
+  if (rows.length === 0) return [];
+
+  const trips = await listTripCardsForUser(userId);
+  const tripIds = trips.map((t) => t.id);
+  const cityRows =
+    tripIds.length > 0
+      ? await sql<{ tripId: string; name: string; startDate: string | null; dayCount: number }>(
+          `select trip_id as "tripId", name, start_date as "startDate", day_count as "dayCount"
+           from cities
+           where trip_id = any($1::text[]) and deleted_at is null
+           order by sort_order, created_at, id`,
+          [tripIds],
+        )
+      : [];
+  const citiesByTrip = new Map<string, { name: string; startDate: string | null; endDate: string | null }[]>();
+  for (const row of cityRows) {
+    const list = citiesByTrip.get(row.tripId) ?? [];
+    const endDate = row.startDate ? addDays(row.startDate, Math.max(0, (Number(row.dayCount) || 1) - 1)) : null;
+    list.push({ name: row.name, startDate: row.startDate, endDate });
+    citiesByTrip.set(row.tripId, list);
+  }
+
+  return rows.map((row) => {
+    const subject = stripForwardPrefix(row.subject) || "Forwarded email";
+    const suggestion = suggestTripForPendingMail({ subject, body: row.body }, trips, citiesByTrip);
+    return {
+      id: row.id,
+      subject,
+      fromEmail: row.from_email,
+      returnPath: row.return_path,
+      createdAt: row.created_at,
+      suggestedTripId: suggestion.suggestedTripId,
+      matchReason: suggestion.matchReason,
+    };
+  });
 }
 
 export async function listUnmatchedMailFor(tripId: string, userId: string): Promise<UnmatchedMail[]> {
@@ -168,8 +340,13 @@ async function requireUnmatchedMailAccess(tripId: string, userId: string): Promi
   }
 }
 
-async function placeOnTrip(id: string, tripId: string, member: Member, status: "unmatched" | "pending"): Promise<void> {
-  await transaction(async (q) => {
+async function placeOnTrip(
+  id: string,
+  tripId: string,
+  member: Member,
+  status: "unmatched" | "pending",
+): Promise<PlacedMailResult> {
+  return transaction(async (q) => {
     const membership = await getTripMembership(tripId, member.id);
     if (!membership) throw Object.assign(new Error("Trip not found"), { status: 404 });
     // Claim once. A competing placement or discard rechecks the predicate after this transaction finishes.
@@ -181,13 +358,28 @@ async function placeOnTrip(id: string, tripId: string, member: Member, status: "
     );
     if (!mail) throw Object.assign(new Error("That email is not waiting"), { status: 404 });
     const files = await q<InboundFileRow>("select name, mime, bytes from inbound_files where inbound_id = $1", [id]);
+    const documentIds: string[] = [];
     await runWithTrip({ tripId, user: member, role: membership.role }, async () => {
-      await addTripEmail({ name: mail.subject, text: `Subject: ${mail.subject}\n\n${mail.body}` });
+      const emailDoc = await addTripEmail({
+        name: mail.subject,
+        text: `Subject: ${mail.subject}\n\n${mail.body}`,
+        sourceInboundId: id,
+        extractionStatus: "queued",
+      });
+      documentIds.push(emailDoc.id);
       for (const file of files) {
-        await addTripFile({ bytes: Buffer.from(file.bytes), mime: file.mime, name: file.name });
+        const fileDoc = await addTripFile({
+          bytes: Buffer.from(file.bytes),
+          mime: file.mime,
+          name: file.name,
+          sourceInboundId: id,
+          extractionStatus: "queued",
+        });
+        documentIds.push(fileDoc.id);
       }
     });
     await q("delete from inbound_files where inbound_id = $1", [id]);
+    return { tripId, role: membership.role, documentIds };
   });
 }
 
@@ -196,13 +388,32 @@ export async function assignUnmatchedMailFor(
   tripId: string,
   member: Member,
   viewingTripId: string,
-): Promise<void> {
+): Promise<PlacedMailResult> {
   await requireUnmatchedMailAccess(viewingTripId, member.id);
-  await placeOnTrip(id, tripId, member, "unmatched");
+  return placeOnTrip(id, tripId, member, "unmatched");
 }
 
-export async function approvePendingMail(id: string, tripId: string, member: Member): Promise<void> {
-  await placeOnTrip(id, tripId, member, "pending");
+export async function approvePendingMail(id: string, tripId: string, member: Member): Promise<PlacedMailResult> {
+  return placeOnTrip(id, tripId, member, "pending");
+}
+
+export async function approvePendingMailBatch(
+  ids: string[],
+  tripId: string,
+  member: Member,
+): Promise<PlacedMailResult> {
+  const uniqueIds = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
+  if (uniqueIds.length === 0) throw Object.assign(new Error("Pick at least one email to approve"), { status: 400 });
+  return transaction(async () => {
+    const documentIds: string[] = [];
+    let role: "owner" | "member" = "member";
+    for (const id of uniqueIds) {
+      const placed = await placeOnTrip(id, tripId, member, "pending");
+      role = placed.role;
+      documentIds.push(...placed.documentIds);
+    }
+    return { tripId, role, documentIds };
+  });
 }
 
 async function discardMail(id: string, status: "pending" | "unmatched", userId: string | null): Promise<void> {

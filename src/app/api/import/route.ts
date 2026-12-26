@@ -1,13 +1,18 @@
-import { IMPORT_FILE_MAX } from "@/lib/import-itinerary";
+import type { ImportItem, TripFolderDocument } from "@/lib/contract";
 import { transaction } from "@/lib/db";
-import { previewImport } from "@/lib/import-plan";
-import type { TripFolderDocument } from "@/lib/contract";
 import { categoryForImportItems } from "@/lib/document-category";
+import { extractTripDocuments } from "@/lib/document-extract";
 import { error, json, withTrip } from "@/lib/http";
+import { IMPORT_FILE_MAX } from "@/lib/import-itinerary";
+import { previewImport } from "@/lib/import-plan";
 import { extractPdfText } from "@/lib/pdf-text";
 import { assertDocument, assertImage } from "@/lib/photos";
-import { addTripEmail, addTripFile, sourceDocumentsForImport } from "@/lib/trip-documents";
+import { llmConfigured } from "@/lib/store";
+import { currentTrip } from "@/lib/trip-context";
+import { addTripEmail, addTripFile, getTripDocument } from "@/lib/trip-documents";
 import { IMPORT_RAW_TEXT_MAX, readWhatsAppExportFile } from "@/lib/whatsapp-export";
+
+export const maxDuration = 300;
 
 type PendingFile = {
   bytes: Buffer;
@@ -65,34 +70,64 @@ export async function POST(request: Request) {
     const reviewingExisting = existingIds.length > 0;
 
     if (reviewingExisting) {
-      const fromFolder = await sourceDocumentsForImport(existingIds);
-      if (fromFolder.folderDocuments.length !== existingIds.length) return error("Document not found", 404);
-      folderDocuments.push(...fromFolder.folderDocuments);
-      imageDataUrls.push(...fromFolder.imageDataUrls);
-      pdfTexts.push(...fromFolder.pdfTexts);
-      const extraText = [...fromFolder.emailTexts, ...pdfTexts].filter(Boolean).join("\n\n");
-      if (extraText) text = [text, extraText].filter(Boolean).join("\n\n").slice(0, IMPORT_RAW_TEXT_MAX);
-    } else {
-      for (const file of files) {
-        const bytes = Buffer.from(await file.arrayBuffer());
-        const mime = assertDocument(bytes);
-        const name = file.name?.trim() || (mime === "application/pdf" ? "Document.pdf" : "Photo");
-        pendingFiles.push({ bytes, mime, name });
-        if (mime === "application/pdf") {
-          const extracted = extractPdfText(bytes);
-          if (extracted) pdfTexts.push(extracted);
-        } else {
-          assertImage(bytes);
-          imageDataUrls.push(`data:${mime};base64,${bytes.toString("base64")}`);
+      // Never concatenate multiple waiting documents into one LLM prompt.
+      // Extract each document independently (reusing any already-extracted results).
+      const loaded = await Promise.all(existingIds.map((id) => getTripDocument(id)));
+      if (loaded.some((doc) => !doc)) return error("Document not found", 404);
+      const needExtract = loaded
+        .filter((doc): doc is TripFolderDocument => Boolean(doc))
+        .filter((doc) => doc.extractionStatus !== "ready" && doc.extractionStatus !== "needs_attention")
+        .map((doc) => doc.id);
+
+      if (needExtract.length > 0) {
+        await extractTripDocuments(currentTrip(), needExtract, {
+          sessionHash: session.tokenHash,
+          userId: session.member.id,
+        });
+      }
+
+      const refreshed = (await Promise.all(existingIds.map((id) => getTripDocument(id)))).filter(
+        (doc): doc is TripFolderDocument => Boolean(doc),
+      );
+      const items: ImportItem[] = [];
+      let anyTruncated = false;
+      for (const doc of refreshed) {
+        for (const item of doc.extractedItems ?? []) {
+          items.push({ ...item, sourceDocumentId: item.sourceDocumentId ?? doc.id });
+        }
+        if ((doc.extractionWarnings ?? []).some((w) => w.toLowerCase().includes("long"))) {
+          anyTruncated = true;
         }
       }
-      if (pdfTexts.length > 0) {
-        text = [text, ...pdfTexts].filter(Boolean).join("\n\n").slice(0, IMPORT_RAW_TEXT_MAX);
+      // Waiting documents must remain untouched (`status = 'waiting'`) until the review is confirmed.
+      return json({
+        items,
+        demo: !llmConfigured(),
+        whatsapp: false,
+        truncated: anyTruncated,
+        documents: refreshed,
+      });
+    }
+
+    for (const file of files) {
+      const bytes = Buffer.from(await file.arrayBuffer());
+      const mime = assertDocument(bytes);
+      const name = file.name?.trim() || (mime === "application/pdf" ? "Document.pdf" : "Photo");
+      pendingFiles.push({ bytes, mime, name });
+      if (mime === "application/pdf") {
+        const extracted = extractPdfText(bytes);
+        if (extracted) pdfTexts.push(extracted);
+      } else {
+        assertImage(bytes);
+        imageDataUrls.push(`data:${mime};base64,${bytes.toString("base64")}`);
       }
+    }
+    if (pdfTexts.length > 0) {
+      text = [text, ...pdfTexts].filter(Boolean).join("\n\n").slice(0, IMPORT_RAW_TEXT_MAX);
     }
 
     if (!text && imageDataUrls.length === 0) {
-      if (pendingFiles.some((file) => file.mime === "application/pdf") || folderDocuments.some((doc) => doc.mime === "application/pdf")) {
+      if (pendingFiles.some((file) => file.mime === "application/pdf")) {
         return error("Could not read that PDF. Paste the confirmation text, or leave the file in Documents.", 400);
       }
       return error("Paste a confirmation, add a WhatsApp export, add a PDF, or add a screenshot", 400);
@@ -105,10 +140,6 @@ export async function POST(request: Request) {
       filename,
     });
     const category = categoryForImportItems(preview.items);
-    if (reviewingExisting) {
-      // Waiting documents must remain untouched until the review is confirmed.
-      return json({ ...preview, documents: folderDocuments.map(doc => ({ ...doc, category: category ?? doc.category })) });
-    }
     await transaction(async () => {
       for (const file of pendingFiles) {
         folderDocuments.push(await addTripFile({ ...file, status: "kept", category }));
@@ -125,6 +156,11 @@ export async function POST(request: Request) {
         );
       }
     });
-    return json({ ...preview, documents: folderDocuments });
+    const primaryDocId = folderDocuments[0]?.id ?? null;
+    return json({
+      ...preview,
+      items: primaryDocId ? preview.items.map((item) => ({ ...item, sourceDocumentId: primaryDocId })) : preview.items,
+      documents: folderDocuments,
+    });
   });
 }

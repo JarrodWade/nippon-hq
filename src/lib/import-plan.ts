@@ -9,12 +9,14 @@ import {
   tripDateContext,
   type ImportDateContext,
 } from "./dates";
+import { BOOKING_TEXT_MAX, prepareBookingDocumentText } from "./document-text";
+import { inferDestinationCityName } from "./document-extract";
 import { LLM_LIMIT_MESSAGE, reserveLlmCall } from "./llm-budget";
 import { getTrip, listCities } from "./plan";
 import { listMembers, llmConfigured } from "./store";
 import { looksLikeTrainTicket, parseTrainTicket, trainDateFromWhen, trainTimeFromWhen } from "./train-import";
 import { overnightArriveDate } from "./train-display";
-import { prepareImportText } from "./whatsapp-export";
+import { looksLikeWhatsAppExport, prepareImportText } from "./whatsapp-export";
 import { xaiRespond } from "./xai";
 
 const itemSchema = z.object({
@@ -25,6 +27,9 @@ const itemSchema = z.object({
   url: z.string().nullable(),
   checkIn: z.string().nullable(),
   checkOut: z.string().nullable(),
+  checkInTime: z.string().nullable().optional().default(null),
+  checkOutTime: z.string().nullable().optional().default(null),
+  startTime: z.string().nullable().optional().default(null),
   category: ideaCategorySchema.nullable(),
   area: z.string().nullable(),
   airline: z.string().nullable(),
@@ -115,7 +120,9 @@ function demoImport(text: string, cities: City[], dates: ImportDateContext): Imp
             start: labeledStay.checkIn ?? isoDates[0] ?? parseNoteDate(text),
             end: labeledStay.checkOut ?? isoDates[1] ?? null,
           });
-          return hit ? cityLabel(cities, hit) : null;
+          if (hit) return cityLabel(cities, hit);
+          const unscheduledHit = mentionedCity(cities, `${title} ${text}`);
+          return unscheduledHit?.name ?? inferDestinationCityName(`${title} ${text}`);
         })(),
         checkIn: labeledStay.checkIn ?? isoDates[0] ?? parseNoteDate(text),
         checkOut: labeledStay.checkOut ?? isoDates[1] ?? null,
@@ -173,7 +180,16 @@ export async function previewImport(input: {
     tripEndDate: trip.endDate,
   });
   const imageDataUrls = [...(input.imageDataUrls ?? []), ...(input.imageDataUrl ? [input.imageDataUrl] : [])];
-  const prepared = input.text.trim() || input.filename ? prepareImportText(input.text, input.filename ?? "") : { text: "", whatsapp: false, truncated: false };
+  const rawInput = input.text.trim();
+  const isWhatsApp = Boolean((rawInput || input.filename) && looksLikeWhatsAppExport(input.text, input.filename ?? ""));
+  const prepared = isWhatsApp
+    ? prepareImportText(input.text, input.filename ?? "")
+    : rawInput
+      ? (() => {
+          const booking = prepareBookingDocumentText(input.text, BOOKING_TEXT_MAX);
+          return { text: booking.text, whatsapp: false, truncated: booking.truncated };
+        })()
+      : { text: "", whatsapp: false, truncated: false };
   if (!llmConfigured()) {
     if (!prepared.text && imageDataUrls.length > 0) {
       throw Object.assign(new Error("Paste the confirmation text for now. Screenshot reading needs the trip assistant."), {
@@ -215,7 +231,9 @@ export async function previewImport(input: {
         `People on the trip: ${memberNames}. For flight travelers, use those first names.`,
         "Airline tickets often write one passenger as LAST/FIRST, such as WADE/JARROD. That is one person, not a separate traveler named Wade.",
         "Chat lines may start with a sender name. Ignore greetings and jokes. Keep hotels, flights, trains, reservations, and places the group wants to visit.",
-        "Hotel screenshots often put Check-in and Checkout on the left and the dates on the right, or put the date on the next line. Read both dates.",
+        "Emit every flight segment as its own item. Never collapse connecting flights (e.g., PHX→LAX and LAX→NRT must remain two separate flight items).",
+        "Hotel screenshots often put Check-in and Checkout on the left and the dates on the right, or put the date on the next line. Read both dates. Include checkInTime/checkOutTime (HH:MM) when stated.",
+        "For concerts, shows, museum tickets, or Japanese ticket notices (e.g., Lawson Ticket / ローチケ), emit an idea with category events, the event date in checkIn, startTime (HH:MM) if stated, venue in area, and reservation details in notes.",
         "Return checkIn and checkOut as YYYY-MM-DD. If a stay date has no year, use the trip dates.",
         "A booked train or Shinkansen is kind train, not a flight and not a travel idea. Smart EX, EX App, and JR East Eki-net confirmations are trains.",
         "For a train, put the origin station in fromPlace and the destination station in toPlace. Keep station names such as Hakata, Shin-Osaka, Odawara, or Kyoto. Do not convert them to airport codes.",
@@ -254,6 +272,9 @@ export async function previewImport(input: {
                 "url",
                 "checkIn",
                 "checkOut",
+                "checkInTime",
+                "checkOutTime",
+                "startTime",
                 "category",
                 "area",
                 "airline",
@@ -277,6 +298,9 @@ export async function previewImport(input: {
                 url: { type: ["string", "null"] },
                 checkIn: { type: ["string", "null"] },
                 checkOut: { type: ["string", "null"] },
+                checkInTime: { type: ["string", "null"] },
+                checkOutTime: { type: ["string", "null"] },
+                startTime: { type: ["string", "null"] },
                 category: { type: ["string", "null"], enum: ["food", "coffee", "sites", "events", "travel", null] },
                 area: { type: ["string", "null"] },
                 airline: { type: ["string", "null"] },
@@ -334,7 +358,10 @@ function placeItem(
     return found ? { ...dated, city: cityLabel(cities, found) } : dated;
   }
   const hit = mentionedCity(cities, `${dated.title} ${dated.notes} ${dated.area ?? ""} ${dated.city ?? ""}`, when);
-  return hit ? { ...dated, city: cityLabel(cities, hit) } : dated;
+  if (hit) return { ...dated, city: cityLabel(cities, hit) };
+  const byName = mentionedCity(cities, `${dated.title} ${dated.notes} ${dated.area ?? ""} ${sourceText}`);
+  const inferred = byName?.name ?? inferDestinationCityName(`${dated.title} ${dated.notes} ${dated.area ?? ""} ${sourceText}`);
+  return inferred ? { ...dated, city: inferred } : dated;
 }
 
 function classifyTrain(item: ImportItem, sourceText: string, dates: ImportDateContext): ImportItem {

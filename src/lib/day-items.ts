@@ -22,6 +22,8 @@ export type DayFlightItem = {
   time: string | null;
   flight: Flight;
   departing: boolean;
+  arriving: boolean;
+  inCity: boolean;
 };
 
 export type DayTrainItem = {
@@ -77,6 +79,13 @@ export function cityMatchesFlightPlace(city: City, place: string): boolean {
   const airportCity = key(airport.city);
   const municipality = key(airport.municipality);
   return airportCity === cityKey || municipality === cityKey || airportCity.includes(cityKey) || cityKey.includes(airportCity);
+}
+
+export function flightUsesCityAirport(
+  flight: Pick<Flight, "fromPlace" | "toPlace">,
+  city: City,
+): boolean {
+  return cityMatchesFlightPlace(city, flight.fromPlace) || cityMatchesFlightPlace(city, flight.toPlace);
 }
 
 function stayDayTime(entry: DayStay): string | null {
@@ -148,14 +157,19 @@ export function dayItems(input: {
 
   if (input.date) {
     for (const flight of flightsOnDay(input.flights, input.city, input.date, cities)) {
-      const departing =
-        cityMatchesFlightPlace(input.city, flight.fromPlace) && parseFlightWhen(flight.departAt).date === input.date;
+      const departDay = parseFlightWhen(flight.departAt).date;
+      const arriveDay = parseFlightWhen(flight.arriveAt).date || departDay;
+      const departing = cityMatchesFlightPlace(input.city, flight.fromPlace) && departDay === input.date;
+      const arriving = cityMatchesFlightPlace(input.city, flight.toPlace) && arriveDay === input.date;
+      const inCity = departing || arriving;
       items.push({
         kind: "flight",
         id: `flight:${flight.id}`,
         time: flightDayTime(flight, input.city, input.date),
         flight,
         departing,
+        arriving,
+        inCity,
       });
     }
 
@@ -201,6 +215,14 @@ export function flightDayAirport(flight: Flight, departing: boolean): string {
   return place.code || place.city || (departing ? flight.fromPlace : flight.toPlace);
 }
 
+export function flightDayRoute(flight: Pick<Flight, "fromPlace" | "toPlace">): string {
+  const from = parseFlightPlace(flight.fromPlace);
+  const to = parseFlightPlace(flight.toPlace);
+  const left = from.code || from.city || flight.fromPlace;
+  const right = to.code || to.city || flight.toPlace;
+  return left && right ? `${left} → ${right}` : left || right;
+}
+
 export function flightDayCode(flight: Flight): string {
   return [flight.airline, flight.flightNumber].filter(Boolean).join(" ") || "Flight";
 }
@@ -211,7 +233,7 @@ export function collapsedDaySummary(items: DayItem[]): string {
     return hops
       .map((item) =>
         item.kind === "flight"
-          ? `${flightDayCode(item.flight)} ${flightDayAirport(item.flight, item.departing)}`
+          ? `${flightDayCode(item.flight)} ${item.inCity ? flightDayAirport(item.flight, item.departing) : flightDayRoute(item.flight)}`
           : `${item.train.origin} to ${item.train.destination}`,
       )
       .join(" · ");
