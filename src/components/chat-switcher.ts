@@ -25,3 +25,11 @@ export function partitionTripsForChatSwitcher(
     pastTrips: sortPastTrips(past),
   };
 }
+
+/** Preserve the current top-level tab (Chat or Expenses) when switching trips from the global header dropdown. */
+export function switchTripHref(targetTripId: string, pathname: string): string {
+  const encoded = encodeURIComponent(targetTripId);
+  if (/^\/trips\/[^/]+\/chat(\/|$)/.test(pathname)) return `/trips/${encoded}/chat`;
+  if (/^\/trips\/[^/]+\/expenses(\/|$)/.test(pathname)) return `/trips/${encoded}/expenses`;
+  return `/trips/${encoded}`;
+}

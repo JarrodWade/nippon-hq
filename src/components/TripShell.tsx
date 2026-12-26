@@ -3,11 +3,14 @@
 import { DateRangeField } from "./DateRangeField";
 
 import Link from "next/link";
-import { useParams, usePathname, useSearchParams } from "next/navigation";
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Member, Trip } from "@/lib/contract";
+import { calendarDateInZone } from "@/lib/dates";
+import type { TripCardSummary } from "@/lib/trips";
 import { apiJson } from "./api";
-import { deriveTripDateRange, formatWhen, getCityTheme, monthLabel, tripDateLabel } from "./city-theme";
+import { partitionTripsForChatSwitcher, switchTripHref } from "./chat-switcher";
+import { deriveTripDateRange, formatDateRange, formatWhen, getCityTheme, monthLabel, tripDateLabel } from "./city-theme";
 import { FormActions, FormGroup, FormInput, FormRow, iosField } from "./FormBits";
 import { HistorySheet } from "./HistorySheet";
 import { SakuraPetal } from "./icons/JapanUIElements";
@@ -271,46 +274,379 @@ function NamePickerModal() {
   );
 }
 
-function TripMenuSheet() {
-  const { tripMenuOpen, setTripMenuOpen, setTripEditorOpen, setHistoryOpen } = useTrip();
+function dropdownTripDateText(trip: { startDate?: string | null; endDate?: string | null; month?: number | null }) {
+  if (trip.startDate) {
+    const formatted = formatDateRange(trip.startDate, trip.endDate ?? trip.startDate);
+    if (formatted) return formatted.replace("–", " – ");
+  }
+  if (trip.month) return monthLabel(trip.month) ?? null;
+  return null;
+}
+
+function TripDropdownMenu() {
+  const { bootstrap, tripMenuOpen, setTripMenuOpen, setTripEditorOpen, setHistoryOpen, showToast } = useTrip();
   const tripId = useParams<{ tripId: string }>().tripId;
+  const pathname = usePathname();
+  const router = useRouter();
+  const [allTrips, setAllTrips] = useState<TripCardSummary[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [pastOpen, setPastOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const today = useMemo(() => calendarDateInZone("Asia/Tokyo"), []);
+
+  useEffect(() => {
+    if (!tripMenuOpen) {
+      setPastOpen(false);
+      setConfirmDelete(false);
+      return;
+    }
+    let cancelled = false;
+    void apiJson<{ trips: TripCardSummary[] }>("/api/trips")
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.trips)) {
+          setAllTrips(res.trips);
+          setLoaded(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLoaded(true);
+      });
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setTripMenuOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [tripMenuOpen, setTripMenuOpen]);
+
+  const { activeTrips, pastTrips } = useMemo(
+    () => partitionTripsForChatSwitcher(allTrips, today),
+    [allTrips, today],
+  );
+
+  const currentTripSummary = allTrips.find((t) => t.id === tripId);
+  const isOwner = currentTripSummary?.role === "owner";
+  const currentTrip = bootstrap?.trip;
+
+  if (!tripMenuOpen) return null;
+
+  const close = () => setTripMenuOpen(false);
+
+  const handleDeleteTrip = async () => {
+    if (deleting || !tripId) return;
+    setDeleting(true);
+    try {
+      await apiJson(`/api/trips/${encodeURIComponent(tripId)}`, {
+        method: "DELETE",
+        body: JSON.stringify({ deleteTrip: true }),
+      });
+      setAllTrips((prev) => prev.filter((item) => item.id !== tripId));
+      setTripMenuOpen(false);
+      showToast("Trip deleted");
+      router.push("/");
+      router.refresh();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not delete trip.", { tone: "error" });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
-    <ModalSheet open={tripMenuOpen} title="Trip" onClose={() => setTripMenuOpen(false)}>
-      <div className="grid gap-2">
-        <a
-          href="/"
-          className="min-h-[48px] rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 text-left text-sm font-semibold leading-[48px] text-[var(--ink)]"
-        >
-          All trips
-        </a>
-        <button
-          type="button"
-          onClick={() => {
-            setTripMenuOpen(false);
-            setTripEditorOpen(true);
-          }}
-          className="min-h-[48px] rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
-        >
-          Edit trip
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setTripMenuOpen(false);
-            setHistoryOpen(true);
-          }}
-          className="min-h-[48px] rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
-        >
-          History
-        </button>
-        <a
-          href={`/api/export?trip=${encodeURIComponent(tripId ?? "")}`}
-          className="inline-flex min-h-[48px] items-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 text-sm font-semibold text-[var(--ink)]"
-        >
-          Download a copy
-        </a>
+    <div className="fixed inset-0 z-50" role="presentation">
+      <button
+        type="button"
+        aria-label="Close trip menu"
+        onClick={close}
+        className="absolute inset-0 bg-black/40 backdrop-blur-[1px]"
+      />
+      <div
+        className="pointer-events-none fixed inset-x-0 z-50"
+        style={{ top: "calc(var(--app-header-h) + var(--app-toast-h))" }}
+      >
+        <div className="mx-auto max-w-lg safe-x pt-1.5">
+          <div
+            role="menu"
+            aria-label="My Trips and trip actions"
+            className="sheet-panel pointer-events-auto max-h-[calc(100dvh-var(--app-header-h)-5rem)] overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl"
+          >
+            <div className="px-3.5 pt-3 pb-2">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                  My Trips
+                </p>
+                <Link
+                  href="/"
+                  onClick={close}
+                  className="text-xs font-semibold text-[var(--tokyo)] hover:opacity-80"
+                >
+                  All trips →
+                </Link>
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/30 divide-y divide-[var(--border)]">
+                {!loaded && allTrips.length === 0 ? (
+                  <>
+                    {currentTrip ? (
+                      <div className="flex min-h-[48px] items-center justify-between gap-3 bg-[var(--surface-elevated)]/60 px-3 py-2">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-[var(--ink)]">{currentTrip.name}</p>
+                          {dropdownTripDateText(currentTrip) ? (
+                            <p className="mt-0.5 truncate text-[11.5px] tabular-nums text-[var(--ink-muted)]">
+                              {dropdownTripDateText(currentTrip)}
+                            </p>
+                          ) : null}
+                        </div>
+                        <svg
+                          viewBox="0 0 24 24"
+                          className="h-4.5 w-4.5 shrink-0 text-[var(--tokyo)]"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.6"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-label="Current trip"
+                        >
+                          <path d="M20 6 9 17l-5-5" />
+                        </svg>
+                      </div>
+                    ) : null}
+                    <div className="px-3 py-3">
+                      <div className="h-4 w-36 animate-pulse rounded bg-[var(--border)]" />
+                    </div>
+                  </>
+                ) : activeTrips.length > 0 ? (
+                  activeTrips.map((item) => {
+                    const isCurrent = item.id === tripId;
+                    const dateStr = dropdownTripDateText(item);
+                    return (
+                      <Link
+                        key={item.id}
+                        href={switchTripHref(item.id, pathname)}
+                        role="menuitem"
+                        onClick={close}
+                        className={`flex min-h-[48px] items-center justify-between gap-3 px-3 py-2 text-left transition active:bg-[var(--surface-elevated)] ${
+                          isCurrent ? "bg-[var(--surface-elevated)]/70" : "hover:bg-[var(--surface-elevated)]/40"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-[var(--ink)]">{item.name}</p>
+                          {dateStr ? (
+                            <p className="mt-0.5 truncate text-[11.5px] tabular-nums text-[var(--ink-muted)]">
+                              {dateStr}
+                            </p>
+                          ) : null}
+                        </div>
+                        {isCurrent ? (
+                          <svg
+                            viewBox="0 0 24 24"
+                            className="h-4.5 w-4.5 shrink-0 text-[var(--tokyo)]"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.6"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-label="Current trip"
+                          >
+                            <path d="M20 6 9 17l-5-5" />
+                          </svg>
+                        ) : null}
+                      </Link>
+                    );
+                  })
+                ) : (
+                  <p className="px-3 py-2.5 text-xs text-[var(--ink-muted)]">No active trips</p>
+                )}
+
+                {pastTrips.length > 0 ? (
+                  <div className="bg-[var(--surface-elevated)]/20">
+                    <button
+                      type="button"
+                      aria-expanded={pastOpen}
+                      onClick={() => setPastOpen((prev) => !prev)}
+                      className="flex min-h-[42px] w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs font-semibold text-[var(--ink-muted)] transition hover:bg-[var(--surface-elevated)]/50 hover:text-[var(--ink)]"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <span>Past trips</span>
+                        <span className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-[var(--ink-muted)]">
+                          {pastTrips.length}
+                        </span>
+                      </span>
+                      <span className="flex items-center gap-1">
+                        <span className="text-[10.5px] font-medium opacity-80">Archived</span>
+                        <svg
+                          viewBox="0 0 24 24"
+                          className={`h-3.5 w-3.5 transition-transform ${pastOpen ? "rotate-180" : ""}`}
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.4"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="m6 9 6 6 6-6" />
+                        </svg>
+                      </span>
+                    </button>
+
+                    {pastOpen ? (
+                      <div className="divide-y divide-[var(--border)] border-t border-[var(--border)] bg-[var(--surface)]">
+                        {pastTrips.map((item) => {
+                          const isCurrent = item.id === tripId;
+                          const dateStr = dropdownTripDateText(item);
+                          return (
+                            <Link
+                              key={item.id}
+                              href={switchTripHref(item.id, pathname)}
+                              role="menuitem"
+                              onClick={close}
+                              className={`flex min-h-[48px] items-center justify-between gap-3 px-3 py-2 text-left transition active:bg-[var(--surface-elevated)] ${
+                                isCurrent ? "bg-[var(--surface-elevated)]/70" : "hover:bg-[var(--surface-elevated)]/40"
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <p className="flex items-center gap-1.5 truncate text-sm font-semibold text-[var(--ink)]">
+                                  <span className="truncate">{item.name}</span>
+                                  <span className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ink-muted)]">
+                                    Archived
+                                  </span>
+                                </p>
+                                {dateStr ? (
+                                  <p className="mt-0.5 truncate text-[11.5px] tabular-nums text-[var(--ink-muted)]">
+                                    {dateStr}
+                                  </p>
+                                ) : null}
+                              </div>
+                              {isCurrent ? (
+                                <svg
+                                  viewBox="0 0 24 24"
+                                  className="h-4.5 w-4.5 shrink-0 text-[var(--tokyo)]"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2.6"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  aria-label="Current trip"
+                                >
+                                  <path d="M20 6 9 17l-5-5" />
+                                </svg>
+                              ) : null}
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="border-t border-[var(--border)] px-3.5 pt-2.5 pb-3.5">
+              <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                This trip
+              </p>
+              <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)]/30 divide-y divide-[var(--border)]">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    close();
+                    setTripEditorOpen(true);
+                  }}
+                  className="flex min-h-[44px] w-full items-center gap-2.5 px-3 text-left text-sm font-semibold text-[var(--ink)] transition hover:bg-[var(--surface-elevated)]/60 active:bg-[var(--surface-elevated)]"
+                >
+                  <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M12 20h9" />
+                    <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
+                  </svg>
+                  <span>Edit trip</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    close();
+                    setHistoryOpen(true);
+                  }}
+                  className="flex min-h-[44px] w-full items-center gap-2.5 px-3 text-left text-sm font-semibold text-[var(--ink)] transition hover:bg-[var(--surface-elevated)]/60 active:bg-[var(--surface-elevated)]"
+                >
+                  <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                    <path d="M3 3v5h5" />
+                    <path d="M12 7v5l4 2" />
+                  </svg>
+                  <span>History</span>
+                </button>
+                <a
+                  href={`/api/export?trip=${encodeURIComponent(tripId ?? "")}`}
+                  role="menuitem"
+                  onClick={close}
+                  className="flex min-h-[44px] w-full items-center gap-2.5 px-3 text-sm font-semibold text-[var(--ink)] transition hover:bg-[var(--surface-elevated)]/60 active:bg-[var(--surface-elevated)]"
+                >
+                  <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M12 3v12" />
+                    <path d="m7 10 5 5 5-5" />
+                    <path d="M5 21h14" />
+                  </svg>
+                  <span>Download a copy</span>
+                </a>
+                {isOwner ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-expanded={confirmDelete}
+                    onClick={() => setConfirmDelete((prev) => !prev)}
+                    className="flex min-h-[44px] w-full items-center gap-2.5 px-3 text-left text-sm font-semibold text-[var(--danger)] transition hover:bg-[var(--danger-bg)] active:bg-[var(--danger-bg)]"
+                  >
+                    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M3 6h18" />
+                      <path d="M8 6V4h8v2" />
+                      <path d="M19 6l-1 14H6L5 6" />
+                    </svg>
+                    <span>Delete trip</span>
+                  </button>
+                ) : null}
+              </div>
+
+              {isOwner && confirmDelete ? (
+                <div
+                  role="alertdialog"
+                  aria-label="Delete trip"
+                  className="mt-2.5 rounded-xl border border-[var(--danger)]/35 bg-[var(--danger-bg)]/50 p-3"
+                >
+                  <p className="text-xs leading-relaxed text-[var(--ink)]">
+                    Delete <strong>{currentTrip?.name ?? "this trip"}</strong>? This removes the trip, itinerary, documents, and chats for all members.
+                  </p>
+                  <div className="mt-2.5 flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={deleting}
+                      onClick={() => setConfirmDelete(false)}
+                      className="min-h-[36px] rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] active:scale-95 disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deleting}
+                      onClick={() => void handleDeleteTrip()}
+                      className="min-h-[36px] rounded-lg bg-[var(--danger)] px-3 text-xs font-bold text-white active:scale-95 disabled:opacity-50"
+                    >
+                      {deleting ? "Deleting…" : "Delete trip"}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </div>
       </div>
-    </ModalSheet>
+    </div>
   );
 }
 
@@ -427,6 +763,7 @@ export function TripShell({ children }: { children: ReactNode }) {
   const {
     bootstrap,
     expenses,
+    tripMenuOpen,
     setTripMenuOpen,
     toast,
     dismissToast,
@@ -483,10 +820,11 @@ export function TripShell({ children }: { children: ReactNode }) {
             </Link>
             <button
               type="button"
-              onClick={() => setTripMenuOpen(true)}
+              onClick={() => setTripMenuOpen(!tripMenuOpen)}
               className="relative flex min-h-11 min-w-0 flex-1 items-center gap-1.5 text-left active:opacity-80"
               aria-label={`Trip menu for ${trip?.name ?? "Nippon HQ"}`}
-              aria-haspopup="dialog"
+              aria-expanded={tripMenuOpen}
+              aria-haspopup="menu"
             >
               <span className="inline-flex shrink-0" aria-hidden="true">
                 <NipponLogoBadge size={28} />
@@ -496,7 +834,16 @@ export function TripShell({ children }: { children: ReactNode }) {
                   <span className="truncate text-sm font-extrabold tracking-tight text-[var(--ink)]">
                     {trip?.name ?? "Nippon HQ"}
                   </span>
-                  <svg viewBox="0 0 24 24" className="ml-1 h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    className={`ml-1 h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] transition-transform ${tripMenuOpen ? "rotate-180" : ""}`}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
                     <path d="m6 9 6 6 6-6" />
                   </svg>
                 </span>
@@ -598,7 +945,7 @@ export function TripShell({ children }: { children: ReactNode }) {
       </nav>
 
       <NamePickerModal />
-      <TripMenuSheet />
+      <TripDropdownMenu />
       <TripEditorModal />
       <HistorySheet />
     </div>

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { formatCurrentTimeContext, selectDocumentsForAssistant } from "../src/lib/assistant";
 import type { ImportItem, TripFolderDocument } from "../src/lib/contract";
 import type { TripCardSummary } from "../src/lib/trips";
-import { isTripChatArchived, partitionTripsForChatSwitcher } from "../src/components/chat-switcher";
+import { isTripChatArchived, partitionTripsForChatSwitcher, switchTripHref } from "../src/components/chat-switcher";
 
 function makeTrip(overrides: Partial<TripCardSummary> & { id: string; name: string }): TripCardSummary {
   return {
@@ -84,6 +84,15 @@ describe("chat switcher archiving helpers", () => {
 
     expect(activeTrips.map((t) => t.id)).toEqual(["t-now", "t-feb", "t-may"]);
     expect(pastTrips.map((t) => t.id)).toEqual(["t-recent-past", "t-old"]);
+  });
+
+  it("preserves the current top-level tab when switching trips", () => {
+    expect(switchTripHref("trip-b", "/trips/trip-a")).toBe("/trips/trip-b");
+    expect(switchTripHref("trip-b", "/trips/trip-a/flights")).toBe("/trips/trip-b");
+    expect(switchTripHref("trip-b", "/trips/trip-a/stays")).toBe("/trips/trip-b");
+    expect(switchTripHref("trip-b", "/trips/trip-a/trains")).toBe("/trips/trip-b");
+    expect(switchTripHref("trip-b", "/trips/trip-a/chat")).toBe("/trips/trip-b/chat");
+    expect(switchTripHref("trip-b", "/trips/trip-a/expenses")).toBe("/trips/trip-b/expenses");
   });
 });
 
