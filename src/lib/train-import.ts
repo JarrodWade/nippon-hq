@@ -2,10 +2,30 @@ import type { ImportItem } from "./contract";
 import { normalizeImportDate, type ImportDateContext } from "./dates";
 import { overnightArriveDate } from "./train-display";
 
-const TRAIN_HINT =
-  /smart\s*ex|smartex|eki-?net|shinkansen|jr\s*(east|central|west|kyushu)|nozomi|hikari|kodama|mizuho|sakura|hayabusa|komachi|tsubasa|tokaido|sanyo|kyushu|新幹線|のぞみ|ひかり|こだま|みずほ|さくら|はやぶさ|スマート\s*EX|えきねっと/i;
+export const EVENT_TICKET_RE =
+  /\[?\s*ローチケ\s*\]?|ローソンチケット|\blawson\s+ticket\b|\bl-tike\b|イープラス|\beplus\b|チケットぴあ|\bticket\s+pia\b|公演日|公演日時|公演名|公演|会場名|会場|開演|開場|購入完了のお知らせ|当選のお知らせ|抽選結果|引換票番号|整理番号|ライブ|コンサート|ツアー|\bloppi\b|電子チケット|\bconcert\b|\blive\s+tour\b|\bdoors\s+open\b|\bstart\b.*(?:hall|arena|dome|stadium|theater|theatre)|\bkanamoto\s+hall\b|カナモトホール|\bbudokan\b|武道館|\bzepp\s+\w+\b|\bteamlab\b/i;
 
-const AIRPORT_PAIR = /\b[A-Z]{3}\b.*\b[A-Z]{3}\b/;
+const STRONG_RAIL_HINT =
+  /smart\s*ex|smartex|eki-?net|shinkansen|jr\s*(?:east|central|west|kyushu|hokkaido|shikoku)|jr(?:東日本|東海|西日本|九州|北海道|四国)|新幹線|スマート\s*EX|えきねっと|乗車券|特急券|新幹線eチケット|みどりの窓口|(?:tokaido|sanyo|kyushu)\s+shinkansen/i;
+
+const NAMED_TRAIN_HINT =
+  /(?:\b(?:nozomi|hikari|kodama|mizuho|sakura|hayabusa|komachi|tsubasa|tsubame)\s*(?:no\.?\s*)?\d{1,4}\b|(?:のぞみ|ひかり|こだま|みずほ|さくら|はやぶさ)\s*\d{1,4}\s*号?)/i;
+
+const HOTEL_CONFIRM_HINT =
+  /booking\s+is\s+confirmed|you(?:'|’)re\s+booked\s+at|upcoming\s+stay|hotel\s+reservation|宿泊予約|(?:check[\s-]*in\b[\s\S]{0,240}check-?out\b)/i;
+
+const TRANSIT_CUE_RE =
+  /\b(?:station|train|rail|railway|express|platform|car\s*\d+|coach\s*\d+|seat|depart(?:ure|s|ing)?|arriv(?:e|es|al|ing)?|jr)\b|駅|号車|指定席|自由席|出発|到着|番線|特急/i;
+
+const AIRPORT_PAIR = /(?<![A-Za-z0-9])[A-Z]{3}(?![A-Za-z0-9]).*(?<![A-Za-z0-9])[A-Z]{3}(?![A-Za-z0-9])/;
+
+export function looksLikeEventTicket(text: string): boolean {
+  return EVENT_TICKET_RE.test(text);
+}
+
+export function hasExplicitRailSignal(text: string): boolean {
+  return STRONG_RAIL_HINT.test(text) || NAMED_TRAIN_HINT.test(text);
+}
 
 const STATIONS = [
   "Kagoshima-Chuo",
@@ -71,8 +91,17 @@ function blankTrain(partial: Partial<ImportItem> & Pick<ImportItem, "title">): I
 }
 
 function stationPattern(): RegExp {
-  const escaped = STATIONS.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).sort((a, b) => b.length - a.length);
-  return new RegExp(`(${escaped.join("|")})(?:\\s+Station|駅)?`, "gi");
+  const parts = [...STATIONS]
+    .sort((a, b) => b.length - a.length)
+    .map((name) => {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (/^[A-Za-z0-9\s-]+$/.test(name)) {
+        return `(?<![A-Za-z])${escaped}(?:\\s+Station)?(?![A-Za-z])`;
+      }
+      // Avoid matching Japanese mailing addresses like 東京都品川区 or 札幌市 as train stations.
+      return `${escaped}(?:駅|(?![都府県市区町村]))`;
+    });
+  return new RegExp(`(${parts.join("|")})`, "gi");
 }
 
 function findStations(text: string): string[] {
@@ -83,6 +112,38 @@ function findStations(text: string): string[] {
     if (!found.some((row) => row.toLowerCase() === name.toLowerCase())) found.push(name);
   }
   return found;
+}
+
+function extractExplicitRoute(text: string): { origin: string; destination: string } | null {
+  const labeledFrom = labeledStation(text, /(?:\bfrom\b|\bdeparture(?:\s+station)?\b|\borigin\b|出発|乗車駅)\s*[:：\-]?\s*([^\n]+)/i);
+  const labeledTo = labeledStation(text, /(?:\bto\b|\barrival(?:\s+station)?\b|\bdestination\b|到着|降車駅)\s*[:：\-]?\s*([^\n]+)/i);
+  if (labeledFrom && labeledTo && labeledFrom.toLowerCase() !== labeledTo.toLowerCase()) {
+    return { origin: labeledFrom, destination: labeledTo };
+  }
+  const stationUnit = [...STATIONS]
+    .sort((a, b) => b.length - a.length)
+    .map((name) => {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (/^[A-Za-z0-9\s-]+$/.test(name)) {
+        return `(?<![A-Za-z])${escaped}(?:\\s+Station)?(?![A-Za-z])`;
+      }
+      return `${escaped}(?:駅|(?![都府県市区町村]))`;
+    })
+    .join("|");
+  const arrow = text.match(
+    new RegExp(
+      `(${stationUnit})(?:\\s+\\d{1,2}:\\d{2})?\\s*(?:→|->|⇒|\\bto\\b)\\s*(${stationUnit})`,
+      "i",
+    ),
+  );
+  if (arrow?.[1] && arrow?.[2]) {
+    const origin = arrow[1].replace(/\s+Station$/i, "").replace(/駅$/u, "");
+    const destination = arrow[2].replace(/\s+Station$/i, "").replace(/駅$/u, "");
+    if (origin.toLowerCase() !== destination.toLowerCase()) {
+      return { origin, destination };
+    }
+  }
+  return null;
 }
 
 function labeledStation(text: string, labels: RegExp): string | null {
@@ -135,7 +196,10 @@ function confirmationFrom(text: string): string | null {
 }
 
 function seatFrom(text: string): { seat: string | null; car: string | null } {
-  const car = text.match(/(?:car|coach|号車)\s*[:#]?\s*(\d{1,2})/i)?.[1] ?? null;
+  const car =
+    text.match(/(\d{1,2})\s*号車/)?.[1] ??
+    text.match(/(?:car|coach)\s*[:#]?\s*(\d{1,2})/i)?.[1] ??
+    null;
   const seat =
     text.match(/(?:seat|座席)\s*[:#]?\s*([0-9]{1,2}\s*[A-F])/i)?.[1]?.replace(/\s+/g, "") ??
     text.match(/\b(\d{1,2}[A-F])\b/)?.[1] ??
@@ -144,22 +208,25 @@ function seatFrom(text: string): { seat: string | null; car: string | null } {
 }
 
 export function looksLikeTrainTicket(text: string): boolean {
-  if (TRAIN_HINT.test(text)) return true;
-  const stations = findStations(text);
-  if (stations.length >= 2 && !AIRPORT_PAIR.test(text)) return true;
+  if (!text.trim()) return false;
+  if (looksLikeEventTicket(text) && !STRONG_RAIL_HINT.test(text)) return false;
+  if (STRONG_RAIL_HINT.test(text)) return true;
+  if (NAMED_TRAIN_HINT.test(text) && !looksLikeEventTicket(text)) return true;
+  if (HOTEL_CONFIRM_HINT.test(text) || AIRPORT_PAIR.test(text)) return false;
+  const route = extractExplicitRoute(text);
+  if (route && TRANSIT_CUE_RE.test(text)) return true;
   return false;
 }
 
 export function parseTrainTicket(text: string, dates?: ImportDateContext): ImportItem | null {
   if (!text.trim() || !looksLikeTrainTicket(text)) return null;
-  const labeledFrom = labeledStation(text, /(?:\bfrom\b|\bdeparture(?:\s+station)?\b|\borigin\b|出発)\s*[:\-]?\s*([^\n]+)/i);
-  const labeledTo = labeledStation(text, /(?:\bto\b|\barrival(?:\s+station)?\b|\bdestination\b|到着)\s*[:\-]?\s*([^\n]+)/i);
-  const arrow = text.match(
-    new RegExp(`(${STATIONS.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?:\\s+Station|駅)?\\s*(?:→|->|to)\\s*(${STATIONS.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "i"),
-  );
+  const explicitRoute = extractExplicitRoute(text);
+  const labeledFrom = labeledStation(text, /(?:\bfrom\b|\bdeparture(?:\s+station)?\b|\borigin\b|出発|乗車駅)\s*[:：\-]?\s*([^\n]+)/i);
+  const labeledTo = labeledStation(text, /(?:\bto\b|\barrival(?:\s+station)?\b|\bdestination\b|到着|降車駅)\s*[:：\-]?\s*([^\n]+)/i);
   const stations = findStations(text);
-  const origin = labeledFrom || arrow?.[1] || stations[0] || null;
-  const destination = labeledTo || arrow?.[2] || stations.find((name) => name.toLowerCase() !== origin?.toLowerCase()) || null;
+  const origin = explicitRoute?.origin || labeledFrom || stations[0] || null;
+  const destination =
+    explicitRoute?.destination || labeledTo || stations.find((name) => name.toLowerCase() !== origin?.toLowerCase()) || null;
   if (!origin || !destination) return null;
 
   const date =
