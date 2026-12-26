@@ -16,6 +16,21 @@ function formatUsd(amount: number): string {
   return `$${amount.toFixed(2)}`;
 }
 
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function formatShortDate(isoDate: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!m) return isoDate || "No date";
+  const monthIdx = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  const month = SHORT_MONTHS[monthIdx];
+  return month && day > 0 ? `${month} ${day}` : isoDate;
+}
+
+function isSettledStatus(status: Expense["status"]): boolean {
+  return status === "sent" || status === "logged" || status === "discarded";
+}
+
 async function copyText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
@@ -101,10 +116,12 @@ export function ExpenseCard({
   expense: initialExpense,
   expenseId,
   onChange,
+  showSentHint = true,
 }: {
   expense?: Expense;
   expenseId?: string;
   onChange?: (updated: Expense) => void;
+  showSentHint?: boolean;
 }) {
   const { bootstrap, upsertExpenseLocal, showToast, refresh, refreshExpenses } = useTrip();
   const { tripId } = useParams<{ tripId: string }>();
@@ -119,7 +136,10 @@ export function ExpenseCard({
   const [confirming, setConfirming] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(() =>
+    initialExpense ? !isSettledStatus(initialExpense.status) : false,
+  );
+  const initializedOpenRef = useRef(Boolean(initialExpense));
   const [actionError, setActionError] = useState<string | null>(null);
   const confirmGuardRef = useRef(false);
 
@@ -149,6 +169,10 @@ export function ExpenseCard({
   useEffect(() => {
     if (initialExpense && !editing) {
       setExpense(initialExpense);
+      if (!initializedOpenRef.current) {
+        initializedOpenRef.current = true;
+        setDetailsOpen(!isSettledStatus(initialExpense.status));
+      }
       setLoading(false);
       setLoadError(null);
     }
@@ -160,6 +184,10 @@ export function ExpenseCard({
     try {
       const res = await apiJson<{ expense: Expense }>(`/api/expenses/${encodeURIComponent(id)}`);
       setExpense(res.expense);
+      if (!initializedOpenRef.current) {
+        initializedOpenRef.current = true;
+        setDetailsOpen(!isSettledStatus(res.expense.status));
+      }
       upsertExpenseLocal(res.expense);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : "Could not load expense.");
@@ -198,6 +226,7 @@ export function ExpenseCard({
     setSplitDrafts(p.splits.map((s) => ({ name: s.name, jpy: String(s.jpy) })));
     setCustomSplitsMode(false);
     setActionError(null);
+    setDetailsOpen(true);
     setEditing(true);
   };
 
@@ -452,106 +481,174 @@ export function ExpenseCard({
   const tooLong = note.length > 4000;
   const waiting = retryAt > now;
   const showNote = canConfirm || canSend || expense.status === "logged" || expense.status === "failed";
-  const isSettled = expense.status === "sent" || expense.status === "logged" || expense.status === "discarded";
-  const showExpandedDetails = !isSettled || detailsOpen;
+  const isSettled = isSettledStatus(expense.status);
   const splitLabel = `${everyone ? "Split equally with everyone" : "Split"} (${p.splits.length})`;
+  const hasActions = canConfirm || (canSend && Boolean(note));
+  const showHeaderStatusPill = !isSettled || expense.status === "discarded";
+  const merchantDiffers =
+    Boolean(p.merchant.name) &&
+    p.merchant.name.trim().toLowerCase() !== (p.description || "").trim().toLowerCase();
+  const collapsedMetaParts = [
+    `Paid by ${p.paidBy || "—"}`,
+    formatShortDate(p.date),
+    p.splits.length > 0 ? `Split ${p.splits.length}` : null,
+    merchantDiffers ? p.merchant.name : null,
+  ].filter(Boolean);
 
   return (
-    <article className="rounded-[20px] border border-[var(--border)] bg-[var(--surface)] p-4">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
+    <article className="overflow-hidden rounded-[20px] border border-[var(--border)] bg-[var(--surface)]">
+      {!editing ? (
+        <button
+          type="button"
+          aria-expanded={detailsOpen}
+          onClick={() => setDetailsOpen((prev) => !prev)}
+          className="flex min-h-[58px] w-full items-center justify-between gap-2.5 px-3.5 py-2.5 text-left transition active:bg-[var(--surface-elevated)]/60"
+        >
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              {showHeaderStatusPill ? (
+                <span
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold leading-none ${badge.className}`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${badge.dotClass}`} aria-hidden="true" />
+                  <span>{badge.label}</span>
+                </span>
+              ) : (
+                <>
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${badge.dotClass}`}
+                    aria-hidden="true"
+                  />
+                  <span className="sr-only">{badge.label}</span>
+                </>
+              )}
+              <h3
+                className={`min-w-0 text-[15px] font-bold leading-snug text-[var(--ink)] ${
+                  detailsOpen ? "break-words" : "truncate"
+                }`}
+              >
+                {p.description || "Expense draft"}
+              </h3>
+              {p.fx.isFallback ? (
+                <span className="inline-flex shrink-0 items-center rounded-full border border-[var(--amber-border)] bg-[var(--amber-bg)] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[var(--amber-ink)]">
+                  Est. FX
+                </span>
+              ) : null}
+            </div>
+            <p className="mt-0.5 truncate text-xs tabular-nums text-[var(--ink-muted)]">
+              {collapsedMetaParts.join(" · ")}
+            </p>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <div className="text-right">
+              <p className="text-[16px] font-extrabold leading-tight tracking-tight tabular-nums text-[var(--ink)]">
+                {formatJpy(p.totalJpy)}
+              </p>
+              <p className="mt-0.5 text-[11px] font-semibold leading-tight tabular-nums text-[var(--ink-muted)]">
+                {formatUsd(p.totalUsd)}
+              </p>
+            </div>
+            <svg
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              className={`h-4 w-4 shrink-0 text-[var(--ink-muted)] transition-transform duration-200 ${
+                detailsOpen ? "rotate-180" : ""
+              }`}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </div>
+        </button>
+      ) : (
+        <div className="flex items-start justify-between gap-2 px-3.5 pt-3 pb-1">
+          <div className="min-w-0 flex-1">
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${badge.className}`}
             >
               <span className={`h-1.5 w-1.5 rounded-full ${badge.dotClass}`} aria-hidden="true" />
-              <span>{badge.label}</span>
+              <span>Editing draft</span>
             </span>
-            {p.fx.isFallback ? (
-              <span className="inline-flex items-center rounded-full border border-[var(--amber-border)] bg-[var(--amber-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--amber-ink)]">
-                Est. FX
-              </span>
-            ) : null}
+            <h3 className="mt-1.5 break-words text-base font-bold leading-snug text-[var(--ink)]">
+              {p.description || "Expense draft"}
+            </h3>
           </div>
-          <h3 className="mt-1.5 text-base font-bold leading-snug text-[var(--ink)] break-words">
-            {p.description || "Expense draft"}
-          </h3>
-          {p.merchant.name || p.merchant.originalName ? (
-            <p className="mt-0.5 text-xs text-[var(--ink-muted)] break-words">
-              {p.merchant.name}
-              {p.merchant.originalName && p.merchant.originalName !== p.merchant.name
-                ? ` (${p.merchant.originalName})`
-                : ""}
+          <div className="shrink-0 text-right">
+            <p className="text-lg font-extrabold tracking-tight tabular-nums text-[var(--ink)]">
+              {formatJpy(p.totalJpy)}
             </p>
-          ) : null}
+            <p className="text-xs font-semibold tabular-nums text-[var(--ink-muted)]">
+              {formatUsd(p.totalUsd)}
+            </p>
+          </div>
         </div>
-
-        <div className="shrink-0 text-right">
-          <p className="text-xl font-extrabold tracking-tight tabular-nums text-[var(--ink)]">
-            {formatJpy(p.totalJpy)}
-          </p>
-          <p className="text-xs font-semibold tabular-nums text-[var(--ink-muted)]">
-            {formatUsd(p.totalUsd)}
-          </p>
-        </div>
-      </div>
-
-      {expense.status === "failed" && expense.error ? (
-        <div
-          role="alert"
-          className="mt-3 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-3 py-2 text-xs font-medium text-[var(--danger)]"
-        >
-          {expense.error}
-        </div>
-      ) : null}
-
-      {actionError ? (
-        <div
-          role="alert"
-          className="mt-3 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-3 py-2 text-xs font-medium text-[var(--danger)]"
-        >
-          {actionError}
-        </div>
-      ) : null}
+      )}
 
       {!editing ? (
-        <>
-          {hasLineMismatch ? (
-            <div
-              role="alert"
-              className="mt-3 rounded-xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3 py-2 text-xs font-medium text-[var(--amber-ink)]"
-            >
-              Line items add up to {formatJpy(itemsSum)}
-              {p.taxJpy > 0 ? ` (+ ${formatJpy(p.taxJpy)} tax)` : ""}, which does not match the {formatJpy(p.totalJpy)} total. Check before confirming.
-            </div>
-          ) : null}
+        <div className="collapse-panel" data-open={detailsOpen ? "true" : "false"}>
+          <div aria-hidden={!detailsOpen} inert={!detailsOpen || undefined}>
+            <div className="border-t border-[var(--border)] px-3.5 pt-3 pb-3.5">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs tabular-nums text-[var(--ink-muted)]">
+                {!showHeaderStatusPill ? (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${badge.className}`}
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-full ${badge.dotClass}`} aria-hidden="true" />
+                    <span>{badge.label}</span>
+                  </span>
+                ) : null}
+                <span>{p.date || "No date"}</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {p.fx.isFallback ? "Est. " : ""}
+                  {p.fx.rate > 0 ? `$1 = ¥${(1 / p.fx.rate).toFixed(2)}` : "FX unavailable"}
+                </span>
+              </div>
 
-          <p className="mt-2.5 text-xs tabular-nums text-[var(--ink-muted)]">
-            <span>Paid by </span>
-            <span className="font-semibold text-[var(--ink-secondary)]">{p.paidBy || "—"}</span>
-            <span className="mx-1.5">·</span>
-            <span>{p.date || "No date"}</span>
-            <span className="mx-1.5">·</span>
-            <span>
-              {p.fx.isFallback ? "Est. " : ""}
-              {p.fx.rate > 0 ? `$1 = ¥${(1 / p.fx.rate).toFixed(2)}` : "FX unavailable"}
-            </span>
-          </p>
+              {p.merchant.name || p.merchant.originalName ? (
+                <p className="mt-1.5 break-words text-xs text-[var(--ink-muted)]">
+                  <span className="font-semibold text-[var(--ink-secondary)]">
+                    {p.merchant.name || p.merchant.originalName}
+                  </span>
+                  {p.merchant.originalName && p.merchant.name && p.merchant.originalName !== p.merchant.name
+                    ? ` (${p.merchant.originalName})`
+                    : ""}
+                </p>
+              ) : null}
 
-          {isSettled ? (
-            <button
-              type="button"
-              aria-expanded={detailsOpen}
-              onClick={() => setDetailsOpen((prev) => !prev)}
-              className="mt-2.5 flex min-h-[38px] w-full items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-left text-xs font-semibold text-[var(--ink-secondary)] transition active:scale-[0.99]"
-            >
-              <span className="min-w-0 truncate">{p.splits.length > 0 ? splitLabel : "Expense details"}</span>
-              <span className="shrink-0 whitespace-nowrap text-[var(--ink-muted)]">{detailsOpen ? "Hide ▴" : "Details ▾"}</span>
-            </button>
-          ) : null}
+              {expense.status === "failed" && expense.error ? (
+                <div
+                  role="alert"
+                  className="mt-3 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-3 py-2 text-xs font-medium text-[var(--danger)]"
+                >
+                  {expense.error}
+                </div>
+              ) : null}
 
-          {showExpandedDetails ? (
-            <>
+              {actionError ? (
+                <div
+                  role="alert"
+                  className="mt-3 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-3 py-2 text-xs font-medium text-[var(--danger)]"
+                >
+                  {actionError}
+                </div>
+              ) : null}
+
+              {hasLineMismatch ? (
+                <div
+                  role="alert"
+                  className="mt-3 rounded-xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3 py-2 text-xs font-medium text-[var(--amber-ink)]"
+                >
+                  Line items add up to {formatJpy(itemsSum)}
+                  {p.taxJpy > 0 ? ` (+ ${formatJpy(p.taxJpy)} tax)` : ""}, which does not match the {formatJpy(p.totalJpy)} total. Check before confirming.
+                </div>
+              ) : null}
+
               {p.splits.length > 0 ? (
                 <div className="mt-3">
                   <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
@@ -607,7 +704,7 @@ export function ExpenseCard({
               ) : null}
 
               {canConfirm && p.notes ? (
-                <p className="mt-2.5 text-xs leading-relaxed text-[var(--ink-muted)] whitespace-pre-wrap break-words">
+                <p className="mt-2.5 whitespace-pre-wrap break-words text-xs leading-relaxed text-[var(--ink-muted)]">
                   {p.notes}
                 </p>
               ) : null}
@@ -619,7 +716,7 @@ export function ExpenseCard({
                     <button
                       type="button"
                       onClick={() => void handleCopyNote()}
-                      className="inline-flex min-h-11 items-center text-sm font-semibold text-[var(--osaka)]"
+                      className="inline-flex min-h-[36px] items-center text-xs font-semibold text-[var(--osaka)]"
                     >
                       {copied ? "Copied" : "Copy note"}
                     </button>
@@ -638,76 +735,108 @@ export function ExpenseCard({
                   {canConfirm ? "Edit this draft to set a valid date and a positive yen total." : "This expense needs a valid date and total to create a tracker note."}
                 </p>
               ) : null}
-            </>
-          ) : null}
-          {showNote && tooLong && connected ? (
-            <p role="alert" className="mt-2 text-xs text-[var(--danger)]">
-              Shorten the tracker note to 4,000 characters or fewer.
-            </p>
-          ) : null}
-          {expense.status === "sent" ? (
-            <p className="mt-3 text-xs leading-relaxed text-[var(--ink-muted)]">
-              Draft sent. In Payments → Paste from notes, choose who paid and check the split.
-              {trackerUrl ? (
-                <a className="ml-1 inline-flex min-h-11 items-center font-semibold text-[var(--osaka)]"
-                  href={trackerUrl} target="_blank" rel="noopener noreferrer">Open payment tracker ↗</a>
+
+              {showNote && tooLong && connected ? (
+                <p role="alert" className="mt-2 text-xs text-[var(--danger)]">
+                  Shorten the tracker note to 4,000 characters or fewer.
+                </p>
               ) : null}
-            </p>
-          ) : null}
-          {canSend && waiting ? (
-            <p role="status" className="mt-2 text-xs text-[var(--ink-muted)]">
-              Try again after {new Date(retryAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "medium" })}.
-            </p>
-          ) : null}
 
-          <div className="mt-3.5 flex flex-wrap gap-2">
-            {canConfirm ? (
-              <button
-                type="button"
-                disabled={!bootstrap || !note || (connected && tooLong) || confirming || discarding}
-                onClick={() => void handleConfirm()}
-                className="min-h-[44px] flex-[1_1_148px] whitespace-nowrap rounded-xl bg-[var(--tokyo)] px-3.5 text-sm font-bold text-white transition active:scale-[0.98] disabled:opacity-50"
-              >
-                {confirming ? "Confirming…" : connected ? "Log & send draft" : "Log here"}
-              </button>
-            ) : null}
+              {expense.status === "sent" ? (
+                showSentHint ? (
+                  <p className="mt-3 text-xs leading-relaxed text-[var(--ink-muted)]">
+                    Draft sent. In Payments → Paste from notes, choose who paid and check the split.
+                    {trackerUrl ? (
+                      <a
+                        className="ml-1.5 inline-flex min-h-[36px] items-center font-semibold text-[var(--osaka)]"
+                        href={trackerUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Open payment tracker ↗
+                      </a>
+                    ) : null}
+                  </p>
+                ) : trackerUrl ? (
+                  <div className="mt-2.5 flex justify-end">
+                    <a
+                      className="inline-flex min-h-[36px] items-center text-xs font-semibold text-[var(--osaka)]"
+                      href={trackerUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Open payment tracker ↗
+                    </a>
+                  </div>
+                ) : null
+              ) : null}
 
-            {canSend && note ? (
-              <button
-                type="button"
-                disabled={confirming || waiting || tooLong}
-                onClick={() => void handleConfirm(true)}
-                className="min-h-11 flex-[1_1_148px] whitespace-nowrap rounded-xl bg-[var(--ink)] px-3.5 text-sm font-bold text-[var(--bg)] active:scale-[0.98] disabled:opacity-50"
-              >
-                {confirming ? "Sending…" : expense.status === "logged" ? "Send tracker draft" : "Retry draft delivery"}
-              </button>
-            ) : null}
+              {canSend && waiting ? (
+                <p role="status" className="mt-2 text-xs text-[var(--ink-muted)]">
+                  Try again after {new Date(retryAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "medium" })}.
+                </p>
+              ) : null}
 
-            {canConfirm ? (
-              <button
-                type="button"
-                disabled={confirming || discarding}
-                onClick={startEditing}
-                className="min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-sm font-semibold text-[var(--ink)] active:scale-[0.98]"
-              >
-                Edit
-              </button>
-            ) : null}
+              {hasActions ? (
+                <div className="mt-3.5 flex flex-wrap gap-2">
+                  {canConfirm ? (
+                    <button
+                      type="button"
+                      disabled={!bootstrap || !note || (connected && tooLong) || confirming || discarding}
+                      onClick={() => void handleConfirm()}
+                      className="min-h-[44px] flex-[1_1_148px] whitespace-nowrap rounded-xl bg-[var(--tokyo)] px-3.5 text-sm font-bold text-white transition active:scale-[0.98] disabled:opacity-50"
+                    >
+                      {confirming ? "Confirming…" : connected ? "Log & send draft" : "Log here"}
+                    </button>
+                  ) : null}
 
-            {canConfirm ? (
-              <button
-                type="button"
-                disabled={confirming || discarding}
-                onClick={() => void handleDiscard()}
-                className="min-h-[44px] rounded-xl border border-[var(--border)] px-3 text-xs font-semibold text-[var(--danger)] active:scale-[0.98]"
-              >
-                {discarding ? "..." : "Discard"}
-              </button>
-            ) : null}
+                  {canSend && note ? (
+                    <button
+                      type="button"
+                      disabled={confirming || waiting || tooLong}
+                      onClick={() => void handleConfirm(true)}
+                      className="min-h-11 flex-[1_1_148px] whitespace-nowrap rounded-xl bg-[var(--ink)] px-3.5 text-sm font-bold text-[var(--bg)] active:scale-[0.98] disabled:opacity-50"
+                    >
+                      {confirming ? "Sending…" : expense.status === "logged" ? "Send tracker draft" : "Retry draft delivery"}
+                    </button>
+                  ) : null}
+
+                  {canConfirm ? (
+                    <button
+                      type="button"
+                      disabled={confirming || discarding}
+                      onClick={startEditing}
+                      className="min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-sm font-semibold text-[var(--ink)] active:scale-[0.98]"
+                    >
+                      Edit
+                    </button>
+                  ) : null}
+
+                  {canConfirm ? (
+                    <button
+                      type="button"
+                      disabled={confirming || discarding}
+                      onClick={() => void handleDiscard()}
+                      className="min-h-[44px] rounded-xl border border-[var(--border)] px-3 text-xs font-semibold text-[var(--danger)] active:scale-[0.98]"
+                    >
+                      {discarding ? "..." : "Discard"}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           </div>
-        </>
+        </div>
       ) : (
-        <div className="mt-3.5 space-y-3 border-t border-[var(--border)] pt-3">
+        <div className="mt-2 space-y-3 border-t border-[var(--border)] px-3.5 pt-3 pb-3.5">
+          {actionError ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-3 py-2 text-xs font-medium text-[var(--danger)]"
+            >
+              {actionError}
+            </div>
+          ) : null}
           {editLineMismatch ? (
             <div
               role="alert"

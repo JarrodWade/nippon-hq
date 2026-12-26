@@ -10,6 +10,7 @@ import { categoryForImportItems } from "@/lib/document-category";
 import { daysBetween } from "@/lib/dates";
 import { trainDateFromWhen, trainTimeFromWhen } from "@/lib/train-import";
 import { apiJson } from "./api";
+import { documentBadgeInfo, formatFileSize } from "./document-viewer-helpers";
 import { isPdfFile, prepareReceiptPhoto } from "./photo";
 import { BedIcon, PinIcon, PlaneIcon, TrainIcon } from "./TripIcons";
 import { ModalSheet } from "./StationBadge";
@@ -46,15 +47,19 @@ export function ImportSheet({
   const reviewingFolder = sourceDocuments.some(doc => doc.status === "waiting") || (!items && waitingDocuments.length > 0);
   const batch = waitingDocuments.slice(0, IMPORT_FILE_MAX);
   const startedFolder = useRef(false);
+  const blobUrlsRef = useRef<Set<string>>(new Set());
+
+  const revokeAllBlobUrls = () => {
+    for (const url of blobUrlsRef.current) URL.revokeObjectURL(url);
+    blobUrlsRef.current.clear();
+  };
 
   const reset = () => {
     setText("");
     setFiles([]);
     setExportFile(null);
-    setPreviewUrls((current) => {
-      for (const url of current) URL.revokeObjectURL(url);
-      return [];
-    });
+    revokeAllBlobUrls();
+    setPreviewUrls([]);
     setItems(null);
     setPicked([]);
     setSourceDocuments([]);
@@ -73,9 +78,10 @@ export function ImportSheet({
 
   useEffect(() => {
     return () => {
-      for (const url of previewUrls) URL.revokeObjectURL(url);
+      for (const url of blobUrlsRef.current) URL.revokeObjectURL(url);
+      blobUrlsRef.current.clear();
     };
-  }, [previewUrls]);
+  }, []);
 
   const previewFolder = async () => {
     if (!requireMember() || waitingDocuments.length === 0) return;
@@ -136,10 +142,13 @@ export function ImportSheet({
       }
       setSourceDocuments([]);
       setFiles((current) => [...current, ...prepared]);
-      setPreviewUrls((current) => [
-        ...current,
-        ...prepared.map((file) => (isPdfFile(file) ? "" : URL.createObjectURL(file))),
-      ]);
+      const createdUrls = prepared.map((file) => {
+        if (isPdfFile(file)) return "";
+        const url = URL.createObjectURL(file);
+        blobUrlsRef.current.add(url);
+        return url;
+      });
+      setPreviewUrls((current) => [...current, ...createdUrls]);
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Could not read that file.");
     } finally {
@@ -371,28 +380,65 @@ export function ImportSheet({
             )}
             {files.length > 0 ? (
               <div className="grid grid-cols-2 gap-2">
-                {files.map((file, index) => (
-                  <div key={`${file.name}-${index}`} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2">
-                    {previewUrls[index] ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={previewUrls[index]} alt={file.name} className="max-h-32 w-full rounded-xl object-contain" />
-                    ) : (
-                      <p className="text-sm font-semibold text-[var(--ink)]">{file.name}</p>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const url = previewUrls[index];
-                        if (url) URL.revokeObjectURL(url);
-                        setPreviewUrls((current) => current.filter((_, i) => i !== index));
-                        setFiles((current) => current.filter((_, i) => i !== index));
-                      }}
-                      className="mt-1 inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--danger)]"
+                {files.map((file, index) => {
+                  const previewUrl = previewUrls[index];
+                  const badge = documentBadgeInfo({ mime: file.type || "application/pdf", name: file.name });
+                  const sizeLabel = formatFileSize(file.size);
+                  return (
+                    <div
+                      key={`${file.name}-${file.size}-${index}`}
+                      className="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2"
                     >
-                      Remove Document
-                    </button>
-                  </div>
-                ))}
+                      {previewUrl ? (
+                        <div className="overflow-hidden rounded-lg bg-[var(--surface-elevated)]">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={previewUrl}
+                            alt={file.name}
+                            className="h-24 w-full object-cover"
+                          />
+                        </div>
+                      ) : (
+                        <div className="flex h-24 flex-col items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 text-center">
+                          <span
+                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${badge.badgeClass}`}
+                          >
+                            {badge.shortLabel}
+                          </span>
+                          <p className="mt-1.5 w-full truncate text-xs font-semibold text-[var(--ink)]">
+                            {file.name}
+                          </p>
+                          {sizeLabel ? (
+                            <p className="mt-0.5 text-[10px] tabular-nums text-[var(--ink-muted)]">
+                              {sizeLabel}
+                            </p>
+                          ) : null}
+                        </div>
+                      )}
+                      <div className="mt-1.5 flex items-center justify-between gap-1">
+                        <span className="min-w-0 truncate text-[11px] text-[var(--ink-muted)]">
+                          {previewUrl ? file.name : sizeLabel || badge.label}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${file.name}`}
+                          onClick={() => {
+                            const url = previewUrls[index];
+                            if (url) {
+                              URL.revokeObjectURL(url);
+                              blobUrlsRef.current.delete(url);
+                            }
+                            setPreviewUrls((current) => current.filter((_, i) => i !== index));
+                            setFiles((current) => current.filter((_, i) => i !== index));
+                          }}
+                          className="inline-flex min-h-[36px] shrink-0 items-center rounded-lg px-2 text-xs font-semibold text-[var(--danger)] transition hover:bg-[var(--danger-bg)]"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             ) : (
               <p className="text-xs text-[var(--ink-muted)]">You can also paste photos into this sheet.</p>

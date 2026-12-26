@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { TripDocument } from "@/lib/contract";
 import { isImageDocument } from "@/lib/documents";
 import { apiJson } from "./api";
+import { documentBadgeInfo } from "./document-viewer-helpers";
+import { DocumentViewer, tripDocToViewable } from "./DocumentViewer";
 import { isPdfFile, prepareTripPhoto } from "./photo";
 
 const DOCUMENT_ACCEPT = "image/jpeg,image/png,image/webp,application/pdf,.pdf";
@@ -31,32 +33,76 @@ export function DocumentThumbs({
   documents: TripDocument[];
   compact?: boolean;
 }) {
+  const [viewer, setViewer] = useState<{ index: number; opener: HTMLElement | null } | null>(null);
+  const viewable = useMemo(() => documents.map(tripDocToViewable), [documents]);
+
   if (documents.length === 0) return null;
+
   return (
-    <span className={`flex flex-wrap gap-2 ${compact ? "" : "mt-2"}`}>
-      {documents.map((doc) =>
-        isImageDocument(doc) ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            key={doc.id}
-            src={`/api/images/${encodeURIComponent(doc.id)}`}
-            alt={doc.name}
-            className="max-h-40 max-w-full rounded-xl object-contain"
-          />
-        ) : (
-          <a
-            key={doc.id}
-            href={`/api/images/${encodeURIComponent(doc.id)}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(e) => e.stopPropagation()}
-            className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--osaka)]"
-          >
-            {doc.name}
-          </a>
-        ),
-      )}
-    </span>
+    <>
+      <div className={`flex flex-wrap items-center gap-2 ${compact ? "mt-1.5" : "mt-2.5"}`}>
+        {documents.map((doc, index) => {
+          if (isImageDocument(doc)) {
+            return (
+              <button
+                key={doc.id}
+                type="button"
+                aria-label={`Preview ${doc.name}`}
+                aria-haspopup="dialog"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setViewer({ index, opener: e.currentTarget });
+                }}
+                className="group relative h-16 w-[88px] shrink-0 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] transition hover:border-[var(--border-strong)] active:scale-95"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={`/api/images/${encodeURIComponent(doc.id)}`}
+                  alt={doc.name}
+                  width={88}
+                  height={64}
+                  loading="lazy"
+                  decoding="async"
+                  className="h-full w-full object-cover"
+                />
+              </button>
+            );
+          }
+
+          const badge = documentBadgeInfo(doc);
+          return (
+            <button
+              key={doc.id}
+              type="button"
+              aria-label={`Preview ${doc.name}`}
+              aria-haspopup="dialog"
+              onClick={(e) => {
+                e.stopPropagation();
+                setViewer({ index, opener: e.currentTarget });
+              }}
+              className="inline-flex min-h-[40px] max-w-[220px] items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-left transition hover:border-[var(--border-strong)] active:scale-95"
+            >
+              <span
+                className={`inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${badge.badgeClass}`}
+              >
+                {badge.shortLabel}
+              </span>
+              <span className="min-w-0 truncate text-xs font-semibold text-[var(--ink)]">
+                {doc.name}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {viewer !== null ? (
+        <DocumentViewer
+          documents={viewable}
+          initialIndex={viewer.index}
+          opener={viewer.opener}
+          onClose={() => setViewer(null)}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -71,35 +117,55 @@ export function DocumentAttach({
   onError: (message: string) => void;
   linkFieldId?: string;
 }) {
-  const [busy, setBusy] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(null);
+  const [viewer, setViewer] = useState<{ index: number; opener: HTMLElement | null } | null>(null);
+  const viewable = useMemo(() => documents.map(tripDocToViewable), [documents]);
+  const busy = uploadProgress !== null;
 
   const addFiles = async (list: FileList | null) => {
     const files = list ? Array.from(list) : [];
     if (files.length === 0) return;
-    setBusy(true);
+    setUploadProgress({ done: 0, total: files.length });
     const uploaded: TripDocument[] = [];
     const failed: string[] = [];
-    for (const file of files) {
+    for (let i = 0; i < files.length; i += 1) {
+      const file = files[i]!;
       try {
         uploaded.push(await uploadOne(file));
       } catch (error) {
         failed.push(error instanceof Error ? error.message : `Could not save ${file.name}.`);
       }
+      setUploadProgress({ done: i + 1, total: files.length });
     }
     if (uploaded.length > 0) onChange([...documents, ...uploaded]);
     if (failed.length > 0) onError(failed[0] ?? "Could not save that file.");
-    setBusy(false);
+    setUploadProgress(null);
   };
 
   return (
     <div>
-      <p className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">Add File, Photo or Link</p>
-      <p className="mt-1 text-xs text-[var(--ink-muted)]">
-        Import Document, Choose Photo from Library, or Take a Photo. Select several photos or documents at once.
-      </p>
-      <div className="mt-1.5 grid gap-1.5">
-        <label className="relative flex min-h-[46px] cursor-pointer items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-semibold text-[var(--ink)]">
-          {busy ? "Uploading..." : "Import Document"}
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+          Files & Photos
+        </p>
+        {uploadProgress ? (
+          <span className="text-xs font-semibold tabular-nums text-[var(--osaka)]">
+            Uploading {Math.min(uploadProgress.done + 1, uploadProgress.total)}/{uploadProgress.total}…
+          </span>
+        ) : documents.length > 0 ? (
+          <span className="text-xs font-semibold tabular-nums text-[var(--ink-muted)]">
+            {documents.length} attached
+          </span>
+        ) : null}
+      </div>
+
+      <div className="mt-2 grid grid-cols-2 gap-1.5">
+        <label
+          className={`relative flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-bold text-[var(--ink)] transition active:scale-[0.98] ${
+            !linkFieldId ? "col-span-2" : ""
+          } ${busy ? "opacity-60" : ""}`}
+        >
+          <span>{busy ? "Uploading…" : "Add files"}</span>
           <input
             type="file"
             accept={DOCUMENT_ACCEPT}
@@ -114,8 +180,12 @@ export function DocumentAttach({
             }}
           />
         </label>
-        <label className="relative flex min-h-[46px] cursor-pointer items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-semibold text-[var(--ink)]">
-          Choose Photo from Library
+        <label
+          className={`relative flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-bold text-[var(--ink)] transition active:scale-[0.98] ${
+            busy ? "opacity-60" : ""
+          }`}
+        >
+          <span>Photos</span>
           <input
             type="file"
             accept={PHOTO_ACCEPT}
@@ -130,8 +200,12 @@ export function DocumentAttach({
             }}
           />
         </label>
-        <label className="relative flex min-h-[46px] cursor-pointer items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-semibold text-[var(--ink)]">
-          Take a Photo
+        <label
+          className={`relative flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-bold text-[var(--ink)] transition active:scale-[0.98] ${
+            busy ? "opacity-60" : ""
+          }`}
+        >
+          <span>Camera</span>
           <input
             type="file"
             accept={PHOTO_ACCEPT}
@@ -150,43 +224,79 @@ export function DocumentAttach({
           <button
             type="button"
             onClick={() => document.getElementById(linkFieldId)?.focus()}
-            className="flex min-h-[46px] items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-semibold text-[var(--ink)]"
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-bold text-[var(--ink)] transition active:scale-[0.98]"
           >
-            Save Link
+            <span>Save Link</span>
           </button>
         ) : null}
       </div>
+
       {documents.length > 0 ? (
-        <ul className="mt-2 space-y-2">
-          {documents.map((doc) => (
-            <li key={doc.id} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2">
-              {isImageDocument(doc) ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={`/api/images/${encodeURIComponent(doc.id)}`}
-                  alt={doc.name}
-                  className="max-h-32 max-w-full rounded-xl object-contain"
-                />
-              ) : (
-                <a
-                  href={`/api/images/${encodeURIComponent(doc.id)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block text-sm font-semibold text-[var(--osaka)]"
-                >
-                  {doc.name}
-                </a>
-              )}
-              <button
-                type="button"
-                onClick={() => onChange(documents.filter((row) => row.id !== doc.id))}
-                className="mt-1 flex min-h-[44px] items-center text-xs font-semibold text-[var(--danger)]"
+        <ul className="mt-2.5 space-y-1.5">
+          {documents.map((doc, index) => {
+            const isImg = isImageDocument(doc);
+            const badge = documentBadgeInfo(doc);
+            return (
+              <li
+                key={doc.id}
+                className="flex items-center gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1.5"
               >
-                Remove Document
-              </button>
-            </li>
-          ))}
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  onClick={(e) => setViewer({ index, opener: e.currentTarget })}
+                  className="flex min-h-[48px] min-w-0 flex-1 items-center gap-2.5 text-left"
+                >
+                  {isImg ? (
+                    <span className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)]">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={`/api/images/${encodeURIComponent(doc.id)}`}
+                        alt={doc.name}
+                        width={48}
+                        height={48}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-full w-full object-cover"
+                      />
+                    </span>
+                  ) : (
+                    <span
+                      className={`inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border text-[10px] font-extrabold uppercase tracking-wider ${badge.badgeClass}`}
+                    >
+                      {badge.shortLabel}
+                    </span>
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold text-[var(--ink)]">
+                      {doc.name}
+                    </span>
+                    <span className="block text-[11px] text-[var(--ink-muted)]">
+                      {badge.label} · Tap to preview
+                    </span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Remove ${doc.name}`}
+                  onClick={() => onChange(documents.filter((row) => row.id !== doc.id))}
+                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-base font-bold text-[var(--danger)] transition hover:bg-[var(--danger-bg)] active:scale-95"
+                >
+                  ×
+                </button>
+              </li>
+            );
+          })}
         </ul>
+      ) : null}
+
+      {viewer !== null ? (
+        <DocumentViewer
+          documents={viewable}
+          initialIndex={viewer.index}
+          opener={viewer.opener}
+          onClose={() => setViewer(null)}
+        />
       ) : null}
     </div>
   );

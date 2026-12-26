@@ -1,10 +1,11 @@
 "use client";
 
 import { usePathname, useSearchParams } from "next/navigation";
-import { useEffect, useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import type { TripFolderDocument } from "@/lib/contract";
-import { documentTypeLabel } from "@/lib/documents";
 import { apiJson } from "./api";
+import { documentBadgeInfo } from "./document-viewer-helpers";
+import { DocumentViewer, folderDocToViewable } from "./DocumentViewer";
 import { KabukiYoooPeek } from "./icons/JapanUIElements";
 import { isKeptDocumentFile, prepareTripPhoto } from "./photo";
 import { currentAppPath, profileHref } from "./profile-return";
@@ -108,25 +109,29 @@ export function DocumentsFolder({
 
 function DocumentEntries({ documents }: { documents: TripFolderDocument[] }) {
   const { requireMember, refresh } = useTrip();
-  const [busy, setBusy] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [previewId, setPreviewId] = useState<string | null>(null);
-  const waiting = documents.filter((doc) => doc.status === "waiting");
-  const kept = keptDocuments(documents);
-  const rows = [...waiting, ...kept];
-  const preview = rows.find((doc) => doc.id === previewId);
+  const [viewer, setViewer] = useState<{ index: number; opener: HTMLElement | null } | null>(null);
+  const rows = useMemo(() => {
+    const waiting = documents.filter((doc) => doc.status === "waiting");
+    const kept = keptDocuments(documents);
+    return [...waiting, ...kept];
+  }, [documents]);
+  const viewable = useMemo(() => rows.map(folderDocToViewable), [rows]);
 
   const remove = async (id: string) => {
     if (!requireMember()) return;
-    setBusy(true);
+    setBusyId(id);
     setErr(null);
     try {
       await apiJson(`/api/documents/${encodeURIComponent(id)}`, { method: "DELETE" });
+      setConfirmRemoveId(null);
       await refresh();
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Could not remove that document.");
     } finally {
-      setBusy(false);
+      setBusyId(null);
     }
   };
 
@@ -134,102 +139,103 @@ function DocumentEntries({ documents }: { documents: TripFolderDocument[] }) {
 
   return (
     <>
-      <div className="mt-1 border-t border-[var(--border)] pt-1">
+      <div className="mt-1 border-t border-[var(--border)] pt-1.5">
         {err ? <p className="mb-2 text-sm text-[var(--danger)]">{err}</p> : null}
-        <ul>
-          {rows.map((doc) => (
-            <li key={doc.id} className="flex items-center gap-3 py-1">
-              <span className="w-12 shrink-0 text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-                {documentTypeLabel(doc)}
-              </span>
-              <button
-                type="button"
-                onClick={() => setPreviewId(doc.id)}
-                aria-haspopup="dialog"
-                className="min-h-[44px] min-w-0 flex-1 text-left"
-              >
-                <span className="block truncate text-sm font-semibold text-[var(--ink)]">{doc.name}</span>
-                {doc.status === "waiting" || doc.attachedLabel ? (
-                  <span className="block truncate text-xs text-[var(--ink-muted)]">
-                    {doc.status === "waiting" ? "Waiting for review" : `On ${doc.attachedLabel}`}
+        <ul className="divide-y divide-[var(--border)]">
+          {rows.map((doc, index) => {
+            const isPhoto = doc.mime.startsWith("image/") && Boolean(doc.imageId);
+            const badge = documentBadgeInfo(doc);
+            const confirming = confirmRemoveId === doc.id;
+            const deleting = busyId === doc.id;
+            return (
+              <li key={doc.id} className="flex items-center gap-2.5 py-1.5">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    setConfirmRemoveId(null);
+                    setViewer({ index, opener: e.currentTarget });
+                  }}
+                  aria-haspopup="dialog"
+                  className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 text-left"
+                >
+                  {isPhoto && doc.imageId ? (
+                    <span className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)]">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={`/api/images/${encodeURIComponent(doc.imageId)}`}
+                        alt=""
+                        width={36}
+                        height={36}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-full w-full object-cover"
+                      />
+                    </span>
+                  ) : (
+                    <span
+                      className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border text-[10px] font-extrabold uppercase tracking-wider ${badge.badgeClass}`}
+                    >
+                      {badge.shortLabel}
+                    </span>
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold text-[var(--ink)]">
+                      {doc.name}
+                    </span>
+                    <span className="block truncate text-xs text-[var(--ink-muted)]">
+                      {doc.status === "waiting"
+                        ? "Waiting for review"
+                        : doc.attachedLabel
+                          ? `On ${doc.attachedLabel}`
+                          : badge.label}
+                    </span>
                   </span>
-                ) : null}
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void remove(doc.id)}
-                className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--danger)] disabled:opacity-50"
-              >
-                Remove
-              </button>
-            </li>
-          ))}
+                </button>
+
+                {confirming ? (
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={deleting}
+                      onClick={() => void remove(doc.id)}
+                      className="inline-flex min-h-[36px] items-center rounded-lg bg-[var(--danger)] px-2.5 text-xs font-bold text-white disabled:opacity-50"
+                    >
+                      {deleting ? "…" : "Delete"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deleting}
+                      onClick={() => setConfirmRemoveId(null)}
+                      className="inline-flex min-h-[36px] items-center rounded-lg border border-[var(--border)] px-2 text-xs font-semibold text-[var(--ink-muted)]"
+                    >
+                      Keep
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busyId !== null}
+                    onClick={() => setConfirmRemoveId(doc.id)}
+                    aria-label={`Remove ${doc.name}`}
+                    className="inline-flex min-h-[40px] shrink-0 items-center rounded-lg px-2 text-xs font-semibold text-[var(--ink-muted)] transition hover:text-[var(--danger)] disabled:opacity-50"
+                  >
+                    Remove
+                  </button>
+                )}
+              </li>
+            );
+          })}
         </ul>
       </div>
-      {preview ? <DocumentPreview key={preview.id} document={preview} onClose={() => setPreviewId(null)} /> : null}
-    </>
-  );
-}
-
-function DocumentPreview({ document, onClose }: { document: TripFolderDocument; onClose: () => void }) {
-  const { id, kind, mime, name, imageId } = document;
-  const fileUrl = imageId ? `/api/images/${encodeURIComponent(imageId)}` : null;
-  const [content, setContent] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  const textPreview = kind === "email" || mime === "text/csv" || mime === "text/plain";
-
-  useEffect(() => {
-    if (!textPreview) return;
-    const controller = new AbortController();
-    const options = { signal: controller.signal };
-    const load = async () => {
-      if (kind === "email") {
-        const { document } = await apiJson<{ document: TripFolderDocument }>(`/api/documents/${encodeURIComponent(id)}`, options);
-        return document.body;
-      }
-      if (!fileUrl) throw new Error("File unavailable");
-      const response = await fetch(fileUrl, options);
-      if (!response.ok) throw new Error("File unavailable");
-      return (await response.text()).slice(0, 200_000);
-    };
-    void load().then(setContent).catch(() => {
-      if (!controller.signal.aborted) setFailed(true);
-    });
-    return () => controller.abort();
-  }, [fileUrl, id, kind, textPreview]);
-
-  return (
-    <ModalSheet open title={name} subtitle={documentTypeLabel(document)} onClose={onClose}>
-      {failed ? (
-        <p role="status" className="text-sm text-[var(--ink-muted)]">Could not load the preview.</p>
-      ) : textPreview ? (
-        content === null ? (
-          <p role="status" className="text-sm text-[var(--ink-muted)]">Loading preview…</p>
-        ) : (
-          <p className="max-h-[55dvh] overflow-auto whitespace-pre-wrap break-words text-sm text-[var(--ink)]">
-            {content || "This document is empty."}
-          </p>
-        )
-      ) : fileUrl && mime.startsWith("image/") ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={fileUrl} alt={name} onError={() => setFailed(true)} className="mx-auto max-h-[55dvh] max-w-full object-contain" />
-      ) : fileUrl && mime === "application/pdf" ? (
-        <iframe src={fileUrl} title={name} className="h-[55dvh] w-full rounded-lg border border-[var(--border)]" />
-      ) : (
-        <p className="text-sm text-[var(--ink-muted)]">Preview unavailable for this file type.</p>
-      )}
-      {fileUrl ? (
-        <a
-          href={fileUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mt-2 inline-flex min-h-[44px] items-center text-sm font-semibold text-[var(--osaka)]"
-        >
-          Open original
-        </a>
+      {viewer !== null ? (
+        <DocumentViewer
+          documents={viewable}
+          initialIndex={viewer.index}
+          opener={viewer.opener}
+          onClose={() => setViewer(null)}
+        />
       ) : null}
-    </ModalSheet>
+    </>
   );
 }
 

@@ -5,6 +5,7 @@ import type { ChatAction, ChatMessage } from "@/lib/contract";
 import { apiJson } from "./api";
 import { ChatComposer } from "./ChatComposer";
 import type { ChatApiResult, TripMemoryFact } from "./chat-wait";
+import { DocumentViewer } from "./DocumentViewer";
 import { ExpenseCard } from "./ExpenseCard";
 import { DarumaLoader, WavingNekoIcon, WavingNekoLoader } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
@@ -32,54 +33,6 @@ function mergeMessages(prev: ChatMessage[], incoming: ChatMessage[]): ChatMessag
   for (const m of incoming) byId.set(m.id, m);
   return Array.from(byId.values()).sort(
     (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
-  );
-}
-
-function PhotoPreview({ url, opener, onClose }: { url: string; opener: HTMLElement; onClose: () => void }) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const closeRef = useRef<HTMLButtonElement | null>(null);
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    dialog.showModal();
-    closeRef.current?.focus({ preventScroll: true });
-    return () => {
-      dialog.close();
-      document.body.style.overflow = previousOverflow;
-      if (opener.isConnected) opener.focus({ preventScroll: true });
-    };
-  }, [opener]);
-
-  return (
-    <dialog
-      ref={dialogRef}
-      aria-label="Photo preview"
-      className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden bg-black/90 p-4 text-white backdrop:bg-black"
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <button
-        ref={closeRef}
-        type="button"
-        onClick={onClose}
-        aria-label="Close photo preview"
-        className="absolute right-[max(1rem,env(safe-area-inset-right))] top-[calc(1rem+var(--app-safe-top))] inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-xl font-bold"
-      >
-        ×
-      </button>
-      <img
-        src={url}
-        alt="Full size uploaded photo"
-        className="absolute left-1/2 top-1/2 max-h-[calc(100%-8rem-var(--app-safe-top)-var(--app-safe-bottom))] max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl object-contain"
-      />
-    </dialog>
   );
 }
 
@@ -387,7 +340,7 @@ export function ChatView() {
                         onClick={(event) => {
                           if (msg.imageUrl) setPhotoPreview({ url: msg.imageUrl, opener: event.currentTarget });
                         }}
-                        className="mb-2 block aspect-[4/3] w-[260px] max-w-[65vw] overflow-hidden rounded-xl border border-black/10"
+                        className="mb-2 block aspect-[4/3] w-[260px] max-w-[65vw] overflow-hidden rounded-xl border border-black/10 bg-[var(--surface-elevated)]"
                         aria-label="View full photo"
                         aria-haspopup="dialog"
                       >
@@ -397,6 +350,8 @@ export function ChatView() {
                           alt="Uploaded receipt or trip photo"
                           width={260}
                           height={195}
+                          loading="lazy"
+                          decoding="async"
                           className="h-full w-full object-cover"
                         />
                       </button>
@@ -506,8 +461,15 @@ export function ChatView() {
       </div>
 
       {photoPreview ? (
-        <PhotoPreview
-          url={photoPreview.url}
+        <DocumentViewer
+          documents={[
+            {
+              id: photoPreview.url,
+              name: "Chat photo",
+              mime: "image/jpeg",
+              url: photoPreview.url,
+            },
+          ]}
           opener={photoPreview.opener}
           onClose={() => setPhotoPreview(null)}
         />

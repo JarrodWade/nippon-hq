@@ -1,7 +1,9 @@
 "use client";
 
+import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ExpenseStatus } from "@/lib/contract";
+import { trackerTripUrl } from "@/lib/tracker-copy";
 import { apiJson } from "./api";
 import { sendChatTurn } from "./chat-wait";
 import { ExpenseCard } from "./ExpenseCard";
@@ -172,6 +174,8 @@ export function ExpensesView({
   summaryOverride?: ExpenseSummary;
 } = {}) {
   const { expenses, loading, expensesError, refreshExpenses, showToast } = useTrip();
+  const { tripId } = useParams<{ tripId: string }>();
+  const trackerUrl = trackerTripUrl(tripId);
   const [filter, setFilter] = useState<FilterKey>("all");
   const [kobanSpinning, setKobanSpinning] = useState(false);
   const proverbIdxRef = useRef(0);
@@ -216,6 +220,11 @@ export function ExpensesView({
   const filtered = useMemo(
     () => expenses.filter((exp) => matchesFilter(exp.status, filter)),
     [expenses, filter],
+  );
+
+  const visibleSentCount = useMemo(
+    () => filtered.filter((exp) => exp.status === "sent").length,
+    [filtered],
   );
 
   const listCounts = useMemo(() => {
@@ -373,10 +382,39 @@ export function ExpensesView({
           )}
         </div>
       ) : (
-        <div className="mt-4 space-y-3">
+        <div className="mt-3.5 space-y-2.5">
+          {visibleSentCount > 0 ? (
+            <div
+              role="status"
+              className="flex items-center justify-between gap-2.5 rounded-2xl border border-[var(--success)]/25 bg-[var(--success-bg)]/55 px-3.5 py-2.5 text-xs leading-snug text-[var(--ink-secondary)]"
+            >
+              <div className="flex min-w-0 items-start gap-2">
+                <span
+                  aria-hidden="true"
+                  className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--success)]"
+                />
+                <p className="min-w-0">
+                  <span className="font-bold text-[var(--ink)]">
+                    {visibleSentCount === 1 ? "Draft sent." : `${visibleSentCount} drafts sent.`}
+                  </span>{" "}
+                  In Payments → Paste from notes, choose who paid and check the split.
+                </p>
+              </div>
+              {trackerUrl ? (
+                <a
+                  href={trackerUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[36px] shrink-0 items-center whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--osaka)] transition active:scale-95"
+                >
+                  Open tracker ↗
+                </a>
+              ) : null}
+            </div>
+          ) : null}
           {filtered.map((expense) => (
             <div key={expense.id} id={`expense-${expense.id}`} className="scroll-mt-2">
-              <ExpenseCard expense={expense} />
+              <ExpenseCard expense={expense} showSentHint={false} />
             </div>
           ))}
         </div>
