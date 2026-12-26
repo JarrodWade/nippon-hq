@@ -8,6 +8,9 @@ import { POST as createTrip } from "../src/app/api/trips/route";
 import { POST as saveProfileEmail } from "../src/app/api/profile/emails/route";
 import { POST as verifyEmail } from "../src/app/api/verify-email/route";
 import { sql } from "../src/lib/db";
+import * as db from "../src/lib/db";
+import { listPendingMailFor } from "../src/lib/inbound-mail";
+import * as trips from "../src/lib/trips";
 import { pdfWithText } from "../src/lib/pdf-text";
 import { signResendPayload } from "../src/lib/resend-webhook";
 import { mutateHeaders, openTestSession, readHeaders, registerTestUser } from "./helpers";
@@ -91,10 +94,27 @@ describe("inbound booking mail", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     delete process.env.RESEND_API_KEY;
     delete process.env.RESEND_WEBHOOK_SECRET;
     delete process.env.BOOKING_FORWARD_ADDRESS;
+  });
+
+  it("loads pending mail and matches its dates when a city start date arrives as a Date", async () => {
+    const trip = { role: "owner", windowNote: "", month: null, startDate: null, endDate: null } as const;
+    vi.spyOn(trips, "listTripCardsForUser").mockResolvedValue([
+      { ...trip, id: "spring", name: "Spring" },
+      { ...trip, id: "winter", name: "Winter" },
+    ]);
+    const query = vi.spyOn(db, "sql")
+      .mockResolvedValueOnce([{ id: "mail", subject: "Booking", body: "Check-in 2027-05-15" }])
+      .mockResolvedValueOnce([
+        { tripId: "spring", name: "Tokyo", startDate: new Date("2027-05-12"), dayCount: 4 },
+      ]);
+
+    expect(await listPendingMailFor("owner")).toMatchObject([{ id: "mail", suggestedTripId: "spring" }]);
+    expect(query.mock.calls[1]?.[0]).toContain('start_date::text as "startDate"');
   });
 
   it("rejects unsigned webhook requests and missing secrets", async () => {

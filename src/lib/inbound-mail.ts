@@ -1,6 +1,6 @@
 import { lookupAirport } from "./airports";
 import type { Member } from "./contract";
-import { addDays, extractImportDates, tripDateContext } from "./dates";
+import { addDays, dateText, extractImportDates, tripDateContext } from "./dates";
 import { sql, transaction } from "./db";
 import { parseSavedEmail, stripForwardPrefix } from "./email-text";
 import { extractEmailAddress, getForwardingAddress } from "./forward-address";
@@ -298,8 +298,8 @@ export async function listPendingMailFor(userId: string): Promise<PendingMail[]>
   const tripIds = trips.map((t) => t.id);
   const cityRows =
     tripIds.length > 0
-      ? await sql<{ tripId: string; name: string; startDate: string | null; dayCount: number }>(
-          `select trip_id as "tripId", name, start_date as "startDate", day_count as "dayCount"
+      ? await sql<{ tripId: string; name: string; startDate: string | Date | null; dayCount: number }>(
+          `select trip_id as "tripId", name, start_date::text as "startDate", day_count as "dayCount"
            from cities
            where trip_id = any($1::text[]) and deleted_at is null
            order by sort_order, created_at, id`,
@@ -309,8 +309,9 @@ export async function listPendingMailFor(userId: string): Promise<PendingMail[]>
   const citiesByTrip = new Map<string, { name: string; startDate: string | null; endDate: string | null }[]>();
   for (const row of cityRows) {
     const list = citiesByTrip.get(row.tripId) ?? [];
-    const endDate = row.startDate ? addDays(row.startDate, Math.max(0, (Number(row.dayCount) || 1) - 1)) : null;
-    list.push({ name: row.name, startDate: row.startDate, endDate });
+    const startDate = row.startDate ? dateText(row.startDate) : null;
+    const endDate = startDate ? addDays(startDate, Math.max(0, (Number(row.dayCount) || 1) - 1)) : null;
+    list.push({ name: row.name, startDate, endDate });
     citiesByTrip.set(row.tripId, list);
   }
 
