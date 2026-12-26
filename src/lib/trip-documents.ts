@@ -1,3 +1,4 @@
+import { audit } from "./document-audit";
 import { createHash } from "node:crypto";
 import { lockPlanChanges } from "./changes";
 import {
@@ -194,6 +195,7 @@ export async function addTripFile(input: {
   status?: "waiting" | "kept";
   category?: DocumentCategory | null;
   sourceInboundId?: string | null;
+  traceId?: string;
   extractionStatus?: ExtractionStatus;
 }): Promise<TripFolderDocument> {
   return transaction(async () => {
@@ -208,6 +210,7 @@ export async function addTripFile(input: {
       body: "",
       status,
       category: input.category ?? null,
+      traceId: input.traceId,
       sourceInboundId: input.sourceInboundId ?? null,
       contentHash: hashFileDocument(input.bytes),
       extractionStatus: input.extractionStatus ?? (status === "waiting" ? "queued" : "idle"),
@@ -222,6 +225,7 @@ export async function addTripEmail(input: {
   status?: "waiting" | "kept";
   category?: DocumentCategory | null;
   sourceInboundId?: string | null;
+  traceId?: string;
   extractionStatus?: ExtractionStatus;
 }): Promise<TripFolderDocument> {
   return transaction(async () => {
@@ -240,6 +244,7 @@ export async function addTripEmail(input: {
       body: trimmedBody,
       status,
       category: input.category ?? null,
+      traceId: input.traceId,
       sourceInboundId: input.sourceInboundId ?? null,
       contentHash: hashEmailDocument(name, trimmedBody),
       extractionStatus: input.extractionStatus ?? (status === "waiting" ? "queued" : "idle"),
@@ -292,6 +297,9 @@ export async function updateTripDocument(
       [id, currentTripId(), status, category, attachedKind, attachedId, attachedLabel, extractionStatus, extractionError],
     );
     if (!rows[0]) return null;
+    await audit(id, patch.attachedId ? "attached" : "updated", {
+      status: extractionStatus, category, targetKind: patch.attachedKind, targetId: patch.attachedId,
+    });
     return getTripDocument(id);
   });
 }
@@ -334,6 +342,8 @@ export async function claimDocumentForExtraction(
 export async function saveDocumentExtraction(
   id: string,
   result: {
+    runId?: string;
+    primaryId?: string;
     extractionStatus: "ready" | "needs_attention" | "failed";
     extractedItems: ImportItem[];
     extractionMeta?: ExtractionMeta | null;
@@ -341,29 +351,35 @@ export async function saveDocumentExtraction(
     category?: DocumentCategory | null;
   },
 ): Promise<TripFolderDocument | null> {
-  const tripId = currentTripId();
-  const rows = await sql<DocumentRow>(
-    `update trip_documents
-     set extraction_status = $3,
-         extracted_items = $4::jsonb,
-         extraction_meta = $5::jsonb,
-         extraction_error = $6,
-         extracted_at = now(),
-         category = coalesce($7, category)
-     where id = $1 and trip_id = $2 and deleted_at is null
-     returning ${DOCUMENT_RETURNING}`,
-    [
-      id,
-      tripId,
-      result.extractionStatus,
-      JSON.stringify(result.extractedItems),
-      result.extractionMeta ? JSON.stringify(result.extractionMeta) : null,
-      result.extractionError ?? null,
-      result.category ?? null,
-    ],
-  );
-  if (!rows[0]) return null;
-  return getTripDocument(id);
+  return transaction(async () => {
+    const tripId = currentTripId();
+    const rows = await sql<DocumentRow>(
+      `update trip_documents
+       set extraction_status = $3,
+           extracted_items = $4::jsonb,
+           extraction_meta = $5::jsonb,
+           extraction_error = $6,
+           extracted_at = now(),
+           category = coalesce($7, category)
+       where id = $1 and trip_id = $2 and deleted_at is null
+       returning ${DOCUMENT_RETURNING}`,
+      [
+        id,
+        tripId,
+        result.extractionStatus,
+        JSON.stringify(result.extractedItems),
+        result.extractionMeta ? JSON.stringify(result.extractionMeta) : null,
+        result.extractionError ?? null,
+        result.category ?? null,
+      ],
+    );
+    if (!rows[0]) return null;
+    await audit(id, "stored", {
+      runId: result.runId, primaryId: result.primaryId, status: result.extractionStatus,
+      items: result.extractedItems, category: result.category,
+    });
+    return getTripDocument(id);
+  });
 }
 
 /**
@@ -387,6 +403,7 @@ export async function requeueDocumentForExtraction(id: string): Promise<TripFold
       [id, currentTripId()],
     );
     if (!rows[0]) return null;
+    await audit(id, "requeued");
     return getTripDocument(id);
   });
 }
@@ -428,6 +445,7 @@ export async function deleteTripDocument(id: string): Promise<boolean> {
       [id, currentTripId()],
     );
     if (!removed) return false;
+    await audit(id, "removed");
     if (removed.image_id) {
       await sql(
         `delete from images where id = $1 and trip_id = $2
@@ -448,6 +466,7 @@ async function insertDocument(input: {
   status: "waiting" | "kept";
   category: DocumentCategory | null;
   sourceInboundId: string | null;
+  traceId?: string;
   contentHash: string | null;
   extractionStatus: ExtractionStatus;
 }): Promise<TripFolderDocument> {
@@ -477,6 +496,10 @@ async function insertDocument(input: {
   );
   const saved = await getTripDocument(id);
   if (!saved) throw new Error("Could not save that document");
+  await audit(id, "uploaded", {
+    traceId: input.traceId ?? input.sourceInboundId ?? id,
+    fileId: input.imageId, source: input.kind, inboundId: input.sourceInboundId, status: input.extractionStatus, category: input.category,
+  });
   return saved;
 }
 

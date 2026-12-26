@@ -1,3 +1,4 @@
+import { audit } from "./document-audit";
 import type { Actor } from "./changes";
 import type { TripDocument, TripFolderDocument } from "./contract";
 import { DOCUMENT_MAX } from "./documents";
@@ -109,7 +110,10 @@ export async function attachTripDocumentIfClear(id: string, actor: Actor): Promi
     flights: await listFlights(),
     ideas: await listIdeas(null),
   });
-  if (!match) return doc;
+  if (!match) {
+    await audit(id, "unmatched");
+    return doc;
+  }
 
   if (isItemMatch(match) && doc.imageId) {
     await attachFileToItem(match, { id: doc.imageId, name: doc.name, mime: doc.mime }, actor);

@@ -1,3 +1,5 @@
+import { sql } from "../src/lib/db";
+import { POST as render } from "../src/app/api/import/render/route";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { POST as extractDoc } from "../src/app/api/documents/[id]/extract/route";
 import { POST as saveImportRoute } from "../src/app/api/import/save/route";
@@ -381,6 +383,8 @@ describe("end-to-end 6-booking Japan February pipeline, verification retry, conc
     expect(flights).toHaveLength(6);
     expect(stays.map((s) => s.name).sort()).toEqual(["Hotel Monterey Akasaka", "Sapporo Grand Hotel"]);
     const concert = ideas.find((i) => i.title === "ASIAN KUNG-FU GENERATION");
+    expect(await sql("select event from document_audit where document_id=$1 and event='deferred'", [docs.andaz.id]))
+      .toEqual([{ event: "deferred" }]);
     expect(concert).toMatchObject({ day: 2, startTime: "18:30", area: "Kanamoto Hall" });
 
     // Verify document statuses:
@@ -435,6 +439,7 @@ describe("end-to-end 6-booking Japan February pipeline, verification retry, conc
       "株式会社ローソンエンタテインメント 東京都品川区",
     ].join("\n");
 
+    let failRetry = false;
     let calls = 0;
     vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
       calls += 1;
@@ -452,6 +457,7 @@ describe("end-to-end 6-booking Japan February pipeline, verification retry, conc
           }),
         ]);
       }
+      if (failRetry) throw new Error("private-provider-error");
       expect(bodyStr).toContain("misclassified as a train");
       return xaiCompletion([
         itemBase({
@@ -485,6 +491,49 @@ describe("end-to-end 6-booking Japan February pipeline, verification retry, conc
       checkIn: "2027-02-19",
       startTime: "18:30",
     });
+    const observe = (body: unknown[]) => render(new Request("http://local/api/import/render", {
+      method: "POST", headers: mutateHeaders(cookie, scope.tripId), body: JSON.stringify(body),
+    }));
+    expect((await observe([{ surface: "review", id: doc.id, kind: "idea", index: 0 }])).status).toBe(200);
+    const saved = await saveImportRoute(new Request("http://local/api/import/save", {
+      method: "POST", headers: mutateHeaders(cookie, scope.tripId),
+      body: JSON.stringify({ documentIds: [doc.id], items: after!.extractedItems, waiting: true, approved: [] }),
+    }));
+    expect(saved.status).toBe(200);
+    const { changeId } = await saved.json();
+    const [target] = await sql<{ target_id: string }>(
+      "select target_id from document_audit where document_id=$1 and event='created' and target_kind='idea'", [doc.id],
+    );
+    expect((await observe([{ surface: "idea", id: target!.target_id }])).status).toBe(200);
+    const trail = await sql<{ event: string; details: Record<string, unknown> }>(
+      `select event, details, event_signal, explicit_rail from document_audit
+       left join document_decision_evidence on event_seq=seq where trace_id=$1 order by seq`, [doc.id],
+    );
+    expect(trail.map((r) => r.event)).toEqual([
+      "uploaded", "extract_started", "classified", "retry_started", "classified", "selected", "stored",
+      "client_rendered", "review_confirmed", "created", "attached", "updated", "saved", "client_rendered",
+    ]);
+    expect(trail[2]).toMatchObject({
+      event_signal: true, explicit_rail: false,
+      details: { attempt: "first", original: [{ kind: "train" }], items: [{ kind: "train" }], issues: ["event_as_train"] },
+    });
+    expect(trail[4]?.details).toMatchObject({ attempt: "retry", issues: [], items: [{ kind: "idea", event: true }] });
+    expect(trail[5]?.details.attempt).toBe("retry");
+    expect(trail[12]?.details.changeId).toBe(changeId);
+    expect(trail[13]?.details.surface).toBe("idea");
+    expect(JSON.stringify(trail)).not.toMatch(/Kanamoto|GENERATION|Reservation|ローチケ|sess-akg|@/);
+
+    // A failed retry must leave the first result selected, with no provider error in the trail.
+    calls = 0;
+    const second = await runWithTrip(scope, () => addTripEmail({ text: realLawsonBody }));
+    failRetry = true;
+    await extractTripDocuments(scope, [second.id], { sessionHash: "test", userId: JARROD.id });
+    const retained = await sql("select event, details from document_audit where trace_id=$1 order by seq", [second.id]);
+    expect(retained).toContainEqual(expect.objectContaining({ event: "retry_failed" }));
+    expect(retained.find((r) => r.event === "selected")?.details).toMatchObject({
+      attempt: "first", items: [{ kind: "train" }],
+    });
+    expect(JSON.stringify(retained)).not.toContain("private-provider-error");
   });
 
   it("does not raise false missing-leg or needs_attention warnings on HND-CTS flight + Sapporo Grand Hotel or header route summaries", async () => {

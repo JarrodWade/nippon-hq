@@ -1,7 +1,10 @@
+import { audit, classification } from "@/lib/document-audit";
+import { newId } from "@/lib/ids";
+import { hasExplicitRailSignal } from "@/lib/train-import";
 import type { ImportItem, TripFolderDocument } from "@/lib/contract";
 import { transaction } from "@/lib/db";
 import { categoryForImportItems } from "@/lib/document-category";
-import { extractTripDocuments } from "@/lib/document-extract";
+import { extractTripDocuments, scanDocumentSignals, verifyDocumentExtraction } from "@/lib/document-extract";
 import { error, json, withTrip } from "@/lib/http";
 import { IMPORT_FILE_MAX } from "@/lib/import-itinerary";
 import { previewImport } from "@/lib/import-plan";
@@ -92,6 +95,7 @@ export async function POST(request: Request) {
       const items: ImportItem[] = [];
       let anyTruncated = false;
       for (const doc of refreshed) {
+        await audit(doc.id, "review_offered", { items: doc.extractedItems ?? [] });
         for (const item of doc.extractedItems ?? []) {
           items.push({ ...item, sourceDocumentId: item.sourceDocumentId ?? doc.id });
         }
@@ -132,28 +136,55 @@ export async function POST(request: Request) {
       }
       return error("Paste a confirmation, add a WhatsApp export, add a PDF, or add a screenshot", 400);
     }
+    const traceId = newId();
+    await audit(null, "preview_started", { traceId });
+    let original: ImportItem[] = [];
+    let preparedText = "";
     const preview = await previewImport({
+      observeOriginal: (items, prepared) => {
+        original = items;
+        preparedText = prepared;
+      },
       text,
       imageDataUrls,
       sessionHash: session.tokenHash,
       userId: session.member.id,
       filename,
+    }).catch(async (err) => {
+      await audit(null, "preview_failed", { traceId });
+      throw err;
     });
+    // Observe only. Direct previews do not run the folder retry policy.
+    const signals = scanDocumentSignals(preparedText);
+    const check = verifyDocumentExtraction(preparedText, signals, preview.items, preview);
+    await classification(null, {
+      traceId, source: preview.demo ? "demo" : "llm", attempt: "first",
+      original, items: preview.items, issues: check.issues,
+      evidence: {
+        hasEventSignal: signals.hasEventSignal, hasTrainSignal: signals.hasTrainSignal,
+        explicitRail: hasExplicitRailSignal(preparedText), hasHotelSignal: signals.hasHotelSignal,
+        flightPairs: signals.airportPairs.length, truncated: preview.truncated,
+      },
+    });
+    await audit(null, "selected", { traceId, attempt: "first", items: preview.items });
     const category = categoryForImportItems(preview.items);
     await transaction(async () => {
       for (const file of pendingFiles) {
-        folderDocuments.push(await addTripFile({ ...file, status: "kept", category }));
+        folderDocuments.push(await addTripFile({ ...file, traceId, status: "kept", category }));
       }
       if (pendingFiles.length === 0 && text) {
         folderDocuments.push(
           await addTripEmail({
-            text,
+            traceId, text,
             filename: filename || undefined,
             name: exporting ? filename || "WhatsApp export" : undefined,
             status: "kept",
             category,
           }),
         );
+      }
+      for (const doc of folderDocuments) {
+        await audit(doc.id, "review_offered", { primaryId: folderDocuments[0]?.id, items: preview.items });
       }
     });
     const primaryDocId = folderDocuments[0]?.id ?? null;

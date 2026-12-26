@@ -1,5 +1,6 @@
 "use client";
 
+import { RenderObservation } from "./RenderObservation";
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import { CITY_DAYS_MAX, type City, type ImportItem, type TripFolderDocument } from "@/lib/contract";
 import { cityLabel } from "@/lib/city-match";
@@ -539,6 +540,7 @@ export function ImportSheet({
             : "border-[var(--border)] bg-[var(--bg)]/40"
         }`}
       >
+        <RenderObservation surface="review" id={entry.docId} kind={item.kind} index={flatIdx} />
         <label className="flex items-start gap-2">
           <input
             type="checkbox"

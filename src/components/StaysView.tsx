@@ -1,5 +1,6 @@
 "use client";
 
+import { RenderObservation } from "./RenderObservation";
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { Stay } from "@/lib/contract";
@@ -78,6 +79,7 @@ export function StaysView() {
               .join(" · ");
             return (
               <div key={stay.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5">
+                <RenderObservation surface="stay" id={stay.id} />
                 <button
                   type="button"
                   onClick={() => {

@@ -1,3 +1,4 @@
+import { sql } from "../src/lib/db";
 import { describe, expect, it } from "vitest";
 import { GET as bootstrap } from "../src/app/api/bootstrap/route";
 import { POST as importPreview } from "../src/app/api/import/route";
@@ -30,6 +31,12 @@ describe("import photos", () => {
     expect(body.demo).toBe(true);
     expect(body.items.map((item) => item.kind)).toEqual(["hotel", "flight"]);
     expect(body.documents).toHaveLength(4);
+    const trail = await sql<{ trace_id: string; event: string }>("select * from document_audit order by seq");
+    expect(new Set(trail.map((row) => row.trace_id)).size).toBe(1);
+    expect(trail.map((row) => row.event)).toEqual([
+      "preview_started", "classified", "selected", ...Array(4).fill("uploaded"), ...Array(4).fill("review_offered"),
+    ]);
+    expect(JSON.stringify(trail)).not.toMatch(/Hyatt|booking-|jpg|HND|base64/);
     expect(body.documents.every((doc) => doc.status === "kept")).toBe(true);
   });
 
