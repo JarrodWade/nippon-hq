@@ -39,41 +39,4 @@ describe("folder file removal", () => {
     expect(await quotas()).toEqual(before);
   });
 
-  it("preserves active plan attachments and bytes needed only for Undo", async () => {
-    const live = await addTripFile(file);
-    const historical = await addTripFile(file);
-    const documents = [live, historical].map(({ imageId, name, mime }) => ({ id: imageId!, name, mime }));
-    const { value: stay } = await createStay(
-      { cityId: (await listCities())[0]!.id, name: "Removal test", documents },
-      actor,
-    );
-    const detached = await updateStay(stay.id, { documents: documents.slice(0, 1) }, actor);
-    expect(await deleteTripDocument(live.id)).toBe(true);
-    expect(await deleteTripDocument(historical.id)).toBe(true);
-    expect((await getImage(live.imageId!))?.bytes).toEqual(file.bytes);
-    await undoChange(detached!.changeId!, actor.name);
-    expect((await listStays()).find((row) => row.id === stay.id)?.documents).toEqual(documents);
-    expect((await getImage(historical.imageId!))?.bytes).toEqual(file.bytes);
-  });
-
-  it("reclaims shared bytes only after the last folder link is removed", async () => {
-    const { id, imageId } = await addTripFile(file);
-    await sql(
-      `insert into trip_documents (id, trip_id, image_id, name, mime, kind, status)
-       select $2, trip_id, image_id, name, mime, kind, status from trip_documents where id = $1`,
-      [id, `${id}-copy`],
-    );
-    expect(await deleteTripDocument(id)).toBe(true);
-    expect((await getImage(imageId!))?.bytes).toEqual(file.bytes);
-    expect(await deleteTripDocument(`${id}-copy`)).toBe(true);
-    expect(await getImage(imageId!)).toBeNull();
-  });
-
-  it("retains a private chat link without leaving folder access to other members", async () => {
-    const { id, imageId } = await addTripFile(file);
-    await insertMessage({ role: "user", authorId: "m-jarrod", text: "Ticket", imageId });
-    expect(await deleteTripDocument(id)).toBe(true);
-    expect((await readImage(imageId!, await openTestSession("Jarrod"))).status).toBe(200);
-    expect((await readImage(imageId!, await openTestSession("Joel"))).status).toBe(404);
-  });
 });

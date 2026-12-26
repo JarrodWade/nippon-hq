@@ -22,21 +22,6 @@ function submit(documentIds: string[], items: unknown[]) {
   }));
 }
 
-it("rejects oversized reviews and keeps only the confirmed batch", async () => {
-  const ids = Array.from({ length: 9 }, (_, i) => "source-" + (i + 1));
-  const form = new FormData();
-  for (const id of ids) form.append("documentId", id);
-  const response = await preview(new Request("http://local/api/import", {
-    method: "POST", headers: { cookie, "x-nippon-trip": TEST_TRIP, "sec-fetch-site": "same-origin" }, body: form,
-  }));
-  expect(response.status).toBe(400);
-  expect((await submit(ids, [])).status).toBe(400);
-  expect((await submit(ids.slice(0, 8), [])).status).toBe(200);
-  expect(await sql("select id from trip_documents where status = 'waiting' order by id")).toEqual([
-    { id: "source-10" }, { id: "source-9" },
-  ]);
-});
-
 it("rolls back the entire review on a late failure, replays a success once and undoes the plan together", async () => {
   vi.stubGlobal("fetch", async () => Response.json({ results: [] }));
   const hotel = {

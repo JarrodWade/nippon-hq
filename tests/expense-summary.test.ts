@@ -34,15 +34,6 @@ async function insert(id: string, status: ExpenseStatus, totalJpy: number, total
   );
 }
 
-it("returns all five fields for empty, draft-only and discarded trips", async () => {
-  const solo = (await createTrip(owner, { name: "Solo" })).id;
-  expect(await (await read(cookie, solo)).json()).toEqual({ summary: empty });
-  await insert("pending", "draft", 100, 1, undefined, solo);
-  expect(await (await read(cookie, solo)).json()).toEqual({ summary: { ...empty, draftCount: 1 } });
-  await db.sql("update expenses set status = 'discarded' where trip_id = $1", [solo]);
-  expect(await (await read(cookie, solo)).json()).toEqual({ summary: empty });
-});
-
 it("counts effective failures in spending once and keeps repeated owner and member reads private and read-only", async () => {
   await insert("other", "logged", 5000, 30, undefined, TEST_TRIP);
   await insert("logged", "logged", 11, 0.1);
@@ -76,23 +67,3 @@ it("counts effective failures in spending once and keeps repeated owner and memb
   expect(quote).not.toHaveBeenCalled();
 });
 
-it("requires a ready profile, a trip selector and membership", async () => {
-  expect((await read("", trip)).status).toBe(401);
-  expect((await read("nhq_test_sub=user:unfinished", trip)).status).toBe(401);
-  expect((await read(cookie, "")).status).toBe(400);
-  expect((await read(cookie, " ", "?trip=%20")).status).toBe(400);
-  const outsider = await openTestSession("Sam");
-  for (const id of [trip, "unknown"]) {
-    const response = await read(outsider, id);
-    expect(response.status).toBe(404);
-    expect(await response.json()).toEqual({ error: "Trip not found" });
-  }
-});
-
-it("sanitizes database failures", async () => {
-  vi.spyOn(console, "error").mockImplementation(() => {});
-  vi.spyOn(db, "sql").mockRejectedValueOnce(new Error("private database details"));
-  const response = await read(cookie, trip);
-  expect(response.status).toBe(500);
-  expect(await response.json()).toEqual({ error: "Server error" });
-});

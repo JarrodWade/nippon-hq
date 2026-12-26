@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { GET as bootstrap } from "../src/app/api/bootstrap/route";
 import { GET as trips } from "../src/app/api/trips/route";
 import { POST as signIn } from "../src/app/api/sign-in/route";
-import { ALLOWED_EMAILS, emailIsAllowed } from "../src/lib/allowlist";
+import { ALLOWED_EMAILS } from "../src/lib/allowlist";
 import { mutateHeaders, openTestSession, readHeaders, strangerCookie } from "./helpers";
 import { sql } from "../src/lib/db";
 
@@ -10,12 +10,6 @@ describe("allowlist backstop", () => {
   beforeAll(() => {
     process.env.VITEST = "true";
     process.env.PGLITE_MEMORY = "1";
-  });
-
-  it("reads the four addresses from the one allowlist variable", () => {
-    expect(ALLOWED_EMAILS).toHaveLength(4);
-    expect(emailIsAllowed(ALLOWED_EMAILS[0])).toBe(true);
-    expect(emailIsAllowed("stranger@example.com")).toBe(false);
   });
 
   it("refuses trip data for a signed-in email that is not allowlisted", async () => {

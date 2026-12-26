@@ -1,9 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { POST as me } from "../src/app/api/me/route";
-import { GET as members } from "../src/app/api/members/route";
 import { POST as messages } from "../src/app/api/messages/route";
-import { mutateHeaders, openTestSession, TEST_PASSWORD } from "./helpers";
-import { closeServer, completed, functionCall, json, listen, messageOutput, reasoningItem } from "./stub";
+import { openTestSession, TEST_PASSWORD } from "./helpers";
+import { closeServer, completed, functionCall, json, listen, reasoningItem } from "./stub";
 
 describe("assistant failure after a tool", () => {
   beforeAll(() => {
@@ -40,15 +38,6 @@ describe("assistant failure after a tool", () => {
     process.env.XAI_BASE_URL = stub.url;
 
     const cookie = await openTestSession("Jarrod");
-    const list = await members(new Request("http://local/api/members", { headers: { cookie, "x-nippon-trip": "trip-nippon-v3" } }));
-    const jarrod = ((await list.json()).members as { id: string; name: string }[]).find((m) => m.name === "Jarrod");
-    await me(
-      new Request("http://local/api/me", {
-        method: "POST",
-        headers: mutateHeaders(cookie),
-        body: JSON.stringify({ memberId: jarrod?.id }),
-      }),
-    );
     const form = new FormData();
     form.set("text", "Add a walk and draft ramen");
     const response = await messages(

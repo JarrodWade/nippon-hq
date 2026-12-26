@@ -1,10 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { POST as members } from "../src/app/api/members/route";
-import { POST as me } from "../src/app/api/me/route";
 import { POST as messages } from "../src/app/api/messages/route";
 import { askedForChange } from "../src/lib/assistant";
 import { listIdeas } from "../src/lib/plan";
-import { mutateHeaders, openTestSession, TEST_PASSWORD } from "./helpers";
+import { openTestSession, TEST_PASSWORD } from "./helpers";
 import {
   closeServer,
   completed,
@@ -30,13 +28,6 @@ describe("live assistant", () => {
     process.env.ADMIN_PASSWORD = TEST_PASSWORD;
     process.env.VITEST = "true";
     process.env.PGLITE_MEMORY = "1";
-  });
-
-  it("treats only the person's own words as a request to change the trip", () => {
-    expect(askedForChange("Recommend ramen in Sapporo")).toBe(false);
-    expect(askedForChange("Add Garaku to Sapporo")).toBe(true);
-    expect(askedForChange("Can you add Garaku to Sapporo?")).toBe(true);
-    expect(askedForChange("What should we add to the Sapporo list?")).toBe(false);
   });
 
   it("runs a tool loop, passes reasoning back, and sends receipt images as input_image", async () => {

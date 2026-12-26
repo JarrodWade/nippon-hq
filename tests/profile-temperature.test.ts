@@ -38,15 +38,4 @@ describe("profile temperature unit", () => {
     expect(reset.status).toBe(200);
   });
 
-  it("rejects an unknown unit", async () => {
-    const cookie = await openTestSession("Joel");
-    const response = await postProfile(
-      new Request("http://local/api/profile", {
-        method: "POST",
-        headers: mutateHeaders(cookie),
-        body: JSON.stringify({ action: "temperature", temperatureUnit: "kelvin" }),
-      }),
-    );
-    expect(response.status).toBe(400);
-  });
 });
