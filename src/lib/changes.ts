@@ -56,6 +56,11 @@ const IGNORED_IN_DIFF = new Set(["updated_by", "updated_at", "created_at"]);
 // Writers queue here, so change ids follow commit order and "restore to this point" has no gaps.
 const CHANGE_LOCK = 87231403;
 
+/** Within a transaction, lock plan writes before taking the folder lock. */
+export async function lockPlanChanges() {
+  await sql("select pg_advisory_xact_lock($1)", [CHANGE_LOCK]);
+}
+
 const NOUN: Record<Entity, string> = {
   trip: "trip",
   city: "city",
@@ -183,7 +188,7 @@ export async function change<R>(
   const parent = groupedWriter.getStore();
   if (parent) return { result: (await run(parent)).result, changeId: null };
   return transaction(async (q) => {
-    await q("select pg_advisory_xact_lock($1)", [CHANGE_LOCK]);
+    await lockPlanChanges();
     const writer = new ChangeWriter(q, actor);
     const { summary, result, undoes } = await run(writer);
     if (writer.rows.length === 0) return { result, changeId: null };
@@ -216,7 +221,7 @@ async function save(
 /** For things History should show but cannot take back, such as an expense already sent. */
 export async function logOnly(actor: Actor, kind: ChangeKind, summary: string): Promise<void> {
   await transaction(async (q) => {
-    await q("select pg_advisory_xact_lock($1)", [CHANGE_LOCK]);
+    await lockPlanChanges();
     await save(q, actor, kind, summary, []);
   });
 }

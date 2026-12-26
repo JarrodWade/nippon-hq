@@ -1,3 +1,4 @@
+import { lockPlanChanges } from "./changes";
 import type { TripDocument, TripFolderDocument } from "./contract";
 import { sql, transaction } from "./db";
 import { isDocumentCategory, type DocumentCategory } from "./document-category";
@@ -163,13 +164,25 @@ export async function updateTripDocument(
 }
 
 export async function deleteTripDocument(id: string): Promise<boolean> {
-  const rows = await sql<{ id: string }>(
-    `update trip_documents set deleted_at = now()
-     where id = $1 and trip_id = $2 and deleted_at is null
-     returning id`,
-    [id, currentTripId()],
-  );
-  return rows.length > 0;
+  return transaction(async () => {
+    await lockPlanChanges();
+    await lockFolder();
+    const [removed] = await sql<{ image_id: string | null }>(
+      `update trip_documents set deleted_at = now()
+       where id = $1 and trip_id = $2 and deleted_at is null
+       returning image_id`,
+      [id, currentTripId()],
+    );
+    if (!removed) return false;
+    if (removed.image_id) {
+      await sql(
+        `delete from images where id = $1 and trip_id = $2
+         and id in (select id from reclaimable_folder_images where id = $1)`,
+        [removed.image_id, currentTripId()],
+      );
+    }
+    return true;
+  });
 }
 
 export async function sourceDocumentsForImport(ids: string[]): Promise<{

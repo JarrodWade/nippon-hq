@@ -2,8 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { MESSAGE_TEXT_MAX, type ChatMessage } from "@/lib/contract";
-import { apiJson } from "./api";
-import { isTransientChatFailure, waitForChatReply, type ChatApiResult } from "./chat-wait";
+import { sendChatTurn } from "./chat-wait";
 import { requestRoundedLocation } from "./location";
 import { prepareReceiptPhoto } from "./photo";
 import { useTrip } from "./TripProvider";
@@ -24,7 +23,7 @@ export function ChatComposer({
 }: {
   placeholder?: string;
   waiting?: boolean;
-  onSendStart?: (draft: { text: string; imageUrl: string | null }) => void;
+  onSendStart?: (draft: { requestId: string; text: string; imageUrl: string | null }) => void;
   onAccepted?: (messages: ChatMessage[]) => void;
   onSent?: (messages: ChatMessage[]) => void;
   onSendFailed?: () => void;
@@ -35,6 +34,7 @@ export function ChatComposer({
   const [preparingPhoto, setPreparingPhoto] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const retry = useRef<{ id: string; text: string; photo: PhotoDraft | null } | null>(null);
   const busy = sending || waiting;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -94,7 +94,10 @@ export function ChatComposer({
     setError(null);
     setText("");
     if (textareaRef.current) textareaRef.current.style.height = "auto";
-    onSendStart?.({ text: trimmed, imageUrl: draftPhoto?.previewUrl ?? null });
+    const previous = retry.current;
+    const requestId = previous?.text === trimmed && previous.photo === draftPhoto ? previous.id : crypto.randomUUID();
+    retry.current = { id: requestId, text: trimmed, photo: draftPhoto };
+    onSendStart?.({ requestId, text: trimmed, imageUrl: draftPhoto?.previewUrl ?? null });
 
     try {
       const form = new FormData();
@@ -109,32 +112,13 @@ export function ChatComposer({
         // Chat still goes out when location is off. The assistant is told none was shared.
       }
 
-      let acceptedId: string | null = null;
-      try {
-        const res = await apiJson<ChatApiResult>("/api/messages", {
-          method: "POST",
-          body: form,
-        });
-        acceptedId = res.messages[0]?.id ?? null;
-        onAccepted?.(res.messages);
-        if (!res.pending && res.messages.some((message) => message.role === "assistant")) {
-          onSent?.(res.messages);
-          clearPhoto();
-          void refresh();
-          void refreshExpenses();
-          return;
-        }
-      } catch (err) {
-        if (!isTransientChatFailure(err)) throw err;
-      }
-
-      const waited = await waitForChatReply(acceptedId);
-      if (waited.pending) {
-        onAccepted?.(waited.messages);
-        return;
-      }
+      const waited = await sendChatTurn(form, requestId, (messages) => {
+        retry.current = null;
+        clearPhoto();
+        onAccepted?.(messages);
+      });
+      if (waited.pending) setError("Message sent. Check chat for the reply before sending again.");
       onSent?.(waited.messages);
-      clearPhoto();
       void refresh();
       void refreshExpenses();
     } catch (err) {

@@ -1,3 +1,4 @@
+import { runTurnWrite } from "./chat-turn";
 import {
   flightCreateSchema,
   flightPatchSchema,
@@ -959,6 +960,7 @@ function systemPrompt(
 }
 
 export async function assistantTurn(input: {
+  requestId: string;
   text: string;
   me: string;
   members: string[];
@@ -970,13 +972,13 @@ export async function assistantTurn(input: {
   here?: { latitude: number; longitude: number } | null;
 }): Promise<{ text: string; expenseId: string | null; actions: ChatAction[]; isDemo: boolean }> {
   if (!llmConfigured()) {
-    const demo = await demoReply({
+    const demo = await runTurnWrite(input.requestId, () => demoReply({
       text: input.text,
       me: input.me,
       members: input.members,
       hasPhoto: Boolean(input.imageId),
       timeZone: input.timeZone,
-    });
+    }));
     return { ...demo, isDemo: true };
   }
 
@@ -1053,7 +1055,11 @@ export async function assistantTurn(input: {
               error: "Web search already ran this turn. Ask the person before changing the trip.",
             };
           } else {
-            const ran = await runTool(call.name, parsed, input.me, input.members, input.timeZone);
+            const run = () => runTool(call.name, parsed, input.me, input.members, input.timeZone);
+            const memory = call.name === "remember_group_fact";
+            const ran = WRITE_TOOLS.has(call.name) || memory
+              ? await runTurnWrite(input.requestId, run, memory)
+              : await run();
             toolResult = ran.result;
             if (ran.action) actions.push(ran.action);
             if (ran.expenseId) expenseId = ran.expenseId;
@@ -1072,7 +1078,9 @@ export async function assistantTurn(input: {
     };
   } catch {
     return {
-      text: "The assistant couldn't reach Grok. Try again in a moment.",
+      text: actions.length || expenseId
+        ? "The assistant couldn't reach Grok. Changes were saved. Check the trip and Expenses before continuing."
+        : "The assistant couldn't reach Grok. Try again in a moment.",
       expenseId,
       actions,
       isDemo: false,

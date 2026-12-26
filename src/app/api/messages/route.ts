@@ -1,3 +1,5 @@
+import { transaction } from "@/lib/db";
+import { newId } from "@/lib/ids";
 import { after } from "next/server";
 import { listTripMemory } from "@/lib/chat-memory";
 import { finishAssistantReply } from "@/lib/chat-reply";
@@ -9,7 +11,8 @@ import {
   chatReplyPending,
   hasArchiveMessages,
   insertMessage,
-  latestMessage,
+  failChatTurn,
+  turnMessages,
   listArchiveMessages,
   listMembers,
   listMessages,
@@ -20,12 +23,15 @@ import { currentTrip, runWithTrip } from "@/lib/trip-context";
 /** Assistant turns can take a while; keep the invocation alive after the POST returns. */
 export const maxDuration = 300;
 
-async function chatPayload(afterId: string | null) {
-  const messages = await listMessages(afterId);
-  const latest = afterId ? await latestMessage() : (messages[messages.length - 1] ?? null);
+async function chatPayload(afterId: string | null, requestId: string | null) {
+  await failChatTurn();
+  const messages = requestId ? await turnMessages(requestId) : await listMessages(afterId);
+  const pending = requestId
+    ? messages.some((message) => message.turnStatus === "pending")
+    : await chatReplyPending();
   return {
     messages,
-    pending: chatReplyPending(latest),
+    pending,
     memory: await listTripMemory(),
     hasArchive: await hasArchiveMessages(),
   };
@@ -43,7 +49,7 @@ export async function GET(request: Request) {
         hasArchive: await hasArchiveMessages(),
       });
     }
-    return json(await chatPayload(url.searchParams.get("after")));
+    return json(await chatPayload(url.searchParams.get("after"), url.searchParams.get("requestId")));
   });
 }
 
@@ -58,14 +64,15 @@ export async function POST(request: Request) {
       return error("Keep tracker tokens out of chat. Connect your tracker in Expenses.", 400);
     }
     const file = form.get("image");
-    let imageId: string | null = null;
+    const requestId = String(form.get("requestId") ?? newId());
+    if (!/^[a-zA-Z0-9_-]{1,100}$/.test(requestId)) return error("Invalid request ID", 400);
+    let bytes: Buffer | null = null;
     let imageMime: string | null = null;
     if (file instanceof File && file.size > 0) {
-      const bytes = Buffer.from(await file.arrayBuffer());
+      bytes = Buffer.from(await file.arrayBuffer());
       imageMime = assertImage(bytes);
-      imageId = await saveImage(imageMime, bytes);
     }
-    if (!text && !imageId) return error("Message is empty", 400);
+    if (!text && !bytes) return error("Message is empty", 400);
     const timeZone = resolveTimeZone(String(form.get("timeZone") ?? ""));
     const lat = form.get("latitude");
     const lon = form.get("longitude");
@@ -75,14 +82,20 @@ export async function POST(request: Request) {
         : null;
     const here = hereParsed?.success ? hereParsed.data : null;
 
-    const user = await insertMessage({
-      authorId: session.member.id,
-      role: "user",
-      text,
-      imageId,
-    });
+    const member = session.member;
     const members = (await listMembers()).map((m) => m.name);
+    const accepted = await transaction(async (q) => {
+      // Serialize concurrent retries before saving a photo or scheduling work.
+      await q("select pg_advisory_xact_lock(24, hashtext($1))", [requestId]);
+      if ((await turnMessages(requestId)).length) return null;
+      const imageId = imageMime && bytes ? await saveImage(imageMime, bytes) : null;
+      const user = await insertMessage({ requestId, authorId: member.id, role: "user", text, imageId });
+      return { user, imageId };
+    });
+    if (!accepted) return json(await chatPayload(null, requestId));
+    const { user, imageId } = accepted;
     const turn = {
+      requestId,
       text,
       me: session.member.name,
       members,
@@ -96,20 +109,15 @@ export async function POST(request: Request) {
 
     // Tests call this handler directly, so they still wait for the stored reply.
     if (process.env.VITEST === "true") {
-      const assistant = await finishAssistantReply(turn);
-      return json({
-        messages: [user, assistant],
-        pending: false,
-        memory: await listTripMemory(),
-        hasArchive: await hasArchiveMessages(),
-      });
+      await finishAssistantReply(turn);
+      return json(await chatPayload(null, requestId));
     }
 
     const scope = currentTrip();
-    const work = runWithTrip(scope, () => finishAssistantReply(turn)).then(
-      () => undefined,
-      () => undefined,
-    );
+    const work = runWithTrip(scope, () => finishAssistantReply(turn)).catch(() => {
+      // Database unavailable while recording failure. Reads enforce the deadline.
+      console.error("Chat turn could not record completion");
+    });
     try {
       after(() => work);
     } catch {

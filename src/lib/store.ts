@@ -8,7 +8,7 @@ import { listTripMembers } from "./trips";
 
 const WELCOME = "Welcome to Nippon HQ. Ask about a city, add an activity, or send a receipt when you have one.";
 
-const MESSAGE_SELECT = `select m.id, m.author_id, mem.name as author_name, mem.photo_mime as author_photo_mime, m.role, m.text, m.image_id, m.expense_id, m.actions, m.is_demo, m.created_at::text
+const MESSAGE_SELECT = `select m.id, m.request_id, m.turn_status, m.tool_results, m.author_id, mem.name as author_name, mem.photo_mime as author_photo_mime, m.role, m.text, m.image_id, m.expense_id, m.actions, m.is_demo, m.created_at::text
          from chat_messages m
          left join users mem on mem.id = m.author_id`;
 
@@ -74,6 +74,9 @@ export async function getImage(
 }
 
 type MessageRow = {
+  request_id: string | null;
+  turn_status: ChatMessage["turnStatus"] | null;
+  tool_results: { actions: ChatAction[]; expenseId?: string | null }[];
   id: string;
   author_id: string | null;
   author_name: string | null;
@@ -88,9 +91,19 @@ type MessageRow = {
 };
 
 function mapMessage(row: MessageRow): ChatMessage {
+  const failed = row.turn_status === "failed";
   const actions = typeof row.actions === "string" ? (JSON.parse(row.actions) as ChatAction[]) : row.actions;
   return {
     id: row.id,
+    requestId: row.request_id ?? undefined,
+    turnStatus: row.turn_status ?? undefined,
+    replyFailure: failed
+      ? row.tool_results.length
+        ? "Reply interrupted. Changes were saved. Check the trip and Expenses before asking for anything else."
+        : row.request_id
+          ? "Reply interrupted before any changes were saved. You can send again."
+          : "Reply interrupted. Check the trip and Expenses before sending again."
+      : undefined,
     author:
       row.author_id && row.author_name
         ? {
@@ -102,8 +115,8 @@ function mapMessage(row: MessageRow): ChatMessage {
     role: row.role,
     text: row.text,
     imageUrl: row.image_id ? `/api/images/${row.image_id}` : null,
-    expenseId: row.expense_id,
-    actions: actions ?? [],
+    expenseId: failed ? row.tool_results.find((r) => r.expenseId)?.expenseId ?? null : row.expense_id,
+    actions: failed ? row.tool_results.flatMap((r) => r.actions) : actions ?? [],
     isDemo: row.is_demo,
     createdAt: new Date(row.created_at).toISOString(),
   };
@@ -117,7 +130,7 @@ export async function listMessages(after?: string | null): Promise<ChatMessage[]
     ? await sql<MessageRow>(
         `${MESSAGE_SELECT}
          where m.trip_id = $2 and m.thread_user_id = $3
-           and m.created_at > (select created_at from chat_messages where id = $1 and trip_id = $2 and thread_user_id = $3)
+           and greatest(m.created_at, m.failed_at) > (select created_at from chat_messages where id = $1 and trip_id = $2 and thread_user_id = $3)
          order by m.created_at, m.id`,
         [after, tripId, userId],
       )
@@ -190,11 +203,35 @@ export async function imageVisibleTo(imageId: string, tripId: string, userId: st
   return chat.some((row) => row.thread_user_id === null || row.thread_user_id === userId);
 }
 
-export function chatReplyPending(latest: ChatMessage | null): boolean {
-  return latest?.role === "user";
+export async function failChatTurn(requestId?: string) {
+  await sql(
+    `update chat_messages set turn_status = 'failed', failed_at = clock_timestamp()
+     where trip_id = $1 and thread_user_id = $2 and turn_status = 'pending'
+       and (request_id = $3 or reply_deadline <= clock_timestamp())`,
+    [currentTripId(), currentUser().id, requestId ?? null],
+  );
+}
+
+export async function chatReplyPending() {
+  const rows = await sql(
+    `select 1 from chat_messages where trip_id = $1 and thread_user_id = $2
+     and turn_status = 'pending' limit 1`,
+    [currentTripId(), currentUser().id],
+  );
+  return rows.length > 0;
+}
+
+export async function turnMessages(requestId: string) {
+  const rows = await sql<MessageRow>(
+    `${MESSAGE_SELECT} where m.trip_id = $1 and m.thread_user_id = $2 and m.request_id = $3
+     order by m.created_at, m.id`,
+    [currentTripId(), currentUser().id, requestId],
+  );
+  return rows.map(mapMessage);
 }
 
 export async function insertMessage(input: {
+  requestId?: string;
   authorId: string | null;
   role: "user" | "assistant";
   text: string;
@@ -205,8 +242,11 @@ export async function insertMessage(input: {
 }): Promise<ChatMessage> {
   const id = newId();
   await sql(
-    `insert into chat_messages (id, trip_id, thread_user_id, author_id, role, text, image_id, expense_id, actions, is_demo)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10)`,
+    `insert into chat_messages (id, trip_id, thread_user_id, author_id, role, text, image_id, expense_id, actions, is_demo,
+      request_id, turn_status, reply_deadline)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,
+       case when $11::text is not null and $5 = 'user' then 'pending' end,
+       case when $11::text is not null and $5 = 'user' then clock_timestamp() + interval '180 seconds' end)`,
     [
       id,
       currentTripId(),
@@ -218,6 +258,7 @@ export async function insertMessage(input: {
       input.expenseId ?? null,
       JSON.stringify(input.actions ?? []),
       input.isDemo ?? false,
+      input.requestId ?? null,
     ],
   );
   const rows = await sql<MessageRow>(
