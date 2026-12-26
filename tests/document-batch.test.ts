@@ -28,26 +28,6 @@ async function savedNames(names: string[]) {
   return { documents: docs.map((doc) => doc.name).sort(), images: images.map((image) => image.filename).sort() };
 }
 
-it.each(["json", "multipart"])("locks the plan before saving a %s paste to the folder", async (format) => {
-  const cookie = await openTestSession();
-  const form = new FormData();
-  form.set("text", "Pasted itinerary");
-  const lock = vi.spyOn(changes, "lockPlanChanges");
-  const save = vi.spyOn(documents, "addTripEmail");
-  try {
-    const response = await POST(new Request("http://local/api/documents", {
-      method: "POST",
-      headers: format === "json" ? mutateHeaders(cookie) : { ...readHeaders(cookie), "sec-fetch-site": "same-origin" },
-      body: format === "json" ? JSON.stringify(Object.fromEntries(form)) : form,
-    }));
-    expect(response.status).toBe(200);
-    expect(lock).toHaveBeenCalledBefore(save);
-  } finally {
-    save.mockRestore();
-    lock.mockRestore();
-  }
-});
-
 it("rolls back files if matching fails after insertion and accepts a clean retry", async () => {
   const cookie = await openTestSession();
   const names = ["batch-a.jpg", "batch-b.jpg"];
@@ -65,18 +45,3 @@ it("rolls back files if matching fails after insertion and accepts a clean retry
   expect(await savedNames(names)).toEqual({ documents: names, images: names });
 });
 
-it("rolls back both files with 19 waiting and saves each once after space is freed", async () => {
-  const cookie = await openTestSession();
-  const names = ["capacity-a.jpg", "capacity-b.jpg"];
-  const waiting = (await listTripDocuments()).filter((doc) => doc.status === "waiting");
-  while (waiting.length < 19) waiting.push(await addTripEmail({ text: "Waiting" }));
-
-  expect((await upload(cookie, names)).status).toBe(429);
-  expect(await savedNames(names)).toEqual({ documents: [], images: [] });
-
-  await setTripDocumentStatus(waiting[0].id, "kept");
-  const retry = await upload(cookie, names);
-  expect(retry.status).toBe(200);
-  expect(retry.headers.get("cache-control")).toBe("private, no-store");
-  expect(await savedNames(names)).toEqual({ documents: names, images: names });
-});

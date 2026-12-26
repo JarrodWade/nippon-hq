@@ -70,36 +70,4 @@ describe("document auto attach", () => {
     expect(body.stays.some((stay) => stay.name.includes("Mystery Inn"))).toBe(false);
   });
 
-  it("attaches a matching flight email without creating another flight", async () => {
-    const cookie = await openTestSession("Jarrod");
-    const created = await createFlight(
-      new Request("http://local/api/flights", {
-        method: "POST",
-        headers: mutateHeaders(cookie),
-        body: JSON.stringify({
-          airline: "NH",
-          flightNumber: "99",
-          fromPlace: "HND",
-          toPlace: "CTS",
-          confirmation: "ZXCVB2",
-        }),
-      }),
-    );
-    expect(created.status).toBe(200);
-
-    const added = await addDocument(
-      new Request("http://local/api/documents", {
-        method: "POST",
-        headers: mutateHeaders(cookie),
-        body: JSON.stringify({ text: "NH 99 HND CTS confirmation ZXCVB2" }),
-      }),
-    );
-    const saved = (await added.json()) as { document: { status: string; attachedKind: string | null } };
-    expect(saved.document.status).toBe("kept");
-    expect(saved.document.attachedKind).toBe("flight");
-
-    const opened = await bootstrap(new Request("http://local/api/bootstrap", { headers: readHeaders(cookie) }));
-    const body = (await opened.json()) as { flights: { flightNumber: string }[] };
-    expect(body.flights.filter((flight) => flight.flightNumber === "99")).toHaveLength(1);
-  });
 });

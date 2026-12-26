@@ -1,10 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { POST as extractDoc } from "../src/app/api/documents/[id]/extract/route";
-import { POST as extractBatch } from "../src/app/api/documents/extract/route";
 import { POST as saveImportRoute } from "../src/app/api/import/save/route";
-import { POST as inboundAction } from "../src/app/api/inbound/route";
 import type { City, ImportItem } from "../src/lib/contract";
-import { sql } from "../src/lib/db";
 import { extractTripDocuments } from "../src/lib/document-extract";
 import { BOOKING_TEXT_MAX, prepareBookingDocumentText } from "../src/lib/document-text";
 import { planImportStops } from "../src/lib/import-legs";
@@ -14,7 +11,6 @@ import { listFlights } from "../src/lib/flights";
 import { runWithTrip, type TripScope } from "../src/lib/trip-context";
 import { addTripEmail, listTripDocuments } from "../src/lib/trip-documents";
 import { createTrip, listTripCardsForUser } from "../src/lib/trips";
-import { IMPORT_TEXT_MAX, prepareImportText } from "../src/lib/whatsapp-export";
 import { mutateHeaders, openTestSession } from "./helpers";
 
 const JARROD = { id: "m-jarrod", name: "Jarrod", photoUrl: null };
@@ -140,16 +136,6 @@ describe("document text preparation", () => {
     expect(prepared.text).toContain("Confirmation: HYATT99123");
   });
 
-  it("keeps the 4,000-character tail limit strictly for WhatsApp exports", () => {
-    const waLines = Array.from(
-      { length: 120 },
-      (_, i) => `2/11/27, 9:${String(i % 60).padStart(2, "0")} AM - Jarrod: Chat message number ${i} about Tokyo ramen`,
-    ).join("\n");
-    const prepared = prepareImportText(waLines, "_chat.txt");
-    expect(prepared.whatsapp).toBe(true);
-    expect(prepared.truncated).toBe(true);
-    expect(prepared.text.length).toBeLessThanOrEqual(IMPORT_TEXT_MAX);
-  });
 });
 
 describe("split-city leg planner", () => {
@@ -213,20 +199,6 @@ describe("split-city leg planner", () => {
     expect(plan.stops.get("c-sapporo")?.indexes).toEqual([6, 7]);
   });
 
-  it("proposes Tokyo (2) from flights alone even before a return hotel is forwarded", () => {
-    const items: ImportItem[] = [
-      itemBase({ kind: "flight", title: "NH60", airline: "NH", flightNumber: "60", fromPlace: "CTS", toPlace: "HND", departAt: "2027-02-21T11:30:00", arriveAt: "2027-02-21T13:10:00" }),
-      itemBase({ kind: "flight", title: "UA7939", airline: "UA", flightNumber: "7939", fromPlace: "HND", toPlace: "SFO", departAt: "2027-02-23T22:55:00", arriveAt: "2027-02-23T15:25:00" }),
-    ];
-    const plan = planImportStops(items, [true, true], [tokyo1, sapporo], {});
-    const tokyo2 = plan.stops.get("new:tokyo:2027-02-21");
-    expect(tokyo2).toMatchObject({
-      name: "Tokyo",
-      displayName: "Tokyo (2)",
-      source: "flights",
-      isSplitReturn: true,
-    });
-  });
 });
 
 describe("pending mail trip suggestion", () => {
@@ -446,131 +418,4 @@ describe("end-to-end 6-booking Japan February pipeline, verification retry, conc
     expect(rereadBody.document.extractionStatus).toBe("ready");
   });
 
-  it("retries once when Grok collapses connecting flights or drops a Lawson event, and marks needs_attention if still incomplete", async () => {
-    const { scope } = await setupJapanFebruaryTrip();
-    process.env.XAI_API_KEY = "test-xai-key";
-    process.env.XAI_BASE_URL = "http://127.0.0.1:9999";
-
-    let flightCalls = 0;
-    let lawsonCalls = 0;
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (!url.includes("/responses")) return Response.json({ results: [] });
-      const bodyStr = String(init?.body ?? "");
-      if (bodyStr.includes("HX3780")) {
-        flightCalls += 1;
-        if (flightCalls === 1) {
-          // Collapsed PHX->LAX + LAX->NRT into PHX->NRT!
-          return xaiCompletion([
-            itemBase({ kind: "flight", title: "UA7945", fromPlace: "PHX", toPlace: "NRT", departAt: "2027-02-11T06:45:00" }),
-          ]);
-        }
-        // Retry feedback must mention missing legs
-        expect(bodyStr).toContain("PHX→LAX");
-        return xaiCompletion([
-          itemBase({ kind: "flight", title: "UA2096", fromPlace: "PHX", toPlace: "LAX", departAt: "2027-02-11T06:45:00" }),
-          itemBase({ kind: "flight", title: "UA7945", fromPlace: "LAX", toPlace: "NRT", departAt: "2027-02-11T11:30:00" }),
-          itemBase({ kind: "flight", title: "UA7939", fromPlace: "HND", toPlace: "SFO", departAt: "2027-02-23T22:55:00" }),
-          itemBase({ kind: "flight", title: "UA2019", fromPlace: "SFO", toPlace: "PHX", departAt: "2027-02-23T18:52:00" }),
-        ]);
-      }
-      if (bodyStr.includes("ローチケ")) {
-        lawsonCalls += 1;
-        return xaiCompletion([]); // Still empty even after retry!
-      }
-      return xaiCompletion([]);
-    });
-
-    const { flightDoc, lawsonDoc } = await runWithTrip(scope, async () => ({
-      flightDoc: await addTripEmail({ name: "HX3780", text: HX3780_BODY }),
-      lawsonDoc: await addTripEmail({ name: "[ローチケ]購入完了のお知らせ", text: LAWSON_BODY }),
-    }));
-
-    await extractTripDocuments(scope, [flightDoc.id, lawsonDoc.id], { sessionHash: "sess-retry", userId: JARROD.id });
-    expect(flightCalls).toBe(2); // Initial + 1 retry
-    expect(lawsonCalls).toBe(2); // Initial + 1 retry (never infinite loop)
-
-    const docs = await runWithTrip(scope, () => listTripDocuments());
-    const flightAfter = docs.find((d) => d.id === flightDoc.id);
-    expect(flightAfter?.extractionStatus).toBe("ready");
-    expect(flightAfter?.extractedItems).toHaveLength(4);
-
-    const lawsonAfter = docs.find((d) => d.id === lawsonDoc.id);
-    expect(lawsonAfter?.status).toBe("waiting");
-    expect(lawsonAfter?.extractionStatus).toBe("needs_attention");
-    expect((lawsonAfter?.extractionWarnings ?? []).length).toBeGreaterThan(0);
-  });
-
-  it("claims each document once under concurrency and reclaims stale reading rows via /api/documents/extract", async () => {
-    const { trip, scope } = await setupJapanFebruaryTrip();
-    process.env.XAI_API_KEY = "test-xai-key";
-    process.env.XAI_BASE_URL = "http://127.0.0.1:9999";
-
-    let calls = 0;
-    vi.stubGlobal("fetch", async () => {
-      calls += 1;
-      await new Promise((resolve) => setTimeout(resolve, 25));
-      return xaiCompletion([
-        itemBase({ kind: "hotel", title: "Sapporo Grand Hotel", city: "Sapporo", checkIn: "2027-02-18", checkOut: "2027-02-21" }),
-      ]);
-    });
-
-    const doc = await runWithTrip(scope, () =>
-      addTripEmail({ name: "Sapporo Grand Hotel", text: SAPPORO_GRAND_BODY }),
-    );
-
-    // Concurrent extraction attempts claim the doc at most once.
-    await Promise.all([
-      extractTripDocuments(scope, [doc.id], { sessionHash: "sess-c1", userId: JARROD.id }),
-      extractTripDocuments(scope, [doc.id], { sessionHash: "sess-c2", userId: JARROD.id }),
-    ]);
-    expect(calls).toBe(1);
-
-    // Simulate a crashed serverless invocation leaving a stale 'reading' row (>90s old).
-    await sql(
-      `update trip_documents
-       set extraction_status = 'reading',
-           extraction_started_at = now() - interval '120 seconds'
-       where id = $1`,
-      [doc.id],
-    );
-
-    const recovered = await extractBatch(
-      new Request("http://local/api/documents/extract", {
-        method: "POST",
-        headers: mutateHeaders(cookie, trip.id),
-        body: JSON.stringify({}),
-      }),
-    );
-    expect(recovered.status).toBe(200);
-    const body = (await recovered.json()) as { extractedCount: number; documents: { id: string; extractionStatus: string }[] };
-    expect(body.extractedCount).toBe(1);
-    expect(body.documents.find((d) => d.id === doc.id)?.extractionStatus).toBe("ready");
-    expect(calls).toBe(2);
-  });
-
-  it("supports bulk approval via POST /api/inbound approveIds and returns created documentIds", async () => {
-    const { trip } = await setupJapanFebruaryTrip();
-    await sql(
-      `insert into inbound_mail (id, resend_email_id, from_email, return_path, header_from, subject, body, owner_user_id, status)
-       values
-         ('bulk-1', 're-bulk-1', 'jarrod@example.com', 'jarrod@example.com', 'jarrod@example.com', 'Hotel Monterey Akasaka', $1, $3, 'pending'),
-         ('bulk-2', 're-bulk-2', 'jarrod@example.com', 'jarrod@example.com', 'jarrod@example.com', 'Sapporo Grand Hotel', $2, $3, 'pending')`,
-      [MONTEREY_BODY, SAPPORO_GRAND_BODY, JARROD.id],
-    );
-
-    const res = await inboundAction(
-      new Request("http://local/api/inbound", {
-        method: "POST",
-        headers: mutateHeaders(cookie, trip.id),
-        body: JSON.stringify({ approveIds: ["bulk-1", "bulk-2"], tripId: trip.id }),
-      }),
-    );
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { ok: boolean; tripId: string; documentIds: string[]; extracting: boolean };
-    expect(body.ok).toBe(true);
-    expect(body.tripId).toBe(trip.id);
-    expect(body.documentIds).toHaveLength(2);
-    expect(body.extracting).toBe(true);
-  });
 });

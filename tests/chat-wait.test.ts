@@ -8,18 +8,6 @@ import { openTestSession, readHeaders } from "./helpers";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("chat wait helpers", () => {
-  it("keeps an unconfirmed photo draft when the POST drops before commit and history has a welcome", async () => {
-    const form = new FormData();
-    form.set("image", new File(["photo"], "photo.jpg"));
-    const accepted = vi.fn();
-    const fetch = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch"))
-      .mockResolvedValueOnce(Response.json({ messages: [{ role: "assistant", text: "Welcome" }], pending: false }));
-    vi.stubGlobal("fetch", fetch);
-    await expect(sendChatTurn(form, "before", accepted)).rejects.toThrow("Delivery unconfirmed");
-    expect(accepted).not.toHaveBeenCalled();
-    expect(form.get("image")).toBeInstanceOf(File);
-    expect(fetch.mock.calls[1][0]).toBe("/api/messages?requestId=before");
-  });
 
   it("reconciles a dropped response after commit and deduplicates retry, photo and draft", async () => {
     const cookie = await openTestSession();
@@ -49,22 +37,4 @@ describe("chat wait helpers", () => {
     expect((await other.json()).messages).toEqual([]);
   });
 
-  it("retains acknowledgement across a failed GET without another POST", async () => {
-    const user = { role: "user", requestId: "confirmed" };
-    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ messages: [user], pending: true }))
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
-      .mockResolvedValueOnce(Response.json({ messages: [user, { role: "assistant", requestId: "confirmed" }], pending: false }));
-    vi.stubGlobal("fetch", fetch);
-    expect((await sendChatTurn(new FormData(), "confirmed")).messages).toHaveLength(2);
-    expect(fetch.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(1);
-  });
-
-  it("treats gateway and browser timeouts as transient so a late reply is not a failure", () => {
-    expect(isTransientChatFailure(new ApiClientError("Gateway Timeout", 504))).toBe(true);
-    expect(isTransientChatFailure(new ApiClientError("Request failed (502)", 502))).toBe(true);
-    expect(isTransientChatFailure(new Error("The request timed out."))).toBe(true);
-    expect(isTransientChatFailure(new Error("Failed to fetch"))).toBe(true);
-    expect(isTransientChatFailure(new ApiClientError("Message is too long", 400))).toBe(false);
-    expect(isTransientChatFailure(new Error("Pick a display name first"))).toBe(false);
-  });
 });

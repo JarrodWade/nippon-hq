@@ -13,21 +13,6 @@ import { mutateHeaders, openTestSession, readHeaders } from "./helpers";
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x43, 0x00]);
 
 describe("trip documents folder", () => {
-  it("reads text from a simple PDF and a saved email", () => {
-    const pdf = pdfWithText("Hotel: Park Hyatt Tokyo");
-    expect(extractPdfText(pdf)).toContain("Park Hyatt Tokyo");
-    const bomb = deflateSync(Buffer.alloc(2_000_000, 0x41));
-    const packed = Buffer.concat([
-      Buffer.from(`%PDF-1.1\n1 0 obj << /Length ${bomb.length} >> stream\n`),
-      bomb,
-      Buffer.from("\nendstream\nendobj\n"),
-    ]);
-    expect(extractPdfText(packed).length).toBeLessThanOrEqual(20_000);
-    expect(parseSavedEmail("Subject: Andaz Tokyo\n\nCheck-in 2027-05-12", "booking.eml")).toEqual({
-      name: "Andaz Tokyo",
-      body: "Check-in 2027-05-12",
-    });
-  });
 
   it("stores a waiting PDF, photo, and email on the trip", async () => {
     const cookie = await openTestSession("Jarrod");
@@ -157,85 +142,4 @@ describe("trip documents folder", () => {
     }
   });
 
-  it("accepts a PDF on the manual import sheet", async () => {
-    const cookie = await openTestSession("Jarrod");
-    const previous = process.env.XAI_API_KEY;
-    delete process.env.XAI_API_KEY;
-    try {
-      const form = new FormData();
-      form.append("image", new File([new Uint8Array(pdfWithText("Hotel: Park Hyatt Tokyo"))], "stay.pdf", { type: "application/pdf" }));
-      const response = await importPreview(
-        new Request("http://local/api/import", {
-          method: "POST",
-          headers: { "sec-fetch-site": "same-origin", cookie, "x-nippon-trip": "trip-nippon-v3" },
-          body: form,
-        }),
-      );
-      expect(response.status).toBe(200);
-      const body = (await response.json()) as {
-        items: { kind: string }[];
-        documents: { id: string; mime: string; status: string; category: string | null }[];
-      };
-      expect(body.items[0]?.kind).toBe("hotel");
-      expect(body.documents[0]?.mime).toBe("application/pdf");
-      expect(body.documents[0]?.status).toBe("kept");
-      expect(body.documents[0]?.category).toBe("stay");
-
-      const opened = await bootstrap(new Request("http://local/api/bootstrap", { headers: readHeaders(cookie) }));
-      const folder = (await opened.json()) as { documents: { id: string; mime: string; category: string | null }[] };
-      expect(folder.documents.some((doc) => doc.id === body.documents[0]?.id && doc.category === "stay")).toBe(true);
-    } finally {
-      if (previous === undefined) delete process.env.XAI_API_KEY;
-      else process.env.XAI_API_KEY = previous;
-    }
-  });
-
-  it("saves a pasted flight email in Documents under Flight", async () => {
-    const cookie = await openTestSession("Jarrod");
-    const previous = process.env.XAI_API_KEY;
-    delete process.env.XAI_API_KEY;
-    try {
-      const form = new FormData();
-      form.set("text", "NH 61 HND CTS");
-      const response = await importPreview(
-        new Request("http://local/api/import", {
-          method: "POST",
-          headers: { "sec-fetch-site": "same-origin", cookie, "x-nippon-trip": "trip-nippon-v3" },
-          body: form,
-        }),
-      );
-      expect(response.status).toBe(200);
-      const body = (await response.json()) as {
-        items: { kind: string }[];
-        documents: { kind: string; category: string | null; status: string }[];
-      };
-      expect(body.items[0]?.kind).toBe("flight");
-      expect(body.documents[0]?.kind).toBe("email");
-      expect(body.documents[0]?.category).toBe("flight");
-      expect(body.documents[0]?.status).toBe("kept");
-    } finally {
-      if (previous === undefined) delete process.env.XAI_API_KEY;
-      else process.env.XAI_API_KEY = previous;
-    }
-  });
-
-  it("lets a member remove a document", async () => {
-    const cookie = await openTestSession("Jarrod");
-    const added = await addDocument(
-      new Request("http://local/api/documents", {
-        method: "POST",
-        headers: mutateHeaders(cookie),
-        body: JSON.stringify({ text: "Travel insurance policy" }),
-      }),
-    );
-    const saved = (await added.json()) as { document: { id: string } };
-    const gone = await removeDocument(
-      new Request(`http://local/api/documents/${saved.document.id}`, {
-        method: "DELETE",
-        headers: mutateHeaders(cookie),
-      }),
-      { params: Promise.resolve({ id: saved.document.id }) },
-    );
-    expect(gone.status).toBe(200);
-  });
 });

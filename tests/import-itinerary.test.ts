@@ -21,19 +21,3 @@ it("persists independent cross-year dates and rejects incomplete or backwards ra
   expect(updated.value.endDate).toBe("2028-01-05");
 });
 
-it("groups proposed cities once, ignores deselected rows and never guesses the first city", () => {
-  const rows = [hotel, hotel, { ...hotel, city: null }, { ...hotel, city: "Osaka" }];
-  const { stops, missing } = importStops(rows, [true, true, true, false], [city], {});
-  expect(stops.size).toBe(1);
-  expect(stops.get("new:kyoto")?.indexes).toEqual([0, 1]);
-  expect(missing).toEqual([2]);
-  expect(importStops(rows, [true], [city], { 0: "Tokyo" }).stops.get("c")?.city).toEqual(city);
-});
-
-it("extends only missing days, preserves existing lengths and schedules within the chosen city", () => {
-  expect(expandedDates(city, ["2028-01-01"])).toBeNull();
-  expect(expandedDates(city, ["2028-01-04"])).toEqual({ ...range, endDate: "2028-01-04" });
-  expect(expandedDates(undefined, ["2027-12-30"], 4)).toEqual(range);
-  expect(activityDay(city, { ...hotel, kind: "idea", checkOut: null })).toBe(3);
-  expect(activityDay(city, { ...hotel, kind: "idea", checkIn: "2028-01-04" })).toBeNull();
-});

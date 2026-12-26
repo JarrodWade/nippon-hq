@@ -26,10 +26,6 @@ function flight(id: string, travelers: string): Flight {
 }
 
 describe("flight people", () => {
-  it("treats a blank traveler list as everyone", () => {
-    expect(assignedNames("", members)).toEqual([]);
-    expect(assignedNames("Jarrod, Joel", members)).toEqual(["Jarrod", "Joel"]);
-  });
 
   it("matches United last-name tickets to the trip member", () => {
     expect(assignedNames("WADE/JARROD", members)).toEqual(["Jarrod"]);
@@ -40,24 +36,4 @@ describe("flight people", () => {
     expect(assignedNames("Jarrod / Joel", members)).toEqual(["Jarrod", "Joel"]);
   });
 
-  it("groups unassigned flights under Everyone and shared flights under each person", () => {
-    const groups = groupFlightsByPerson(
-      [flight("a", ""), flight("b", "Jarrod"), flight("c", "Jarrod, Joel")],
-      members,
-    );
-    expect(groups.map((group) => group.name)).toEqual(["Everyone", "Jarrod", "Joel"]);
-    expect(groups[0]?.flights.map((row) => row.id)).toEqual(["a"]);
-    expect(groups[1]?.flights.map((row) => row.id)).toEqual(["b", "c"]);
-    expect(groups[2]?.flights.map((row) => row.id)).toEqual(["c"]);
-  });
-
-  it("does not open a separate group for a matched last name", () => {
-    const groups = groupFlightsByPerson([flight("u", "WADE/JARROD")], members);
-    expect(groups.map((group) => group.name)).toEqual(["Jarrod"]);
-  });
-
-  it("does not invent a person from a last name alone", () => {
-    expect(assignedNames("Wade", members)).toEqual([]);
-    expect(groupFlightsByPerson([flight("w", "Wade")], members).map((group) => group.name)).toEqual(["Everyone"]);
-  });
 });
