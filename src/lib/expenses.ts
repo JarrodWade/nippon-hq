@@ -1,28 +1,50 @@
 import { expensePayloadSchema, type Expense, type ExpensePayload } from "./contract";
 import { calendarDateInZone, isCalendarDate } from "./dates";
-import { sql } from "./db";
+import { sql, transaction } from "./db";
 import { getFxQuote } from "./fx";
 import { newId } from "./ids";
 import { splitEqual, splitUsd, usdFromJpy } from "./money";
 import { logOnly, type Actor } from "./changes";
 import { getTrip } from "./plan";
 import { listMembers } from "./store";
-import { currentTripId } from "./trip-context";
+import { currentTripId, currentUser } from "./trip-context";
+import { clearMemberNotesToken, getNotesConnection } from "./notes-tokens";
+import { formatPaymentNote, requestIdFor, sendToTracker, TrackerSendError } from "./tracker";
 
 type ExpenseRow = {
   id: string;
   status: Expense["status"];
   payload: ExpensePayload | string;
   error: string | null;
+  confirmed_by: string | null;
+  tracker_note: string | null;
+  tracker_request_id: string | null;
+  tracker_retry_at: Date | string | null;
+  tracker_error_code: string | null;
 };
+
+const fields = `id, status, payload, error, confirmed_by, tracker_note, tracker_request_id,
+  tracker_retry_at, tracker_error_code`;
+
+const permanent = new Set(["invalid_json", "invalid_text", "invalid_request_id", "method_not_allowed",
+  "request_id_reused", "too_large", "trip_locked"]);
 
 function mapExpense(row: ExpenseRow): Expense {
   const payload = typeof row.payload === "string" ? (JSON.parse(row.payload) as ExpensePayload) : row.payload;
-  return { id: row.id, status: row.status, payload, error: row.error };
+  const retry = row.tracker_retry_at ? new Date(row.tracker_retry_at) : null;
+  const interrupted = row.status === "sending" && (!retry || retry.getTime() <= Date.now());
+  const status = interrupted ? "failed" : row.status;
+  return {
+    id: row.id, status, payload,
+    error: interrupted ? "Delivery was interrupted. Retry to check for an existing draft." : row.error,
+    canSendToTracker: row.confirmed_by === currentUser().id && (status === "logged" || status === "failed")
+      && !permanent.has(row.tracker_error_code ?? ""),
+    retryAt: retry && retry.getTime() > Date.now() ? retry.toISOString() : null,
+  };
 }
 
 export async function getExpense(id: string): Promise<Expense | null> {
-  const rows = await sql<ExpenseRow>("select id, status, payload, error from expenses where id = $1 and trip_id = $2", [
+  const rows = await sql<ExpenseRow>(`select ${fields} from expenses where id = $1 and trip_id = $2`, [
     id,
     currentTripId(),
   ]);
@@ -31,7 +53,7 @@ export async function getExpense(id: string): Promise<Expense | null> {
 
 export async function listExpenses(): Promise<Expense[]> {
   const rows = await sql<ExpenseRow>(
-    "select id, status, payload, error from expenses where trip_id = $1 order by created_at desc, id desc",
+    `select ${fields} from expenses where trip_id = $1 order by created_at desc, id desc`,
     [currentTripId()],
   );
   return rows.map(mapExpense);
@@ -138,8 +160,8 @@ export async function patchExpense(
 export async function discardExpense(id: string, name: string | null = null): Promise<Expense | null> {
   const rows = await sql<ExpenseRow>(
     `update expenses set status = 'discarded', updated_at = now()
-     where id = $1 and trip_id = $2 and status in ('draft', 'failed')
-     returning id, status, payload, error`,
+     where id = $1 and trip_id = $2 and status = 'draft'
+     returning ${fields}`,
     [id, currentTripId()],
   );
   if (!rows[0]) return getExpense(id);
@@ -148,28 +170,96 @@ export async function discardExpense(id: string, name: string | null = null): Pr
   return expense;
 }
 
+/** Claim locally before the HTTP call. An interrupted attempt can be retried
+ * after the lease expires using the exact text and ID stored at first send. */
 export async function confirmExpense(
   id: string,
-  name: string | null = null,
-  _memberId: string | null = null,
+  options: { send: boolean; expectedNote?: string; retry?: boolean },
 ): Promise<Expense | null> {
-  const current = await getExpense(id);
-  if (!current) return null;
-  if (current.status === "draft" || current.status === "failed") {
-    if (!isCalendarDate(current.payload.date.trim())) {
-      throw Object.assign(new Error("Set a date before confirming"), { status: 400 });
+  const member = currentUser();
+  const tripId = currentTripId();
+  const delivery = await transaction(async q => {
+    const [row] = await q<ExpenseRow>(
+      `select ${fields} from expenses where id = $1 and trip_id = $2 for update`, [id, tripId],
+    );
+    if (!row) return;
+    const expense = mapExpense(row);
+    if (options.retry) {
+      if (row.confirmed_by !== member.id) {
+        throw Object.assign(new Error("Only the traveler who recorded this expense can send it."), { status: 403 });
+      }
+      if (!expense.canSendToTracker || expense.retryAt) return;
+    } else if (expense.status !== "draft") return;
+
+    const note = row.tracker_note ?? formatPaymentNote(expense.payload);
+    if (!note || (options.send && note.length > 4000)) {
+      throw Object.assign(new Error("Check the date, full yen amount and description length."), { status: 400 });
     }
+    if ((options.send || options.expectedNote !== undefined) && options.expectedNote !== note) {
+      throw Object.assign(new Error("This expense changed. Review it again before confirming."), { status: 409 });
+    }
+    if (!options.retry) {
+      await q(`update expenses set status = 'logged', confirmed_by = $3, error = null, updated_at = now()
+               where id = $1 and trip_id = $2`, [id, tripId, member.id]);
+      await logOnly({ name: member.name, via: "app" }, "expense", `Logged ${label(expense.payload)}`);
+    }
+    if (!options.send) return;
+
+    const connection = await getNotesConnection(member.id);
+    if (!connection) {
+      if (options.retry) throw Object.assign(new Error("Connect your tracker first."), { status: 409 });
+      return;
+    }
+    if (!connection.token) {
+      await q(`update expenses set status = 'failed', tracker_error_code = 'connection_unavailable',
+               error = 'Could not open your tracker connection. Reconnect or contact the trip organizer.'
+               where id = $1 and trip_id = $2`, [id, tripId]);
+      return;
+    }
+    if (connection.retryAt && connection.retryAt.getTime() > Date.now()) {
+      await q(`update expenses set status = 'failed', tracker_error_code = 'rate_limited',
+               error = 'Tracker limit reached. Wait before retrying.', tracker_retry_at = $3
+               where id = $1 and trip_id = $2`, [id, tripId, connection.retryAt]);
+      return;
+    }
+    const attempt = newId();
+    const requestId = row.tracker_request_id ?? requestIdFor(id, note);
+    await q(`update expenses set status = 'sending', tracker_note = $3, tracker_request_id = $4,
+             tracker_attempt = $5, tracker_retry_at = now() + interval '60 seconds',
+             tracker_error_code = null, error = null, updated_at = now()
+             where id = $1 and trip_id = $2`, [id, tripId, note, requestId, attempt]);
+    return { connection, note, requestId, attempt };
+  });
+
+  if (delivery) {
+    let failure: TrackerSendError | null = null;
+    try {
+      await sendToTracker(delivery.connection.token, delivery.note, delivery.requestId);
+    } catch (error) {
+      failure = error instanceof TrackerSendError ? error :
+        new TrackerSendError("Could not verify draft delivery. Retry later.", "server_error");
+    }
+    const retryAt = failure?.retryAfterSeconds == null ? null :
+      new Date(Date.now() + Math.min(failure.retryAfterSeconds, 2147483647) * 1000);
+    await transaction(async q => {
+      const updated = await q(
+        `update expenses set status = $4, tracker_attempt = null, tracker_retry_at = $5,
+         tracker_error_code = $6, error = $7, updated_at = now()
+         where id = $1 and trip_id = $2 and tracker_attempt = $3 returning id`,
+        [id, tripId, delivery.attempt, failure ? "failed" : "sent", retryAt, failure?.code ?? null, failure?.message ?? null],
+      );
+      if (!updated.length) return;
+      if (failure?.code === "unauthorized") {
+        await clearMemberNotesToken(member.id, delivery.connection.id);
+      }
+      if (retryAt) {
+        await q(`update trip_notes_connections set retry_at = greatest(retry_at, $4)
+                 where trip_id = $1 and member_id = $2 and connection_id = $3`,
+          [tripId, member.id, delivery.connection.id, retryAt]);
+      }
+    });
   }
-  const claimed = await sql<ExpenseRow>(
-    `update expenses set status = $2, error = null, updated_at = now()
-     where id = $1 and trip_id = $3 and status in ('draft', 'failed')
-     returning id, status, payload, error`,
-    [id, "logged", currentTripId()],
-  );
-  if (!claimed[0]) return getExpense(id);
-  const expense = mapExpense(claimed[0]);
-  await logOnly({ name, via: "app" }, "expense", `Confirmed ${label(expense.payload)}`);
-  return expense;
+  return getExpense(id);
 }
 
 export async function knownNames(): Promise<string[]> {

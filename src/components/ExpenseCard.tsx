@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Expense, ExpensePayload } from "@/lib/contract";
-import { TRACKER_CONFIRM_DISCLOSURE } from "@/lib/tracker-copy";
+import { useParams } from "next/navigation";
+import { formatPaymentNote } from "@/lib/payment-note";
+import { TRACKER_CONFIRM_DISCLOSURE, trackerTripUrl } from "@/lib/tracker-copy";
 import { apiJson } from "./api";
 import { useTrip } from "./TripProvider";
 
@@ -62,22 +64,22 @@ function statusBadge(status: Expense["status"]): {
       };
     case "sending":
       return {
-        label: "Sending...",
+        label: "Logged · Sending draft",
         className: "border-[var(--osaka)]/30 bg-[var(--osaka)]/10 text-[var(--osaka)]",
       };
     case "sent":
       return {
-        label: "Logged",
+        label: "Logged · Draft sent for review",
         className: "border-[var(--success)]/30 bg-[var(--success-bg)] text-[var(--success)]",
       };
     case "logged":
       return {
-        label: "Logged in test mode (not sent)",
+        label: "Logged here",
         className: "border-[var(--success)]/30 bg-[var(--success-bg)] text-[var(--success)]",
       };
     case "failed":
       return {
-        label: "Send failed",
+        label: "Logged · Check delivery",
         className: "border-[var(--danger)]/40 bg-[var(--danger-bg)] text-[var(--danger)]",
       };
     case "discarded":
@@ -97,7 +99,10 @@ export function ExpenseCard({
   expenseId?: string;
   onChange?: (updated: Expense) => void;
 }) {
-  const { bootstrap, upsertExpenseLocal, showToast } = useTrip();
+  const { bootstrap, upsertExpenseLocal, showToast, refresh, refreshExpenses } = useTrip();
+  const { tripId } = useParams<{ tripId: string }>();
+  const trackerUrl = trackerTripUrl(tripId);
+  const connected = bootstrap?.status.tracker === "live";
   const [expense, setExpense] = useState<Expense | null>(initialExpense ?? null);
   const [loading, setLoading] = useState(!initialExpense && Boolean(expenseId));
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -108,6 +113,14 @@ export function ExpenseCard({
   const [copied, setCopied] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const confirmGuardRef = useRef(false);
+
+  const [now, setNow] = useState(() => Date.now());
+  const retryAt = expense?.retryAt ? Date.parse(expense.retryAt) : 0;
+  useEffect(() => {
+    if (!retryAt || retryAt <= now) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(86_400_000, Math.max(1, retryAt - Date.now())));
+    return () => window.clearTimeout(timer);
+  }, [retryAt, now]);
 
   // Edit draft state
   const [description, setDescription] = useState("");
@@ -188,6 +201,10 @@ export function ExpenseCard({
   const handleSaveEdit = async () => {
     if (!expense || saving) return;
     const parsedTotal = Math.max(0, Math.trunc(Number(totalJpy) || 0));
+    if (!Number.isSafeInteger(Number(totalJpy)) || parsedTotal <= 0) {
+      setActionError("Enter the full bill in yen.");
+      return;
+    }
     const parsedTax = Math.max(0, Math.trunc(Number(taxJpy) || 0));
     const cleanParticipants = participants.filter((n) => n.trim().length > 0);
     if (cleanParticipants.length === 0) {
@@ -214,7 +231,7 @@ export function ExpenseCard({
           originalName: merchantOriginal.trim(),
         },
         date: date.trim(),
-        paidBy: paidBy.trim() || cleanParticipants[0],
+        paidBy: paidBy.trim(),
         taxJpy: parsedTax,
         lineItems: cleanLineItems,
         notes: notes.trim(),
@@ -227,6 +244,10 @@ export function ExpenseCard({
           return Math.max(0, Math.trunc(Number(match?.jpy) || 0));
         });
         const customTotalJpy = jpyList.reduce((sum, n) => sum + n, 0);
+        if (customTotalJpy !== parsedTotal) {
+          setActionError("Make the individual shares add up to the full bill.");
+          return;
+        }
         const customTotalUsd = Math.round(customTotalJpy * usdPerJpy * 100) / 100;
         const usdList = jpyList.map((jpy) =>
           customTotalJpy > 0
@@ -294,24 +315,34 @@ export function ExpenseCard({
     }
   };
 
-  const handleConfirm = async () => {
-    if (!expense || confirmGuardRef.current || confirming) return;
+  const handleConfirm = async (sendOnly = false) => {
+    if (!expense || !bootstrap || confirmGuardRef.current || confirming) return;
+    const expectedNote = formatPaymentNote(expense.payload);
+    if (!expectedNote || (connected && expectedNote.length > 4000)) return;
     confirmGuardRef.current = true;
     setConfirming(true);
     setActionError(null);
     try {
       const res = await apiJson<{ expense: Expense }>(
-        `/api/expenses/${encodeURIComponent(expense.id)}/confirm`,
-        { method: "POST" },
+        `/api/expenses/${encodeURIComponent(expense.id)}/${sendOnly ? "tracker" : "confirm"}`,
+        {
+          method: "POST",
+          body: JSON.stringify(sendOnly ? { expectedNote } : { expectedNote, sendToTracker: connected }),
+        },
       );
       applyUpdated(res.expense);
-      if (res.expense.status === "logged") {
-        showToast("Expense logged");
+      if (res.expense.status === "sent") {
+        showToast("A draft is waiting for review in the payment tracker.");
+      } else if (res.expense.status === "logged") {
+        showToast("Expense logged in Nippon HQ.");
       } else if (res.expense.status === "failed") {
-        setActionError(res.expense.error ?? "Could not confirm expense.");
+        showToast("Logged here. Check tracker delivery.", { tone: "error" });
+        void refresh();
       }
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Could not confirm expense.");
+      setActionError(err instanceof Error ? err.message : "Could not check the expense. Please try again.");
+      void refresh();
+      void refreshExpenses();
     } finally {
       setConfirming(false);
       confirmGuardRef.current = false;
@@ -337,14 +368,16 @@ export function ExpenseCard({
     }
   };
 
-  const handleCopyJson = async () => {
+  const handleCopyNote = async () => {
     if (!expense) return;
-    const ok = await copyText(JSON.stringify(expense.payload, null, 2));
+    const note = formatPaymentNote(expense.payload);
+    if (!note) return;
+    const ok = await copyText(note);
     if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } else {
-      showToast("Could not copy JSON to clipboard", { tone: "error" });
+      showToast("Could not copy the note. Select the text to copy it manually.", { tone: "error" });
     }
   };
 
@@ -402,9 +435,12 @@ export function ExpenseCard({
     return sum + Math.max(0, Math.trunc(Number(match?.jpy) || 0));
   }, 0);
 
-  const canConfirm = expense.status === "draft" || expense.status === "failed";
-  const canEdit = expense.status === "draft" || expense.status === "failed";
-  const canDiscard = expense.status === "draft" || expense.status === "failed";
+  const canConfirm = expense.status === "draft";
+  const canSend = connected && expense.canSendToTracker && !canConfirm && expense.status !== "sent" && expense.status !== "discarded";
+  const note = formatPaymentNote(p);
+  const tooLong = note.length > 4000;
+  const waiting = retryAt > now;
+  const showNote = canConfirm || canSend || expense.status === "logged" || expense.status === "failed";
 
   return (
     <article className="rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)] p-4 shadow-xs">
@@ -554,9 +590,49 @@ export function ExpenseCard({
               : `FX: ¥${p.fx.rate > 0 ? (1 / p.fx.rate).toFixed(2) : "—"} / $1 (${p.fx.source}${p.fx.asOf ? ` · ${p.fx.asOf}` : ""})`}
           </p>
 
-          {canConfirm ? (
+          {showNote && note ? (
+            <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-[var(--ink-muted)]">Tracker note</p>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyNote()}
+                  className="inline-flex min-h-11 items-center text-sm font-semibold text-[var(--osaka)]"
+                >
+                  {copied ? "Copied" : "Copy note"}
+                </button>
+              </div>
+              <p className="select-text break-words text-sm text-[var(--ink)]">{note}</p>
+              <p className="mt-1.5 text-xs leading-relaxed text-[var(--ink-muted)]">
+                {connected && (canConfirm || canSend)
+                  ? TRACKER_CONFIRM_DISCLOSURE
+                  : !connected
+                    ? "Connect in Expenses to send drafts, or paste this note into the tracker yourself."
+                    : "Check the tracker before pasting this note to avoid a duplicate."}
+              </p>
+            </div>
+          ) : showNote ? (
+            <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
+              {canConfirm ? "Edit this draft to set a valid date and a positive yen total." : "This expense needs a valid date and total to create a tracker note."}
+            </p>
+          ) : null}
+          {showNote && tooLong && connected ? (
+            <p role="alert" className="mt-2 text-xs text-[var(--danger)]">
+              Shorten the tracker note to 4,000 characters or fewer.
+            </p>
+          ) : null}
+          {expense.status === "sent" ? (
             <p className="mt-3 text-xs leading-relaxed text-[var(--ink-muted)]">
-              {TRACKER_CONFIRM_DISCLOSURE}
+              Draft sent to Payments → Paste from notes for review. The sender still needs to choose the payer and check the split.
+              {trackerUrl ? (
+                <a className="ml-1 inline-flex min-h-11 items-center font-semibold text-[var(--osaka)]"
+                  href={trackerUrl} target="_blank" rel="noopener noreferrer">Open payment tracker ↗</a>
+              ) : null}
+            </p>
+          ) : null}
+          {canSend && waiting ? (
+            <p role="status" className="mt-2 text-xs text-[var(--ink-muted)]">
+              Try again after {new Date(retryAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "medium" })}.
             </p>
           ) : null}
 
@@ -564,19 +640,26 @@ export function ExpenseCard({
             {canConfirm ? (
               <button
                 type="button"
-                disabled={confirming || discarding}
+                disabled={!bootstrap || !note || (connected && tooLong) || confirming || discarding}
                 onClick={() => void handleConfirm()}
                 className="min-h-[44px] flex-1 rounded-xl bg-[var(--tokyo)] px-3.5 text-sm font-bold text-white transition active:scale-[0.98] disabled:opacity-50"
               >
-                {confirming
-                  ? "Confirming..."
-                  : expense.status === "failed"
-                    ? "Retry Confirm"
-                    : "Confirm"}
+                {confirming ? "Confirming…" : connected ? "Log & send draft" : "Log here"}
               </button>
             ) : null}
 
-            {canEdit ? (
+            {canSend && note ? (
+              <button
+                type="button"
+                disabled={confirming || waiting || tooLong}
+                onClick={() => void handleConfirm(true)}
+                className="min-h-11 flex-1 rounded-xl bg-[var(--ink)] px-3.5 text-sm font-bold text-[var(--bg)] active:scale-[0.98] disabled:opacity-50"
+              >
+                {confirming ? "Sending…" : expense.status === "logged" ? "Send tracker draft" : "Retry draft delivery"}
+              </button>
+            ) : null}
+
+            {canConfirm ? (
               <button
                 type="button"
                 disabled={confirming || discarding}
@@ -587,15 +670,7 @@ export function ExpenseCard({
               </button>
             ) : null}
 
-            <button
-              type="button"
-              onClick={() => void handleCopyJson()}
-              className="min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-xs font-semibold text-[var(--ink)] active:scale-[0.98]"
-            >
-              {copied ? "Copied" : "Copy JSON"}
-            </button>
-
-            {canDiscard ? (
+            {canConfirm ? (
               <button
                 type="button"
                 disabled={confirming || discarding}
@@ -643,7 +718,6 @@ export function ExpenseCard({
                 step={1}
                 value={totalJpy}
                 onChange={(e) => setTotalJpy(e.target.value)}
-                disabled={customSplitsMode}
                 className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base tabular-nums text-[var(--ink)] disabled:opacity-60"
               />
             </div>
@@ -698,6 +772,7 @@ export function ExpenseCard({
                 <button
                   key={name}
                   type="button"
+                  aria-pressed={paidBy === name}
                   onClick={() => setPaidBy(name)}
                   className={`min-h-[38px] rounded-full border px-3 text-xs font-bold ${
                     paidBy === name
@@ -722,6 +797,7 @@ export function ExpenseCard({
                   <button
                     key={name}
                     type="button"
+                    aria-pressed={included}
                     onClick={() => {
                       const next = included
                         ? participants.filter((n) => n !== name)

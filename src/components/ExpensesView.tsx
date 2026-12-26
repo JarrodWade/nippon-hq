@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState, type FormEvent } from "react";
-import type { ChatMessage, ExpenseStatus } from "@/lib/contract";
+import type { ExpenseStatus } from "@/lib/contract";
 import { apiJson } from "./api";
 import { isTransientChatFailure, waitForChatReply, type ChatApiResult } from "./chat-wait";
 import { ExpenseCard } from "./ExpenseCard";
@@ -14,8 +14,8 @@ type FilterKey = "all" | "drafts" | "confirmed" | "failed" | "discarded";
 const FILTERS: { key: FilterKey; label: string }[] = [
   { key: "all", label: "All" },
   { key: "drafts", label: "Drafts" },
-  { key: "confirmed", label: "Confirmed" },
-  { key: "failed", label: "Failed" },
+  { key: "confirmed", label: "Logged" },
+  { key: "failed", label: "Delivery issues" },
   { key: "discarded", label: "Discarded" },
 ];
 
@@ -24,9 +24,9 @@ function matchesFilter(status: ExpenseStatus, filter: FilterKey): boolean {
     case "all":
       return true;
     case "drafts":
-      return status === "draft" || status === "sending";
+      return status === "draft";
     case "confirmed":
-      return status === "sent" || status === "logged";
+      return status !== "draft" && status !== "discarded";
     case "failed":
       return status === "failed";
     case "discarded":
@@ -34,7 +34,7 @@ function matchesFilter(status: ExpenseStatus, filter: FilterKey): boolean {
   }
 }
 
-function ExpenseEntry() {
+function ExpenseEntry({ onDraft }: { onDraft: () => void }) {
   const { requireMember, refresh, refreshExpenses, showToast } = useTrip();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -47,6 +47,10 @@ function ExpenseEntry() {
     if (!requireMember()) return;
     const trimmed = text.trim();
     if (!trimmed && !photo) return;
+    if (/vpt_/i.test(trimmed)) {
+      setError("Use Connect below to save a tracker token. Keep tokens out of expense notes.");
+      return;
+    }
     setSending(true);
     setError(null);
     try {
@@ -73,12 +77,13 @@ function ExpenseEntry() {
       void refresh();
       const draftId = [...res.messages].reverse().find((m) => m.expenseId)?.expenseId;
       if (draftId) {
-        showToast("Draft ready");
+        onDraft();
+        showToast("Draft ready for review in Nippon HQ.");
         window.setTimeout(() => {
           document.getElementById(`expense-${draftId}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
         }, 80);
       } else {
-        showToast("Sent");
+        showToast("Note sent to chat.");
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not send.");
@@ -143,14 +148,14 @@ function ExpenseEntry() {
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="I covered ¥9,600 for ramen"
-          className="min-h-[44px] flex-1 resize-none rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-base text-[var(--ink)]"
+          className="min-h-[44px] min-w-0 flex-1 resize-none rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 text-base text-[var(--ink)]"
         />
         <button
           type="submit"
           disabled={sending || preparing || !text.trim()}
           className="inline-flex min-h-[44px] shrink-0 items-center rounded-xl bg-[var(--tokyo)] px-3 text-sm font-semibold text-white disabled:opacity-40"
         >
-          {sending ? "..." : "Send"}
+          {sending ? "…" : "Draft"}
         </button>
       </div>
       {error ? (
@@ -163,7 +168,7 @@ function ExpenseEntry() {
 }
 
 export function ExpensesView() {
-  const { bootstrap, expenses, loading, expensesError, refreshExpenses } = useTrip();
+  const { expenses, loading, expensesError, refreshExpenses } = useTrip();
   const [filter, setFilter] = useState<FilterKey>("all");
 
   const filtered = useMemo(
@@ -177,8 +182,8 @@ export function ExpensesView() {
     let confirmedUsd = 0;
     let confirmedCount = 0;
     for (const exp of expenses) {
-      if (exp.status === "draft" || exp.status === "failed") draftCount += 1;
-      if (exp.status === "sent" || exp.status === "logged") {
+      if (exp.status === "draft") draftCount += 1;
+      if (matchesFilter(exp.status, "confirmed")) {
         confirmedCount += 1;
         confirmedJpy += exp.payload.totalJpy;
         confirmedUsd += exp.payload.totalUsd;
@@ -193,18 +198,14 @@ export function ExpensesView() {
         <h1 className="text-xl font-extrabold tracking-tight text-[var(--ink)]">Expenses</h1>
       </div>
 
-      <ExpenseEntry />
+      <ExpenseEntry onDraft={() => setFilter("all")} />
 
       <TrackerTokenPanel />
-
-      <div className="mt-3 rounded-2xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3.5 py-2.5 text-xs font-medium text-[var(--amber-ink)]">
-        Confirming logs the expense here. Copy JSON if you want to paste it into Joel&apos;s payment tracker yourself.
-      </div>
 
       <div className="mt-3 grid grid-cols-2 gap-2.5">
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
           <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-            Needs review
+            Local drafts
           </p>
           <p className="mt-1 text-2xl font-extrabold tabular-nums text-[var(--ink)]">
             {summary.draftCount}
@@ -212,7 +213,7 @@ export function ExpensesView() {
         </div>
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
           <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-            Confirmed ({summary.confirmedCount})
+            Logged here ({summary.confirmedCount})
           </p>
           <p className="mt-1 text-xl font-extrabold tabular-nums text-[var(--ink)]">
             ¥{summary.confirmedJpy.toLocaleString("en-US")}
@@ -230,6 +231,7 @@ export function ExpensesView() {
             <button
               key={f.key}
               type="button"
+              aria-pressed={active}
               onClick={() => setFilter(f.key)}
               className={`min-h-[44px] shrink-0 rounded-full border px-3.5 text-xs font-bold transition active:scale-95 ${
                 active
@@ -271,7 +273,7 @@ export function ExpensesView() {
       ) : filtered.length === 0 ? (
         <div className="mt-4 rounded-3xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)] px-5 py-8 text-center">
           <p className="text-base font-bold text-[var(--ink)]">
-            {filter === "all" ? "No expenses yet" : `No ${filter} expenses`}
+            {filter === "all" ? "No expenses yet" : filter === "failed" ? "No delivery issues" : filter === "drafts" ? "No drafts" : filter === "confirmed" ? "No logged expenses" : "No discarded expenses"}
           </p>
           {filter !== "all" ? (
             <button

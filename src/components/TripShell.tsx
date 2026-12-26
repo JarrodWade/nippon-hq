@@ -436,7 +436,7 @@ export function TripShell({ children }: { children: ReactNode }) {
 
   const trip = bootstrap?.trip;
   const me = bootstrap?.me;
-  const pendingDrafts = expenses.filter((e) => e.status === "draft" || e.status === "failed").length;
+  const pendingDrafts = expenses.filter((e) => e.status === "draft" || (e.status === "failed" && e.canSendToTracker)).length;
   const month = tripDateLabel(trip) ?? deriveTripDateRange(bootstrap?.cities ?? []) ?? monthLabel(trip?.month ?? null);
   const activeTab = tabs.find((tab) => tab.match(pathname));
   const subtitle = activeTab?.label === "Trip"

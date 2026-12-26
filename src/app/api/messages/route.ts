@@ -54,6 +54,9 @@ export async function POST(request: Request) {
     const parsedText = messageTextSchema.safeParse(String(form.get("text") ?? "").trim());
     if (!parsedText.success) return error("Message is too long", 400);
     const text = parsedText.data;
+    if (/vpt_[^\s]{8,}/i.test(text)) {
+      return error("Keep tracker tokens out of chat. Connect your tracker in Expenses.", 400);
+    }
     const file = form.get("image");
     let imageId: string | null = null;
     let imageMime: string | null = null;
