@@ -23,11 +23,68 @@ export function safeHttpUrl(raw: string): string | null {
   }
 }
 
+export function siteNameFromUrl(href: string): string {
+  try {
+    const host = new URL(href).hostname.replace(/^www\./i, "");
+    return host || "link";
+  } catch {
+    return "link";
+  }
+}
+
+function trimUrlMatch(raw: string): { url: string; trailing: string } {
+  const url = raw.replace(/[.,!?;:)]+$/, "");
+  return { url, trailing: raw.slice(url.length) };
+}
+
+export function readableLinkLabel(label: string, href: string): string {
+  const trimmed = label.trim();
+  if (
+    !trimmed ||
+    /^\d+$/.test(trimmed) ||
+    /^\[\[\d+\]\]$/.test(trimmed) ||
+    /^https?:\/\//i.test(trimmed)
+  ) {
+    return siteNameFromUrl(href);
+  }
+  try {
+    if (new URL(trimmed).href === new URL(href).href) {
+      return siteNameFromUrl(href);
+    }
+  } catch {
+    // Keep a human label that is not itself a URL.
+  }
+  return trimmed;
+}
+
+const CITATION_PAREN_RE =
+  /\[\[(\d+)\]\]\s*\((https?:\/\/[^)\s]+)\)|\[(\d+)\]\((https?:\/\/[^)\s]+)\)/g;
+const CITATION_BARE_RE = /\[\[(\d+)\]\]\s+(https?:\/\/[^\s<>]+)/g;
+const CITATION_MARKER_RE = /\[\[\d+\]\]/g;
+
+export function normalizeChatCitations(input: string): string {
+  const withParenLinks = input.replace(CITATION_PAREN_RE, (full, _n1, url1, _n2, url2) => {
+    const raw = String(url1 ?? url2 ?? "");
+    const { url } = trimUrlMatch(raw);
+    const safe = safeHttpUrl(url);
+    if (!safe) return full;
+    return `[${siteNameFromUrl(safe)}](${url})`;
+  });
+  const withBareLinks = withParenLinks.replace(CITATION_BARE_RE, (full, _n, rawUrl) => {
+    const { url, trailing } = trimUrlMatch(String(rawUrl ?? ""));
+    const safe = safeHttpUrl(url);
+    if (!safe) return full;
+    return `[${siteNameFromUrl(safe)}](${url})${trailing}`;
+  });
+  return withBareLinks.replace(CITATION_MARKER_RE, "").replace(/[ \t]{2,}/g, " ");
+}
+
 const INLINE_SOURCE =
   "`([^`\\n]+)`|\\[([^\\]\\n]+)\\]\\(([^)\\s]+)\\)|\\*\\*([\\s\\S]+?)\\*\\*|__([\\s\\S]+?)__|(https?:\\/\\/[^\\s<>]+)|(?<!\\*)\\*(?!\\s)([^*\n]*?[^\\s*])\\*(?!\\*)";
 
 export function parseInlineTokens(input: string): InlineToken[] {
   if (!input) return [];
+  const source = normalizeChatCitations(input);
   const tokens: InlineToken[] = [];
   const pushText = (value: string) => {
     if (!value) return;
@@ -42,9 +99,9 @@ export function parseInlineTokens(input: string): InlineToken[] {
 
   const regex = new RegExp(INLINE_SOURCE, "g");
   let match: RegExpExecArray | null;
-  while ((match = regex.exec(input)) !== null) {
+  while ((match = regex.exec(source)) !== null) {
     if (match.index > lastIndex) {
-      pushText(input.slice(lastIndex, match.index));
+      pushText(source.slice(lastIndex, match.index));
     }
 
     const [full, code, linkLabel, linkHref, boldStar, boldUnder, bareUrl, italic] = match;
@@ -54,7 +111,7 @@ export function parseInlineTokens(input: string): InlineToken[] {
     } else if (linkLabel !== undefined && linkHref !== undefined) {
       const safe = safeHttpUrl(linkHref);
       if (safe) {
-        tokens.push({ type: "link", label: linkLabel, href: safe });
+        tokens.push({ type: "link", label: readableLinkLabel(linkLabel, safe), href: safe });
       } else {
         pushText(full);
       }
@@ -63,11 +120,10 @@ export function parseInlineTokens(input: string): InlineToken[] {
     } else if (boldUnder !== undefined) {
       tokens.push({ type: "bold", children: parseInlineTokens(boldUnder) });
     } else if (bareUrl !== undefined) {
-      const trimmed = bareUrl.replace(/[.,!?;:)]+$/, "");
-      const trailing = bareUrl.slice(trimmed.length);
+      const { url: trimmed, trailing } = trimUrlMatch(bareUrl);
       const safe = safeHttpUrl(trimmed);
       if (safe) {
-        tokens.push({ type: "link", label: trimmed, href: safe });
+        tokens.push({ type: "link", label: siteNameFromUrl(safe), href: safe });
       } else {
         pushText(trimmed);
       }
@@ -83,8 +139,8 @@ export function parseInlineTokens(input: string): InlineToken[] {
     lastIndex = match.index + full.length;
   }
 
-  if (lastIndex < input.length) {
-    pushText(input.slice(lastIndex));
+  if (lastIndex < source.length) {
+    pushText(source.slice(lastIndex));
   }
 
   return tokens;
@@ -210,7 +266,7 @@ function renderInline(tokens: InlineToken[], keyPrefix: string): ReactNode[] {
             href={token.href}
             target="_blank"
             rel="noopener noreferrer"
-            className="underline decoration-current/45 underline-offset-2 hover:decoration-current"
+            className="font-semibold underline decoration-current/45 underline-offset-2 hover:decoration-current"
           >
             {token.label}
           </a>
