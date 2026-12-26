@@ -14,7 +14,14 @@ import { inferDestinationCityName } from "./document-extract";
 import { LLM_LIMIT_MESSAGE, reserveLlmCall } from "./llm-budget";
 import { getTrip, listCities } from "./plan";
 import { listMembers, llmConfigured } from "./store";
-import { looksLikeTrainTicket, parseTrainTicket, trainDateFromWhen, trainTimeFromWhen } from "./train-import";
+import {
+  hasExplicitRailSignal,
+  looksLikeEventTicket,
+  looksLikeTrainTicket,
+  parseTrainTicket,
+  trainDateFromWhen,
+  trainTimeFromWhen,
+} from "./train-import";
 import { overnightArriveDate } from "./train-display";
 import { looksLikeWhatsAppExport, prepareImportText } from "./whatsapp-export";
 import { xaiRespond } from "./xai";
@@ -108,7 +115,47 @@ function demoImport(text: string, cities: City[], dates: ImportDateContext): Imp
   const items: ImportItem[] = [];
   const labeledStay = parseLabeledStayDates(text, dates);
   const hotelWord = /(?:hotel|stay|inn)\b/i.test(text);
-  const title = hotelTitleFromText(text);
+  const hotelTitle = hotelTitleFromText(text);
+  const flightMatch = text.match(/\b([A-Za-z]{2})\s?(\d{1,4})\b.*?\b([A-Za-z]{3})\b.*?\b([A-Za-z]{3})\b/);
+  const hasHotelBooking = Boolean(hotelTitle && (hotelWord || labeledStay.checkIn || labeledStay.checkOut));
+  const isEventTicket = looksLikeEventTicket(text) && !hasExplicitRailSignal(text);
+  // Dedicated concert notices stay events. Mixed chats that also book a hotel or flight
+  // must keep those items, even if a line mentions TeamLab or another venue.
+  if (isEventTicket && !hasHotelBooking && !flightMatch && !labeledStay.checkIn && !labeledStay.checkOut) {
+    const jpDateMatch = text.match(/(20\d{2})年\s*(\d{1,2})月\s*(\d{1,2})日/);
+    const jpDate = jpDateMatch
+      ? `${jpDateMatch[1]}-${jpDateMatch[2]!.padStart(2, "0")}-${jpDateMatch[3]!.padStart(2, "0")}`
+      : null;
+    const titleMatch =
+      text.match(/(?:公演名|artist|event|show)\s*[:：]\s*([^\n]+)/i) ??
+      text.match(/\b(ASIAN KUNG-FU GENERATION[^\n]*)/i);
+    const venueMatch =
+      text.match(/(?:会場名?|venue)\s*[:：]\s*([^\n]+)/i) ??
+      text.match(/\b(Kanamoto Hall|Nippon Budokan|Tokyo Dome|Sapporo Dome|Zepp \w+|カナモトホール)\b/i);
+    const startMatch =
+      text.match(/(?:開演|start)\s*[:：]?\s*(\d{1,2}:\d{2})/i) ??
+      text.match(/(\d{1,2}:\d{2})\s*(?:START|開演)/i);
+    const title = (titleMatch?.[1]?.trim() || text.trim().split("\n")[0] || "Event").slice(0, 200);
+    const area = venueMatch?.[1]?.trim().slice(0, 120) ?? null;
+    const eventDate = jpDate ?? normalizeImportDate(text, dates) ?? parseNoteDate(text);
+    items.push(
+      blankItem({
+        kind: "idea",
+        title,
+        city: (() => {
+          const hit = mentionedCity(cities, `${title} ${area ?? ""} ${text}`, { start: eventDate, end: null });
+          return hit ? cityLabel(cities, hit) : inferDestinationCityName(`${title} ${area ?? ""} ${text}`);
+        })(),
+        category: "events",
+        checkIn: eventDate,
+        startTime: startMatch?.[1] ?? null,
+        area,
+        notes: text.trim().slice(0, 4000),
+      }),
+    );
+    return items;
+  }
+  const title = hotelTitle;
   if (title && (hotelWord || labeledStay.checkIn || labeledStay.checkOut)) {
     const isoDates = [...text.matchAll(/\b(20\d{2}-\d{2}-\d{2})\b/g)].map((match) => match[1]!);
     items.push(
@@ -129,18 +176,17 @@ function demoImport(text: string, cities: City[], dates: ImportDateContext): Imp
       }),
     );
   }
-  const train = parseTrainTicket(text, dates);
+  const train = items.length === 0 ? parseTrainTicket(text, dates) : null;
   if (train) items.push(train);
-  const flight = text.match(/\b([A-Za-z]{2})\s?(\d{1,4})\b.*?\b([A-Za-z]{3})\b.*?\b([A-Za-z]{3})\b/);
-  if (flight) {
+  if (flightMatch) {
     items.push(
       blankItem({
         kind: "flight",
-        title: `${flight[1]!.toUpperCase()}${flight[2]}`,
-        airline: flight[1]!.toUpperCase(),
-        flightNumber: flight[2] ?? null,
-        fromPlace: flight[3]!.toUpperCase(),
-        toPlace: flight[4]!.toUpperCase(),
+        title: `${flightMatch[1]!.toUpperCase()}${flightMatch[2]}`,
+        airline: flightMatch[1]!.toUpperCase(),
+        flightNumber: flightMatch[2] ?? null,
+        fromPlace: flightMatch[3]!.toUpperCase(),
+        toPlace: flightMatch[4]!.toUpperCase(),
       }),
     );
   }
@@ -233,9 +279,9 @@ export async function previewImport(input: {
         "Chat lines may start with a sender name. Ignore greetings and jokes. Keep hotels, flights, trains, reservations, and places the group wants to visit.",
         "Emit every flight segment as its own item. Never collapse connecting flights (e.g., PHX→LAX and LAX→NRT must remain two separate flight items).",
         "Hotel screenshots often put Check-in and Checkout on the left and the dates on the right, or put the date on the next line. Read both dates. Include checkInTime/checkOutTime (HH:MM) when stated.",
-        "For concerts, shows, museum tickets, or Japanese ticket notices (e.g., Lawson Ticket / ローチケ), emit an idea with category events, the event date in checkIn, startTime (HH:MM) if stated, venue in area, and reservation details in notes.",
+        "For concerts, shows, museum tickets, or Japanese ticket notices (e.g., Lawson Ticket / ローチケ / ローソンチケット, イープラス, チケットぴあ, 公演, 会場, 開場/開演, 座席), ALWAYS emit kind idea with category events — NEVER kind train, even when the notice includes seat numbers, times, or Japanese city names like Tokyo/Sapporo/Shinagawa in venue or company addresses. Put the event date in checkIn, startTime (HH:MM) if stated, venue in area, and reservation details in notes.",
         "Return checkIn and checkOut as YYYY-MM-DD. If a stay date has no year, use the trip dates.",
-        "A booked train or Shinkansen is kind train, not a flight and not a travel idea. Smart EX, EX App, and JR East Eki-net confirmations are trains.",
+        "A booked train or Shinkansen is kind train, not a flight and not a travel idea. Smart EX, EX App, and JR East Eki-net confirmations are trains. Never invent a train that was not booked.",
         "For a train, put the origin station in fromPlace and the destination station in toPlace. Keep station names such as Hakata, Shin-Osaka, Odawara, or Kyoto. Do not convert them to airport codes.",
         "Train departAt and arriveAt use YYYY-MM-DDTHH:MM:00 in Japan time. Put the seat in seat, the car in car, and the train name and number such as Nozomi 23.",
         "Airport codes such as HND or NRT mean a flight. Station pairs such as Hakata to Shin-Osaka mean a train.",
@@ -365,8 +411,30 @@ function placeItem(
 }
 
 function classifyTrain(item: ImportItem, sourceText: string, dates: ImportDateContext): ImportItem {
-  if (item.kind === "train") return item;
-  const parsed = parseTrainTicket(`${item.title}\n${item.notes}\n${sourceText}`, dates);
+  const combinedText = `${item.title}\n${item.notes}\n${sourceText}`;
+  const pureEventDoc = looksLikeEventTicket(combinedText) && !hasExplicitRailSignal(combinedText);
+  if (item.kind === "train") {
+    if (pureEventDoc) {
+      return {
+        ...item,
+        kind: "idea",
+        category: "events",
+        checkIn: item.checkIn ?? trainDateFromWhen(item.departAt, dates),
+        startTime: item.startTime ?? trainTimeFromWhen(item.departAt),
+        fromPlace: null,
+        toPlace: null,
+        departAt: null,
+        arriveAt: null,
+        trainName: null,
+        trainNumber: null,
+        car: null,
+      };
+    }
+    return item;
+  }
+  if (item.kind === "idea" && item.category === "events") return item;
+  if (pureEventDoc) return item;
+  const parsed = parseTrainTicket(combinedText, dates);
   const stationPair = Boolean(item.fromPlace && item.toPlace && looksLikeTrainTicket(`${item.fromPlace} ${item.toPlace} ${sourceText}`));
   if (item.kind === "flight" && (parsed || stationPair) && !/\b[A-Z]{3}\b/.test(`${item.fromPlace ?? ""} ${item.toPlace ?? ""}`)) {
     return {

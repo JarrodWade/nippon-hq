@@ -50,11 +50,10 @@ import { TrainEditor, type TrainEditorState } from "./TrainEditor";
 import { MemberAvatar } from "./MemberAvatar";
 import { HopLine, MapsDirLink } from "./HopLine";
 import { ImportSheet } from "./ImportSheet";
-import { JapanStationBadge, ShinkansenIcon, ShinkansenProgressBar } from "./icons/JapanUIElements";
+import { JapanStationBadge, ShinkansenProgressBar } from "./icons/JapanUIElements";
 import { ModalSheet, SafeLinkedText } from "./StationBadge";
 import { BedIcon, CategoryIcon, FlightIcon, PinIcon, PlusIcon, SectionLabel, TrainIcon } from "./TripIcons";
 import { StayEditor, type StayEditorState } from "./StayEditor";
-import { TaxiCardSheet, type TaxiTarget } from "./TaxiCardSheet";
 import { CategoryBubbles, type CategoryBubbleId } from "./CategoryBubbles";
 import { preferredScrollBehavior } from "./scroll-behavior";
 import { SafariHomeScreenHint } from "./TripShell";
@@ -177,14 +176,14 @@ function IdeaRow({
   idea,
   city,
   onOpen,
-  onTaxi,
 }: {
   idea: Idea;
   city: City | null;
   onOpen: () => void;
-  onTaxi?: () => void;
 }) {
-  const mapHref = safeHttpUrl(idea.mapUrl);
+  const mapHref =
+    safeHttpUrl(idea.mapUrl) ??
+    googleMapsSearchUrl(idea.title, [idea.area, city?.name].filter(Boolean).join(" "));
   const linkHref = safeHttpUrl(idea.url);
   const reservationHref = safeHttpUrl(idea.reservationUrl);
   const ticketHref = safeHttpUrl(idea.ticketUrl);
@@ -194,7 +193,7 @@ function IdeaRow({
         <div className="flex items-start justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ink-muted)]">
-              {idea.category === "travel" ? <TrainIcon className="h-3.5 w-6" /> : <PinIcon className="h-3.5 w-3.5" />}
+              {idea.category === "travel" ? <TrainIcon className="h-3.5 w-3.5" /> : <PinIcon className="h-3.5 w-3.5" />}
               {categoryLabel(idea.category)}
             </span>
             {idea.isSample ? (
@@ -237,15 +236,6 @@ function IdeaRow({
             Ticket
           </a>
         ) : null}
-        {onTaxi ? (
-          <button
-            type="button"
-            onClick={onTaxi}
-            className="inline-flex min-h-[44px] items-center rounded-full px-2 text-xs font-semibold text-[var(--ink-secondary)]"
-          >
-            🚕 Taxi
-          </button>
-        ) : null}
       </div>
       <DocumentThumbs documents={idea.documents ?? []} />
     </article>
@@ -254,37 +244,32 @@ function IdeaRow({
 
 function DayHotelLine({
   stay,
+  cityName,
   leaving,
   arriving,
   transfer,
   colorVar,
   time,
-  onTaxi,
 }: {
   stay: Stay;
+  cityName: string;
   leaving: boolean;
   arriving: boolean;
   transfer: boolean;
   colorVar?: string;
   time?: string | null;
-  onTaxi?: () => void;
 }) {
-  const station = (
-    <span className="inline-flex shrink-0 items-center gap-1.5">
-      {onTaxi ? (
-        <button
-          type="button"
-          onClick={onTaxi}
-          aria-label={`Show taxi card for ${stay.name}`}
-          className="inline-flex min-h-[28px] items-center rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-2 text-[11px] font-semibold text-[var(--ink)]"
-        >
-          🚕 Taxi
-        </button>
-      ) : null}
-      <span aria-hidden="true" className="shrink-0">
-        <JapanStationBadge code="G" size={18} />
-      </span>
-    </span>
+  const mapHref = safeHttpUrl(stay.mapUrl) ?? googleMapsSearchUrl(stay.name, cityName);
+  const mapAction = (
+    <a
+      href={mapHref}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`Open ${stay.name} in Maps`}
+      className="inline-flex min-h-[28px] shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-2.5 text-[11px] font-semibold text-[var(--osaka)]"
+    >
+      Map
+    </a>
   );
   const clock = formatDayClock(time);
   if (leaving && !arriving) {
@@ -303,7 +288,7 @@ function DayHotelLine({
           <BedIcon className="h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0 flex-1">{stay.name}</span>
           {clock ? <span className="shrink-0 tabular-nums">{clock}</span> : null}
-          {station}
+          {mapAction}
         </p>
       </div>
     );
@@ -314,7 +299,7 @@ function DayHotelLine({
         <BedIcon className="h-3.5 w-3.5 shrink-0" />
         <span className="min-w-0 flex-1">Checking into {stay.name}</span>
         {clock ? <span className="shrink-0 tabular-nums">{clock}</span> : null}
-        {station}
+        {mapAction}
       </p>
     );
   }
@@ -324,15 +309,15 @@ function DayHotelLine({
         <BedIcon className="h-3.5 w-3.5 shrink-0" />
         <span className="min-w-0 flex-1">Check-in — {stay.name}</span>
         {clock ? <span className="shrink-0 tabular-nums">{clock}</span> : null}
-        {station}
+        {mapAction}
       </p>
     );
   }
   return (
     <p className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-muted)]">
-      <BedIcon className="h-3.5 w-3.5" />
-      Staying at {stay.name}
-      {station}
+      <BedIcon className="h-3.5 w-3.5 shrink-0" />
+      <span className="min-w-0 flex-1">Staying at {stay.name}</span>
+      {mapAction}
     </p>
   );
 }
@@ -402,7 +387,7 @@ function DayTrainLine({
         Train
       </p>
       <p className="mt-0.5 flex items-start gap-1.5 text-sm font-extrabold text-[var(--ink)]">
-        <ShinkansenIcon className="mt-0.5 h-4 w-5 shrink-0" />
+        <TrainIcon className="mt-0.5 h-4 w-4 shrink-0" />
         <span className="min-w-0 flex-1">
           <span className="block">{leg.title}</span>
           {detail ? <span className="mt-0.5 block tabular-nums">{detail}</span> : null}
@@ -439,7 +424,6 @@ function DayItemRow({
   onFlight,
   onTrain,
   onIdea,
-  onTaxi,
 }: {
   item: DayItem;
   next: DayItem | undefined;
@@ -450,25 +434,17 @@ function DayItemRow({
   onFlight: (flight: Flight) => void;
   onTrain: (train: Train) => void;
   onIdea: (idea: Idea) => void;
-  onTaxi: (target: TaxiTarget) => void;
 }) {
   if (item.kind === "stay") {
     return (
       <DayHotelLine
         stay={item.stay}
+        cityName={city.name}
         leaving={item.leaving}
         arriving={item.arriving}
         transfer={transfer}
         colorVar={colorVar}
         time={item.time}
-        onTaxi={() =>
-          onTaxi({
-            name: item.stay.name,
-            subtitle: city.name,
-            notes: item.stay.notes || undefined,
-            mapUrl: item.stay.mapUrl,
-          })
-        }
       />
     );
   }
@@ -508,14 +484,6 @@ function DayItemRow({
           if (!requireMember()) return;
           onIdea(item.idea);
         }}
-        onTaxi={() =>
-          onTaxi({
-            name: item.idea.title,
-            subtitle: [item.idea.area, city.name].filter(Boolean).join(" · ") || undefined,
-            notes: item.idea.notes || undefined,
-            mapUrl: item.idea.mapUrl,
-          })
-        }
       />
       {nextIdea ? (
         <HopLine
@@ -608,7 +576,6 @@ export function TripView() {
   const [ideaEditor, setIdeaEditor] = useState<IdeaEditorState>({ open: false });
   const [flightEditor, setFlightEditor] = useState<FlightEditorState>({ open: false });
   const [trainEditor, setTrainEditor] = useState<TrainEditorState>({ open: false });
-  const [taxiTarget, setTaxiTarget] = useState<TaxiTarget | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [unmatchedOpen, setUnmatchedOpen] = useState(false);
   const [pendingOpen, setPendingOpen] = useState(false);
@@ -945,14 +912,6 @@ export function TripView() {
                   if (!requireMember()) return;
                   setIdeaEditor({ open: true, idea });
                 }}
-                onTaxi={() =>
-                  setTaxiTarget({
-                    name: idea.title,
-                    subtitle: [idea.area, selectedCity?.name].filter(Boolean).join(" · ") || undefined,
-                    notes: idea.notes || undefined,
-                    mapUrl: idea.mapUrl,
-                  })
-                }
               />
             ))}
           </div>
@@ -1154,21 +1113,15 @@ export function TripView() {
                           </p>
                         ) : null}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setTaxiTarget({
-                            name: quickStay.name,
-                            subtitle: selectedCity.name,
-                            notes: quickStay.notes || undefined,
-                            mapUrl: quickStay.mapUrl,
-                          })
-                        }
-                        className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 text-xs font-bold text-[var(--ink)] active:scale-95"
+                      <a
+                        href={safeHttpUrl(quickStay.mapUrl) ?? googleMapsSearchUrl(quickStay.name, selectedCity.name)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Open ${quickStay.name} in Maps`}
+                        className="inline-flex min-h-[36px] shrink-0 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 text-xs font-bold text-[var(--osaka)] active:scale-95"
                       >
-                        <span aria-hidden="true">🚕</span>
-                        <span>Taxi</span>
-                      </button>
+                        Map
+                      </a>
                     </div>
                   ) : null}
 
@@ -1176,7 +1129,7 @@ export function TripView() {
                     <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5">
                       <div className="min-w-0">
                         <p className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-                          {nextTransit.kind === "flight" ? <FlightIcon className="h-3 w-3" /> : <TrainIcon className="h-3 w-6" />}
+                          {nextTransit.kind === "flight" ? <FlightIcon className="h-3 w-3" /> : <TrainIcon className="h-3.5 w-3.5" />}
                           <span>{nextTransit.label}</span>
                         </p>
                         {nextTransit.kind === "flight" ? (
@@ -1368,7 +1321,6 @@ export function TripView() {
                                         onFlight={(flight) => setFlightEditor({ open: true, flight })}
                                         onTrain={(train) => setTrainEditor({ open: true, train })}
                                         onIdea={(idea) => setIdeaEditor({ open: true, idea })}
-                                        onTaxi={(target) => setTaxiTarget(target)}
                                       />
                                       {showBuffer || (showMaps && to) ? (
                                         <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -1442,7 +1394,6 @@ export function TripView() {
       <IdeaEditor state={ideaEditor} cities={cities} onClose={() => setIdeaEditor({ open: false })} />
       <FlightEditor state={flightEditor} onClose={() => setFlightEditor({ open: false })} />
       <TrainEditor state={trainEditor} onClose={() => setTrainEditor({ open: false })} />
-      <TaxiCardSheet open={Boolean(taxiTarget)} target={taxiTarget} onClose={() => setTaxiTarget(null)} />
       <UnmatchedMailSheet
         open={unmatchedOpen}
         mail={unmatchedMail}
@@ -1508,7 +1459,7 @@ export function TripView() {
             className="flex min-h-[48px] items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
           >
             <span className="inline-flex h-6 w-11 shrink-0 items-center justify-center">
-              <TrainIcon className="h-6 w-11" />
+              <TrainIcon className="h-5 w-5" />
             </span>
             Train
           </button>

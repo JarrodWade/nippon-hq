@@ -1,0 +1,246 @@
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import type { Bootstrap } from "../src/lib/contract";
+
+const japanFebBootstrap: Bootstrap = {
+  trip: {
+    name: "Japan February",
+    month: 2,
+    windowNote: "",
+    startDate: "2027-02-11",
+    endDate: "2027-02-23",
+  },
+  me: { id: "m-jarrod", name: "Jarrod", photoUrl: null },
+  members: [{ id: "m-jarrod", name: "Jarrod", photoUrl: null }],
+  cities: [
+    {
+      id: "c-tokyo-1",
+      name: "Tokyo",
+      region: "Tokyo",
+      latitude: 35.68,
+      longitude: 139.76,
+      timeZone: "Asia/Tokyo",
+      startDate: "2027-02-11",
+      endDate: "2027-02-18",
+      dayCount: 8,
+      notes: "",
+      sortOrder: 0,
+      isSample: false,
+      updatedBy: null,
+    },
+    {
+      id: "c-sapporo",
+      name: "Sapporo",
+      region: "Hokkaido",
+      latitude: 43.06,
+      longitude: 141.35,
+      timeZone: "Asia/Tokyo",
+      startDate: "2027-02-18",
+      endDate: "2027-02-21",
+      dayCount: 4,
+      notes: "",
+      sortOrder: 1,
+      isSample: false,
+      updatedBy: null,
+    },
+  ],
+  stays: [
+    {
+      id: "s-monterey",
+      cityId: "c-tokyo-1",
+      name: "Hotel Monterey Akasaka",
+      checkIn: "2027-02-12",
+      checkOut: "2027-02-18",
+      checkInTime: "15:00",
+      checkOutTime: "11:00",
+      url: null,
+      mapUrl: null,
+      confirmationUrl: null,
+      confirmationImageId: null,
+      documents: [],
+      notes: "",
+      updatedBy: null,
+    },
+    {
+      id: "s-sapporo",
+      cityId: "c-sapporo",
+      name: "Sapporo Grand Hotel",
+      checkIn: "2027-02-18",
+      checkOut: "2027-02-21",
+      checkInTime: "15:00",
+      checkOutTime: "11:00",
+      url: null,
+      mapUrl: null,
+      confirmationUrl: null,
+      confirmationImageId: null,
+      documents: [],
+      notes: "",
+      updatedBy: null,
+    },
+  ],
+  flights: [
+    {
+      id: "f-nh63",
+      airline: "NH",
+      flightNumber: "63",
+      fromPlace: "HND Tokyo",
+      toPlace: "CTS Sapporo",
+      departAt: "2027-02-18T12:00:00",
+      arriveAt: "2027-02-18T13:35:00",
+      confirmation: "ICV7BP",
+      confirmationUrl: null,
+      documents: [],
+      notes: "",
+      travelers: "Jarrod",
+      updatedBy: null,
+    },
+  ],
+  trains: [
+    {
+      id: "t-nozomi",
+      origin: "Tokyo",
+      destination: "Kyoto",
+      date: "2027-02-15",
+      departTime: "09:00",
+      arriveTime: "11:15",
+      arriveDate: "2027-02-15",
+      seat: "12A",
+      trainName: "Nozomi",
+      trainNumber: "23",
+      car: "8",
+      confirmation: "EX1234",
+      confirmationUrl: null,
+      documents: [],
+      notes: "",
+      travelers: "Jarrod",
+      updatedBy: null,
+    },
+  ],
+  ideas: [
+    {
+      id: "i-akg",
+      cityId: "c-sapporo",
+      category: "events",
+      title: "ASIAN KUNG-FU GENERATION",
+      area: "Kanamoto Hall",
+      notes: "Reservation 9351958350",
+      url: null,
+      mapUrl: null,
+      reservationUrl: null,
+      ticketUrl: null,
+      confirmationImageId: null,
+      documents: [],
+      day: 2,
+      startTime: "18:30",
+      sortOrder: 0,
+      score: 0,
+      myVote: 0,
+      createdBy: null,
+      updatedBy: null,
+      isSample: false,
+      needsTypeReview: false,
+    },
+  ],
+  documents: [],
+  unmatchedMail: [],
+  pendingMail: [],
+  forwardingAddress: null,
+  memberEmail: null,
+  memberEmailVerified: false,
+  status: { tracker: "live", llm: "live", google: "off", legacyTrackerToken: false },
+};
+
+let currentCityParam = "c-tokyo-1";
+
+vi.mock("next/navigation", () => ({
+  useParams: () => ({ tripId: "trip-japan-feb" }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/trips/trip-japan-feb",
+  useSearchParams: () => new URLSearchParams(`city=${currentCityParam}`),
+}));
+
+vi.mock("../src/components/TripProvider", () => ({
+  useTrip: () => ({
+    bootstrap: japanFebBootstrap,
+    loading: false,
+    error: null,
+    refresh: vi.fn(),
+    requireMember: () => true,
+    upsertIdeaLocal: vi.fn(),
+    upsertCityLocal: vi.fn(),
+    toastUndo: vi.fn(),
+    showToast: vi.fn(),
+    setNamePickerOpen: vi.fn(),
+  }),
+}));
+
+import { MapsDirLink } from "../src/components/HopLine";
+import { StaysView } from "../src/components/StaysView";
+import { TrainsView } from "../src/components/TrainsView";
+import { TripView } from "../src/components/TripView";
+
+describe("Map-only UI, generic day-hop train icon, Shinkansen trains tab, and G badge removal", () => {
+  it("renders TripView Tokyo with Map-only stays, no Taxi buttons, no hardcoded Ginza G badge, Japanese day-stop badges kept, and Shinkansen only on the top Trains tab", () => {
+    currentCityParam = "c-tokyo-1";
+    const html = renderToStaticMarkup(React.createElement(TripView));
+
+    expect(html).not.toContain("🚕");
+    expect(html).not.toContain("Taxi");
+    expect(html).toContain("Hotel Monterey Akasaka");
+    expect(html).toContain('aria-label="Open Hotel Monterey Akasaka in Maps"');
+
+    // Hardcoded Ginza Line G badge (#F39700) is removed from hotel rows
+    expect(html).not.toContain("#F39700");
+    // Japanese train-stop day badges remain on day cards (TY 01, TY 02, ...)
+    expect(html).toContain(">TY<");
+    expect(html).toContain(">01<");
+
+    // Shinkansen PNG appears only once in TripView: on the top Trains tab pill under cities
+    const shinkansenImgs = html.match(/<img[^>]+src="\/images\/icon-trains\.png"/g) ?? [];
+    expect(shinkansenImgs).toHaveLength(1);
+    expect(html).toContain('alt="Trains"');
+  });
+
+  it("renders Sapporo days section Maps to Sapporo Grand Hotel with a generic train SVG (not Shinkansen) and no Taxi buttons", () => {
+    currentCityParam = "c-sapporo";
+    const html = renderToStaticMarkup(React.createElement(TripView));
+
+    expect(html).not.toContain("🚕");
+    expect(html).not.toContain("Taxi");
+    expect(html).toContain("Maps to Sapporo Grand Hotel");
+    expect(html).not.toContain("#F39700");
+
+    // Still only 1 Shinkansen image on the whole page (the top Trains tab pill)
+    const shinkansenImgs = html.match(/<img[^>]+src="\/images\/icon-trains\.png"/g) ?? [];
+    expect(shinkansenImgs).toHaveLength(1);
+
+    // Direct check on MapsDirLink markup
+    const hopHtml = renderToStaticMarkup(
+      React.createElement(MapsDirLink, {
+        from: "Sapporo CTS",
+        to: "Sapporo Grand Hotel Sapporo",
+        toLabel: "Sapporo Grand Hotel",
+      }),
+    );
+    expect(hopHtml).toContain("Maps to Sapporo Grand Hotel");
+    expect(hopHtml).toContain("<svg");
+    expect(hopHtml).not.toContain("/images/icon-trains.png");
+  });
+
+  it("renders StaysView with Map-only links and no Taxi UI", () => {
+    const html = renderToStaticMarkup(React.createElement(StaysView));
+    expect(html).not.toContain("🚕");
+    expect(html).not.toContain("Taxi");
+    expect(html).toContain("Hotel Monterey Akasaka");
+    expect(html).toContain("Sapporo Grand Hotel");
+    expect(html).toContain('aria-label="Open Hotel Monterey Akasaka in Maps"');
+    expect(html).toContain('aria-label="Open Sapporo Grand Hotel in Maps"');
+  });
+
+  it("keeps Shinkansen icon on TrainsView cards", () => {
+    const html = renderToStaticMarkup(React.createElement(TrainsView));
+    expect(html).toContain("/images/icon-trains.png");
+    expect(html).toContain("Nozomi 23");
+  });
+});
