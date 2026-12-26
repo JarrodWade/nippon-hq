@@ -104,6 +104,7 @@ export function ExpenseCard({
   const trackerUrl = trackerTripUrl(tripId);
   const connected = bootstrap?.status.tracker === "live";
   const [expense, setExpense] = useState<Expense | null>(initialExpense ?? null);
+  const note = expense?.trackerNote ?? (expense ? formatPaymentNote(expense.payload, bootstrap?.me?.name) : "");
   const [loading, setLoading] = useState(!initialExpense && Boolean(expenseId));
   const [loadError, setLoadError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -317,7 +318,7 @@ export function ExpenseCard({
 
   const handleConfirm = async (sendOnly = false) => {
     if (!expense || !bootstrap || confirmGuardRef.current || confirming) return;
-    const expectedNote = formatPaymentNote(expense.payload);
+    const expectedNote = note;
     if (!expectedNote || (connected && expectedNote.length > 4000)) return;
     confirmGuardRef.current = true;
     setConfirming(true);
@@ -370,7 +371,6 @@ export function ExpenseCard({
 
   const handleCopyNote = async () => {
     if (!expense) return;
-    const note = formatPaymentNote(expense.payload);
     if (!note) return;
     const ok = await copyText(note);
     if (ok) {
@@ -437,7 +437,10 @@ export function ExpenseCard({
 
   const canConfirm = expense.status === "draft";
   const canSend = connected && expense.canSendToTracker && !canConfirm && expense.status !== "sent" && expense.status !== "discarded";
-  const note = formatPaymentNote(p);
+  const shares = p.splits.map(s => s.jpy);
+  const even = shares.length > 1 && Math.max(...shares) - Math.min(...shares) <= 1;
+  const everyone = even && bootstrap?.members.length === shares.length &&
+    bootstrap.members.every(m => p.splits.some(s => s.name === m.name));
   const tooLong = note.length > 4000;
   const waiting = retryAt > now;
   const showNote = canConfirm || canSend || expense.status === "logged" || expense.status === "failed";
@@ -527,7 +530,7 @@ export function ExpenseCard({
           {p.splits.length > 0 ? (
             <div className="mt-3">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-                Split ({p.splits.length})
+                {everyone ? "Split equally with everyone" : "Split"} ({p.splits.length})
               </p>
               <ul className="mt-1.5 divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--bg)]">
                 {p.splits.map((s) => (
@@ -578,16 +581,14 @@ export function ExpenseCard({
             </div>
           ) : null}
 
-          {p.notes ? (
+          {canConfirm && p.notes ? (
             <p className="mt-2.5 text-xs leading-relaxed text-[var(--ink-muted)] whitespace-pre-wrap break-words">
               {p.notes}
             </p>
           ) : null}
 
           <p className="mt-2.5 text-[11px] tabular-nums text-[var(--ink-muted)]">
-            {p.fx.isFallback
-              ? `Fallback FX: ¥${p.fx.rate > 0 ? (1 / p.fx.rate).toFixed(2) : "—"} / $1. Live Frankfurter rate unavailable.`
-              : `FX: ¥${p.fx.rate > 0 ? (1 / p.fx.rate).toFixed(2) : "—"} / $1 (${p.fx.source}${p.fx.asOf ? ` · ${p.fx.asOf}` : ""})`}
+            {p.fx.isFallback ? "Estimated exchange rate" : "Exchange rate"} · {p.fx.rate > 0 ? `$1 = ¥${(1 / p.fx.rate).toFixed(2)}` : "Unavailable"}
           </p>
 
           {showNote && note ? (
@@ -623,7 +624,7 @@ export function ExpenseCard({
           ) : null}
           {expense.status === "sent" ? (
             <p className="mt-3 text-xs leading-relaxed text-[var(--ink-muted)]">
-              Draft sent to Payments → Paste from notes for review. The sender still needs to choose the payer and check the split.
+              Draft sent. In Payments → Paste from notes, choose who paid and check the split.
               {trackerUrl ? (
                 <a className="ml-1 inline-flex min-h-11 items-center font-semibold text-[var(--osaka)]"
                   href={trackerUrl} target="_blank" rel="noopener noreferrer">Open payment tracker ↗</a>

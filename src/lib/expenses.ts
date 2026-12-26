@@ -36,6 +36,7 @@ function mapExpense(row: ExpenseRow): Expense {
   const status = interrupted ? "failed" : row.status;
   return {
     id: row.id, status, payload,
+    trackerNote: row.tracker_note ?? formatPaymentNote(payload, currentUser().name),
     error: interrupted ? "Delivery was interrupted. Retry to check for an existing draft." : row.error,
     canSendToTracker: row.confirmed_by === currentUser().id && (status === "logged" || status === "failed")
       && !permanent.has(row.tracker_error_code ?? ""),
@@ -191,7 +192,7 @@ export async function confirmExpense(
       if (!expense.canSendToTracker || expense.retryAt) return;
     } else if (expense.status !== "draft") return;
 
-    const note = row.tracker_note ?? formatPaymentNote(expense.payload);
+    const note = expense.trackerNote;
     if (!note || (options.send && note.length > 4000)) {
       throw Object.assign(new Error("Check the date, full yen amount and description length."), { status: 400 });
     }

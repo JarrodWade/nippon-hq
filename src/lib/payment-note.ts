@@ -16,7 +16,7 @@ function joinNames(names: string[]): string {
 
 /** Used by both the on-screen disclosure and the server. Never include raw
  * receipt lines, notes, FX quotes, internal metadata or individual shares. */
-export function formatPaymentNote(payload: ExpensePayload): string {
+export function formatPaymentNote(payload: ExpensePayload, sender = payload.submittedBy): string {
   const date = payload.date.trim();
   if (!isCalendarDate(date) || !Number.isSafeInteger(payload.totalJpy) || payload.totalJpy <= 0) return "";
   const description = publicField(payload.description) || publicField(payload.merchant.name);
@@ -25,9 +25,9 @@ export function formatPaymentNote(payload: ExpensePayload): string {
     .replace(/\b\d+(?:[.,]\d+)*\s*(?:JPY|USD|EUR|yen|円)/gi, " ")
     .replace(/\s+/g, " ")
     .trim() || "Expense";
-  const paidBy = publicField(payload.paidBy);
-  const others = [...new Set(payload.participants.map(publicField).filter(name => name && name !== paidBy))];
+  // The tracker already includes the sender as “You”. A different payer can still share the bill.
+  const self = publicField(sender);
+  const others = [...new Set(payload.participants.map(publicField).filter(name => name && name !== self))];
   const withPeople = others.length ? " with " + joinNames(others) : "";
-  const payer = paidBy ? ", " + paidBy + " paid" : "";
-  return date + " " + what + withPeople + " " + payload.totalJpy + " JPY" + payer;
+  return date + " " + what + withPeople + " " + payload.totalJpy + " JPY";
 }

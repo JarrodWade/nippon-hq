@@ -14,24 +14,18 @@ function parseYen(text: string): number | null {
 }
 
 function namesFrom(text: string, members: string[], me: string): { participants: string[]; includePayer: boolean } {
-  const lower = text.toLowerCase();
   const found = new Set<string>();
-  let includePayer = /\b(me|myself|i)\b/i.test(text) && /\bfor\b/i.test(text);
-  if (/\bfor me\b/i.test(text) || /\bme,/i.test(text) || /\band me\b/i.test(text)) includePayer = true;
   for (const name of members) {
     const re = new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
     if (re.test(text)) found.add(name);
   }
-  if (includePayer) found.add(me);
-  if (found.size === 0) {
-    found.add(me);
-    includePayer = true;
+  const excludeMe = /\b(?:without me|excluding me)\b/i.test(text);
+  if (!found.size && (excludeMe || !/\b(me|myself|alone|solo)\b/i.test(text))) {
+    for (const member of [me, ...members]) found.add(member);
   }
-  const participants = [...found];
-  if (!includePayer) {
-    return { participants: participants.filter((n) => n !== me), includePayer: false };
-  }
-  return { participants, includePayer: true };
+  if (/\b(me|myself|alone|solo|with)\b/i.test(text)) found.add(me);
+  if (excludeMe) found.delete(me);
+  return { participants: [...found], includePayer: found.has(me) };
 }
 
 export function parseExpenseNote(text: string, me: string, members: string[]): ParsedNote | null {
