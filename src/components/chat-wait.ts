@@ -8,13 +8,47 @@ export type TripMemoryFact = {
   createdAt: string;
 };
 
+export const CHAT_PROGRESS_LABELS = ["Checking weather", "Trip updated"] as const;
+export type ChatProgressLabel = (typeof CHAT_PROGRESS_LABELS)[number];
+
+export type ChatProgress = {
+  requestId: string;
+  label: ChatProgressLabel;
+};
+
 export type ChatApiResult = {
   messages: ChatMessage[];
   pending?: boolean;
+  progress?: ChatProgress | null;
   memory?: TripMemoryFact[];
   hasArchive?: boolean;
   archive?: boolean;
 };
+
+export function normalizeChatProgress(value: unknown): ChatProgress | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as { requestId?: unknown; label?: unknown };
+  if (typeof record.requestId !== "string" || !record.requestId.trim()) return null;
+  if (typeof record.label !== "string") return null;
+  if (!(CHAT_PROGRESS_LABELS as readonly string[]).includes(record.label)) return null;
+  return {
+    requestId: record.requestId,
+    label: record.label as ChatProgressLabel,
+  };
+}
+
+export function pendingStatusCopy(progress: ChatProgress | null): {
+  label: string;
+  sublabel: string;
+} {
+  if (progress?.label === "Checking weather") {
+    return { label: "Checking weather", sublabel: "天気を確認中…" };
+  }
+  if (progress?.label === "Trip updated") {
+    return { label: "Trip updated", sublabel: "予定を更新しました" };
+  }
+  return { label: "Thinking…", sublabel: "考え中…" };
+}
 
 const REPLY_WAIT_MS = 180_000;
 const REPLY_POLL_MS = 1000;
@@ -46,6 +80,7 @@ export async function sendChatTurn(
   form: FormData,
   requestId: string,
   onAccepted?: (messages: ChatMessage[]) => void,
+  onProgress?: (progress: ChatProgress | null, startedAt?: number) => void,
 ): Promise<ChatApiResult> {
   form.set("requestId", requestId);
   const matching = (result: ChatApiResult) => {
@@ -53,6 +88,7 @@ export async function sendChatTurn(
     return messages.some((message) => message.role === "user") ? { ...result, messages } : null;
   };
   let accepted: ChatApiResult | null = null;
+  let acceptedStartedAt = Date.now();
   try {
     accepted = matching(await apiJson<ChatApiResult>("/api/messages", {
       method: "POST", body: form, signal: AbortSignal.timeout(30_000),
@@ -64,6 +100,7 @@ export async function sendChatTurn(
   const deadline = Date.now() + REPLY_WAIT_MS;
   const url = `/api/messages?requestId=${encodeURIComponent(requestId)}`;
   if (!accepted) {
+    acceptedStartedAt = Date.now();
     try {
       accepted = matching(await apiJson<ChatApiResult>(url, { signal: AbortSignal.timeout(10_000) }));
     } catch {
@@ -72,11 +109,21 @@ export async function sendChatTurn(
     if (!accepted) throw new Error("Delivery unconfirmed. Retry this message to check or send it.");
   }
   onAccepted?.(accepted.messages);
+  if (accepted.progress !== undefined || !accepted.pending) {
+    onProgress?.(accepted.pending ? normalizeChatProgress(accepted.progress) : null, acceptedStartedAt);
+  }
   while (accepted.pending && Date.now() < deadline) {
     await sleep(REPLY_POLL_MS);
+    const pollStartedAt = Date.now();
     try {
       const result = await apiJson<ChatApiResult>(url, { signal: AbortSignal.timeout(10_000) });
-      accepted = matching(result) ?? accepted;
+      const matched = matching(result);
+      if (matched) {
+        accepted = matched;
+        if (accepted.progress !== undefined || !accepted.pending) {
+          onProgress?.(accepted.pending ? normalizeChatProgress(accepted.progress) : null, pollStartedAt);
+        }
+      }
     } catch {
       // Keep the acknowledgement across temporary polling failures.
     }

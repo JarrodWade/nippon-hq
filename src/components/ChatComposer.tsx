@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { MESSAGE_TEXT_MAX, type ChatMessage } from "@/lib/contract";
-import { sendChatTurn } from "./chat-wait";
+import { sendChatTurn, type ChatProgress } from "./chat-wait";
 import { requestRoundedLocation } from "./location";
 import { prepareReceiptPhoto } from "./photo";
 import { useTrip } from "./TripProvider";
@@ -18,6 +18,7 @@ export function ChatComposer({
   waiting = false,
   onSendStart,
   onAccepted,
+  onProgress,
   onSent,
   onSendFailed,
 }: {
@@ -25,6 +26,7 @@ export function ChatComposer({
   waiting?: boolean;
   onSendStart?: (draft: { requestId: string; text: string; imageUrl: string | null }) => void;
   onAccepted?: (messages: ChatMessage[]) => void;
+  onProgress?: (progress: ChatProgress | null, startedAt?: number) => void;
   onSent?: (messages: ChatMessage[]) => void;
   onSendFailed?: () => void;
 }) {
@@ -112,11 +114,16 @@ export function ChatComposer({
         // Chat still goes out when location is off. The assistant is told none was shared.
       }
 
-      const waited = await sendChatTurn(form, requestId, (messages) => {
-        retry.current = null;
-        clearPhoto();
-        onAccepted?.(messages);
-      });
+      const waited = await sendChatTurn(
+        form,
+        requestId,
+        (messages) => {
+          retry.current = null;
+          clearPhoto();
+          onAccepted?.(messages);
+        },
+        onProgress,
+      );
       if (waited.pending) setError("Message sent. Check chat for the reply before sending again.");
       onSent?.(waited.messages);
       void refresh();
