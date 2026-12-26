@@ -6,6 +6,7 @@ import { apiJson } from "./api";
 import { ChatComposer } from "./ChatComposer";
 import type { ChatApiResult, TripMemoryFact } from "./chat-wait";
 import { DocumentViewer } from "./DocumentViewer";
+import { LazyThumb } from "./LazyThumb";
 import { ExpenseCard } from "./ExpenseCard";
 import { DarumaLoader, WavingNekoIcon, WavingNekoLoader } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
@@ -344,15 +345,11 @@ export function ChatView() {
                         aria-label="View full photo"
                         aria-haspopup="dialog"
                       >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
+                        <LazyThumb
                           src={msg.imageUrl}
                           alt="Uploaded receipt or trip photo"
                           width={260}
                           height={195}
-                          loading="lazy"
-                          decoding="async"
-                          className="h-full w-full object-cover"
                         />
                       </button>
                     ) : null}

@@ -6,6 +6,7 @@ import type { TripFolderDocument } from "@/lib/contract";
 import { apiJson } from "./api";
 import { documentBadgeInfo } from "./document-viewer-helpers";
 import { DocumentViewer, folderDocToViewable } from "./DocumentViewer";
+import { LazyThumb } from "./LazyThumb";
 import { KabukiYoooPeek } from "./icons/JapanUIElements";
 import { isKeptDocumentFile, prepareTripPhoto } from "./photo";
 import { currentAppPath, profileHref } from "./profile-return";
@@ -160,15 +161,11 @@ function DocumentEntries({ documents }: { documents: TripFolderDocument[] }) {
                 >
                   {isPhoto && doc.imageId ? (
                     <span className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)]">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
+                      <LazyThumb
                         src={`/api/images/${encodeURIComponent(doc.imageId)}`}
                         alt=""
                         width={36}
                         height={36}
-                        loading="lazy"
-                        decoding="async"
-                        className="h-full w-full object-cover"
                       />
                     </span>
                   ) : (

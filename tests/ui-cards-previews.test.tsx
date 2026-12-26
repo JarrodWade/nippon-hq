@@ -177,6 +177,24 @@ describe("Expenses cards UI", () => {
     const html = renderToStaticMarkup(React.createElement(ExpenseCard, { expense: sentExpense }));
     expect(html).toContain("Draft sent. In Payments → Paste from notes, choose who paid and check the split.");
   });
+
+  it("keeps Send tracker draft reachable on a logged card that can still send", () => {
+    const logged: Expense = {
+      ...mockExpenses[0]!,
+      id: "exp-logged-send",
+      status: "logged",
+      canSendToTracker: true,
+      payload: { ...mockExpenses[0]!.payload, id: "exp-logged-send", description: "Logged ramen" },
+    };
+    const html = renderToStaticMarkup(React.createElement(ExpenseCard, { expense: logged }));
+    expect(html).toContain("Send tracker draft");
+    expect(html).toContain('data-open="true"');
+  });
+
+  it("keeps Log and send draft reachable if a draft card is collapsed", () => {
+    const html = renderToStaticMarkup(React.createElement(ExpenseCard, { expense: mockExpenses[0]! }));
+    expect(html).toContain("Log &amp; send draft");
+  });
 });
 
 describe("Document previews and thumbs UI", () => {
@@ -190,11 +208,9 @@ describe("Document previews and thumbs UI", () => {
       }),
     );
 
-    expect(html).toContain('loading="lazy"');
-    expect(html).toContain('decoding="async"');
-    expect(html).toContain('width="88"');
-    expect(html).toContain('height="64"');
+    expect(html).not.toContain("/api/images/");
     expect(html).toContain('aria-haspopup="dialog"');
+    expect(html).toContain("Preview boarding-pass.jpg");
     expect(html).toContain("PDF");
     expect(html).toContain("Park-Hyatt-Tokyo-Confirmation-2026.pdf");
   });

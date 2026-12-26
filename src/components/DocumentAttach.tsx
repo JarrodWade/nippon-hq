@@ -6,6 +6,7 @@ import { isImageDocument } from "@/lib/documents";
 import { apiJson } from "./api";
 import { documentBadgeInfo } from "./document-viewer-helpers";
 import { DocumentViewer, tripDocToViewable } from "./DocumentViewer";
+import { LazyThumb } from "./LazyThumb";
 import { isPdfFile, prepareTripPhoto } from "./photo";
 
 const DOCUMENT_ACCEPT = "image/jpeg,image/png,image/webp,application/pdf,.pdf";
@@ -55,15 +56,11 @@ export function DocumentThumbs({
                 }}
                 className="group relative h-16 w-[88px] shrink-0 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] transition hover:border-[var(--border-strong)] active:scale-95"
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
+                <LazyThumb
                   src={`/api/images/${encodeURIComponent(doc.id)}`}
                   alt={doc.name}
                   width={88}
                   height={64}
-                  loading="lazy"
-                  decoding="async"
-                  className="h-full w-full object-cover"
                 />
               </button>
             );
@@ -249,15 +246,11 @@ export function DocumentAttach({
                 >
                   {isImg ? (
                     <span className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)]">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
+                      <LazyThumb
                         src={`/api/images/${encodeURIComponent(doc.id)}`}
                         alt={doc.name}
                         width={48}
                         height={48}
-                        loading="lazy"
-                        decoding="async"
-                        className="h-full w-full object-cover"
                       />
                     </span>
                   ) : (

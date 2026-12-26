@@ -31,6 +31,11 @@ function isSettledStatus(status: Expense["status"]): boolean {
   return status === "sent" || status === "logged" || status === "discarded";
 }
 
+function cardStartsOpen(expense: Expense, connected: boolean): boolean {
+  if (!isSettledStatus(expense.status)) return true;
+  return connected && Boolean(expense.canSendToTracker) && expense.status === "logged";
+}
+
 async function copyText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
@@ -137,9 +142,10 @@ export function ExpenseCard({
   const [discarding, setDiscarding] = useState(false);
   const [copied, setCopied] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(() =>
-    initialExpense ? !isSettledStatus(initialExpense.status) : false,
+    initialExpense ? cardStartsOpen(initialExpense, connected) : false,
   );
   const initializedOpenRef = useRef(Boolean(initialExpense));
+  const userToggledRef = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const confirmGuardRef = useRef(false);
 
@@ -171,12 +177,12 @@ export function ExpenseCard({
       setExpense(initialExpense);
       if (!initializedOpenRef.current) {
         initializedOpenRef.current = true;
-        setDetailsOpen(!isSettledStatus(initialExpense.status));
+        setDetailsOpen(cardStartsOpen(initialExpense, connected));
       }
       setLoading(false);
       setLoadError(null);
     }
-  }, [initialExpense, editing]);
+  }, [initialExpense, editing, connected]);
 
   const fetchExpense = useCallback(async (id: string) => {
     setLoading(true);
@@ -186,7 +192,7 @@ export function ExpenseCard({
       setExpense(res.expense);
       if (!initializedOpenRef.current) {
         initializedOpenRef.current = true;
-        setDetailsOpen(!isSettledStatus(res.expense.status));
+        setDetailsOpen(cardStartsOpen(res.expense, connected));
       }
       upsertExpenseLocal(res.expense);
     } catch (err) {
@@ -194,13 +200,18 @@ export function ExpenseCard({
     } finally {
       setLoading(false);
     }
-  }, [upsertExpenseLocal]);
+  }, [upsertExpenseLocal, connected]);
 
   useEffect(() => {
     if (!initialExpense && expenseId) {
       void fetchExpense(expenseId);
     }
   }, [initialExpense, expenseId, fetchExpense]);
+
+  useEffect(() => {
+    if (!expense || userToggledRef.current) return;
+    if (cardStartsOpen(expense, connected)) setDetailsOpen(true);
+  }, [expense, connected]);
 
   const startEditing = () => {
     if (!expense) return;
@@ -484,6 +495,15 @@ export function ExpenseCard({
   const isSettled = isSettledStatus(expense.status);
   const splitLabel = `${everyone ? "Split equally with everyone" : "Split"} (${p.splits.length})`;
   const hasActions = canConfirm || (canSend && Boolean(note));
+  const collapsedActionLabel = canConfirm
+    ? connected
+      ? "Log & send draft"
+      : "Log here"
+    : canSend && note
+      ? expense.status === "logged"
+        ? "Send tracker draft"
+        : "Retry draft delivery"
+      : null;
   const showHeaderStatusPill = !isSettled || expense.status === "discarded";
   const merchantDiffers =
     Boolean(p.merchant.name) &&
@@ -498,73 +518,96 @@ export function ExpenseCard({
   return (
     <article className="overflow-hidden rounded-[20px] border border-[var(--border)] bg-[var(--surface)]">
       {!editing ? (
-        <button
-          type="button"
-          aria-expanded={detailsOpen}
-          onClick={() => setDetailsOpen((prev) => !prev)}
-          className="flex min-h-[58px] w-full items-center justify-between gap-2.5 px-3.5 py-2.5 text-left transition active:bg-[var(--surface-elevated)]/60"
-        >
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              {showHeaderStatusPill ? (
-                <span
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold leading-none ${badge.className}`}
-                >
-                  <span className={`h-1.5 w-1.5 rounded-full ${badge.dotClass}`} aria-hidden="true" />
-                  <span>{badge.label}</span>
-                </span>
-              ) : (
-                <>
-                  <span
-                    className={`h-2 w-2 shrink-0 rounded-full ${badge.dotClass}`}
-                    aria-hidden="true"
-                  />
-                  <span className="sr-only">{badge.label}</span>
-                </>
-              )}
-              <h3
-                className={`min-w-0 text-[15px] font-bold leading-snug text-[var(--ink)] ${
-                  detailsOpen ? "break-words" : "truncate"
-                }`}
-              >
-                {p.description || "Expense draft"}
-              </h3>
-              {p.fx.isFallback ? (
-                <span className="inline-flex shrink-0 items-center rounded-full border border-[var(--amber-border)] bg-[var(--amber-bg)] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[var(--amber-ink)]">
-                  Est. FX
-                </span>
-              ) : null}
-            </div>
-            <p className="mt-0.5 truncate text-xs tabular-nums text-[var(--ink-muted)]">
-              {collapsedMetaParts.join(" · ")}
-            </p>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            <div className="text-right">
-              <p className="text-[16px] font-extrabold leading-tight tracking-tight tabular-nums text-[var(--ink)]">
-                {formatJpy(p.totalJpy)}
-              </p>
-              <p className="mt-0.5 text-[11px] font-semibold leading-tight tabular-nums text-[var(--ink-muted)]">
-                {formatUsd(p.totalUsd)}
-              </p>
-            </div>
-            <svg
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-              className={`h-4 w-4 shrink-0 text-[var(--ink-muted)] transition-transform duration-200 ${
-                detailsOpen ? "rotate-180" : ""
-              }`}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+        <div>
+          <div className="flex items-stretch">
+            <button
+              type="button"
+              aria-expanded={detailsOpen}
+              onClick={() => {
+                userToggledRef.current = true;
+                setDetailsOpen((prev) => !prev);
+              }}
+              className="flex min-h-[58px] min-w-0 flex-1 items-center justify-between gap-2.5 px-3.5 py-2.5 text-left transition active:bg-[var(--surface-elevated)]/60"
             >
-              <path d="m6 9 6 6 6-6" />
-            </svg>
-          </div>
-        </button>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                {showHeaderStatusPill ? (
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold leading-none ${badge.className}`}
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-full ${badge.dotClass}`} aria-hidden="true" />
+                    <span>{badge.label}</span>
+                  </span>
+                ) : (
+                  <>
+                    <span
+                      className={`h-2 w-2 shrink-0 rounded-full ${badge.dotClass}`}
+                      aria-hidden="true"
+                    />
+                    <span className="sr-only">{badge.label}</span>
+                  </>
+                )}
+                <h3
+                  className={`min-w-0 text-[15px] font-bold leading-snug text-[var(--ink)] ${
+                    detailsOpen ? "break-words" : "truncate"
+                  }`}
+                >
+                  {p.description || "Expense draft"}
+                </h3>
+                {p.fx.isFallback ? (
+                  <span className="inline-flex shrink-0 items-center rounded-full border border-[var(--amber-border)] bg-[var(--amber-bg)] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[var(--amber-ink)]">
+                    Est. FX
+                  </span>
+                ) : null}
+              </div>
+              <p className="mt-0.5 truncate text-xs tabular-nums text-[var(--ink-muted)]">
+                {collapsedMetaParts.join(" · ")}
+              </p>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              <div className="text-right">
+                <p className="text-[16px] font-extrabold leading-tight tracking-tight tabular-nums text-[var(--ink)]">
+                  {formatJpy(p.totalJpy)}
+                </p>
+                <p className="mt-0.5 text-[11px] font-semibold leading-tight tabular-nums text-[var(--ink-muted)]">
+                  {formatUsd(p.totalUsd)}
+                </p>
+              </div>
+              <svg
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                className={`h-4 w-4 shrink-0 text-[var(--ink-muted)] transition-transform duration-200 ${
+                  detailsOpen ? "rotate-180" : ""
+                }`}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </div>
+          </button>
+        </div>
+          {!detailsOpen && collapsedActionLabel ? (
+            <div className="px-3.5 pb-2.5">
+              <button
+                type="button"
+                disabled={
+                  canConfirm
+                    ? !bootstrap || !note || (connected && tooLong) || confirming || discarding
+                    : confirming || waiting || tooLong
+                }
+                onClick={() => void handleConfirm(!canConfirm)}
+                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[var(--ink)] px-3 text-xs font-bold text-[var(--bg)] active:scale-[0.98] disabled:opacity-50"
+              >
+                {confirming ? (canConfirm ? "Confirming…" : "Sending…") : collapsedActionLabel}
+              </button>
+            </div>
+          ) : null}
+        </div>
       ) : (
         <div className="flex items-start justify-between gap-2 px-3.5 pt-3 pb-1">
           <div className="min-w-0 flex-1">

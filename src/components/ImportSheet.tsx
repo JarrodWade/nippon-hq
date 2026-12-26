@@ -395,6 +395,8 @@ export function ImportSheet({
                           <img
                             src={previewUrl}
                             alt={file.name}
+                            loading="lazy"
+                            decoding="async"
                             className="h-24 w-full object-cover"
                           />
                         </div>
