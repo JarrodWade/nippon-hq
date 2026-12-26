@@ -32,7 +32,8 @@ function navTabs(tripId: string) {
         p === `${base}/` ||
         p.startsWith(`${base}/flights`) ||
         p.startsWith(`${base}/stays`) ||
-        p.startsWith(`${base}/trains`),
+        p.startsWith(`${base}/trains`) ||
+        p.startsWith(`${base}/entry`),
     },
     { href: `${base}/chat`, label: "Chat", icon: ChatIcon, match: (p: string) => p.startsWith(`${base}/chat`) },
     { href: `${base}/expenses`, label: "Expenses", icon: ReceiptIcon, match: (p: string) => p.startsWith(`${base}/expenses`) },
