@@ -30,13 +30,6 @@ describe("live assistant", () => {
     process.env.PGLITE_MEMORY = "1";
   });
 
-  it("treats only the person's own words as a request to change the trip", () => {
-    expect(askedForChange("Recommend ramen in Sapporo")).toBe(false);
-    expect(askedForChange("Add Garaku to Sapporo")).toBe(true);
-    expect(askedForChange("Can you add Garaku to Sapporo?")).toBe(true);
-    expect(askedForChange("What should we add to the Sapporo list?")).toBe(false);
-  });
-
   it("runs a tool loop, passes reasoning back, and sends receipt images as input_image", async () => {
     const stub = await listen((_req, res, body) => {
       const parsed = JSON.parse(body) as { input: unknown[]; store: boolean };

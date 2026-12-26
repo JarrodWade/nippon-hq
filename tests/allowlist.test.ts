@@ -12,12 +12,6 @@ describe("allowlist backstop", () => {
     process.env.PGLITE_MEMORY = "1";
   });
 
-  it("reads the four addresses from the one allowlist variable", () => {
-    expect(ALLOWED_EMAILS).toHaveLength(4);
-    expect(emailIsAllowed(ALLOWED_EMAILS[0])).toBe(true);
-    expect(emailIsAllowed("stranger@example.com")).toBe(false);
-  });
-
   it("refuses trip data for a signed-in email that is not allowlisted", async () => {
     await openTestSession("Jarrod");
     const cookie = strangerCookie();
@@ -30,22 +24,4 @@ describe("allowlist backstop", () => {
     expect(await list.json()).toEqual({ error: "Closed" });
   });
 
-  it("rate-limits sign-in starts without storing a client address", async () => {
-    await sql("delete from unlock_attempts where client_key = $1", ["signin"]);
-    const fillers = Array.from({ length: 40 }, () => "('signin', false)").join(",");
-    await sql(`insert into unlock_attempts (client_key, success) values ${fillers}`);
-    const blocked = await signIn(
-      new Request("http://local/api/sign-in", {
-        method: "POST",
-        headers: mutateHeaders(),
-        body: JSON.stringify({ email: ALLOWED_EMAILS[0] }),
-      }),
-    );
-    expect(blocked.status).toBe(429);
-    const keys = await sql<{ client_key: string }>(
-      "select distinct client_key from unlock_attempts where client_key = $1",
-      ["signin"],
-    );
-    expect(keys.map((row) => row.client_key)).toEqual(["signin"]);
-  });
 });

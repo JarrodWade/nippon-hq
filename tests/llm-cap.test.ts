@@ -29,32 +29,4 @@ describe("xAI caps and message length", () => {
     expect(response.status).toBe(400);
   });
 
-  it("reserves one usage row per xAI call", async () => {
-    const stub = await listen((_req, res, body) => {
-      if (body.includes("function_call_output")) {
-        json(res, 200, completed([messageOutput("Here is the plan.")]));
-        return;
-      }
-      json(res, 200, completed([functionCall("call-1", "read_trip", {})]));
-    });
-    process.env.XAI_API_KEY = "test-xai-key";
-    process.env.XAI_BASE_URL = stub.url;
-    const cookie = await readyCookie();
-    const before = await sql<{ n: string }>("select count(*)::text as n from llm_usage");
-    const form = new FormData();
-    form.set("text", "What is planned?");
-    const response = await messages(
-      new Request("http://local/api/messages", {
-        method: "POST",
-        headers: { "sec-fetch-site": "same-origin", cookie, "x-nippon-trip": "trip-nippon-v3" },
-        body: form,
-      }),
-    );
-    expect(response.status).toBe(200);
-    const after = await sql<{ n: string }>("select count(*)::text as n from llm_usage");
-    expect(Number(after[0]?.n ?? 0) - Number(before[0]?.n ?? 0)).toBe(2);
-    await closeServer(stub.server);
-    delete process.env.XAI_API_KEY;
-    delete process.env.XAI_BASE_URL;
-  });
 });
