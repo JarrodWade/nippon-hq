@@ -1,7 +1,7 @@
 import { transaction } from "@/lib/db";
 import { newId } from "@/lib/ids";
 import { after } from "next/server";
-import { listTripMemory } from "@/lib/chat-memory";
+import { clearPrivateSummary, listTripMemory } from "@/lib/chat-memory";
 import { finishAssistantReply } from "@/lib/chat-reply";
 import { coordinatesSchema, messageTextSchema } from "@/lib/contract";
 import { resolveTimeZone } from "@/lib/dates";
@@ -9,6 +9,7 @@ import { error, json, withTrip } from "@/lib/http";
 import { assertImage } from "@/lib/photos";
 import {
   chatPendingState,
+  clearPrivateChat,
   hasArchiveMessages,
   insertMessage,
   failChatTurn,
@@ -124,6 +125,22 @@ export async function POST(request: Request) {
     return json({
       messages: [user],
       pending: true,
+      memory: await listTripMemory(),
+      hasArchive: await hasArchiveMessages(),
+    });
+  });
+}
+
+export async function DELETE(request: Request) {
+  return withTrip(request, { mutate: true }, async (session) => {
+    if (!session.member) return error("Pick a display name first", 400);
+    const deleted = await clearPrivateChat();
+    await clearPrivateSummary();
+    return json({
+      messages: [],
+      pending: false,
+      progress: null,
+      deleted,
       memory: await listTripMemory(),
       hasArchive: await hasArchiveMessages(),
     });

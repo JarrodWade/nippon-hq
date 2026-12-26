@@ -84,6 +84,14 @@ export async function getPrivateSummary(): Promise<string> {
   return rows[0]?.summary?.trim() ?? "";
 }
 
+/** Delete only the current user's private chat summary for the active trip. */
+export async function clearPrivateSummary(): Promise<void> {
+  await sql(
+    "delete from chat_summaries where trip_id = $1 and user_id = $2",
+    [currentTripId(), currentUser().id],
+  );
+}
+
 function clipSummary(text: string): string {
   const trimmed = text.replace(/\s+/g, " ").trim();
   if (trimmed.length <= SUMMARY_MAX) return trimmed;

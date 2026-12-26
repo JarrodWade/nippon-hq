@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { GET as messagesGet, POST as messagesPost } from "../src/app/api/messages/route";
+import { DELETE as messagesDelete, GET as messagesGet, POST as messagesPost } from "../src/app/api/messages/route";
 import { GET as imageGet } from "../src/app/api/images/[id]/route";
 import { compactPrivateChat, getPrivateSummary, listTripMemory } from "../src/lib/chat-memory";
 import { sql } from "../src/lib/db";
@@ -69,6 +69,58 @@ describe("private chat", () => {
     expect(archiveBody.archive).toBe(true);
     expect(archiveBody.messages.some((message) => message.text.includes("vegetarian ramen"))).toBe(false);
     expect(archiveBody.messages.length).toBeGreaterThan(0);
+  });
+
+  it("deletes only the requesting member's private chat when calling DELETE /api/messages", async () => {
+    const jarrod = await openTestSession("Jarrod");
+    const sam = await openTestSession("Sam");
+
+    const jPost = await postChat(jarrod, "Old test chat from Jarrod only.");
+    expect(jPost.status).toBe(200);
+    const sPost = await postChat(sam, "Private ramen list for Sam only.");
+    expect(sPost.status).toBe(200);
+
+    // Neither person can see the other's messages before delete.
+    const jBefore = await (
+      await messagesGet(
+        new Request("http://local/api/messages", { headers: { cookie: jarrod, "x-nippon-trip": MAY_TRIP_ID } }),
+      )
+    ).json() as { messages: { text: string }[] };
+    const sBefore = await (
+      await messagesGet(
+        new Request("http://local/api/messages", { headers: { cookie: sam, "x-nippon-trip": MAY_TRIP_ID } }),
+      )
+    ).json() as { messages: { text: string }[] };
+    expect(jBefore.messages.some((m) => m.text.includes("Old test chat"))).toBe(true);
+    expect(jBefore.messages.some((m) => m.text.includes("Sam only"))).toBe(false);
+    expect(sBefore.messages.some((m) => m.text.includes("Sam only"))).toBe(true);
+    expect(sBefore.messages.some((m) => m.text.includes("Old test chat"))).toBe(false);
+
+    // Jarrod deletes his chat.
+    const del = await messagesDelete(
+      new Request("http://local/api/messages", {
+        method: "DELETE",
+        headers: { "sec-fetch-site": "same-origin", cookie: jarrod, "x-nippon-trip": MAY_TRIP_ID },
+      }),
+    );
+    expect(del.status).toBe(200);
+    const delBody = (await del.json()) as { messages: unknown[]; deleted: number };
+    expect(delBody.messages).toEqual([]);
+    expect(delBody.deleted).toBeGreaterThan(0);
+
+    // Jarrod's old test chat is gone; Sam's private chat is untouched.
+    const jAfter = await (
+      await messagesGet(
+        new Request("http://local/api/messages", { headers: { cookie: jarrod, "x-nippon-trip": MAY_TRIP_ID } }),
+      )
+    ).json() as { messages: { text: string }[] };
+    const sAfter = await (
+      await messagesGet(
+        new Request("http://local/api/messages", { headers: { cookie: sam, "x-nippon-trip": MAY_TRIP_ID } }),
+      )
+    ).json() as { messages: { text: string }[] };
+    expect(jAfter.messages.some((m) => m.text.includes("Old test chat"))).toBe(false);
+    expect(sAfter.messages.some((m) => m.text.includes("Sam only"))).toBe(true);
   });
 
 });
