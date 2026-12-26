@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { City, Flight } from "../src/lib/contract";
-import { normalizeImportDate, tripDateContext } from "../src/lib/dates";
+import { addDays, normalizeImportDate, tripDateContext } from "../src/lib/dates";
 import { flightsOnDay as dayItemsFlightsOnDay } from "../src/lib/day-items";
 import { matchTripDocument } from "../src/lib/document-match";
 import { flightsOnDay as displayFlightsOnDay } from "../src/lib/flight-display";
@@ -38,6 +38,11 @@ const sapporo: City = {
 };
 
 describe("date audit fixes", () => {
+  it("adds days to Date values using the same UTC calendar day as date strings", () => {
+    expect(addDays(new Date("2028-02-28T23:00:00Z"), 1)).toBe("2028-02-29");
+    expect(addDays("2028-02-28", 1)).toBe("2028-02-29");
+  });
+
   it("prefers future dates (with 30-day lookback) when no trip/city context exists", () => {
     const july = { now: new Date("2026-07-15T00:00:00Z") };
     expect(normalizeImportDate("Jan 5", july)).toBe("2027-01-05");

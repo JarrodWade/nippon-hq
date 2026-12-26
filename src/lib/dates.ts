@@ -303,6 +303,10 @@ export function daysBetween(from: string, to: string): number {
   return utcDay(to) - utcDay(from);
 }
 
-export function addDays(value: string, days: number): string {
-  return new Date((utcDay(value) + days) * 86_400_000).toISOString().slice(0, 10);
+export function dateText(value: string | Date): string {
+  return value instanceof Date ? value.toISOString().slice(0, 10) : value;
+}
+
+export function addDays(value: string | Date, days: number): string {
+  return new Date((utcDay(dateText(value)) + days) * 86_400_000).toISOString().slice(0, 10);
 }
