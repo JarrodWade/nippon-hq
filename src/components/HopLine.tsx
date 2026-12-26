@@ -11,7 +11,7 @@ export function MapsDirLink({ from, to, toLabel }: { from: string; to: string; t
   if (!from.trim() || !to.trim() || from.trim() === to.trim()) return null;
   return (
     <a href={mapsDirUrl(from, to)} target="_blank" rel="noopener noreferrer" className={hopClass}>
-      <TrainIcon className="h-3.5 w-6" />
+      <TrainIcon className="h-3.5 w-3.5 shrink-0" />
       Maps to {toLabel ?? to}
     </a>
   );
@@ -39,7 +39,7 @@ export function HopLine({ from, to, toLabel }: { from: string; to: string; toLab
 
   return (
     <a href={href} target="_blank" rel="noopener noreferrer" className={hopClass}>
-      <TrainIcon className="h-3.5 w-6" />
+      <TrainIcon className="h-3.5 w-3.5 shrink-0" />
       {label} to {toLabel ?? to}
     </a>
   );

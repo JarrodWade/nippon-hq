@@ -10,7 +10,7 @@ import { DocumentThumbs } from "./DocumentAttach";
 import { ShinkansenProgressBar } from "./icons/JapanUIElements";
 import { safeHttpUrl } from "./safe-url";
 import { TrainEditor, type TrainEditorState } from "./TrainEditor";
-import { PlusIcon, TrainIcon } from "./TripIcons";
+import { PlusIcon, ShinkansenAssetIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
 
 function sortTrains(trains: Train[]): Train[] {
@@ -105,7 +105,7 @@ export function TrainsView() {
                   className="w-full text-left"
                 >
                   <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
-                    <TrainIcon className="h-3.5 w-6" />
+                    <ShinkansenAssetIcon className="h-3.5 w-6" />
                     <span>{title}</span>
                   </p>
                   <p className="mt-0.5 text-[15px] font-bold text-[var(--ink)]">{formatTrainLeg(train)}</p>
