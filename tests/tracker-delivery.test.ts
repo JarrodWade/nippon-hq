@@ -149,3 +149,18 @@ it("keeps the expense logged when the tracker connection cannot be decrypted", a
   post.mockResolvedValueOnce(accepted());
   expect((await (await submit(retry)).json()).expense.status).toBe("sent");
 });
+
+it("moves the old token only once, for its owner and explicitly selected trip", async () => {
+  await sql("delete from trip_notes_connections");
+  await sql("insert into member_notes_tokens (member_id,token) values ($1,$2)", ["m-jarrod", jarrodToken]);
+  const claim = (cookie: string, trip = TEST_TRIP) => connect(new Request("http://local/api/tracker-token", {
+    method: "PUT", headers: mutateHeaders(cookie, trip), body: JSON.stringify({ useSaved: true }),
+  }));
+  expect((await claim(joel)).status).toBe(409);
+  expect(await connected(jarrod)).toBe(false);
+  expect(await (await claim(jarrod)).json()).toEqual({ saved: true });
+  expect(await connected(jarrod)).toBe(true);
+  expect((await claim(jarrod, otherTrip)).status).toBe(409);
+  expect(await sql("select 1 from member_notes_tokens where member_id = 'm-jarrod'")).toHaveLength(0);
+  expect(post).not.toHaveBeenCalled();
+});

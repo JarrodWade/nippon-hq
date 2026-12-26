@@ -1,5 +1,5 @@
 -- The old member-only tokens were saved when sending was disabled. They have
--- no reliable trip or consent information, so never use them for delivery.
+-- no reliable trip or consent information, so require the owner to choose a trip first.
 create table trip_notes_connections (
   trip_id text not null,
   member_id text not null,

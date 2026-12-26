@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { error, json, readJson, withTrip } from "@/lib/http";
 import {
+  claimLegacyToken,
   clearMemberNotesToken,
   memberHasNotesToken,
   normalizeNotesToken,
@@ -19,7 +20,12 @@ export async function GET(request: Request) {
 export async function PUT(request: Request) {
   return withTrip(request, { mutate: true }, async (session) => {
     if (!session.member) return error("Pick a display name first", 400);
-    const parsed = saveSchema.safeParse(await readJson(request, 1_000));
+    const body = await readJson(request, 1_000);
+    if (z.strictObject({ useSaved: z.literal(true) }).safeParse(body).success) {
+      await claimLegacyToken();
+      return json({ saved: true });
+    }
+    const parsed = saveSchema.safeParse(body);
     if (!parsed.success) return error("Paste a payment tracker token", 400);
     const token = normalizeNotesToken(parsed.data.token);
     if (!token) return error("That does not look like a payment tracker token", 400);

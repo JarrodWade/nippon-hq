@@ -16,15 +16,15 @@ export function TrackerTokenPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const changeConnection = async (remove: boolean) => {
+  const changeConnection = async (remove: boolean, useSaved = false) => {
     if (busy || !requireMember()) return;
     const trimmed = token.trim();
-    if (!remove && !trimmed) return;
+    if (!remove && !useSaved && !trimmed) return;
     setBusy(true);
     setError(null);
     try {
       await apiJson<{ saved: boolean }>("/api/tracker-token",
-        remove ? { method: "DELETE" } : { method: "PUT", body: JSON.stringify({ token: trimmed }) },
+        remove ? { method: "DELETE" } : { method: "PUT", body: JSON.stringify(useSaved ? { useSaved: true } : { token: trimmed }) },
       );
       setToken("");
       setOpen(false);
@@ -69,6 +69,15 @@ export function TrackerTokenPanel() {
         </a>
       ) : null}
       <div id="tracker-settings" hidden={!open}>
+        {!saved && bootstrap?.status.legacyTrackerToken ? (
+          <div className="space-y-2 py-2">
+            <p className="text-sm">You saved a token before trip connections were available. Use it only if you created it for {bootstrap.trip.name}.</p>
+            <button type="button" disabled={busy} onClick={() => void changeConnection(false, true)}
+              className="min-h-11 w-full rounded-xl bg-[var(--ink)] px-3 text-sm font-semibold text-[var(--bg)]">
+              Use saved token
+            </button>
+          </div>
+        ) : null}
         <form onSubmit={(event: FormEvent) => { event.preventDefault(); void changeConnection(false); }}
           className="mt-1 space-y-2 border-t border-[var(--border)] pt-3">
           <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">

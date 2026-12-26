@@ -286,6 +286,7 @@ export type ExpensesResponse = z.infer<typeof expensesResponseSchema>;
 
 export const appStatusSchema = z.object({
   llm: z.enum(["live", "demo"]),
+  legacyTrackerToken: z.boolean().optional(),
   tracker: z.enum(["live", "test"]),
   google: z.enum(["live", "off"]),
 });

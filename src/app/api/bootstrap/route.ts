@@ -1,3 +1,4 @@
+import { hasLegacyToken } from "@/lib/notes-tokens";
 import type { Bootstrap } from "@/lib/contract";
 import { json, withTrip } from "@/lib/http";
 import { listFlights } from "@/lib/flights";
@@ -31,6 +32,7 @@ export async function GET(request: Request) {
       pendingMail: session.member ? await listPendingMailFor(session.member.id) : [],
       status: {
         llm: llmConfigured() ? "live" : "demo",
+        legacyTrackerToken: session.member ? await hasLegacyToken() : false,
         tracker: (await trackerConfigured(session.member?.id ?? null)) ? "live" : "test",
         google: googleConfigured() ? "live" : "off",
       },

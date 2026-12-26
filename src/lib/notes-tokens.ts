@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
-import { sql } from "./db";
+import { sql, transaction } from "./db";
 import { newId } from "./ids";
 import { currentTripId, currentUser } from "./trip-context";
 
@@ -19,6 +19,26 @@ function encryptionKey() {
 function scope(memberId: string) {
   if (currentUser().id !== memberId) throw Object.assign(new Error("Wrong tracker member"), { status: 403 });
   return [currentTripId(), memberId];
+}
+
+export async function hasLegacyToken(): Promise<boolean> {
+  const rows = await sql("select 1 from member_notes_tokens where member_id = $1", [currentUser().id]);
+  return rows.length > 0;
+}
+
+// Only move a member-wide token after its owner selects the matching trip.
+export async function claimLegacyToken() {
+  const memberId = currentUser().id;
+  await transaction(async q => {
+    const [row] = await q<{ token: string }>(
+      "delete from member_notes_tokens where member_id = $1 returning token", [memberId],
+    );
+    const token = row && normalizeNotesToken(row.token);
+    if (!token || await memberHasNotesToken(memberId)) {
+      throw Object.assign(new Error("Connection changed. Refresh and check your tracker settings."), { status: 409 });
+    }
+    await saveMemberNotesToken(memberId, token);
+  });
 }
 
 export async function memberHasNotesToken(memberId: string): Promise<boolean> {
