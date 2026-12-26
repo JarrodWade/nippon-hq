@@ -236,7 +236,7 @@ export function CityEditor({
     <ModalSheet
       open={state.open}
       title={state.mode === "edit" ? "Edit city" : "Add a city"}
-      icon={name.trim() ? <CityLineMark name={name} size={28} /> : <TrainIcon className="h-5 w-5 text-[var(--ink)]" />}
+      icon={name.trim() ? <CityLineMark name={name} size={28} /> : <TrainIcon className="h-5 w-9" />}
       onClose={onClose}
     >
       <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
@@ -248,7 +248,7 @@ export function CityEditor({
 
         <FormGroup
           title="City"
-          icon={<TrainIcon className="h-3.5 w-3.5" />}
+          icon={<TrainIcon className="h-3.5 w-6" />}
           mark={name.trim() ? <CityLineMark name={name} /> : undefined}
         >
           <FormRow label="Name" htmlFor="city-name">
@@ -283,7 +283,7 @@ export function CityEditor({
           ) : null}
         </FormGroup>
 
-        <FormGroup title="Dates" icon={<TrainIcon className="h-3.5 w-3.5" />}>
+        <FormGroup title="Dates" icon={<TrainIcon className="h-3.5 w-6" />}>
           <DateRangeField
             id="city-dates"
             label="Dates"

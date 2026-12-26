@@ -1,14 +1,14 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { FlightIcon, PlusIcon } from "./TripIcons";
+import { BedIcon, FlightIcon, PinIcon, PlusIcon } from "./TripIcons";
 
 export type CategoryBubbleId = "flights" | "stays" | "places" | "days" | "add";
 
 const BUBBLES: { id: CategoryBubbleId; label: string; icon: ReactNode }[] = [
   { id: "flights", label: "Flights", icon: <FlightIcon className="h-6 w-6" /> },
-  { id: "stays", label: "Stays", icon: <img src="/images/icon-stays.png" alt="Stays" className="dark-asset-blend pointer-events-none h-6 w-6 select-none object-contain" /> },
-  { id: "places", label: "Activities", icon: <img src="/images/icon-activities.png" alt="Activities" className="dark-asset-blend pointer-events-none h-6 w-6 select-none object-contain" /> },
+  { id: "stays", label: "Stays", icon: <BedIcon className="h-6 w-6" /> },
+  { id: "places", label: "Activities", icon: <PinIcon className="h-6 w-6" /> },
   { id: "days", label: "Days", icon: <img src="/images/icon-days.png" alt="Days" className="dark-asset-blend pointer-events-none h-6 w-6 select-none object-contain" /> },
   { id: "add", label: "Add", icon: <PlusIcon className="h-6 w-6" /> },
 ];

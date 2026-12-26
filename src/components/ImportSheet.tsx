@@ -485,7 +485,7 @@ export function ImportSheet({
                   ) : item.kind === "hotel" ? (
                     <BedIcon className="h-3.5 w-3.5" />
                   ) : item.kind === "train" ? (
-                    <TrainIcon className="h-3.5 w-3.5" />
+                    <TrainIcon className="h-3.5 w-6" />
                   ) : (
                     <PinIcon className="h-3.5 w-3.5" />
                   )}

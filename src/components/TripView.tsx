@@ -193,7 +193,7 @@ function IdeaRow({
         <div className="flex items-start justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ink-muted)]">
-              <CategoryIcon category={idea.category} className="h-3.5 w-3.5" />
+              {idea.category === "travel" ? <TrainIcon className="h-3.5 w-6" /> : <PinIcon className="h-3.5 w-3.5" />}
               {categoryLabel(idea.category)}
             </span>
             {idea.isSample ? (
@@ -1160,7 +1160,7 @@ export function TripView() {
                     <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5">
                       <div className="min-w-0">
                         <p className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-                          {nextTransit.kind === "flight" ? <FlightIcon className="h-3 w-3" /> : <TrainIcon className="h-3 w-3" />}
+                          {nextTransit.kind === "flight" ? <FlightIcon className="h-3 w-3" /> : <TrainIcon className="h-3 w-6" />}
                           <span>{nextTransit.kind === "flight" ? "Next Flight" : "Next Train"}</span>
                         </p>
                         {nextTransit.kind === "flight" ? (
@@ -1460,7 +1460,7 @@ export function TripView() {
             className="flex min-h-[48px] items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
           >
             <span className="inline-flex h-6 w-11 shrink-0 items-center justify-center">
-              <img src="/images/icon-trains.png" alt="" className="dark-asset-blend pointer-events-none h-6 w-11 select-none object-contain" />
+              <TrainIcon className="h-6 w-11" />
             </span>
             Train
           </button>
@@ -1474,7 +1474,7 @@ export function TripView() {
             className="flex min-h-[48px] items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
           >
             <span className="inline-flex h-6 w-11 shrink-0 items-center justify-center">
-              <img src="/images/icon-stays.png" alt="" className="dark-asset-blend pointer-events-none h-6 w-6 select-none object-contain" />
+              <BedIcon className="h-6 w-6" />
             </span>
             Hotel
           </button>
@@ -1488,7 +1488,7 @@ export function TripView() {
             className="flex min-h-[48px] items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
           >
             <span className="inline-flex h-6 w-11 shrink-0 items-center justify-center">
-              <img src="/images/icon-activities.png" alt="" className="dark-asset-blend pointer-events-none h-6 w-6 select-none object-contain" />
+              <PinIcon className="h-6 w-6" />
             </span>
             Activity
           </button>

@@ -384,7 +384,7 @@ function TripEditorModal() {
           </div>
         ) : null}
 
-        <FormGroup title="Trip" icon={<TrainIcon className="h-3.5 w-3.5" />}>
+        <FormGroup title="Trip" icon={<TrainIcon className="h-3.5 w-6" />}>
           <FormRow label="Name" htmlFor="trip-name">
             <FormInput id="trip-name" {...iosField.words} required value={name} onChange={(e) => setName(e.target.value)} />
           </FormRow>
