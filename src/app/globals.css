@@ -310,8 +310,16 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
 
 :root[data-theme="light"] .dark-asset-blend {
   mix-blend-mode: multiply;
-  filter: invert(1);
+  filter: invert(1) brightness(1.06) contrast(1.18);
   opacity: 0.72;
+}
+
+.weather-fuji-art {
+  opacity: 0.72;
+}
+
+:root[data-theme="light"] .weather-fuji-art {
+  opacity: 0.24;
 }
 
 @keyframes sheet-fade {

@@ -10,6 +10,7 @@ import { apiJson } from "./api";
 import { deriveTripDateRange, formatWhen, getCityTheme, monthLabel, tripDateLabel } from "./city-theme";
 import { FormActions, FormGroup, FormInput, FormRow, iosField } from "./FormBits";
 import { HistorySheet } from "./HistorySheet";
+import { SakuraPetal } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
 import { currentAppPath, profileHref } from "./profile-return";
 import { ModalSheet, NipponLogoBadge } from "./StationBadge";
@@ -51,12 +52,9 @@ function HeaderPetals() {
           className="petal-drift absolute"
           style={{ left: petal.left, top: petal.top, animationDelay: petal.delay }}
         >
-          <img
-            src="/images/icon-petal.png"
-            alt=""
-            className="dark-asset-blend pointer-events-none h-3.5 w-3.5 select-none opacity-30"
-            style={{ transform: `rotate(${petal.tilt}deg)` }}
-          />
+          <span className="block" style={{ transform: `rotate(${petal.tilt}deg)` }}>
+            <SakuraPetal className="pointer-events-none h-3.5 w-3.5 select-none opacity-85" />
+          </span>
         </span>
       ))}
     </div>

@@ -139,7 +139,11 @@ export function CityWeather({
           : undefined
       }
     >
-      <img src="/images/icon-fuji.png" alt="Mount Fuji" className="dark-asset-blend pointer-events-none absolute right-0 bottom-0 h-auto w-48 select-none opacity-90" />
+      <img
+        src="/images/icon-fuji.png"
+        alt="Mount Fuji"
+        className="dark-asset-blend weather-fuji-art pointer-events-none absolute right-0 bottom-0 h-auto w-48 select-none"
+      />
       {!ready && !shown ? (
         <div className="relative h-11 animate-pulse rounded-xl bg-[var(--surface)]" aria-busy="true" />
       ) : shown ? (
@@ -166,23 +170,27 @@ export function CityWeather({
               </span>
             ) : null}
           </p>
-          <span className="flex shrink-0 items-center">
+          <span className="flex shrink-0 items-center gap-1">
             <button
               type="button"
               onClick={toggle}
               aria-label={unit === "c" ? "Show Fahrenheit" : "Show Celsius"}
-              className="inline-flex min-h-[44px] items-center px-1.5 text-xs font-semibold text-white"
+              className="inline-flex min-h-[44px] items-center"
             >
-              {temperatureUnitLabel(unit)}
+              <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)]/85 px-2 py-1 text-xs font-semibold text-[var(--ink)] backdrop-blur-[2px] transition hover:bg-[var(--surface-elevated)]">
+                {temperatureUnitLabel(unit)}
+              </span>
             </button>
             <button
               type="button"
               aria-expanded={openDays}
               aria-controls={forecastId}
               onClick={() => setOpenDays((v) => !v)}
-              className="inline-flex min-h-[44px] items-center text-xs font-semibold text-white"
+              className="inline-flex min-h-[44px] items-center"
             >
-              {openDays ? "Hide" : "Next days"}
+              <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)]/85 px-2.5 py-1 text-xs font-semibold text-[var(--ink)] backdrop-blur-[2px] transition hover:bg-[var(--surface-elevated)]">
+                {openDays ? "Hide" : "Next days"}
+              </span>
             </button>
           </span>
         </div>
