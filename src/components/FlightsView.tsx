@@ -1,9 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { compareFlightsByDeparture } from "@/lib/flight-display";
 import { groupFlightsByPerson } from "@/lib/flight-people";
+import type { VisitJapanPassSummary } from "@/lib/visit-japan-prep";
+import { apiJson } from "./api";
 import { BackButton } from "./BackButton";
 import { FlightCard } from "./FlightCard";
 import { FlightEditor, type FlightEditorState } from "./FlightEditor";
@@ -18,6 +21,21 @@ export function FlightsView() {
   const flights = [...(bootstrap?.flights ?? [])].sort(compareFlightsByDeparture);
   const members = bootstrap?.members ?? [];
   const [flightEditor, setFlightEditor] = useState<FlightEditorState>({ open: false });
+  const [hasEntryQr, setHasEntryQr] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    apiJson<VisitJapanPassSummary>("/api/visit-japan")
+      .then((summary) => {
+        if (active) setHasEntryQr(Boolean(summary.hasEntryQr));
+      })
+      .catch(() => {
+        // Non-blocking background check
+      });
+    return () => {
+      active = false;
+    };
+  }, [tripId]);
 
   return (
     <main className="flex-1 safe-x pt-4 pb-10">
@@ -38,6 +56,21 @@ export function FlightsView() {
           <PlusIcon className="h-6 w-6" />
         </button>
       </div>
+
+      <Link
+        href={`/trips/${tripId}/entry`}
+        className="mt-3 flex min-h-[44px] items-center justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-xs transition-colors hover:border-[var(--border-strong)]"
+      >
+        <span className="inline-flex items-center gap-2 font-bold text-[var(--ink)]">
+          {hasEntryQr ? (
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--rail-green)]" aria-hidden="true" />
+          ) : null}
+          <span>Visit Japan Web</span>
+        </span>
+        <span className="truncate font-semibold text-[var(--ink-muted)]">
+          {hasEntryQr ? "Entry QR ready · Tap to show" : "Fill out arrival form & save QR →"}
+        </span>
+      </Link>
 
       {loading && !bootstrap ? (
         <div className="mt-4 space-y-3" aria-busy="true">

@@ -20,6 +20,7 @@ import { flightDurationMinutes, parseFlightPlace, parseFlightWhen, selectNextTra
 import { googleMapsSearchUrl } from "@/lib/places/links";
 import { trainDurationMinutes } from "@/lib/train-display";
 import { cityForDate, dayDate, nearestCity, stayOnDay, todayForTrip } from "@/lib/trip-day";
+import type { VisitJapanPassSummary } from "@/lib/visit-japan-prep";
 import { apiJson } from "./api";
 import {
   IDEA_CATEGORIES,
@@ -532,6 +533,21 @@ export function TripView() {
   const todayCity = cityForDate(cities, today);
 
   const [locationCityId, setLocationCityId] = useState<string | null>(null);
+  const [hasEntryQr, setHasEntryQr] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    apiJson<VisitJapanPassSummary>("/api/visit-japan")
+      .then((summary) => {
+        if (active) setHasEntryQr(Boolean(summary.hasEntryQr));
+      })
+      .catch(() => {
+        // Non-blocking background check
+      });
+    return () => {
+      active = false;
+    };
+  }, [tripId]);
   const locationRequestRef = useRef<AbortController | null>(null);
   const hasChosenCityRef = useRef(false);
   const latestCitiesRef = useRef(cities);
@@ -978,14 +994,14 @@ export function TripView() {
                 );
               })}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
               <button
                 type="button"
                 onClick={() => {
                   if (!requireMember()) return;
                   setCityEditor({ open: true, mode: "create" });
                 }}
-                className="group inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-sm font-bold tracking-tight text-[var(--ink)] transition-colors hover:bg-[var(--surface-elevated)]"
+                className="group inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-sm font-bold tracking-tight text-[var(--ink)] transition-colors hover:bg-[var(--surface-elevated)]"
               >
                 <PlusIcon className="h-4 w-4 text-[var(--ink-secondary)]" />
                 Add city
@@ -993,10 +1009,39 @@ export function TripView() {
               <button
                 type="button"
                 onClick={() => router.push(`/trips/${tripId}/trains`)}
-                className="group inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-sm font-bold tracking-tight text-[var(--ink)] transition-colors hover:bg-[var(--surface-elevated)]"
+                className="group inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-sm font-bold tracking-tight text-[var(--ink)] transition-colors hover:bg-[var(--surface-elevated)]"
               >
                 <img src="/images/icon-trains.png" alt="Trains" className="dark-asset-blend pointer-events-none h-8 w-14 select-none object-contain transition-transform group-hover:translate-x-0.5" />
                 Trains
+              </button>
+              <button
+                type="button"
+                onClick={() => router.push(`/trips/${tripId}/entry`)}
+                className="group inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-sm font-bold tracking-tight text-[var(--ink)] transition-colors hover:bg-[var(--surface-elevated)]"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  className="h-4 w-4 shrink-0 text-[var(--ink-secondary)]"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="3" y="3" width="7" height="7" rx="1" />
+                  <rect x="14" y="3" width="7" height="7" rx="1" />
+                  <rect x="3" y="14" width="7" height="7" rx="1" />
+                  <path d="M14 14h3v3h-3z" fill="currentColor" stroke="none" />
+                  <path d="M19 14h2v2h-2zM14 19h2v2h-2zM18 18h3v3h-3z" fill="currentColor" stroke="none" />
+                </svg>
+                <span>Entry QR</span>
+                {hasEntryQr ? (
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full bg-[var(--rail-green)]"
+                    aria-hidden="true"
+                  />
+                ) : null}
               </button>
             </div>
           </div>
