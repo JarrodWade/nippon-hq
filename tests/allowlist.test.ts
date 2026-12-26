@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { GET as bootstrap } from "../src/app/api/bootstrap/route";
 import { GET as trips } from "../src/app/api/trips/route";
 import { POST as signIn } from "../src/app/api/sign-in/route";
-import { ALLOWED_EMAILS, emailIsAllowed } from "../src/lib/allowlist";
+import { ALLOWED_EMAILS } from "../src/lib/allowlist";
 import { mutateHeaders, openTestSession, readHeaders, strangerCookie } from "./helpers";
 import { sql } from "../src/lib/db";
 
@@ -24,4 +24,22 @@ describe("allowlist backstop", () => {
     expect(await list.json()).toEqual({ error: "Closed" });
   });
 
+  it("rate-limits sign-in starts without storing a client address", async () => {
+    await sql("delete from unlock_attempts where client_key = $1", ["signin"]);
+    const fillers = Array.from({ length: 40 }, () => "('signin', false)").join(",");
+    await sql(`insert into unlock_attempts (client_key, success) values ${fillers}`);
+    const blocked = await signIn(
+      new Request("http://local/api/sign-in", {
+        method: "POST",
+        headers: mutateHeaders(),
+        body: JSON.stringify({ email: ALLOWED_EMAILS[0] }),
+      }),
+    );
+    expect(blocked.status).toBe(429);
+    const keys = await sql<{ client_key: string }>(
+      "select distinct client_key from unlock_attempts where client_key = $1",
+      ["signin"],
+    );
+    expect(keys.map((row) => row.client_key)).toEqual(["signin"]);
+  });
 });

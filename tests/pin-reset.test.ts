@@ -155,4 +155,69 @@ describe("PIN reset", () => {
     expect(reusedView.status).toBe(404);
   });
 
+  it("lets only one overlapping submit use a reset link", async () => {
+    const jarrod = await openTestSession("Jarrod");
+    const created = await createTrip(
+      new Request("http://local/api/trips", {
+        method: "POST",
+        headers: mutateHeaders(jarrod),
+        body: JSON.stringify({ name: "Once trip", month: 4 }),
+      }),
+    );
+    expect(created.status).toBe(200);
+    const trip = (await created.json()).trip as { id: string };
+
+    const registered = await registerTestUser("OnceMika");
+    await setUserPin(registered.id, "24681357");
+    const mika = registered.cookie;
+    const mikaId = registered.id;
+
+    const invite = await createInvite(
+      new Request(`http://local/api/trips/${trip.id}/invites`, {
+        method: "POST",
+        headers: mutateHeaders(jarrod, trip.id),
+      }),
+      { params: Promise.resolve({ id: trip.id }) },
+    );
+    const inviteToken = (await invite.json()).token as string;
+    const joined = await acceptInvite(
+      new Request(`http://local/api/invites/${inviteToken}`, { method: "POST", headers: mutateHeaders(mika) }),
+      { params: Promise.resolve({ token: inviteToken }) },
+    );
+    expect(joined.status).toBe(200);
+
+    const issued = await resetPin(
+      new Request(`http://local/api/trips/${trip.id}/invites`, {
+        method: "PUT",
+        headers: mutateHeaders(jarrod, trip.id),
+        body: JSON.stringify({ userId: mikaId }),
+      }),
+      { params: Promise.resolve({ id: trip.id }) },
+    );
+    expect(issued.status).toBe(200);
+    const resetToken = (await issued.json()).token as string;
+
+    const [first, second] = await Promise.all([
+      useReset(
+        new Request("http://local/api/pin-reset", {
+          method: "POST",
+          headers: mutateHeaders(),
+          body: JSON.stringify({ token: resetToken, pin: "33334444" }),
+        }),
+      ),
+      useReset(
+        new Request("http://local/api/pin-reset", {
+          method: "POST",
+          headers: mutateHeaders(),
+          body: JSON.stringify({ token: resetToken, pin: "55556666" }),
+        }),
+      ),
+    ]);
+    const statuses = [first.status, second.status].sort();
+    expect(statuses).toEqual([200, 404]);
+
+    const pinA = await verifyUserPin("OnceMika", "33334444");
+    const pinB = await verifyUserPin("OnceMika", "55556666");
+    expect([pinA, pinB].filter(Boolean)).toHaveLength(1);
+  });
 });

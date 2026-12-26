@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { GET as bootstrap } from "../src/app/api/bootstrap/route";
 import { GET as readImage } from "../src/app/api/images/[id]/route";
-import { POST as inboundAction } from "../src/app/api/inbound/route";
+import { GET as inboundList, POST as inboundAction } from "../src/app/api/inbound/route";
 import { POST as resendWebhook } from "../src/app/api/inbound/resend/route";
+import { POST as createTrip } from "../src/app/api/trips/route";
 import { POST as saveProfileEmail } from "../src/app/api/profile/emails/route";
 import { POST as verifyEmail } from "../src/app/api/verify-email/route";
 import * as db from "../src/lib/db";
@@ -11,7 +12,7 @@ import { listPendingMailFor } from "../src/lib/inbound-mail";
 import * as trips from "../src/lib/trips";
 import { pdfWithText } from "../src/lib/pdf-text";
 import { signResendPayload } from "../src/lib/resend-webhook";
-import { mutateHeaders, openTestSession, readHeaders } from "./helpers";
+import { mutateHeaders, openTestSession, readHeaders, registerTestUser } from "./helpers";
 
 const WEBHOOK_SECRET = `whsec_${Buffer.from("nippon-hq-test-webhook-secret").toString("base64")}`;
 const JPEG = readFileSync(new URL("./fixtures/ticket.jpg", import.meta.url));
@@ -312,4 +313,100 @@ describe("inbound booking mail", () => {
     expect(folder.flights.some((flight) => flight.flightNumber === "NH 61")).toBe(false);
   });
 
+  it("leaves mail unmatched when return-path is missing or disagrees with From", async () => {
+    process.env.RESEND_WEBHOOK_SECRET = WEBHOOK_SECRET;
+    process.env.RESEND_API_KEY = "re_test_local";
+    const cookie = await openTestSession("Jarrod");
+    await saveAndConfirmEmail(cookie, "jarrod-envelope@example.com");
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/attachments")) return Response.json({ data: [] });
+      if (url.includes("/emails/receiving/email-mismatch")) {
+        return receivedEmail("email-mismatch", "jarrod-envelope@example.com", "Mismatch hotel", "Hotel stay", "", "other@example.com");
+      }
+      if (url.includes("/emails/receiving/email-nopath")) {
+        return Response.json({
+          id: "email-nopath",
+          from: "jarrod-envelope@example.com",
+          subject: "No return path",
+          text: "Hotel stay",
+          html: "",
+          headers: { from: "jarrod-envelope@example.com" },
+        });
+      }
+      return new Response("missing", { status: 404 });
+    });
+    const mismatch = await resendWebhook(
+      signedRequest(receivedEvent("email-mismatch", "jarrod-envelope@example.com", "Mismatch hotel")),
+    );
+    expect(await mismatch.json()).toMatchObject({ status: "unmatched" });
+    const missing = await resendWebhook(
+      signedRequest(receivedEvent("email-nopath", "jarrod-envelope@example.com", "No return path")),
+    );
+    expect(await missing.json()).toMatchObject({ status: "unmatched" });
+  });
+
+  it("hides waiting forwarded mail from a new account on its own trip", async () => {
+    process.env.RESEND_WEBHOOK_SECRET = WEBHOOK_SECRET;
+    process.env.RESEND_API_KEY = "re_test_local";
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/attachments")) return Response.json({ data: [] });
+      if (url.includes("/emails/receiving/email-private")) {
+        return receivedEmail("email-private", "hotel@example.com", "Private folio", "Confirmation 123");
+      }
+      return new Response("missing", { status: 404 });
+    });
+    const posted = await resendWebhook(signedRequest(receivedEvent("email-private", "hotel@example.com", "Private folio")));
+    expect(posted.status).toBe(200);
+
+    const outsider = await registerTestUser("Nori");
+    const cookie = outsider.cookie;
+    const created = await createTrip(
+      new Request("http://local/api/trips", {
+        method: "POST",
+        headers: mutateHeaders(cookie),
+        body: JSON.stringify({ name: "Nori solo", month: 9 }),
+      }),
+    );
+    expect(created.status).toBe(200);
+    const solo = (await created.json()) as { trip: { id: string } };
+
+    const listed = await inboundList(
+      new Request("http://local/api/inbound", { headers: readHeaders(cookie, solo.trip.id) }),
+    );
+    expect(listed.status).toBe(200);
+    expect(((await listed.json()) as { unmatched: unknown[] }).unmatched).toEqual([]);
+
+    const opened = await bootstrap(
+      new Request("http://local/api/bootstrap", { headers: readHeaders(cookie, solo.trip.id) }),
+    );
+    expect(opened.status).toBe(200);
+    expect(((await opened.json()) as { unmatchedMail: unknown[] }).unmatchedMail).toEqual([]);
+
+    const jarrod = await openTestSession("Jarrod");
+    const waiting = await inboundList(new Request("http://local/api/inbound", { headers: readHeaders(jarrod) }));
+    const mail = ((await waiting.json()) as { unmatched: { id: string; subject: string }[] }).unmatched.find(
+      (row) => row.subject === "Private folio",
+    );
+    expect(mail?.id).toBeTruthy();
+
+    const stolen = await inboundAction(
+      new Request("http://local/api/inbound", {
+        method: "POST",
+        headers: mutateHeaders(cookie, solo.trip.id),
+        body: JSON.stringify({ assignId: mail!.id, tripId: solo.trip.id }),
+      }),
+    );
+    expect(stolen.status).toBe(404);
+
+    const discarded = await inboundAction(
+      new Request("http://local/api/inbound", {
+        method: "POST",
+        headers: mutateHeaders(cookie, solo.trip.id),
+        body: JSON.stringify({ discardId: mail!.id }),
+      }),
+    );
+    expect(discarded.status).toBe(404);
+  });
 });
