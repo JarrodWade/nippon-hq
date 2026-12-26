@@ -46,4 +46,8 @@ Document review handles up to eight documents at once. The remaining documents s
 
 ## Joel's payment tracker
 
-Confirming an expense logs it in Nippon HQ. Copy JSON if you want to paste the expense into Joel's payment tracker yourself. The app does not send expense details to that tracker.
+Set `TRACKER_TOKEN_ENCRYPTION_KEY` on the server to a stable, random 32-byte value encoded as base64. Keep it separate for each environment and out of source control. Changing it requires everyone to reconnect. Without this key, travelers can still log expenses locally and copy a note.
+
+Each traveler creates their own token in the matching tracker trip under **Payments → Paste from notes → Let it send drafts here**. Paste it only into **Expenses → Connect** in Nippon HQ. Tokens are encrypted per traveler and trip. Old member-only connections are ignored. Revoke old tokens in the tracker before replacing them. Disconnecting here removes the saved connection without revoking it there.
+
+Review the exact note and select **Log & send draft**. The server sends the full JPY bill with the date, description and names. Check the payer and split under **Paste from notes** before adding the payment. Failed deliveries remain logged here. Retry from the same expense to reuse its request ID. Tests use simulated responses and never need a live tracker token.

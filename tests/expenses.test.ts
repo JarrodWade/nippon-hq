@@ -53,8 +53,8 @@ describe("demo expenses and confirm", () => {
 });
 
 describe("tracker client", () => {
-  it("does not post a payment note off the app", async () => {
-    const { sendToTracker, formatPaymentNote } = await import("../src/lib/tracker");
+  it("formats one note for the full bill regardless of individual splits", async () => {
+    const { formatPaymentNote } = await import("../src/lib/tracker");
     const payload = {
       schema: "nippon-hq.expense.v1" as const,
       id: "exp-test",
@@ -75,7 +75,6 @@ describe("tracker client", () => {
       createdAt: "2026-12-22T00:00:00.000Z",
     };
     expect(formatPaymentNote(payload)).toBe("2027-05-03 Ramen with Joel and Robby 9600 JPY, Jarrod paid");
-    await expect(sendToTracker()).rejects.toThrow(/disabled/);
   });
 });
 

@@ -3,7 +3,7 @@ import { POST as messages } from "../src/app/api/messages/route";
 import { POST as confirm } from "../src/app/api/expenses/[id]/confirm/route";
 import { GET as getToken, PUT as putToken } from "../src/app/api/tracker-token/route";
 import { GET as bootstrap } from "../src/app/api/bootstrap/route";
-import { mutateHeaders, openTestSession, TEST_PASSWORD } from "./helpers";
+import { mutateHeaders, openTestSession, readHeaders, TEST_PASSWORD } from "./helpers";
 
 async function sessionFor(name: string): Promise<{ cookie: string; memberId: string }> {
   const cookie = await openTestSession(name);
@@ -31,13 +31,13 @@ describe("per-member tracker tokens", () => {
     expect(saved.status).toBe(200);
     expect(await saved.json()).toEqual({ saved: true });
 
-    const status = await getToken(new Request("http://local/api/tracker-token", { headers: { cookie: jarrod.cookie } }));
+    const status = await getToken(new Request("http://local/api/tracker-token", { headers: readHeaders(jarrod.cookie) }));
     const body = await status.json();
     expect(body).toEqual({ saved: true });
     expect(JSON.stringify(body)).not.toContain("vpt_");
 
     const joel = await sessionFor("Joel");
-    const joelStatus = await getToken(new Request("http://local/api/tracker-token", { headers: { cookie: joel.cookie } }));
+    const joelStatus = await getToken(new Request("http://local/api/tracker-token", { headers: readHeaders(joel.cookie) }));
     expect(await joelStatus.json()).toEqual({ saved: false });
 
     const live = await bootstrap(new Request("http://local/api/bootstrap", { headers: { cookie: jarrod.cookie, "x-nippon-trip": "trip-nippon-v3" } }));
@@ -46,7 +46,7 @@ describe("per-member tracker tokens", () => {
     expect((await testMode.json()).status.tracker).toBe("test");
   });
 
-  it("logs a confirmed expense locally even when a tracker token is saved", async () => {
+  it("keeps legacy empty confirmation requests local even with a saved connection", async () => {
     const jarrod = await sessionFor("Jarrod");
     await putToken(
       new Request("http://local/api/tracker-token", {

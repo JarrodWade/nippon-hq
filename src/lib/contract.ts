@@ -273,6 +273,8 @@ export const expenseSchema = z.object({
   id: z.string(),
   status: expenseStatusSchema,
   payload: expensePayloadSchema,
+  canSendToTracker: z.boolean().optional(),
+  retryAt: z.string().nullable().optional(),
   error: z.string().nullable(),
 });
 export type Expense = z.infer<typeof expenseSchema>;

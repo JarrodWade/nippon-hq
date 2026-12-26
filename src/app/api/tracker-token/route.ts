@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { error, json, readJson, withSession } from "@/lib/http";
+import { error, json, readJson, withTrip } from "@/lib/http";
 import {
   clearMemberNotesToken,
   memberHasNotesToken,
@@ -10,14 +10,14 @@ import {
 const saveSchema = z.object({ token: z.string().max(200) });
 
 export async function GET(request: Request) {
-  return withSession(request, {}, async (session) => {
+  return withTrip(request, {}, async (session) => {
     if (!session.member) return json({ saved: false });
     return json({ saved: await memberHasNotesToken(session.member.id) });
   });
 }
 
 export async function PUT(request: Request) {
-  return withSession(request, { mutate: true }, async (session) => {
+  return withTrip(request, { mutate: true }, async (session) => {
     if (!session.member) return error("Pick a display name first", 400);
     const parsed = saveSchema.safeParse(await readJson(request, 1_000));
     if (!parsed.success) return error("Paste a payment tracker token", 400);
@@ -29,7 +29,7 @@ export async function PUT(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  return withSession(request, { mutate: true }, async (session) => {
+  return withTrip(request, { mutate: true }, async (session) => {
     if (!session.member) return error("Pick a display name first", 400);
     await clearMemberNotesToken(session.member.id);
     return json({ saved: false });

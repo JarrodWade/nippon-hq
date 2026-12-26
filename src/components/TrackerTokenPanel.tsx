@@ -1,127 +1,114 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { JOEL_TRACKER_NAME, TRACKER_CONFIRM_DISCLOSURE } from "@/lib/tracker-copy";
+import { useParams } from "next/navigation";
+import { useState, type FormEvent } from "react";
+import { JOEL_TRACKER_NAME, trackerTripUrl } from "@/lib/tracker-copy";
 import { apiJson } from "./api";
 import { useTrip } from "./TripProvider";
 
 export function TrackerTokenPanel() {
-  const { bootstrap, requireMember, refresh, showToast } = useTrip();
-  const [saved, setSaved] = useState(false);
+  const { bootstrap, requireMember, refresh, refreshExpenses, showToast } = useTrip();
+  const { tripId } = useParams<{ tripId: string }>();
+  const trackerUrl = trackerTripUrl(tripId);
+  const saved = bootstrap?.status.tracker === "live";
+  const [open, setOpen] = useState(false);
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const memberId = bootstrap?.me?.id ?? null;
 
-  const load = useCallback(async () => {
-    if (!memberId) {
-      setSaved(false);
-      return;
-    }
-    try {
-      const res = await apiJson<{ saved: boolean }>("/api/tracker-token");
-      setSaved(res.saved);
-      setError(null);
-    } catch {
-      setSaved(false);
-      setError("Could not check token status.");
-    }
-  }, [memberId]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
-    if (busy) return;
-    if (!requireMember()) return;
+  const changeConnection = async (remove: boolean) => {
+    if (busy || !requireMember()) return;
     const trimmed = token.trim();
-    if (!trimmed) return;
+    if (!remove && !trimmed) return;
     setBusy(true);
     setError(null);
     try {
-      await apiJson<{ saved: boolean }>("/api/tracker-token", {
-        method: "PUT",
-        body: JSON.stringify({ token: trimmed }),
-      });
+      await apiJson<{ saved: boolean }>("/api/tracker-token",
+        remove ? { method: "DELETE" } : { method: "PUT", body: JSON.stringify({ token: trimmed }) },
+      );
       setToken("");
-      setSaved(true);
-      await refresh();
-      showToast("Payment tracker token saved for you");
+      setOpen(false);
+      await Promise.all([refresh(), refreshExpenses()]);
+      showToast(remove ? "Tracker disconnected for this trip" : "Tracker token saved for this trip");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save the token.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const clear = async () => {
-    if (busy) return;
-    if (!requireMember()) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await apiJson<{ saved: boolean }>("/api/tracker-token", { method: "DELETE" });
-      setSaved(false);
-      await refresh();
-      showToast("Payment tracker token removed");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not remove the token.");
+      setError(err instanceof Error ? err.message : "Could not update the connection.");
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <section className="mt-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
-      <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-        Your token for {JOEL_TRACKER_NAME}
-      </p>
-      <p className="mt-1 text-xs leading-relaxed text-[var(--ink-muted)]">
-        Tokens can still be saved here. Confirming does not send expense details to {JOEL_TRACKER_NAME}.
-        {TRACKER_CONFIRM_DISCLOSURE}
-      </p>
-      {saved ? (
-        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-          <p className="text-xs font-semibold text-[var(--ink)]">A token is saved for {bootstrap?.me?.name ?? "you"}.</p>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void clear()}
-            className="min-h-[44px] rounded-xl border border-[var(--border)] px-3 text-xs font-semibold text-[var(--danger)] disabled:opacity-50"
-          >
-            Remove token
-          </button>
+    <section id="tracker-connection" className="mt-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-semibold text-[var(--ink)]">{JOEL_TRACKER_NAME}</h2>
+          <p className={`text-xs font-semibold ${saved ? "text-[var(--success)]" : "text-[var(--ink-muted)]"}`}>
+            {saved ? "Token saved for this trip" : "Local expenses only"}
+          </p>
         </div>
-      ) : (
-        <form onSubmit={(event) => void save(event)} className="mt-2.5 flex flex-col gap-2">
-          <label className="sr-only" htmlFor="tracker-token">
-            Token for {JOEL_TRACKER_NAME}
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls="tracker-settings"
+          disabled={!bootstrap || busy}
+          onClick={() => { setOpen(!open); setToken(""); setError(null); }}
+          className="min-h-11 shrink-0 rounded-xl bg-[var(--surface-elevated)] px-3 text-sm font-semibold disabled:opacity-50"
+        >
+          {open ? "Close" : saved ? "Manage" : "Connect"}
+        </button>
+      </div>
+      <p className="mt-1 text-xs leading-relaxed text-[var(--ink-muted)]">
+        {saved
+          ? "Confirm to log here and send a draft. Review it in Payments → Paste from notes."
+          : "Connect to send a draft for review when you confirm an expense."}
+      </p>
+      {trackerUrl && (open || saved) ? (
+        <a href={trackerUrl} target="_blank" rel="noopener noreferrer"
+          className="inline-flex min-h-11 items-center text-sm font-semibold text-[var(--osaka)]">
+          Open payment tracker ↗
+        </a>
+      ) : null}
+      <div id="tracker-settings" hidden={!open}>
+        <form onSubmit={(event: FormEvent) => { event.preventDefault(); void changeConnection(false); }}
+          className="mt-1 space-y-2 border-t border-[var(--border)] pt-3">
+          <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">
+            In the tracker, open <strong>Payments → Paste from notes → Let it send drafts here</strong>. Create a token for your own account and the matching trip.
+          </p>
+          <label htmlFor="tracker-token" className="block text-xs font-semibold">
+            {saved ? "Replacement token" : "Your token"} · {bootstrap?.trip.name}
           </label>
           <input
             id="tracker-token"
             type="password"
             autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            maxLength={200}
+            disabled={busy}
             value={token}
             onChange={(event) => setToken(event.target.value)}
-            placeholder="Paste your token"
-            className="min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base text-[var(--ink)]"
+            placeholder="Paste your vpt_ token"
+            className="min-h-11 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base text-[var(--ink)]"
           />
-          <button
-            type="submit"
-            disabled={busy || token.trim() === ""}
-            className="min-h-[44px] rounded-xl bg-[var(--ink)] px-3.5 text-sm font-bold text-[var(--bg)] disabled:opacity-50"
-          >
-            {busy ? "Saving..." : "Save token"}
-          </button>
+          <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
+            Keep it out of chat. If it expires, create a new token in the tracker and replace it here.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" disabled={busy || !token.trim()}
+              className="min-h-11 flex-1 rounded-xl bg-[var(--ink)] px-3 text-sm font-semibold text-[var(--bg)] disabled:opacity-50">
+              {saved ? "Replace token" : "Save token"}
+            </button>
+            {saved ? (
+              <button type="button" disabled={busy} onClick={() => void changeConnection(true)}
+                className="min-h-11 rounded-xl border border-[var(--border)] px-3 text-sm font-semibold text-[var(--danger)] disabled:opacity-50">
+                Disconnect
+              </button>
+            ) : null}
+          </div>
         </form>
-      )}
-      {error ? (
-        <p role="alert" className="mt-2 text-xs font-medium text-[var(--danger)]">
-          {error}
-        </p>
-      ) : null}
+      </div>
+      {error ? <p role="alert" className="mt-2 text-xs font-medium text-[var(--danger)]">{error}</p> : null}
     </section>
   );
 }
