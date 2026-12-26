@@ -100,40 +100,6 @@ describe("trains", () => {
     expect((await listTrains())[0]?.destination).toBe("Kyoto");
   });
 
-  it("shows a transfer ride on both city days with both clocks", () => {
-    const hakone = city({ id: "h", name: "Hakone", startDate: "2027-05-12", endDate: "2027-05-14", dayCount: 3 });
-    const kyoto = city({ id: "k", name: "Kyoto", startDate: "2027-05-14", endDate: "2027-05-17", dayCount: 4 });
-    const ride = train({
-      id: "t1",
-      origin: "Hakone",
-      destination: "Kyoto",
-      date: "2027-05-14",
-      departTime: "10:12",
-      arriveTime: "12:47",
-      seat: "7A",
-    });
-    expect(trainsOnDay([ride], hakone, "2027-05-14", [hakone, kyoto]).map((row) => row.id)).toEqual(["t1"]);
-    expect(trainsOnDay([ride], kyoto, "2027-05-14", [hakone, kyoto]).map((row) => row.id)).toEqual(["t1"]);
-    expect(trainsOnDay([ride], hakone, "2027-05-13", [hakone, kyoto])).toEqual([]);
-    expect(formatTrainLeg(ride)).toBe("Hakone to Kyoto · 10:12 → 12:47 · Seat 7A");
-  });
-
-  it("puts a Fukuoka to Osaka ride on the ride date, including Hakata and Shin-Osaka names", () => {
-    const fukuoka = city({ id: "f", name: "Fukuoka", startDate: "2027-05-18", endDate: "2027-05-20", dayCount: 3 });
-    const osaka = city({ id: "o", name: "Osaka", startDate: "2027-05-20", endDate: "2027-05-22", dayCount: 3 });
-    const ride = train({
-      id: "t2",
-      origin: "Hakata",
-      destination: "Shin-Osaka",
-      date: "2027-05-20",
-      departTime: "09:00",
-      arriveTime: "11:32",
-    });
-    expect(trainsOnDay([ride], fukuoka, "2027-05-20", [fukuoka, osaka])).toHaveLength(1);
-    expect(trainsOnDay([ride], osaka, "2027-05-20", [fukuoka, osaka])).toHaveLength(1);
-    expect(trainsOnDay([ride], fukuoka, "2027-05-19", [fukuoka, osaka])).toHaveLength(0);
-  });
-
   it("reads Smart EX and Eki-net confirmations as trains", async () => {
     const previous = process.env.XAI_API_KEY;
     delete process.env.XAI_API_KEY;

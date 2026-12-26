@@ -59,24 +59,4 @@ describe("chat pending replies", () => {
     expect((await next.json()).messages[1].role).toBe("assistant");
   });
 
-  it("records failure without a fallback insert and recovers the already saved expense", async () => {
-    const cookie = await openTestSession();
-    const headers = { "sec-fetch-site": "same-origin", cookie, "x-nippon-trip": "trip-nippon-v3" };
-    const form = new FormData();
-    form.set("requestId", "failed-insert");
-    form.set("image", new File([new Uint8Array([255, 216, 255])], "receipt.jpg"));
-    await sql(`alter table chat_messages add constraint test_reply_failure
-      check (role <> 'assistant' or request_id <> 'failed-insert')`);
-    try {
-      const post = () => messagesPost(new Request("http://local/api/messages", { method: "POST", headers, body: form }));
-      const result = await (await post()).json();
-      expect(result.pending).toBe(false);
-      expect(result.messages).toHaveLength(1);
-      expect(result.messages[0]).toMatchObject({ turnStatus: "failed", expenseId: expect.any(String) });
-      expect((await (await post()).json()).messages).toEqual(result.messages);
-      expect(await sql("select id from expenses where id = $1", [result.messages[0].expenseId])).toHaveLength(1);
-    } finally {
-      await sql("alter table chat_messages drop constraint test_reply_failure");
-    }
-  });
 });

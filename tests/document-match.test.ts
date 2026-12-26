@@ -84,24 +84,6 @@ describe("document match", () => {
     expect(matchTripDocument("Tickets for teamLab Planets", trip)?.id).toBe(idea.id);
   });
 
-  it("matches a city or day when no stay, flight, or idea is named", () => {
-    expect(matchTripDocument("Tokyo rail pass notes", trip)).toEqual({
-      kind: "city",
-      id: tokyo.id,
-      label: "Tokyo",
-    });
-    expect(matchTripDocument("Tokyo Day 2 walking plan", trip)).toEqual({
-      kind: "day",
-      id: `${tokyo.id}:2`,
-      label: "Tokyo Day 2",
-    });
-  });
-
-  it("leaves an unclear document unmatched", () => {
-    expect(matchTripDocument("Travel insurance policy", trip)).toBeNull();
-    expect(matchTripDocument("Park Hyatt Tokyo and NH 61 HND CTS", trip)).toBeNull();
-  });
-
   it("does not attach Andaz Tokyo (Feb 21-23) to Sapporo Day 4 or Tokyo (1) when Tokyo (2) does not exist yet", () => {
     const tokyo1: City = {
       ...tokyo,

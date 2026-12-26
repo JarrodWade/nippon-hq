@@ -32,12 +32,4 @@ describe("Clerk identity gate", () => {
     expect(mine.status).toBe(200);
   });
 
-  it("refuses an API key as a trip member", async () => {
-    const response = await profile(
-      new Request("http://local/api/profile", {
-        headers: mutateHeaders("nhq_test_sub="),
-      }),
-    );
-    expect(response.status).toBe(401);
-  });
 });

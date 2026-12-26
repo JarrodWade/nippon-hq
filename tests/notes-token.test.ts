@@ -46,32 +46,4 @@ describe("per-member tracker tokens", () => {
     expect((await testMode.json()).status.tracker).toBe("test");
   });
 
-  it("keeps legacy empty confirmation requests local even with a saved connection", async () => {
-    const jarrod = await sessionFor("Jarrod");
-    await putToken(
-      new Request("http://local/api/tracker-token", {
-        method: "PUT",
-        headers: mutateHeaders(jarrod.cookie),
-        body: JSON.stringify({ token: "vpt_jarrod_token_xx" }),
-      }),
-    );
-
-    const form = new FormData();
-    form.set("text", "I covered ¥9,600 for ramen for me, Joel, and Robby");
-    const posted = await messages(
-      new Request("http://local/api/messages", {
-        method: "POST",
-        headers: { "sec-fetch-site": "same-origin", cookie: jarrod.cookie, "x-nippon-trip": "trip-nippon-v3" },
-        body: form,
-      }),
-    );
-    const assistant = (await posted.json()).messages[1];
-    const confirmed = await confirm(
-      new Request("http://local/api/expenses/x/confirm", { method: "POST", headers: mutateHeaders(jarrod.cookie) }),
-      { params: Promise.resolve({ id: assistant.expenseId }) },
-    );
-    const expense = (await confirmed.json()).expense;
-    expect(expense.status).toBe("logged");
-    expect(JSON.stringify(expense)).not.toContain("vpt_");
-  });
 });

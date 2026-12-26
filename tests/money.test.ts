@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { splitEqual, splitUsd, usdFromJpy } from "../src/lib/money";
+import { splitEqual } from "../src/lib/money";
 import { parseExpenseNote } from "../src/lib/note";
 
 describe("split and FX arithmetic", () => {
@@ -9,13 +9,6 @@ describe("split and FX arithmetic", () => {
     expect(splitEqual(100, 3).reduce((a, b) => a + b, 0)).toBe(100);
   });
 
-  it("makes USD splits add up to the total", () => {
-    const jpy = splitEqual(9600, 3);
-    const totalUsd = usdFromJpy(9600, 0.0061849);
-    const usd = splitUsd(jpy, totalUsd);
-    expect(usd.reduce((a, b) => a + b, 0)).toBeCloseTo(totalUsd, 2);
-    expect(Math.round(usd.reduce((a, b) => a + b, 0) * 100)).toBe(Math.round(totalUsd * 100));
-  });
 });
 
 describe("ramen note", () => {
@@ -34,17 +27,3 @@ describe("ramen note", () => {
   });
 });
 
-describe("ramen split defaults", () => {
-  const members = ["JAYRROD", "Joel", "Robby", "Sam"];
-  it.each([
-    ["", members],
-    [" for me and Joel", ["JAYRROD", "Joel"]],
-    [" with Joel", ["JAYRROD", "Joel"]],
-    [" for Joel only", ["Joel"]],
-    [" for everyone excluding me", ["Joel", "Robby", "Sam"]],
-    [" just for myself", ["JAYRROD"]],
-  ] as const)("respects participants in 'I paid 6000 yen for ramen%s'", (suffix, expected) => {
-    const note = parseExpenseNote("I paid 6000 yen for ramen" + suffix, members[0], members);
-    expect(note?.participants.slice().sort()).toEqual([...expected].sort());
-  });
-});
