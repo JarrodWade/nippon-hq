@@ -6,7 +6,6 @@ import { newId } from "./ids";
 import { splitEqual, splitUsd, usdFromJpy } from "./money";
 import { logOnly, type Actor } from "./changes";
 import { getTrip } from "./plan";
-import { listMembers } from "./store";
 import { currentTripId, currentUser } from "./trip-context";
 import { clearMemberNotesToken, getNotesConnection } from "./notes-tokens";
 import { formatPaymentNote, requestIdFor, sendToTracker, TrackerSendError } from "./tracker";
@@ -261,8 +260,4 @@ export async function confirmExpense(
     });
   }
   return getExpense(id);
-}
-
-export async function knownNames(): Promise<string[]> {
-  return (await listMembers()).map((m) => m.name);
 }

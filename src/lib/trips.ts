@@ -1,7 +1,6 @@
 import type { Member, Trip, TripCreate } from "./contract";
 import { sql, transaction } from "./db";
 import { newId } from "./ids";
-import { MAY_TRIP_ID } from "./trip-context";
 
 export type TripSummary = Trip & {
   id: string;
@@ -187,9 +186,4 @@ export async function removeTripMember(tripId: string, userId: string): Promise<
   if (!trip[0]) throw Object.assign(new Error("Trip not found"), { status: 404 });
   if (trip[0].owner_id === userId) throw badRequest("The owner stays on the trip");
   await sql("delete from trip_members where trip_id = $1 and user_id = $2", [tripId, userId]);
-}
-
-export async function mayTripId(): Promise<string> {
-  const rows = await sql<{ id: string }>("select id from trips where id = $1", [MAY_TRIP_ID]);
-  return rows[0]?.id ?? MAY_TRIP_ID;
 }

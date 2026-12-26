@@ -31,7 +31,3 @@ export function splitUsd(jpySplits: number[], totalUsd: number): number[] {
   raw[raw.length - 1] = Math.round((raw[raw.length - 1] + drift) * 100) / 100;
   return raw;
 }
-
-export function lineItemsTotal(lineItems: { amountJpy: number }[], taxJpy: number): number {
-  return lineItems.reduce((sum, item) => sum + item.amountJpy, 0) + taxJpy;
-}

@@ -38,10 +38,6 @@ export function resetForecastsForTests(): void {
   pending.clear();
 }
 
-export function forecastCacheSizeForTests(): number {
-  return snapshots.size;
-}
-
 /** Keep last-good snapshots, but make the next request treat them as past the 30-minute window. */
 export function expireFreshForecastsForTests(): void {
   snapshots.forEach((entry) => {

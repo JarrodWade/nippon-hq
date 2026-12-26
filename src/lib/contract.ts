@@ -414,23 +414,8 @@ export type Bootstrap = z.infer<typeof bootstrapSchema>;
 
 export const MESSAGE_TEXT_MAX = 4000;
 export const messageTextSchema = z.string().max(MESSAGE_TEXT_MAX);
-export const unlockBodySchema = z.object({
-  name: z.string().max(40).optional(),
-  pin: z.string().max(8).optional(),
-  password: z.string().max(200).optional(),
-});
 export const memberCreateSchema = z.object({ name: z.string().min(1).max(40) });
 export const meBodySchema = z.object({ memberId: z.string() });
-export const registerBodySchema = z.object({
-  name: z.string().trim().min(1).max(40),
-  pin: z.string().regex(/^\d{8}$/),
-});
-export const claimStartSchema = z.object({ password: z.string().max(200) });
-export const claimBodySchema = z.object({
-  password: z.string().max(200),
-  userId: z.string().min(1),
-  pin: z.string().regex(/^\d{8}$/),
-});
 export const tripCreateSchema = z.object({
   name: z.string().trim().min(1).max(80),
   windowNote: z.string().max(200).optional(),
@@ -558,9 +543,6 @@ export type TrainPatch = z.infer<typeof trainPatchSchema>;
 export const voteBodySchema = z.object({
   vote: z.union([z.literal(-1), z.literal(0), z.literal(1)]),
 });
-export const expensePatchSchema = z.object({
-  payload: expensePayloadSchema.partial().optional(),
-});
 
 export const weatherCurrentSchema = z.object({
   tempC: z.number(),
@@ -626,7 +608,6 @@ export const geocodeResultSchema = z.object({
   timeZone: z.string(),
 });
 export type GeocodeResult = z.infer<typeof geocodeResultSchema>;
-export const geocodeResponseSchema = z.object({ results: z.array(geocodeResultSchema) });
 
 export const partySchema = z.enum(["solo", "group"]);
 export type Party = z.infer<typeof partySchema>;

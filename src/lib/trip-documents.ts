@@ -5,17 +5,14 @@ import {
   importItemSchema,
   type ExtractionStatus,
   type ImportItem,
-  type TripDocument,
   type TripFolderDocument,
 } from "./contract";
 import { sql, transaction } from "./db";
 import { isDocumentCategory, type DocumentCategory } from "./document-category";
 import { parseSavedEmail, stripForwardPrefix } from "./email-text";
-import { IMPORT_FILE_MAX } from "./import-itinerary";
 import { newId } from "./ids";
-import { extractPdfText } from "./pdf-text";
 import { currentTripId, currentUser } from "./trip-context";
-import { getImage, saveImage } from "./store";
+import { saveImage } from "./store";
 
 export const TRIP_DOCUMENT_MAX = 100;
 export const WAITING_DOCUMENT_MAX = 20;
@@ -442,40 +439,6 @@ export async function deleteTripDocument(id: string): Promise<boolean> {
   });
 }
 
-export async function sourceDocumentsForImport(ids: string[]): Promise<{
-  documents: TripDocument[];
-  folderDocuments: TripFolderDocument[];
-  imageDataUrls: string[];
-  pdfTexts: string[];
-  emailTexts: string[];
-}> {
-  const documents: TripDocument[] = [];
-  const folderDocuments: TripFolderDocument[] = [];
-  const imageDataUrls: string[] = [];
-  const pdfTexts: string[] = [];
-  const emailTexts: string[] = [];
-  for (const id of ids.slice(0, IMPORT_FILE_MAX)) {
-    const doc = await getTripDocument(id);
-    if (!doc) continue;
-    folderDocuments.push(doc);
-    if (doc.kind === "email") {
-      emailTexts.push(doc.body);
-      continue;
-    }
-    if (!doc.imageId) continue;
-    const image = await getImage(doc.imageId);
-    if (!image || image.tripId !== currentTripId()) continue;
-    documents.push({ id: imageIdOrDoc(doc), name: doc.name, mime: doc.mime });
-    if (doc.mime.startsWith("image/")) {
-      imageDataUrls.push(`data:${doc.mime};base64,${image.bytes.toString("base64")}`);
-    } else if (doc.mime === "application/pdf") {
-      const text = extractPdfText(image.bytes);
-      if (text) pdfTexts.push(text);
-    }
-  }
-  return { documents, folderDocuments, imageDataUrls, pdfTexts, emailTexts };
-}
-
 async function insertDocument(input: {
   imageId: string | null;
   name: string;
@@ -536,8 +499,4 @@ async function assertRoom(waiting: boolean, inserting = true): Promise<void> {
   if (waiting && counts.waiting >= WAITING_DOCUMENT_MAX) {
     throw Object.assign(new Error("Review the waiting documents first"), { status: 429 });
   }
-}
-
-function imageIdOrDoc(doc: TripFolderDocument): string {
-  return doc.imageId ?? doc.id;
 }
