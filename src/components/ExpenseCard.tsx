@@ -54,38 +54,45 @@ type SplitDraft = {
 
 function statusBadge(status: Expense["status"]): {
   label: string;
+  dotClass: string;
   className: string;
 } {
   switch (status) {
     case "draft":
       return {
-        label: "Draft · Review",
+        label: "Draft",
+        dotClass: "bg-[var(--amber-ink)]",
         className: "border-[var(--amber-border)] bg-[var(--amber-bg)] text-[var(--amber-ink)]",
       };
     case "sending":
       return {
-        label: "Logged · Sending draft",
+        label: "Sending…",
+        dotClass: "bg-[var(--osaka)]",
         className: "border-[var(--osaka)]/30 bg-[var(--osaka)]/10 text-[var(--osaka)]",
       };
     case "sent":
       return {
-        label: "Logged · Draft sent for review",
+        label: "Sent",
+        dotClass: "bg-[var(--success)]",
         className: "border-[var(--success)]/30 bg-[var(--success-bg)] text-[var(--success)]",
       };
     case "logged":
       return {
-        label: "Logged here",
+        label: "Logged",
+        dotClass: "bg-[var(--success)]",
         className: "border-[var(--success)]/30 bg-[var(--success-bg)] text-[var(--success)]",
       };
     case "failed":
       return {
-        label: "Logged · Check delivery",
+        label: "Check delivery",
+        dotClass: "bg-[var(--danger)]",
         className: "border-[var(--danger)]/40 bg-[var(--danger-bg)] text-[var(--danger)]",
       };
     case "discarded":
       return {
         label: "Discarded",
-        className: "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)]",
+        dotClass: "bg-[var(--ink-muted)]",
+        className: "border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--ink-muted)]",
       };
   }
 }
@@ -112,6 +119,7 @@ export function ExpenseCard({
   const [confirming, setConfirming] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const confirmGuardRef = useRef(false);
 
@@ -444,20 +452,24 @@ export function ExpenseCard({
   const tooLong = note.length > 4000;
   const waiting = retryAt > now;
   const showNote = canConfirm || canSend || expense.status === "logged" || expense.status === "failed";
+  const isSettled = expense.status === "sent" || expense.status === "logged" || expense.status === "discarded";
+  const showExpandedDetails = !isSettled || detailsOpen;
+  const splitLabel = `${everyone ? "Split equally with everyone" : "Split"} (${p.splits.length})`;
 
   return (
-    <article className="rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)] p-4 shadow-xs">
+    <article className="rounded-[20px] border border-[var(--border)] bg-[var(--surface)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span
-              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${badge.className}`}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${badge.className}`}
             >
-              {badge.label}
+              <span className={`h-1.5 w-1.5 rounded-full ${badge.dotClass}`} aria-hidden="true" />
+              <span>{badge.label}</span>
             </span>
             {p.fx.isFallback ? (
               <span className="inline-flex items-center rounded-full border border-[var(--amber-border)] bg-[var(--amber-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--amber-ink)]">
-                Fallback FX — live rate unavailable
+                Est. FX
               </span>
             ) : null}
           </div>
@@ -514,108 +526,119 @@ export function ExpenseCard({
             </div>
           ) : null}
 
-          <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-[var(--surface)] px-3 py-2.5 text-xs">
-            <div>
-              <span className="text-[var(--ink-muted)]">Paid by</span>
-              <p className="mt-0.5 font-semibold text-[var(--ink)]">{p.paidBy || "—"}</p>
-            </div>
-            <div>
-              <span className="text-[var(--ink-muted)]">Date</span>
-              <p className="mt-0.5 font-semibold tabular-nums text-[var(--ink)]">
-                {p.date || "Not set"}
-              </p>
-            </div>
-          </div>
-
-          {p.splits.length > 0 ? (
-            <div className="mt-3">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-                {everyone ? "Split equally with everyone" : "Split"} ({p.splits.length})
-              </p>
-              <ul className="mt-1.5 divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--bg)]">
-                {p.splits.map((s) => (
-                  <li
-                    key={s.name}
-                    className="flex items-center justify-between px-3 py-2 text-sm"
-                  >
-                    <span className="font-medium text-[var(--ink)]">{s.name}</span>
-                    <span className="tabular-nums text-[var(--ink)]">
-                      <span className="font-bold">{formatJpy(s.jpy)}</span>
-                      <span className="ml-1.5 text-xs text-[var(--ink-muted)]">
-                        {formatUsd(s.usd)}
-                      </span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-
-          {p.lineItems.length > 0 ? (
-            <div className="mt-3">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-                Line items
-              </p>
-              <ul className="mt-1.5 space-y-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs">
-                {p.lineItems.map((li, idx) => (
-                  <li key={idx} className="flex items-start justify-between gap-2">
-                    <span className="min-w-0 flex-1 break-words text-[var(--ink)]">
-                      {li.quantity > 1 ? `${li.quantity}× ` : ""}
-                      {li.translated || li.original}
-                      {li.original && li.translated && li.original !== li.translated ? (
-                        <span className="ml-1 text-[var(--ink-muted)]">({li.original})</span>
-                      ) : null}
-                    </span>
-                    <span className="shrink-0 font-semibold tabular-nums text-[var(--ink)]">
-                      {formatJpy(li.amountJpy)}
-                    </span>
-                  </li>
-                ))}
-                {p.taxJpy > 0 ? (
-                  <li className="flex items-center justify-between border-t border-[var(--border)] pt-1 text-[var(--ink-muted)]">
-                    <span>Tax</span>
-                    <span className="tabular-nums">{formatJpy(p.taxJpy)}</span>
-                  </li>
-                ) : null}
-              </ul>
-            </div>
-          ) : null}
-
-          {canConfirm && p.notes ? (
-            <p className="mt-2.5 text-xs leading-relaxed text-[var(--ink-muted)] whitespace-pre-wrap break-words">
-              {p.notes}
-            </p>
-          ) : null}
-
-          <p className="mt-2.5 text-[11px] tabular-nums text-[var(--ink-muted)]">
-            {p.fx.isFallback ? "Estimated exchange rate" : "Exchange rate"} · {p.fx.rate > 0 ? `$1 = ¥${(1 / p.fx.rate).toFixed(2)}` : "Unavailable"}
+          <p className="mt-2.5 text-xs tabular-nums text-[var(--ink-muted)]">
+            <span>Paid by </span>
+            <span className="font-semibold text-[var(--ink-secondary)]">{p.paidBy || "—"}</span>
+            <span className="mx-1.5">·</span>
+            <span>{p.date || "No date"}</span>
+            <span className="mx-1.5">·</span>
+            <span>
+              {p.fx.isFallback ? "Est. " : ""}
+              {p.fx.rate > 0 ? `$1 = ¥${(1 / p.fx.rate).toFixed(2)}` : "FX unavailable"}
+            </span>
           </p>
 
-          {showNote && note ? (
-            <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-bold text-[var(--ink-muted)]">Tracker note</p>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyNote()}
-                  className="inline-flex min-h-11 items-center text-sm font-semibold text-[var(--osaka)]"
-                >
-                  {copied ? "Copied" : "Copy note"}
-                </button>
-              </div>
-              <p className="select-text break-words text-sm text-[var(--ink)]">{note}</p>
-              <p className="mt-1.5 text-xs leading-relaxed text-[var(--ink-muted)]">
-                {connected && (canConfirm || canSend)
-                  ? TRACKER_CONFIRM_DISCLOSURE
-                  : !connected
-                    ? "Connect in Expenses to send drafts, or paste this note into the tracker yourself."
-                    : "Check the tracker before pasting this note to avoid a duplicate."}
-              </p>
-            </div>
-          ) : showNote ? (
-            <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
-              {canConfirm ? "Edit this draft to set a valid date and a positive yen total." : "This expense needs a valid date and total to create a tracker note."}
-            </p>
+          {isSettled ? (
+            <button
+              type="button"
+              aria-expanded={detailsOpen}
+              onClick={() => setDetailsOpen((prev) => !prev)}
+              className="mt-2.5 flex min-h-[38px] w-full items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-left text-xs font-semibold text-[var(--ink-secondary)] transition active:scale-[0.99]"
+            >
+              <span className="min-w-0 truncate">{p.splits.length > 0 ? splitLabel : "Expense details"}</span>
+              <span className="shrink-0 whitespace-nowrap text-[var(--ink-muted)]">{detailsOpen ? "Hide ▴" : "Details ▾"}</span>
+            </button>
+          ) : null}
+
+          {showExpandedDetails ? (
+            <>
+              {p.splits.length > 0 ? (
+                <div className="mt-3">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                    {splitLabel}
+                  </p>
+                  <ul className="mt-1.5 divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--bg)]">
+                    {p.splits.map((s) => (
+                      <li
+                        key={s.name}
+                        className="flex items-center justify-between px-3 py-2 text-sm"
+                      >
+                        <span className="font-medium text-[var(--ink)]">{s.name}</span>
+                        <span className="tabular-nums text-[var(--ink)]">
+                          <span className="font-bold">{formatJpy(s.jpy)}</span>
+                          <span className="ml-1.5 text-xs text-[var(--ink-muted)]">
+                            {formatUsd(s.usd)}
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {p.lineItems.length > 0 ? (
+                <div className="mt-3">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                    Line items
+                  </p>
+                  <ul className="mt-1.5 space-y-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs">
+                    {p.lineItems.map((li, idx) => (
+                      <li key={idx} className="flex items-start justify-between gap-2">
+                        <span className="min-w-0 flex-1 break-words text-[var(--ink)]">
+                          {li.quantity > 1 ? `${li.quantity}× ` : ""}
+                          {li.translated || li.original}
+                          {li.original && li.translated && li.original !== li.translated ? (
+                            <span className="ml-1 text-[var(--ink-muted)]">({li.original})</span>
+                          ) : null}
+                        </span>
+                        <span className="shrink-0 font-semibold tabular-nums text-[var(--ink)]">
+                          {formatJpy(li.amountJpy)}
+                        </span>
+                      </li>
+                    ))}
+                    {p.taxJpy > 0 ? (
+                      <li className="flex items-center justify-between border-t border-[var(--border)] pt-1 text-[var(--ink-muted)]">
+                        <span>Tax</span>
+                        <span className="tabular-nums">{formatJpy(p.taxJpy)}</span>
+                      </li>
+                    ) : null}
+                  </ul>
+                </div>
+              ) : null}
+
+              {canConfirm && p.notes ? (
+                <p className="mt-2.5 text-xs leading-relaxed text-[var(--ink-muted)] whitespace-pre-wrap break-words">
+                  {p.notes}
+                </p>
+              ) : null}
+
+              {showNote && note ? (
+                <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-[var(--ink-muted)]">Tracker note</p>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyNote()}
+                      className="inline-flex min-h-11 items-center text-sm font-semibold text-[var(--osaka)]"
+                    >
+                      {copied ? "Copied" : "Copy note"}
+                    </button>
+                  </div>
+                  <p className="select-text break-words text-sm text-[var(--ink)]">{note}</p>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[var(--ink-muted)]">
+                    {connected && (canConfirm || canSend)
+                      ? TRACKER_CONFIRM_DISCLOSURE
+                      : !connected
+                        ? "Connect in Expenses to send drafts, or paste this note into the tracker yourself."
+                        : "Check the tracker before pasting this note to avoid a duplicate."}
+                  </p>
+                </div>
+              ) : showNote ? (
+                <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
+                  {canConfirm ? "Edit this draft to set a valid date and a positive yen total." : "This expense needs a valid date and total to create a tracker note."}
+                </p>
+              ) : null}
+            </>
           ) : null}
           {showNote && tooLong && connected ? (
             <p role="alert" className="mt-2 text-xs text-[var(--danger)]">
@@ -643,7 +666,7 @@ export function ExpenseCard({
                 type="button"
                 disabled={!bootstrap || !note || (connected && tooLong) || confirming || discarding}
                 onClick={() => void handleConfirm()}
-                className="min-h-[44px] flex-1 rounded-xl bg-[var(--tokyo)] px-3.5 text-sm font-bold text-white transition active:scale-[0.98] disabled:opacity-50"
+                className="min-h-[44px] flex-[1_1_148px] whitespace-nowrap rounded-xl bg-[var(--tokyo)] px-3.5 text-sm font-bold text-white transition active:scale-[0.98] disabled:opacity-50"
               >
                 {confirming ? "Confirming…" : connected ? "Log & send draft" : "Log here"}
               </button>
@@ -654,7 +677,7 @@ export function ExpenseCard({
                 type="button"
                 disabled={confirming || waiting || tooLong}
                 onClick={() => void handleConfirm(true)}
-                className="min-h-11 flex-1 rounded-xl bg-[var(--ink)] px-3.5 text-sm font-bold text-[var(--bg)] active:scale-[0.98] disabled:opacity-50"
+                className="min-h-11 flex-[1_1_148px] whitespace-nowrap rounded-xl bg-[var(--ink)] px-3.5 text-sm font-bold text-[var(--bg)] active:scale-[0.98] disabled:opacity-50"
               >
                 {confirming ? "Sending…" : expense.status === "logged" ? "Send tracker draft" : "Retry draft delivery"}
               </button>
