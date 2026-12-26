@@ -104,4 +104,83 @@ describe("trips, invites, and isolation", () => {
     );
     expect(gone.status).toBe(404);
   });
+
+  it("allows only the owner to soft-delete a trip, hides it from lists/bootstrap, and revokes invites", async () => {
+    const owner = await openTestSession("Jarrod");
+    const created = await createTrip(
+      new Request("http://local/api/trips", {
+        method: "POST",
+        headers: mutateHeaders(owner),
+        body: JSON.stringify({ name: "Old Test Trip", month: 4 }),
+      }),
+    );
+    expect(created.status).toBe(200);
+    const temp = (await created.json()).trip as { id: string };
+
+    const invite = await createInvite(
+      new Request(`http://local/api/trips/${temp.id}/invites`, {
+        method: "POST",
+        headers: mutateHeaders(owner, temp.id),
+      }),
+      { params: Promise.resolve({ id: temp.id }) },
+    );
+    expect(invite.status).toBe(200);
+    const inviteToken = (await invite.json()).token as string;
+
+    const friend = await registerTestUser("Kenji");
+    const joined = await acceptInvite(
+      new Request(`http://local/api/invites/${inviteToken}`, {
+        method: "POST",
+        headers: mutateHeaders(friend.cookie),
+      }),
+      { params: Promise.resolve({ token: inviteToken }) },
+    );
+    expect(joined.status).toBe(200);
+
+    // Non-owner cannot delete the trip.
+    const forbidden = await removeMember(
+      new Request(`http://local/api/trips/${temp.id}`, {
+        method: "DELETE",
+        headers: mutateHeaders(friend.cookie, temp.id),
+        body: JSON.stringify({ deleteTrip: true }),
+      }),
+      { params: Promise.resolve({ id: temp.id }) },
+    );
+    expect(forbidden.status).toBe(403);
+
+    // Owner soft-deletes the trip.
+    const deleted = await removeMember(
+      new Request(`http://local/api/trips/${temp.id}`, {
+        method: "DELETE",
+        headers: mutateHeaders(owner, temp.id),
+        body: JSON.stringify({ deleteTrip: true }),
+      }),
+      { params: Promise.resolve({ id: temp.id }) },
+    );
+    expect(deleted.status).toBe(200);
+    expect(await deleted.json()).toEqual({ ok: true, deletedTripId: temp.id });
+
+    // Hidden from GET /api/trips for both owner and former member.
+    const ownerTrips = (await (await listTrips(new Request("http://local/api/trips", { headers: { cookie: owner } }))).json()).trips as { id: string }[];
+    const friendTrips = (await (await listTrips(new Request("http://local/api/trips", { headers: { cookie: friend.cookie } }))).json()).trips as { id: string }[];
+    expect(ownerTrips.some((trip) => trip.id === temp.id)).toBe(false);
+    expect(friendTrips.some((trip) => trip.id === temp.id)).toBe(false);
+
+    // Bootstrap returns 404.
+    const boot = await bootstrap(
+      new Request("http://local/api/bootstrap", { headers: { cookie: owner, "x-nippon-trip": temp.id } }),
+    );
+    expect(boot.status).toBe(404);
+
+    // Existing invite token is revoked and can no longer be accepted.
+    const latecomer = await registerTestUser("Yuki");
+    const rejected = await acceptInvite(
+      new Request(`http://local/api/invites/${inviteToken}`, {
+        method: "POST",
+        headers: mutateHeaders(latecomer.cookie),
+      }),
+      { params: Promise.resolve({ token: inviteToken }) },
+    );
+    expect(rejected.status).toBe(400);
+  });
 });

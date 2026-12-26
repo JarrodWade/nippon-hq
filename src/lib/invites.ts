@@ -62,7 +62,7 @@ async function liveInvite(token: string): Promise<{ id: string; trip_id: string;
   const rows = await sql<{ id: string; trip_id: string; trip_name: string; expires_at: string; revoked_at: string | null }>(
     `select i.id, i.trip_id, t.name as trip_name, i.expires_at::text, i.revoked_at::text
      from invites i join trips t on t.id = i.trip_id
-     where i.token_hash = $1`,
+     where i.token_hash = $1 and t.deleted_at is null`,
     [sha256(token)],
   );
   const row = rows[0];
@@ -93,7 +93,7 @@ async function pinResetAllowed(tripId: string, ownerId: string, userId: string):
     `select count(*)::text as n
      from trip_members m
      join trips t on t.id = m.trip_id
-     where m.user_id = $1 and t.owner_id <> $2`,
+     where m.user_id = $1 and t.owner_id <> $2 and t.deleted_at is null`,
     [userId, ownerId],
   );
   return Number(foreign[0]?.n ?? 0) === 0;

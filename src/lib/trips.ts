@@ -40,7 +40,7 @@ export async function listTripsForUser(userId: string): Promise<TripSummary[]> {
     `select t.id, t.name, t.window_note as "windowNote", t.month, t.start_date as "startDate", t.end_date as "endDate", m.role
      from trips t
      join trip_members m on m.trip_id = t.id
-     where m.user_id = $1
+     where m.user_id = $1 and t.deleted_at is null
      order by t.created_at, t.id`,
     [userId],
   );
@@ -124,8 +124,10 @@ export async function listTripCardsForUser(userId: string): Promise<TripCardSumm
 
 export async function getTripMembership(tripId: string, userId: string): Promise<TripMembership | null> {
   const rows = await sql<TripMembership>(
-    `select trip_id as "tripId", user_id as "userId", role
-     from trip_members where trip_id = $1 and user_id = $2`,
+    `select m.trip_id as "tripId", m.user_id as "userId", m.role
+     from trip_members m
+     join trips t on t.id = m.trip_id
+     where m.trip_id = $1 and m.user_id = $2 and t.deleted_at is null`,
     [tripId, userId],
   );
   return rows[0] ?? null;
@@ -153,7 +155,10 @@ export async function createTrip(
   const { startDate = null, endDate = null } = input;
   const month = startDate ? Number(startDate.slice(5, 7)) : input.month ?? null;
   if (month !== null && (month < 1 || month > 12)) throw badRequest("Month must be 1 to 12");
-  const owned = await sql<{ n: string }>("select count(*)::text as n from trips where owner_id = $1", [owner.id]);
+  const owned = await sql<{ n: string }>(
+    "select count(*)::text as n from trips where owner_id = $1 and deleted_at is null",
+    [owner.id],
+  );
   if (Number(owned[0]?.n ?? 0) >= 8) {
     throw Object.assign(new Error("You already have as many trips as this app allows"), { status: 429 });
   }
@@ -182,8 +187,23 @@ export async function addTripMember(tripId: string, userId: string, role: "owner
 }
 
 export async function removeTripMember(tripId: string, userId: string): Promise<void> {
-  const trip = await sql<{ owner_id: string }>("select owner_id from trips where id = $1", [tripId]);
+  const trip = await sql<{ owner_id: string }>(
+    "select owner_id from trips where id = $1 and deleted_at is null",
+    [tripId],
+  );
   if (!trip[0]) throw Object.assign(new Error("Trip not found"), { status: 404 });
   if (trip[0].owner_id === userId) throw badRequest("The owner stays on the trip");
   await sql("delete from trip_members where trip_id = $1 and user_id = $2", [tripId, userId]);
+}
+
+export async function deleteTrip(tripId: string, ownerId: string): Promise<void> {
+  const membership = await getTripMembership(tripId, ownerId);
+  if (!membership) throw Object.assign(new Error("Trip not found"), { status: 404 });
+  if (membership.role !== "owner") {
+    throw Object.assign(new Error("Only the owner can delete a trip"), { status: 403 });
+  }
+  await transaction(async (q) => {
+    await q("update trips set deleted_at = now() where id = $1 and deleted_at is null", [tripId]);
+    await q("update invites set revoked_at = now() where trip_id = $1 and revoked_at is null", [tripId]);
+  });
 }
