@@ -1,10 +1,12 @@
 "use client";
 
-import { useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ExpenseStatus } from "@/lib/contract";
 import { apiJson } from "./api";
 import { isTransientChatFailure, waitForChatReply, type ChatApiResult } from "./chat-wait";
 import { ExpenseCard } from "./ExpenseCard";
+import { ExpenseSummaryCard, type ExpenseSummaryFilter } from "./ExpenseSummaryCard";
+import { isExpenseSummary, type ExpenseSummary, type ExpenseSummaryResponse } from "./expense-summary";
 import { KobanCoinIcon, ShinkansenProgressBar } from "./icons/JapanUIElements";
 import { prepareReceiptPhoto } from "./photo";
 import { TrackerTokenPanel } from "./TrackerTokenPanel";
@@ -167,11 +169,44 @@ function ExpenseEntry({ onDraft }: { onDraft: () => void }) {
   );
 }
 
-export function ExpensesView() {
+export function ExpensesView({
+  summaryOverride,
+}: {
+  summaryOverride?: ExpenseSummary;
+} = {}) {
   const { expenses, loading, expensesError, refreshExpenses, showToast } = useTrip();
   const [filter, setFilter] = useState<FilterKey>("all");
   const [kobanSpinning, setKobanSpinning] = useState(false);
   const proverbIdxRef = useRef(0);
+  const [liveSummary, setLiveSummary] = useState<ExpenseSummary | null>(null);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(!summaryOverride);
+
+  const loadSummary = useCallback(async () => {
+    if (summaryOverride) return;
+    try {
+      const data = await apiJson<ExpenseSummaryResponse>("/api/expenses/summary");
+      if (!isExpenseSummary(data.summary)) {
+        throw new Error("Could not load expense summary.");
+      }
+      setLiveSummary(data.summary);
+      setSummaryError(null);
+    } catch (err) {
+      setSummaryError(err instanceof Error ? err.message : "Could not load expense summary.");
+    } finally {
+      setSummaryLoading(false);
+    }
+  }, [summaryOverride]);
+
+  useEffect(() => {
+    void loadSummary();
+  }, [loadSummary, expenses]);
+
+  const summaryData = summaryOverride ?? liveSummary;
+
+  const toggleSummaryFilter = (next: ExpenseSummaryFilter) => {
+    setFilter((current) => (current === next ? "all" : next));
+  };
 
   const flipKoban = () => {
     setKobanSpinning(false);
@@ -186,10 +221,8 @@ export function ExpensesView() {
     [expenses, filter],
   );
 
-  const summary = useMemo(() => {
+  const listCounts = useMemo(() => {
     let draftCount = 0;
-    let confirmedJpy = 0;
-    let confirmedUsd = 0;
     let confirmedCount = 0;
     let failedCount = 0;
     let discardedCount = 0;
@@ -199,27 +232,25 @@ export function ExpensesView() {
       if (exp.status === "discarded") discardedCount += 1;
       if (matchesFilter(exp.status, "confirmed")) {
         confirmedCount += 1;
-        confirmedJpy += exp.payload.totalJpy;
-        confirmedUsd += exp.payload.totalUsd;
       }
     }
-    return { draftCount, confirmedCount, confirmedJpy, confirmedUsd, failedCount, discardedCount };
+    return { draftCount, confirmedCount, failedCount, discardedCount };
   }, [expenses]);
 
   const filterItems = useMemo(() => {
     const items: { key: FilterKey; label: string; count?: number }[] = [
       { key: "all", label: "All" },
-      { key: "drafts", label: "Drafts", count: summary.draftCount > 0 ? summary.draftCount : undefined },
-      { key: "confirmed", label: "Logged", count: summary.confirmedCount > 0 ? summary.confirmedCount : undefined },
+      { key: "drafts", label: "Drafts", count: listCounts.draftCount > 0 ? listCounts.draftCount : undefined },
+      { key: "confirmed", label: "Logged", count: listCounts.confirmedCount > 0 ? listCounts.confirmedCount : undefined },
     ];
-    if (summary.failedCount > 0 || filter === "failed") {
-      items.push({ key: "failed", label: "Issues", count: summary.failedCount > 0 ? summary.failedCount : undefined });
+    if (listCounts.failedCount > 0 || filter === "failed") {
+      items.push({ key: "failed", label: "Issues", count: listCounts.failedCount > 0 ? listCounts.failedCount : undefined });
     }
-    if (summary.discardedCount > 0 || filter === "discarded") {
-      items.push({ key: "discarded", label: "Discarded", count: summary.discardedCount > 0 ? summary.discardedCount : undefined });
+    if (listCounts.discardedCount > 0 || filter === "discarded") {
+      items.push({ key: "discarded", label: "Discarded", count: listCounts.discardedCount > 0 ? listCounts.discardedCount : undefined });
     }
     return items;
-  }, [summary, filter]);
+  }, [listCounts, filter]);
 
   return (
     <main className="flex-1 safe-x pt-4 pb-10">
@@ -240,33 +271,36 @@ export function ExpensesView() {
         </button>
       </div>
 
-      {/* Compact unified summary card */}
-      <div className="mt-3 flex items-stretch divide-x divide-[var(--border)] rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
-        <div className="min-w-0 flex-1 px-4 py-3">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-            Logged{summary.confirmedCount > 0 ? ` · ${summary.confirmedCount}` : ""}
-          </p>
-          <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
-            <p className="text-xl font-extrabold tracking-tight tabular-nums text-[var(--ink)]">
-              ¥{summary.confirmedJpy.toLocaleString("en-US")}
-            </p>
-            <p className="text-xs font-semibold tabular-nums text-[var(--ink-muted)]">
-              ${summary.confirmedUsd.toFixed(2)}
-            </p>
-          </div>
+      {summaryData ? (
+        <ExpenseSummaryCard
+          summary={summaryData}
+          activeFilter={filter}
+          onSelectFilter={toggleSummaryFilter}
+        />
+      ) : summaryError ? (
+        <div
+          role="alert"
+          className="mt-3 rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] p-4 text-sm text-[var(--danger)]"
+        >
+          <p className="font-bold">Could not load expense summary</p>
+          <p className="mt-1 text-xs">{summaryError}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setSummaryError(null);
+              setSummaryLoading(true);
+              void loadSummary();
+            }}
+            className="mt-3 min-h-[44px] rounded-xl border border-[var(--danger)]/40 px-4 text-xs font-bold"
+          >
+            Retry
+          </button>
         </div>
-        <div className="flex w-[108px] shrink-0 flex-col justify-center px-4 py-3">
-          <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-            {summary.draftCount > 0 ? (
-              <span className="h-1.5 w-1.5 rounded-full bg-[var(--amber-ink)]" aria-hidden="true" />
-            ) : null}
-            <span>Drafts</span>
-          </p>
-          <p className="mt-1 text-xl font-extrabold tracking-tight tabular-nums text-[var(--ink)]">
-            {summary.draftCount}
-          </p>
+      ) : summaryLoading ? (
+        <div className="mt-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-5 py-6">
+          <ShinkansenProgressBar label="Loading expense summary…" />
         </div>
-      </div>
+      ) : null}
 
       <ExpenseEntry onDraft={() => setFilter("all")} />
 
