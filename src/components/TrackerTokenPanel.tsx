@@ -40,35 +40,55 @@ export function TrackerTokenPanel() {
   return (
     <section id="tracker-connection" className="mt-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5">
       <div className="flex items-center justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-semibold text-[var(--ink)]">{JOEL_TRACKER_NAME}</h2>
-          <p className={`text-xs font-semibold ${saved ? "text-[var(--success)]" : "text-[var(--ink-muted)]"}`}>
-            {saved ? "Token saved for this trip" : "Local expenses only"}
-          </p>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span
+            aria-hidden="true"
+            className={`h-2 w-2 shrink-0 rounded-full ${
+              saved ? "bg-[var(--success)]" : "bg-[var(--ink-muted)]/40"
+            }`}
+          />
+          <div className="min-w-0 leading-tight">
+            <h2 className="truncate text-sm font-semibold text-[var(--ink)]">{JOEL_TRACKER_NAME}</h2>
+            <p className={`mt-0.5 text-[11px] font-medium ${saved ? "text-[var(--success)]" : "text-[var(--ink-muted)]"}`}>
+              {saved ? "Connected" : "Local only"}
+            </p>
+          </div>
         </div>
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls="tracker-settings"
-          disabled={!bootstrap || busy}
-          onClick={() => { setOpen(!open); setToken(""); setError(null); }}
-          className="min-h-11 shrink-0 rounded-xl bg-[var(--surface-elevated)] px-3 text-sm font-semibold disabled:opacity-50"
-        >
-          {open ? "Close" : saved ? "Manage" : "Connect"}
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {saved && trackerUrl ? (
+            <a
+              href={trackerUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[34px] items-center rounded-full px-2.5 text-xs font-semibold text-[var(--osaka)] transition active:scale-95"
+            >
+              Open ↗
+            </a>
+          ) : null}
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls="tracker-settings"
+            disabled={!bootstrap || busy}
+            onClick={() => { setOpen(!open); setToken(""); setError(null); }}
+            className="min-h-[34px] shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-3 text-xs font-semibold text-[var(--ink)] transition active:scale-95 disabled:opacity-50"
+          >
+            {open ? "Close" : saved ? "Manage" : "Connect"}
+          </button>
+        </div>
       </div>
-      <p className="mt-1 text-xs leading-relaxed text-[var(--ink-muted)]">
-        {saved
-          ? "Confirm to log here and send a draft. Review it in Payments → Paste from notes."
-          : "Connect to send a draft for review when you confirm an expense."}
-      </p>
-      {trackerUrl && (open || saved) ? (
-        <a href={trackerUrl} target="_blank" rel="noopener noreferrer"
-          className="inline-flex min-h-11 items-center text-sm font-semibold text-[var(--osaka)]">
-          Open payment tracker ↗
-        </a>
-      ) : null}
       <div id="tracker-settings" hidden={!open}>
+        <p className="mt-2.5 text-xs leading-relaxed text-[var(--ink-muted)]">
+          {saved
+            ? "Confirm to log here and send a draft. Review it in Payments → Paste from notes."
+            : "Connect to send a draft for review when you confirm an expense."}
+        </p>
+        {!saved && trackerUrl ? (
+          <a href={trackerUrl} target="_blank" rel="noopener noreferrer"
+            className="mt-1 inline-flex min-h-11 items-center text-sm font-semibold text-[var(--osaka)]">
+            Open payment tracker ↗
+          </a>
+        ) : null}
         {!saved && bootstrap?.status.legacyTrackerToken ? (
           <div className="space-y-2 py-2">
             <p className="text-sm">You saved a token before trip connections were available. Use it only if you created it for {bootstrap.trip.name}.</p>

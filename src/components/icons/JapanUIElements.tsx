@@ -477,6 +477,45 @@ export const SittingNekoIcon: React.FC<{
   </svg>
 );
 
+export const KobanCoinIcon: React.FC<{
+  size?: number;
+  className?: string;
+}> = ({ size = 28, className = '' }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 36 36"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+    className={`shrink-0 select-none ${className}`}
+    aria-hidden="true"
+  >
+    {/* Outer beveled gold oval rim */}
+    <rect x="7" y="2.5" width="22" height="31" rx="10.5" fill="#D97706" />
+    {/* Flat warm gold Koban face */}
+    <rect x="8.6" y="4.1" width="18.8" height="27.8" rx="9.1" fill="#F5B82E" />
+    {/* Subtle upper-left specular glint */}
+    <path
+      d="M12.2 10.6C12.2 8 14.3 6.2 17 6.2H19"
+      stroke="#FEF08A"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeOpacity="0.8"
+    />
+    {/* Traditional stamped horizontal ridges */}
+    <path
+      d="M11.6 10.2H24.4M11 13.8H25M11 22.2H25M11.6 25.8H24.4"
+      stroke="#B45309"
+      strokeWidth="1.15"
+      strokeLinecap="round"
+      strokeOpacity="0.55"
+    />
+    {/* Center crest diamond/oval plate */}
+    <rect x="13.4" y="15.2" width="9.2" height="5.6" rx="2.8" fill="#D97706" fillOpacity="0.45" />
+    <circle cx="18" cy="18" r="1.4" fill="#92400E" fillOpacity="0.7" />
+  </svg>
+);
+
 export const WavingNekoLoader: React.FC<{
   label?: string;
   sublabel?: string;
