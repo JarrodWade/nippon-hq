@@ -2,127 +2,300 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { groupPlanChanges, type Actor } from "./changes";
 import {
-  CITY_DAYS_MAX, cityCreateSchema, cityPatchSchema, flightCreateSchema, ideaCreateSchema,
-  importItemSchema, stayCreateSchema, trainCreateSchema, tripPatchSchema, type City, type ImportItem,
+  CITY_DAYS_MAX,
+  cityCreateSchema,
+  cityPatchSchema,
+  flightCreateSchema,
+  ideaCreateSchema,
+  importItemSchema,
+  stayCreateSchema,
+  trainCreateSchema,
+  tripPatchSchema,
+  type City,
+  type ImportItem,
 } from "./contract";
 import { daysBetween, isCalendarDate, tripDateContext, type ImportDateContext } from "./dates";
 import { transaction } from "./db";
-import { attachTripDocumentIfClear } from "./document-attach";
+import { attachDocumentToCreatedTargets, attachTripDocumentIfClear, type CreatedAttachmentTarget } from "./document-attach";
 import { categoryForImportItems, DOCUMENT_CATEGORIES } from "./document-category";
 import { sameFlightBooking } from "./flight-display";
 import { createFlight, listFlights } from "./flights";
-import { activityDay, bookingDates, expandedDates, IMPORT_FILE_MAX, importStops } from "./import-itinerary";
+import {
+  activityDay,
+  bookingDates,
+  expandedDates,
+  IMPORT_FILE_MAX,
+  importStops,
+  rangeCrossesAnotherCity,
+} from "./import-itinerary";
 import { createCity, createIdea, createStay, getTrip, listCities, patchTrip, updateCity } from "./plan";
 import { overnightArriveDate, sameTrainBooking } from "./train-display";
 import { trainDateFromWhen, trainTimeFromWhen } from "./train-import";
 import { createTrain, listTrains } from "./trains";
 import { currentTripId, currentUser } from "./trip-context";
-import { getTripDocument, updateTripDocument } from "./trip-documents";
+import { getTripDocument, listTripDocuments, saveDocumentExtraction, updateTripDocument } from "./trip-documents";
 import { locateCity } from "./weather/geocode";
+
+const deferredDocSchema = z.object({
+  id: z.string().min(1).max(100),
+  note: z.string().max(240).optional(),
+});
 
 export const importSaveSchema = z.object({
   documentIds: z.array(z.string().min(1).max(100)).min(1).max(IMPORT_FILE_MAX),
+  leaveDocumentIds: z.array(z.string().min(1).max(100)).max(IMPORT_FILE_MAX).optional(),
+  deferredDocuments: z.array(deferredDocSchema).max(IMPORT_FILE_MAX).optional(),
   waiting: z.boolean(),
   leaveCategory: z.enum(DOCUMENT_CATEGORIES).nullish(),
-  items: z.array(importItemSchema).max(20),
-  approved: z.array(z.string().max(100)).max(21),
+  items: z.array(importItemSchema).max(40),
+  approved: z.array(z.string().max(100)).max(25),
 });
 type ImportSave = z.infer<typeof importSaveSchema>;
+
+const CLOCK_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function calendar(value: string | null) {
   return value && isCalendarDate(value) ? value : null;
 }
 
-async function saveItems(items: ImportItem[], assigned: Map<number, City>, actor: Actor, dates: ImportDateContext) {
-  const flights = items.some(item => item.kind === "flight") ? await listFlights() : [];
-  const trains = items.some(item => item.kind === "train") ? await listTrains() : [];
+function clockTime(value: string | null | undefined) {
+  return value && CLOCK_TIME_RE.test(value) ? value : null;
+}
+
+async function saveItems(
+  items: ImportItem[],
+  assigned: Map<number, City>,
+  actor: Actor,
+  dates: ImportDateContext,
+): Promise<Map<string, CreatedAttachmentTarget[]>> {
+  const flights = items.some((item) => item.kind === "flight") ? await listFlights() : [];
+  const trains = items.some((item) => item.kind === "train") ? await listTrains() : [];
+  const targetsByDoc = new Map<string, CreatedAttachmentTarget[]>();
+
+  const recordTarget = (docId: string | null | undefined, target: CreatedAttachmentTarget) => {
+    if (!docId) return;
+    const list = targetsByDoc.get(docId) ?? [];
+    list.push(target);
+    targetsByDoc.set(docId, list);
+  };
+
   for (const [index, item] of items.entries()) {
     const city = assigned.get(index);
     const url = item.url && /^https?:\/\//i.test(item.url) ? item.url : null;
     const booking = {
-      confirmation: item.confirmation ?? "", confirmationUrl: url, travelers: item.travelers ?? "", notes: item.notes,
+      confirmation: item.confirmation ?? "",
+      confirmationUrl: url,
+      travelers: item.travelers ?? "",
+      notes: item.notes,
     };
+
     if (item.kind === "flight") {
       const input = flightCreateSchema.parse({
-        ...booking, airline: item.airline ?? "", flightNumber: item.flightNumber ?? "",
-        fromPlace: item.fromPlace || item.title, toPlace: item.toPlace || "TBD",
-        departAt: item.departAt, arriveAt: item.arriveAt,
+        ...booking,
+        airline: item.airline ?? "",
+        flightNumber: item.flightNumber ?? "",
+        fromPlace: item.fromPlace || item.title,
+        toPlace: item.toPlace || "TBD",
+        departAt: item.departAt,
+        arriveAt: item.arriveAt,
       });
-      if (!flights.some(existing => sameFlightBooking(existing, input))) {
-        flights.push((await createFlight(input, actor)).value);
-      }
+      const existing = flights.find((row) => sameFlightBooking(row, input));
+      const savedFlight = existing ?? (await createFlight(input, actor)).value;
+      if (!existing) flights.push(savedFlight);
+      const code = `${savedFlight.airline} ${savedFlight.flightNumber}`.trim();
+      const route = [savedFlight.fromPlace, savedFlight.toPlace].filter(Boolean).join(" to ");
+      recordTarget(item.sourceDocumentId, {
+        kind: "flight",
+        id: savedFlight.id,
+        label: [code, route].filter(Boolean).join(" · ") || "Flight",
+        confirmation: savedFlight.confirmation || undefined,
+      });
     } else if (item.kind === "train") {
       const date = trainDateFromWhen(item.departAt, dates) ?? calendar(item.checkIn);
       const departTime = trainTimeFromWhen(item.departAt);
       const arriveTime = trainTimeFromWhen(item.arriveAt);
       const input = trainCreateSchema.parse({
-        ...booking, origin: item.fromPlace || item.title, destination: item.toPlace || "TBD",
-        date, departTime, arriveTime,
+        ...booking,
+        origin: item.fromPlace || item.title,
+        destination: item.toPlace || "TBD",
+        date,
+        departTime,
+        arriveTime,
         arriveDate: trainDateFromWhen(item.arriveAt, dates) ?? overnightArriveDate(date, departTime, arriveTime),
-        seat: item.seat ?? "", trainName: item.trainName ?? "", trainNumber: item.trainNumber ?? "", car: item.car ?? "",
+        seat: item.seat ?? "",
+        trainName: item.trainName ?? "",
+        trainNumber: item.trainNumber ?? "",
+        car: item.car ?? "",
       });
-      if (!trains.some(existing => sameTrainBooking(existing, input))) {
+      if (!trains.some((existing) => sameTrainBooking(existing, input))) {
         trains.push((await createTrain(input, actor)).value);
       }
     } else if (item.kind === "hotel") {
-      await createStay(stayCreateSchema.parse({
-        cityId: city?.id, name: item.title.slice(0, 160), checkIn: calendar(item.checkIn),
-        checkOut: calendar(item.checkOut), url, confirmationUrl: url, notes: item.notes,
-      }), actor);
+      const created = (
+        await createStay(
+          stayCreateSchema.parse({
+            cityId: city?.id,
+            name: item.title.slice(0, 160),
+            checkIn: calendar(item.checkIn),
+            checkOut: calendar(item.checkOut),
+            checkInTime: clockTime(item.checkInTime),
+            checkOutTime: clockTime(item.checkOutTime),
+            url,
+            confirmationUrl: url,
+            notes: item.notes,
+          }),
+          actor,
+        )
+      ).value;
+      recordTarget(item.sourceDocumentId, {
+        kind: "stay",
+        id: created.id,
+        label: created.name,
+      });
     } else {
-      await createIdea(ideaCreateSchema.parse({
-        cityId: city?.id ?? null, day: activityDay(city, item), category: item.category ?? "events",
-        title: item.title.slice(0, 200), area: item.area ?? "", notes: item.notes, url,
-      }), actor);
+      const created = (
+        await createIdea(
+          ideaCreateSchema.parse({
+            cityId: city?.id ?? null,
+            day: activityDay(city, item),
+            startTime: clockTime(item.startTime),
+            category: item.category ?? "events",
+            title: item.title.slice(0, 200),
+            area: item.area ?? "",
+            notes: item.notes,
+            url,
+          }),
+          actor,
+        )
+      ).value;
+      recordTarget(item.sourceDocumentId, {
+        kind: "idea",
+        id: created.id,
+        label: created.title,
+      });
     }
   }
+
+  return targetsByDoc;
 }
 
 export async function saveImport(input: ImportSave) {
   const { items, approved, documentIds } = input;
+  const leaveDocumentIds = input.leaveDocumentIds ?? [];
+  const deferredDocuments = input.deferredDocuments ?? [];
   const tripId = currentTripId();
   const actor: Actor = { name: currentUser().name, via: "app" };
-  const hash = createHash("sha256").update(JSON.stringify({
-    ...input, documentIds: [...documentIds].sort(), approved: [...approved].sort(),
-  })).digest("hex");
+  const hash = createHash("sha256")
+    .update(
+      JSON.stringify({
+        ...input,
+        documentIds: [...documentIds].sort(),
+        leaveDocumentIds: [...leaveDocumentIds].sort(),
+        approved: [...approved].sort(),
+      }),
+    )
+    .digest("hex");
+
   // Resolve coordinates before acquiring the history lock. Recompute stops inside it.
   const picked = items.map(() => true);
   const planned = importStops(items, picked, await listCities(), {});
   const places = new Map<string, Awaited<ReturnType<typeof locateCity>>>();
   for (const [key, stop] of planned.stops) {
-    if (!stop.city && approved.includes(key)) places.set(key, await locateCity(stop.name));
+    if (!stop.city && approved.includes(key)) {
+      places.set(key, await locateCity(stop.name));
+    }
   }
+
   return transaction(async (q) => {
     const { result: prior, changeId } = await groupPlanChanges(actor, "Imported trip details", async () => {
       const [receipt] = await q<{ change_id: string | null }>(
-        "select change_id from import_saves where trip_id = $1 and request_hash = $2", [tripId, hash],
+        "select change_id from import_saves where trip_id = $1 and request_hash = $2",
+        [tripId, hash],
       );
       if (receipt) return { changeId: receipt.change_id === null ? null : Number(receipt.change_id) };
 
-      const category = categoryForImportItems(items) ?? input.leaveCategory;
-      for (const id of documentIds) {
+      // Verify every document we are acting on still exists and is waiting (when reviewing folder).
+      const hasPerDocTracking =
+        items.some((item) => Boolean(item.sourceDocumentId)) ||
+        leaveDocumentIds.length > 0 ||
+        deferredDocuments.length > 0;
+
+      const appliedDocIds = new Set<string>();
+      const skippedDocIds = new Set<string>(leaveDocumentIds);
+      const deferredById = new Map<string, string | undefined>();
+      for (const entry of deferredDocuments) {
+        deferredById.set(entry.id, entry.note);
+      }
+
+      if (hasPerDocTracking) {
+        for (const item of items) {
+          if (item.sourceDocumentId) appliedDocIds.add(item.sourceDocumentId);
+        }
+        // Include sibling attachments sharing the same sourceInboundId as an applied email.
+        const allTripDocs = await listTripDocuments();
+        const appliedInboundIds = new Set(
+          allTripDocs
+            .filter((d) => appliedDocIds.has(d.id) && d.sourceInboundId)
+            .map((d) => d.sourceInboundId!),
+        );
+        for (const doc of allTripDocs) {
+          if (doc.sourceInboundId && appliedInboundIds.has(doc.sourceInboundId) && doc.status === "waiting") {
+            appliedDocIds.add(doc.id);
+          }
+        }
+        // Only act on documents explicitly applied or explicitly left in Documents.
+        // Never flip unread, failed, deferred, or unselected documents to kept!
+        for (const deferredId of deferredById.keys()) {
+          appliedDocIds.delete(deferredId);
+          skippedDocIds.delete(deferredId);
+        }
+      } else if (items.length === 0) {
+        for (const id of documentIds) skippedDocIds.add(id);
+      } else {
+        for (const id of documentIds) appliedDocIds.add(id);
+      }
+
+      const actedIds = new Set([...appliedDocIds, ...skippedDocIds]);
+      for (const id of actedIds) {
         const doc = await getTripDocument(id);
         if (!doc || (input.waiting && doc.status !== "waiting")) {
           throw Object.assign(new Error("These documents changed. Reopen the review."), { status: 409 });
         }
-        if (items.length > 0) await attachTripDocumentIfClear(id, actor);
-        const updated = await updateTripDocument(id, { status: "kept", category: category ?? undefined });
-        if (!updated) throw Object.assign(new Error("Document not found"), { status: 404 });
       }
 
+      // 1. Create or update approved cities first (never silently, never stretching across another city).
       const assigned = new Map<number, City>();
-      const { stops } = importStops(items, picked, await listCities(), {});
+      const existingCities = await listCities();
+      const { stops } = importStops(items, picked, existingCities, {});
       for (const [key, stop] of stops) {
         let city = stop.city;
         const dates = expandedDates(city, stop.dates, city?.dayCount);
-        const range = dates && daysBetween(dates.startDate, dates.endDate) < CITY_DAYS_MAX ? dates : null;
+        const crosses = rangeCrossesAnotherCity(existingCities, city, dates);
+        const range =
+          dates && !crosses && daysBetween(dates.startDate, dates.endDate) < CITY_DAYS_MAX ? dates : null;
+
         if (!city) {
-          if (!approved.includes(key)) throw Object.assign(new Error("Approve the new city first"), { status: 400 });
+          if (!approved.includes(key)) {
+            // Flight-only proposed leg can be declined without error; hotel/idea bound to an unapproved city cannot.
+            if (stop.indexes.length > 0) {
+              throw Object.assign(new Error("Approve the new city first"), { status: 400 });
+            }
+            continue;
+          }
           const place = places.get(key);
-          city = (await createCity(cityCreateSchema.parse({
-            name: stop.name, ...range, latitude: place?.latitude, longitude: place?.longitude,
-            region: place?.region, timeZone: place?.timeZone,
-          }), actor)).value;
+          city = (
+            await createCity(
+              cityCreateSchema.parse({
+                name: stop.name,
+                ...range,
+                latitude: place?.latitude,
+                longitude: place?.longitude,
+                region: place?.region,
+                timeZone: place?.timeZone,
+              }),
+              actor,
+            )
+          ).value;
         } else if (range && approved.includes(key)) {
           const updated = await updateCity(city.id, cityPatchSchema.parse(range), actor);
           if (!updated) throw Object.assign(new Error("City not found"), { status: 404 });
@@ -130,18 +303,73 @@ export async function saveImport(input: ImportSave) {
         }
         for (const index of stop.indexes) assigned.set(index, city);
       }
+
+      // 2. Update trip dates if explicitly approved.
       const currentTrip = await getTrip();
       if (approved.includes("trip")) {
         const range = expandedDates(currentTrip, items.flatMap(bookingDates));
         if (range) await patchTrip(tripPatchSchema.parse(range), actor);
       }
+
+      // 3. Create itinerary items BEFORE attaching documents so stays/flights/ideas exist!
       const dates = tripDateContext({
         cities: await listCities(),
         tripMonth: currentTrip.month,
         tripStartDate: currentTrip.startDate,
         tripEndDate: currentTrip.endDate,
       });
-      await saveItems(items, assigned, actor, dates);
+      const targetsByDoc = await saveItems(items, assigned, actor, dates);
+
+      // 4. Attach and transition ONLY the acted-upon documents.
+      const fallbackCategory = categoryForImportItems(items) ?? input.leaveCategory;
+      for (const id of appliedDocIds) {
+        const docItems = items.filter((item) => item.sourceDocumentId === id);
+        const docCategory = (docItems.length > 0 ? categoryForImportItems(docItems) : fallbackCategory) ?? undefined;
+        const createdTargets = targetsByDoc.get(id) ?? [];
+
+        if (createdTargets.length > 0) {
+          await attachDocumentToCreatedTargets(id, createdTargets, actor);
+          const updated = await updateTripDocument(id, {
+            status: "kept",
+            extractionStatus: "applied",
+            category: docCategory,
+          });
+          if (!updated) throw Object.assign(new Error("Document not found"), { status: 404 });
+        } else {
+          if (items.length > 0) await attachTripDocumentIfClear(id, actor);
+          const updated = await updateTripDocument(id, {
+            status: "kept",
+            extractionStatus: "applied",
+            category: docCategory,
+          });
+          if (!updated) throw Object.assign(new Error("Document not found"), { status: 404 });
+        }
+      }
+
+      for (const id of skippedDocIds) {
+        if (appliedDocIds.has(id)) continue;
+        const updated = await updateTripDocument(id, {
+          status: "kept",
+          extractionStatus: "skipped",
+          category: input.leaveCategory ?? undefined,
+        });
+        if (!updated) throw Object.assign(new Error("Document not found"), { status: 404 });
+      }
+
+      // Keep deferred documents waiting with an explicit needs_attention note.
+      for (const [id, note] of deferredById.entries()) {
+        const doc = await getTripDocument(id);
+        if (!doc || doc.status !== "waiting") continue;
+        const warnings = [...(doc.extractionWarnings ?? [])];
+        if (note && !warnings.includes(note)) warnings.push(note);
+        await saveDocumentExtraction(id, {
+          extractionStatus: "needs_attention",
+          extractedItems: doc.extractedItems ?? [],
+          extractionMeta: { warnings },
+          extractionError: null,
+        });
+      }
+
       return null;
     });
     if (prior) return prior;

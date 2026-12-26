@@ -1,6 +1,7 @@
-import type { City, Flight } from "./contract";
+import type { City, Flight, Train } from "./contract";
 import { airportCity, airportTimeZone, looksLikeCityPlace, lookupAirport } from "./airports";
 import { clockMinutes } from "./duration";
+import { trainArriveDate } from "./train-display";
 
 export { airportCity };
 
@@ -221,7 +222,7 @@ export function flightsOnDay(flights: Flight[], city: City, date: string | null,
     .sort(compareFlightsByDeparture);
 }
 
-function zonedLocalToUtcMs(date: string, time: string, timeZone: string): number | null {
+export function zonedLocalToUtcMs(date: string, time: string, timeZone: string): number | null {
   const utcGuess = Date.parse(`${date}T${time}:00Z`);
   if (Number.isNaN(utcGuess)) return null;
   const fmt = new Intl.DateTimeFormat("en-US", {
@@ -286,4 +287,193 @@ export function sameFlightBooking(
     if (aConfirm && bConfirm && aConfirm === bConfirm) return true;
   }
   return a.fromPlace === b.fromPlace && a.toPlace === b.toPlace && aNum === bNum;
+}
+
+export type NextTransitSelection =
+  | {
+      kind: "flight";
+      flight: Flight;
+      status: "in_flight" | "upcoming" | "undated";
+      label: "In Flight" | "Next Flight" | "Flight";
+      connectingFlight: Flight | null;
+    }
+  | {
+      kind: "train";
+      train: Train;
+      status: "in_transit" | "upcoming" | "undated";
+      label: "In Transit" | "Next Train" | "Train";
+    };
+
+const DEFAULT_FALLBACK_DURATION_MS = 2 * 60 * 60 * 1000;
+const CONNECTION_WINDOW_MS = 12 * 60 * 60 * 1000;
+
+export function flightUtcBounds(flight: Pick<Flight, "fromPlace" | "toPlace" | "departAt" | "arriveAt">): {
+  departUtcMs: number | null;
+  arriveUtcMs: number | null;
+} {
+  const depart = parseFlightWhen(flight.departAt);
+  const arrive = parseFlightWhen(flight.arriveAt);
+  const fromZone = airportTimeZone(parseFlightPlace(flight.fromPlace).code) || "UTC";
+  const toZone = airportTimeZone(parseFlightPlace(flight.toPlace).code) || fromZone;
+
+  let departUtcMs: number | null = null;
+  if (depart.date) {
+    departUtcMs = zonedLocalToUtcMs(depart.date, depart.time || "00:00", fromZone);
+  }
+
+  let arriveUtcMs: number | null = null;
+  if (arrive.date && arrive.time) {
+    arriveUtcMs = zonedLocalToUtcMs(arrive.date, arrive.time, toZone);
+  } else if (depart.date && arrive.time) {
+    const sameDay = zonedLocalToUtcMs(depart.date, arrive.time, toZone);
+    if (sameDay !== null && departUtcMs !== null) {
+      arriveUtcMs = sameDay >= departUtcMs ? sameDay : sameDay + 24 * 60 * 60 * 1000;
+    }
+  }
+  if (arriveUtcMs === null && departUtcMs !== null) {
+    arriveUtcMs = departUtcMs + DEFAULT_FALLBACK_DURATION_MS;
+  }
+
+  return { departUtcMs, arriveUtcMs };
+}
+
+function trainUtcBounds(train: Pick<Train, "date" | "departTime" | "arriveTime" | "arriveDate">): {
+  departUtcMs: number | null;
+  arriveUtcMs: number | null;
+} {
+  if (!train.date) return { departUtcMs: null, arriveUtcMs: null };
+  const departUtcMs = zonedLocalToUtcMs(train.date, train.departTime || "00:00", "Asia/Tokyo");
+  const arriveDay = trainArriveDate(train) ?? train.date;
+  let arriveUtcMs = train.arriveTime
+    ? zonedLocalToUtcMs(arriveDay, train.arriveTime, "Asia/Tokyo")
+    : null;
+  if (arriveUtcMs === null && departUtcMs !== null) {
+    arriveUtcMs = departUtcMs + DEFAULT_FALLBACK_DURATION_MS;
+  }
+  return { departUtcMs, arriveUtcMs };
+}
+
+/**
+ * Pick the next chronological flight or train across the entire trip by UTC timestamp,
+ * independent of which city tab is currently selected.
+ */
+export function selectNextTransit(input: {
+  flights: Flight[];
+  trains?: Train[];
+  now?: Date | number | string;
+}): NextTransitSelection | null {
+  const nowMs =
+    input.now instanceof Date
+      ? input.now.getTime()
+      : typeof input.now === "number"
+        ? input.now
+        : typeof input.now === "string"
+          ? Date.parse(input.now)
+          : Date.now();
+
+  const sortedFlights = [...input.flights].sort(compareFlightsByDeparture);
+  const flightEntries = sortedFlights.map((flight) => ({
+    flight,
+    ...flightUtcBounds(flight),
+  }));
+
+  const findConnecting = (index: number): Flight | null => {
+    const cur = flightEntries[index];
+    const next = flightEntries[index + 1];
+    if (!cur || !next) return null;
+    const curConf = cur.flight.confirmation.trim().toUpperCase();
+    const nextConf = next.flight.confirmation.trim().toUpperCase();
+    if (!curConf || curConf !== nextConf) return null;
+    const refMs = cur.arriveUtcMs ?? cur.departUtcMs;
+    if (refMs === null || next.departUtcMs === null) return null;
+    const layover = next.departUtcMs - refMs;
+    return layover >= -60 * 60 * 1000 && layover <= CONNECTION_WINDOW_MS ? next.flight : null;
+  };
+
+  type Candidate = {
+    sortMs: number;
+    selection: NextTransitSelection;
+  };
+
+  const candidates: Candidate[] = [];
+
+  for (let i = 0; i < flightEntries.length; i += 1) {
+    const entry = flightEntries[i]!;
+    if (entry.departUtcMs === null) continue;
+    const endMs = entry.arriveUtcMs ?? entry.departUtcMs;
+    if (entry.departUtcMs <= nowMs && nowMs < endMs) {
+      candidates.push({
+        sortMs: entry.departUtcMs,
+        selection: {
+          kind: "flight",
+          flight: entry.flight,
+          status: "in_flight",
+          label: "In Flight",
+          connectingFlight: findConnecting(i),
+        },
+      });
+      break;
+    }
+    if (entry.departUtcMs >= nowMs) {
+      candidates.push({
+        sortMs: entry.departUtcMs,
+        selection: {
+          kind: "flight",
+          flight: entry.flight,
+          status: "upcoming",
+          label: "Next Flight",
+          connectingFlight: findConnecting(i),
+        },
+      });
+      break;
+    }
+  }
+
+  const trains = [...(input.trains ?? [])].sort((a, b) => {
+    const aKey = `${a.date ?? "9999-99-99"}T${a.departTime ?? "99:99"}`;
+    const bKey = `${b.date ?? "9999-99-99"}T${b.departTime ?? "99:99"}`;
+    return aKey.localeCompare(bKey) || a.id.localeCompare(b.id);
+  });
+
+  for (const train of trains) {
+    const { departUtcMs, arriveUtcMs } = trainUtcBounds(train);
+    if (departUtcMs === null) continue;
+    const endMs = arriveUtcMs ?? departUtcMs;
+    if (departUtcMs <= nowMs && nowMs < endMs) {
+      candidates.push({
+        sortMs: departUtcMs,
+        selection: { kind: "train", train, status: "in_transit", label: "In Transit" },
+      });
+      break;
+    }
+    if (departUtcMs >= nowMs) {
+      candidates.push({
+        sortMs: departUtcMs,
+        selection: { kind: "train", train, status: "upcoming", label: "Next Train" },
+      });
+      break;
+    }
+  }
+
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => a.sortMs - b.sortMs);
+    return candidates[0]!.selection;
+  }
+
+  // Fallback for undated legs only (never mislabel past flights as "Next Flight").
+  const undatedFlight = flightEntries.find((entry) => entry.departUtcMs === null)?.flight;
+  if (undatedFlight) {
+    return {
+      kind: "flight",
+      flight: undatedFlight,
+      status: "undated",
+      label: "Flight",
+      connectingFlight: null,
+    };
+  }
+  const undatedTrain = trains.find((train) => !train.date);
+  if (undatedTrain) {
+    return { kind: "train", train: undatedTrain, status: "undated", label: "Train" };
+  }
+  return null;
 }

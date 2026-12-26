@@ -48,6 +48,72 @@ export const tripDocumentSchema = z.object({
 export type TripDocument = z.infer<typeof tripDocumentSchema>;
 export const tripDocumentsSchema = z.array(tripDocumentSchema).max(30);
 
+export const extractionStatusSchema = z.enum([
+  "idle",
+  "queued",
+  "reading",
+  "ready",
+  "needs_attention",
+  "failed",
+  "applied",
+  "skipped",
+]);
+export type ExtractionStatus = z.infer<typeof extractionStatusSchema>;
+
+export const IDEA_CATEGORY_VALUES = ["food", "coffee", "sites", "events", "travel"] as const;
+export type IdeaCategory = (typeof IDEA_CATEGORY_VALUES)[number];
+
+const LEGACY_IDEA_CATEGORIES: Record<string, IdeaCategory> = {
+  sight: "sites",
+  activity: "events",
+  reminder: "events",
+};
+
+/** Map retired type names so old rows and imports still load. */
+export function normalizeIdeaCategory(value: unknown): { category: IdeaCategory; needsTypeReview: boolean } {
+  if (typeof value === "string" && (IDEA_CATEGORY_VALUES as readonly string[]).includes(value)) {
+    return { category: value as IdeaCategory, needsTypeReview: false };
+  }
+  if (typeof value === "string" && value in LEGACY_IDEA_CATEGORIES) {
+    return { category: LEGACY_IDEA_CATEGORIES[value]!, needsTypeReview: value === "reminder" };
+  }
+  return { category: "events", needsTypeReview: true };
+}
+
+export const ideaCategorySchema = z.preprocess(
+  (value) => (value == null ? value : normalizeIdeaCategory(value).category),
+  z.enum(IDEA_CATEGORY_VALUES),
+);
+
+export const importItemSchema = z.object({
+  kind: z.enum(["hotel", "idea", "flight", "train"]),
+  title: z.string(),
+  city: z.string().nullable(),
+  notes: z.string(),
+  url: z.string().nullable(),
+  checkIn: z.string().nullable(),
+  checkOut: z.string().nullable(),
+  checkInTime: z.string().nullable().optional(),
+  checkOutTime: z.string().nullable().optional(),
+  startTime: z.string().nullable().optional(),
+  category: ideaCategorySchema.nullable(),
+  area: z.string().nullable(),
+  airline: z.string().nullable(),
+  flightNumber: z.string().nullable(),
+  fromPlace: z.string().nullable(),
+  toPlace: z.string().nullable(),
+  departAt: z.string().nullable(),
+  arriveAt: z.string().nullable(),
+  confirmation: z.string().nullable(),
+  travelers: z.string().nullable(),
+  seat: z.string().nullable(),
+  trainName: z.string().nullable(),
+  trainNumber: z.string().nullable(),
+  car: z.string().nullable(),
+  sourceDocumentId: z.string().nullable().optional(),
+});
+export type ImportItem = z.infer<typeof importItemSchema>;
+
 export const tripFolderDocumentSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -61,6 +127,12 @@ export const tripFolderDocumentSchema = z.object({
   attachedKind: z.enum(["stay", "flight", "idea", "city", "day"]).nullable(),
   attachedId: z.string().nullable(),
   attachedLabel: z.string().nullable(),
+  extractionStatus: extractionStatusSchema.optional(),
+  extractedItems: z.array(importItemSchema).optional(),
+  extractionWarnings: z.array(z.string()).optional(),
+  extractionError: z.string().nullable().optional(),
+  isDuplicate: z.boolean().optional(),
+  sourceInboundId: z.string().nullable().optional(),
 });
 export type TripFolderDocument = z.infer<typeof tripFolderDocumentSchema>;
 
@@ -109,30 +181,7 @@ export const staySchema = z.object({
 });
 export type Stay = z.infer<typeof staySchema>;
 
-export const IDEA_CATEGORY_VALUES = ["food", "coffee", "sites", "events", "travel"] as const;
-export type IdeaCategory = (typeof IDEA_CATEGORY_VALUES)[number];
 
-const LEGACY_IDEA_CATEGORIES: Record<string, IdeaCategory> = {
-  sight: "sites",
-  activity: "events",
-  reminder: "events",
-};
-
-/** Map retired type names so old rows and imports still load. */
-export function normalizeIdeaCategory(value: unknown): { category: IdeaCategory; needsTypeReview: boolean } {
-  if (typeof value === "string" && (IDEA_CATEGORY_VALUES as readonly string[]).includes(value)) {
-    return { category: value as IdeaCategory, needsTypeReview: false };
-  }
-  if (typeof value === "string" && value in LEGACY_IDEA_CATEGORIES) {
-    return { category: LEGACY_IDEA_CATEGORIES[value]!, needsTypeReview: value === "reminder" };
-  }
-  return { category: "events", needsTypeReview: true };
-}
-
-export const ideaCategorySchema = z.preprocess(
-  (value) => (value == null ? value : normalizeIdeaCategory(value).category),
-  z.enum(IDEA_CATEGORY_VALUES),
-);
 
 /**
  * Everything that goes in a city. `day` null means it sits in the city's backlog.
@@ -318,6 +367,8 @@ export const unmatchedMailSchema = z.object({
   subject: z.string(),
   fromEmail: z.string(),
   createdAt: z.string(),
+  suggestedTripId: z.string().nullable().optional(),
+  matchReason: z.string().nullable().optional(),
 });
 export type UnmatchedMail = z.infer<typeof unmatchedMailSchema>;
 
@@ -502,30 +553,7 @@ export const trainPatchSchema = z.object(trainFields).partial();
 export type TrainCreate = z.infer<typeof trainCreateSchema>;
 export type TrainPatch = z.infer<typeof trainPatchSchema>;
 
-export const importItemSchema = z.object({
-  kind: z.enum(["hotel", "idea", "flight", "train"]),
-  title: z.string(),
-  city: z.string().nullable(),
-  notes: z.string(),
-  url: z.string().nullable(),
-  checkIn: z.string().nullable(),
-  checkOut: z.string().nullable(),
-  category: ideaCategorySchema.nullable(),
-  area: z.string().nullable(),
-  airline: z.string().nullable(),
-  flightNumber: z.string().nullable(),
-  fromPlace: z.string().nullable(),
-  toPlace: z.string().nullable(),
-  departAt: z.string().nullable(),
-  arriveAt: z.string().nullable(),
-  confirmation: z.string().nullable(),
-  travelers: z.string().nullable(),
-  seat: z.string().nullable(),
-  trainName: z.string().nullable(),
-  trainNumber: z.string().nullable(),
-  car: z.string().nullable(),
-});
-export type ImportItem = z.infer<typeof importItemSchema>;
+
 
 export const voteBodySchema = z.object({
   vote: z.union([z.literal(-1), z.literal(0), z.literal(1)]),

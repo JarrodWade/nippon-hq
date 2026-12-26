@@ -1,5 +1,5 @@
 import type { City, Flight, Idea, Stay } from "./contract";
-import { mentionedCity } from "./city-match";
+import { citySeparatedByAnotherStop, mentionedCity } from "./city-match";
 import { extractImportDates, tripDateContext } from "./dates";
 import { cityForDate, dayDate } from "./trip-day";
 
@@ -17,6 +17,24 @@ export type DocumentMatchTrip = {
   flights: Flight[];
   ideas: Idea[];
 };
+
+const KNOWN_JAPAN_CITIES = [
+  "tokyo",
+  "sapporo",
+  "kyoto",
+  "osaka",
+  "fukuoka",
+  "hakone",
+  "hiroshima",
+  "kanazawa",
+  "nagoya",
+  "nara",
+  "sendai",
+  "okinawa",
+  "naha",
+  "yokohama",
+  "kobe",
+];
 
 function key(value: string): string {
   return value.normalize("NFKD").replace(/\p{M}/gu, "").trim().replace(/\s+/g, " ").toLowerCase();
@@ -87,12 +105,26 @@ function matchIdeas(text: string, ideas: Idea[]): Idea | null {
 }
 
 function datesIn(text: string, cities: City[]): string[] {
-  return extractImportDates(text, tripDateContext({ cities, tripMonth: null }));
+  return extractImportDates(text, tripDateContext({ cities, tripMonth: null })).sort();
+}
+
+function explicitNamedCities(text: string, cities: City[]): string[] {
+  const words = wordsOf(text);
+  const found = new Set<string>();
+  for (const city of cities) {
+    const nameKey = key(city.name).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    if (nameKey && words.includes(` ${nameKey} `)) found.add(nameKey);
+  }
+  for (const known of KNOWN_JAPAN_CITIES) {
+    if (words.includes(` ${known} `)) found.add(known);
+  }
+  return [...found];
 }
 
 function matchDay(text: string, cities: City[]): DocumentMatch | null {
+  const extractedDates = datesIn(text, cities);
   const hits: { city: City; day: number }[] = [];
-  for (const date of datesIn(text, cities)) {
+  for (const date of extractedDates) {
     const city = cityForDate(cities, date);
     if (!city?.startDate) continue;
     const day = citiesDayNumber(city, date);
@@ -107,6 +139,27 @@ function matchDay(text: string, cities: City[]): DocumentMatch | null {
   if (hits.length === 0) return null;
   const first = hits[0]!;
   if (hits.some((hit) => hit.city.id !== first.city.id || hit.day !== first.day)) return null;
+
+  // Guard 1: If the document has multiple dates and any fall outside this city's span
+  // (e.g. Andaz Tokyo Feb 21–23 vs Sapporo ending Feb 21), do not attach to Sapporo Day 4.
+  const firstEnd = first.city.endDate ?? first.city.startDate;
+  if (
+    extractedDates.length > 1 &&
+    first.city.startDate &&
+    firstEnd &&
+    extractedDates.some((d) => d < first.city.startDate! || d > firstEnd)
+  ) {
+    return null;
+  }
+
+  // Guard 2: If the document explicitly names a city (e.g. "Tokyo") that conflicts with
+  // the date-matched city ("Sapporo"), do not attach it to the conflicting city's day.
+  const namedCities = explicitNamedCities(text, cities);
+  const matchedCityKey = key(first.city.name).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  if (namedCities.length > 0 && !namedCities.includes(matchedCityKey)) {
+    return null;
+  }
+
   return {
     kind: "day",
     id: `${first.city.id}:${first.day}`,
@@ -140,8 +193,11 @@ export function matchTripDocument(text: string, trip: DocumentMatchTrip): Docume
   const day = matchDay(haystack, trip.cities);
   if (day) return day;
 
-  const city = mentionedCity(trip.cities, haystack);
+  const dates = datesIn(haystack, trip.cities);
+  const when = dates.length > 0 ? { start: dates[0], end: dates[dates.length - 1] } : undefined;
+  const city = mentionedCity(trip.cities, haystack, when);
   if (!city) return null;
+  if (when && citySeparatedByAnotherStop(trip.cities, city, when)) return null;
   const sameName = trip.cities.filter((entry) => key(entry.name) === key(city.name));
   if (sameName.length !== 1) return null;
   return { kind: "city", id: city.id, label: city.name };

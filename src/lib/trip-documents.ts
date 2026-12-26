@@ -1,5 +1,13 @@
+import { createHash } from "node:crypto";
 import { lockPlanChanges } from "./changes";
-import type { TripDocument, TripFolderDocument } from "./contract";
+import {
+  extractionStatusSchema,
+  importItemSchema,
+  type ExtractionStatus,
+  type ImportItem,
+  type TripDocument,
+  type TripFolderDocument,
+} from "./contract";
 import { sql, transaction } from "./db";
 import { isDocumentCategory, type DocumentCategory } from "./document-category";
 import { parseSavedEmail, stripForwardPrefix } from "./email-text";
@@ -13,6 +21,16 @@ export const TRIP_DOCUMENT_MAX = 100;
 export const WAITING_DOCUMENT_MAX = 20;
 const EMAIL_BODY_MAX = 200_000;
 const BODY_PREVIEW_MAX = 4000;
+export const EXTRACTION_STALE_SECONDS = 90;
+
+export type ExtractionMeta = {
+  charCount?: number;
+  truncated?: boolean;
+  warnings?: string[];
+  retried?: boolean;
+  source?: "parser" | "llm" | "demo";
+  mergedDocumentIds?: string[];
+};
 
 type DocumentRow = {
   id: string;
@@ -27,10 +45,42 @@ type DocumentRow = {
   attached_kind: string | null;
   attached_id: string | null;
   attached_label: string | null;
+  source_inbound_id: string | null;
+  content_hash: string | null;
+  extraction_status: string | null;
+  extracted_items: unknown;
+  extraction_meta: unknown;
+  extraction_error: string | null;
+  extraction_attempts: number | null;
+  extraction_started_at: string | null;
+  extracted_at: string | null;
+  is_duplicate?: boolean;
 };
 
-const DOCUMENT_SELECT = `id, image_id, name, mime, kind, body, status, category, created_at::text,
-  attached_kind, attached_id, attached_label`;
+const DOCUMENT_SELECT = `d.id, d.image_id, d.name, d.mime, d.kind, d.body, d.status, d.category, d.created_at::text,
+  d.attached_kind, d.attached_id, d.attached_label,
+  d.source_inbound_id, d.content_hash, d.extraction_status, d.extracted_items, d.extraction_meta,
+  d.extraction_error, d.extraction_attempts, d.extraction_started_at::text, d.extracted_at::text,
+  exists (
+    select 1 from trip_documents other
+    where other.trip_id = d.trip_id
+      and other.deleted_at is null
+      and other.id <> d.id
+      and other.content_hash is not null
+      and other.content_hash = d.content_hash
+      and (
+        (other.status <> 'waiting' and d.status = 'waiting')
+        or (
+          (other.status = 'waiting') = (d.status = 'waiting')
+          and (other.created_at < d.created_at or (other.created_at = d.created_at and other.id < d.id))
+        )
+      )
+  ) as is_duplicate`;
+
+const DOCUMENT_RETURNING = `id, image_id, name, mime, kind, body, status, category, created_at::text,
+  attached_kind, attached_id, attached_label,
+  source_inbound_id, content_hash, extraction_status, extracted_items, extraction_meta,
+  extraction_error, extraction_attempts, extraction_started_at::text, extracted_at::text`;
 
 const ATTACHED_KINDS = ["stay", "flight", "idea", "city", "day"] as const;
 
@@ -40,7 +90,63 @@ function attachedKind(value: string | null): TripFolderDocument["attachedKind"] 
     : null;
 }
 
+function parseExtractionStatus(value: string | null | undefined): ExtractionStatus {
+  const parsed = extractionStatusSchema.safeParse(value);
+  return parsed.success ? parsed.data : "idle";
+}
+
+function parseExtractedItems(raw: unknown): ImportItem[] {
+  const list = typeof raw === "string" ? safeJsonParse(raw) : raw;
+  if (!Array.isArray(list)) return [];
+  const items: ImportItem[] = [];
+  for (const entry of list) {
+    const parsed = importItemSchema.safeParse(entry);
+    if (parsed.success) items.push(parsed.data);
+  }
+  return items;
+}
+
+function parseExtractionMeta(raw: unknown): ExtractionMeta | null {
+  const parsed = typeof raw === "string" ? safeJsonParse(raw) : raw;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  return parsed as ExtractionMeta;
+}
+
+function safeJsonParse(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeEmailHashText(name: string, body: string): string {
+  const normalizedName = stripForwardPrefix(name).toLowerCase().replace(/\s+/g, " ").trim();
+  const normalizedBody = body
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/^(?:>\s*)+/, "").trim())
+    .filter(Boolean)
+    .join("\n")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  return `${normalizedName}\n${normalizedBody}`;
+}
+
+export function hashEmailDocument(name: string, body: string): string {
+  return createHash("sha256").update(normalizeEmailHashText(name, body)).digest("hex");
+}
+
+export function hashFileDocument(bytes: Buffer): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
 export function folderDocumentFromRow(row: DocumentRow, includeBody = false): TripFolderDocument {
+  const meta = parseExtractionMeta(row.extraction_meta);
+  const warnings = Array.isArray(meta?.warnings)
+    ? meta.warnings.filter((w): w is string => typeof w === "string" && w.trim().length > 0)
+    : [];
   return {
     id: row.id,
     name: row.kind === "email" ? stripForwardPrefix(row.name) || "Saved email" : row.name,
@@ -54,15 +160,21 @@ export function folderDocumentFromRow(row: DocumentRow, includeBody = false): Tr
     attachedKind: attachedKind(row.attached_kind),
     attachedId: row.attached_id,
     attachedLabel: row.attached_label,
+    extractionStatus: parseExtractionStatus(row.extraction_status),
+    extractedItems: parseExtractedItems(row.extracted_items),
+    extractionWarnings: warnings,
+    extractionError: row.extraction_error ?? null,
+    isDuplicate: Boolean(row.is_duplicate),
+    sourceInboundId: row.source_inbound_id ?? null,
   };
 }
 
 export async function listTripDocuments(): Promise<TripFolderDocument[]> {
   const rows = await sql<DocumentRow>(
     `select ${DOCUMENT_SELECT}
-     from trip_documents
-     where trip_id = $1 and deleted_at is null
-     order by created_at desc, id desc`,
+     from trip_documents d
+     where d.trip_id = $1 and d.deleted_at is null
+     order by d.created_at desc, d.id desc`,
     [currentTripId()],
   );
   return rows.map((row) => folderDocumentFromRow(row));
@@ -71,8 +183,8 @@ export async function listTripDocuments(): Promise<TripFolderDocument[]> {
 export async function getTripDocument(id: string): Promise<TripFolderDocument | null> {
   const rows = await sql<DocumentRow>(
     `select ${DOCUMENT_SELECT}
-     from trip_documents
-     where id = $1 and trip_id = $2 and deleted_at is null`,
+     from trip_documents d
+     where d.id = $1 and d.trip_id = $2 and d.deleted_at is null`,
     [id, currentTripId()],
   );
   return rows[0] ? folderDocumentFromRow(rows[0], true) : null;
@@ -84,6 +196,8 @@ export async function addTripFile(input: {
   name: string;
   status?: "waiting" | "kept";
   category?: DocumentCategory | null;
+  sourceInboundId?: string | null;
+  extractionStatus?: ExtractionStatus;
 }): Promise<TripFolderDocument> {
   return transaction(async () => {
     const status = input.status ?? "waiting";
@@ -97,6 +211,9 @@ export async function addTripFile(input: {
       body: "",
       status,
       category: input.category ?? null,
+      sourceInboundId: input.sourceInboundId ?? null,
+      contentHash: hashFileDocument(input.bytes),
+      extractionStatus: input.extractionStatus ?? (status === "waiting" ? "queued" : "idle"),
     });
   });
 }
@@ -107,6 +224,8 @@ export async function addTripEmail(input: {
   filename?: string;
   status?: "waiting" | "kept";
   category?: DocumentCategory | null;
+  sourceInboundId?: string | null;
+  extractionStatus?: ExtractionStatus;
 }): Promise<TripFolderDocument> {
   return transaction(async () => {
     const status = input.status ?? "waiting";
@@ -114,14 +233,19 @@ export async function addTripEmail(input: {
     const parsed = parseSavedEmail(input.text, input.filename ?? input.name ?? "");
     const body = parsed.body.trim();
     if (!body) throw Object.assign(new Error("Paste the email text"), { status: 400 });
+    const name = (stripForwardPrefix(input.name ?? "") || parsed.name).slice(0, 160);
+    const trimmedBody = body.slice(0, EMAIL_BODY_MAX);
     return insertDocument({
       imageId: null,
-      name: (stripForwardPrefix(input.name ?? "") || parsed.name).slice(0, 160),
+      name,
       mime: "text/plain",
       kind: "email",
-      body: body.slice(0, EMAIL_BODY_MAX),
+      body: trimmedBody,
       status,
       category: input.category ?? null,
+      sourceInboundId: input.sourceInboundId ?? null,
+      contentHash: hashEmailDocument(name, trimmedBody),
+      extractionStatus: input.extractionStatus ?? (status === "waiting" ? "queued" : "idle"),
     });
   });
 }
@@ -141,6 +265,8 @@ export async function updateTripDocument(
     attachedKind?: TripFolderDocument["attachedKind"];
     attachedId?: string | null;
     attachedLabel?: string | null;
+    extractionStatus?: ExtractionStatus;
+    extractionError?: string | null;
   },
 ): Promise<TripFolderDocument | null> {
   return transaction(async () => {
@@ -153,14 +279,145 @@ export async function updateTripDocument(
     const attachedKind = patch.attachedKind === undefined ? current.attachedKind : patch.attachedKind;
     const attachedId = patch.attachedId === undefined ? current.attachedId : patch.attachedId;
     const attachedLabel = patch.attachedLabel === undefined ? current.attachedLabel : patch.attachedLabel;
+    const extractionStatus = patch.extractionStatus === undefined ? current.extractionStatus : patch.extractionStatus;
+    const extractionError = patch.extractionError === undefined ? current.extractionError : patch.extractionError;
     const rows = await sql<DocumentRow>(
-      `update trip_documents set status = $3, category = $4, attached_kind = $5, attached_id = $6, attached_label = $7
+      `update trip_documents
+       set status = $3,
+           category = $4,
+           attached_kind = $5,
+           attached_id = $6,
+           attached_label = $7,
+           extraction_status = $8,
+           extraction_error = $9
        where id = $1 and trip_id = $2 and deleted_at is null
-       returning ${DOCUMENT_SELECT}`,
-      [id, currentTripId(), status, category, attachedKind, attachedId, attachedLabel],
+       returning ${DOCUMENT_RETURNING}`,
+      [id, currentTripId(), status, category, attachedKind, attachedId, attachedLabel, extractionStatus, extractionError],
     );
-    return rows[0] ? folderDocumentFromRow(rows[0], true) : null;
+    if (!rows[0]) return null;
+    return getTripDocument(id);
   });
+}
+
+/**
+ * Atomic lease claim for per-document extraction.
+ * Prevents duplicate concurrent extraction while allowing stale 'reading' rows (>90s) to recover.
+ */
+export async function claimDocumentForExtraction(
+  id: string,
+  options: { force?: boolean } = {},
+): Promise<TripFolderDocument | null> {
+  const tripId = currentTripId();
+  const predicate = options.force
+    ? `(extraction_status in ('idle', 'queued', 'failed', 'ready', 'needs_attention', 'applied', 'skipped')
+        or (extraction_status = 'reading' and (extraction_started_at is null or extraction_started_at < now() - interval '${EXTRACTION_STALE_SECONDS} seconds')))`
+    : `(extraction_status in ('idle', 'queued', 'failed')
+        or (extraction_status = 'reading' and (extraction_started_at is null or extraction_started_at < now() - interval '${EXTRACTION_STALE_SECONDS} seconds')))`;
+
+  const rows = await sql<DocumentRow>(
+    `update trip_documents
+     set extraction_status = 'reading',
+         extraction_started_at = now(),
+         extraction_attempts = extraction_attempts + 1,
+         extraction_error = null
+     where id = $1
+       and trip_id = $2
+       and deleted_at is null
+       and ${predicate}
+     returning ${DOCUMENT_RETURNING}`,
+    [id, tripId],
+  );
+  if (!rows[0]) return null;
+  return folderDocumentFromRow(rows[0], true);
+}
+
+/**
+ * Persist extraction output without changing folder disposition (`status` remains `'waiting'`).
+ */
+export async function saveDocumentExtraction(
+  id: string,
+  result: {
+    extractionStatus: "ready" | "needs_attention" | "failed";
+    extractedItems: ImportItem[];
+    extractionMeta?: ExtractionMeta | null;
+    extractionError?: string | null;
+    category?: DocumentCategory | null;
+  },
+): Promise<TripFolderDocument | null> {
+  const tripId = currentTripId();
+  const rows = await sql<DocumentRow>(
+    `update trip_documents
+     set extraction_status = $3,
+         extracted_items = $4::jsonb,
+         extraction_meta = $5::jsonb,
+         extraction_error = $6,
+         extracted_at = now(),
+         category = coalesce($7, category)
+     where id = $1 and trip_id = $2 and deleted_at is null
+     returning ${DOCUMENT_RETURNING}`,
+    [
+      id,
+      tripId,
+      result.extractionStatus,
+      JSON.stringify(result.extractedItems),
+      result.extractionMeta ? JSON.stringify(result.extractionMeta) : null,
+      result.extractionError ?? null,
+      result.category ?? null,
+    ],
+  );
+  if (!rows[0]) return null;
+  return getTripDocument(id);
+}
+
+/**
+ * Reset a document (including kept/failed/needs_attention) back to waiting + queued for Re-read.
+ */
+export async function requeueDocumentForExtraction(id: string): Promise<TripFolderDocument | null> {
+  return transaction(async () => {
+    await lockFolder();
+    const current = await getTripDocument(id);
+    if (!current) return null;
+    if (current.status !== "waiting") await assertRoom(true, false);
+    const rows = await sql<DocumentRow>(
+      `update trip_documents
+       set status = 'waiting',
+           extraction_status = 'queued',
+           extraction_error = null,
+           extraction_started_at = null,
+           extracted_at = null
+       where id = $1 and trip_id = $2 and deleted_at is null
+       returning ${DOCUMENT_RETURNING}`,
+      [id, currentTripId()],
+    );
+    if (!rows[0]) return null;
+    return getTripDocument(id);
+  });
+}
+
+/** List waiting documents that still need extraction (queued, idle, failed, or stale reading). */
+export async function listDocumentsNeedingExtraction(documentIds?: string[]): Promise<TripFolderDocument[]> {
+  const tripId = currentTripId();
+  const params: unknown[] = [tripId];
+  let idFilter = "";
+  if (documentIds && documentIds.length > 0) {
+    params.push(documentIds);
+    idFilter = `and d.id = any($2::text[])`;
+  }
+  const rows = await sql<DocumentRow>(
+    `select ${DOCUMENT_SELECT}
+     from trip_documents d
+     where d.trip_id = $1
+       and d.deleted_at is null
+       and d.status = 'waiting'
+       ${idFilter}
+       and (
+         d.extraction_status in ('idle', 'queued', 'failed')
+         or (d.extraction_status = 'reading' and (d.extraction_started_at is null or d.extraction_started_at < now() - interval '${EXTRACTION_STALE_SECONDS} seconds'))
+       )
+     order by d.created_at asc, d.id asc`,
+    params,
+  );
+  return rows.map((row) => folderDocumentFromRow(row, true));
 }
 
 export async function deleteTripDocument(id: string): Promise<boolean> {
@@ -227,12 +484,18 @@ async function insertDocument(input: {
   body: string;
   status: "waiting" | "kept";
   category: DocumentCategory | null;
+  sourceInboundId: string | null;
+  contentHash: string | null;
+  extractionStatus: ExtractionStatus;
 }): Promise<TripFolderDocument> {
   const id = newId();
   const name = input.name.trim().slice(0, 160) || (input.kind === "email" ? "Saved email" : "Document");
   await sql(
-    `insert into trip_documents (id, trip_id, image_id, name, mime, kind, body, status, category, created_by)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+    `insert into trip_documents (
+       id, trip_id, image_id, name, mime, kind, body, status, category, created_by,
+       source_inbound_id, content_hash, extraction_status
+     )
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
     [
       id,
       currentTripId(),
@@ -244,6 +507,9 @@ async function insertDocument(input: {
       input.status,
       input.category,
       currentUser().id,
+      input.sourceInboundId,
+      input.contentHash,
+      input.extractionStatus,
     ],
   );
   const saved = await getTripDocument(id);

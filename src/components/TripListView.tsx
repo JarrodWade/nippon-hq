@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import type { Member } from "@/lib/contract";
+import type { Member, UnmatchedMail } from "@/lib/contract";
 import type { TripCardSummary } from "@/lib/trips";
 import { calendarDateInZone, daysBetween } from "@/lib/dates";
 import { tripFlags } from "@/lib/flags";
@@ -12,6 +12,7 @@ import { DateRangeField } from "./DateRangeField";
 import { FormGroup, FormInput, FormRow, iosField } from "./FormBits";
 import { DarumaIcon, SakuraIcon, SakuraPetal, ShinkansenIcon, ShinkansenProgressBar } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
+import { PendingMailSheet, type ApprovedMailNotice } from "./PendingMailSheet";
 import { profileHref } from "./profile-return";
 import { ModalSheet, NipponLogoBadge } from "./StationBadge";
 import { ChatIcon, PlusIcon, ReceiptIcon } from "./TripIcons";
@@ -160,17 +161,35 @@ function countdownLabel(trip: TripCardSummary, today: string): string | null {
   return null;
 }
 
+function tripDocPillLabel(trip: TripCardSummary, matchingPendingCount: number): string | null {
+  const waiting = trip.waitingDocCount ?? 0;
+  const reading = trip.readingDocCount ?? 0;
+  const ready = trip.readyDocCount ?? 0;
+  if (waiting > 0) {
+    if (reading > 0) return `Reading ${reading} of ${waiting} ${waiting === 1 ? "doc" : "docs"}…`;
+    const count = ready > 0 ? ready : waiting;
+    return `${count} ${count === 1 ? "doc" : "docs"} ready to review`;
+  }
+  if (matchingPendingCount > 0) {
+    return `${matchingPendingCount} ${matchingPendingCount === 1 ? "email matches" : "emails match"} this trip`;
+  }
+  return null;
+}
+
 function NextTripHeroCard({
   trip,
   today,
   jstClock,
   fallbackMember,
+  matchingPendingCount = 0,
 }: {
   trip: TripCardSummary;
   today: string;
   jstClock: string;
   fallbackMember: Member | null;
+  matchingPendingCount?: number;
 }) {
+  const docPill = tripDocPillLabel(trip, matchingPendingCount);
   const [imgFailed, setImgFailed] = useState(false);
   const firstCity = trip.cityNames?.[0];
   useEffect(() => {
@@ -257,6 +276,11 @@ function NextTripHeroCard({
         {/* Bottom overlay row: Flags + Title + Meta + Chevron */}
         <div className="relative z-10 flex items-end justify-between gap-3">
           <div className="min-w-0 flex-1">
+            {docPill ? (
+              <span className="mb-1.5 inline-flex items-center rounded-full bg-[var(--tokyo)] px-2.5 py-0.5 text-[11px] font-bold text-white shadow-xs">
+                {docPill}
+              </span>
+            ) : null}
             <div className="flex items-center gap-1.5">
               <span className="text-[18px] leading-none" aria-hidden="true">
                 {flags.join(" ")}
@@ -318,11 +342,14 @@ function TripCard({
   trip,
   today,
   fallbackMember,
+  matchingPendingCount = 0,
 }: {
   trip: TripCardSummary;
   today: string;
   fallbackMember: Member | null;
+  matchingPendingCount?: number;
 }) {
+  const docPill = tripDocPillLabel(trip, matchingPendingCount);
   const ongoing = isTripOngoing(trip, today);
   const past = Boolean(trip.endDate && trip.endDate < today);
   const monthShort = shortUpperMonth(trip);
@@ -382,6 +409,14 @@ function TripCard({
             {flags.join(" ")}
           </span>
         </div>
+
+        {docPill ? (
+          <div className="mb-2.5">
+            <span className="inline-flex items-center rounded-full border border-[var(--tokyo)]/35 bg-[var(--tokyo)]/12 px-2.5 py-0.5 text-[11px] font-bold text-[var(--tokyo)]">
+              {docPill}
+            </span>
+          </div>
+        ) : null}
 
         {/* Main Tripsy-style row */}
         <div className="flex items-center gap-3.5">
@@ -510,6 +545,9 @@ function RailwayTrackDecor() {
 export function TripListView() {
   const [trips, setTrips] = useState<TripCardSummary[]>([]);
   const [me, setMe] = useState<Member | null>(null);
+  const [pendingMail, setPendingMail] = useState<UnmatchedMail[]>([]);
+  const [pendingSheetOpen, setPendingSheetOpen] = useState(false);
+  const [approvedNotice, setApprovedNotice] = useState<ApprovedMailNotice | null>(null);
   const [tab, setTab] = useState<TripTab>("mine");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetSubtitle, setSheetSubtitle] = useState("New Japan itinerary");
@@ -530,9 +568,10 @@ export function TripListView() {
   }, []);
 
   const refresh = async () => {
-    const data = await apiJson<{ trips: TripCardSummary[]; me: Member }>("/api/trips");
+    const data = await apiJson<{ trips: TripCardSummary[]; me: Member; pendingMail?: UnmatchedMail[] }>("/api/trips");
     setTrips(data.trips);
     setMe(data.me);
+    setPendingMail(data.pendingMail ?? []);
   };
 
   useEffect(() => {
@@ -644,12 +683,18 @@ export function TripListView() {
 
           <Link
             href={profileHref("/")}
-            aria-label="My profile"
+            aria-label={pendingMail.length > 0 ? `My profile (${pendingMail.length} pending emails)` : "My profile"}
             className="relative grid h-11 w-11 shrink-0 place-items-center rounded-full active:scale-95"
           >
             <span className="inline-flex rounded-full ring-1 ring-[var(--border-strong)]">
               <MemberAvatar id={me?.id} name={me?.name} photoUrl={me?.photoUrl} size={38} />
             </span>
+            {pendingMail.length > 0 ? (
+              <span className="absolute right-0 top-0 inline-flex min-h-4 min-w-4 items-center justify-center rounded-full bg-[var(--tokyo)] px-1 text-[10px] font-bold leading-none tabular-nums text-black">
+                {pendingMail.length}
+                <span className="sr-only"> pending emails</span>
+              </span>
+            ) : null}
           </Link>
         </div>
       </header>
@@ -706,6 +751,45 @@ export function TripListView() {
           })}
         </div>
 
+        {pendingMail.length > 0 ? (
+          <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-[var(--tokyo)]/35 bg-[var(--tokyo)]/10 px-4 py-3">
+            <div className="min-w-0">
+              <p className="text-[14px] font-bold text-[var(--ink)]">
+                {pendingMail.length} forwarded {pendingMail.length === 1 ? "email" : "emails"} waiting for approval
+              </p>
+              <p className="mt-0.5 text-[12px] text-[var(--ink-muted)]">
+                Approve onto a trip to start reading them in the background.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPendingSheetOpen(true)}
+              className="min-h-[38px] shrink-0 rounded-xl bg-[var(--tokyo)] px-3.5 text-[13px] font-bold text-white active:scale-95"
+            >
+              Review
+            </button>
+          </div>
+        ) : null}
+
+        {approvedNotice ? (
+          <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-3">
+            <div className="min-w-0">
+              <p className="text-[13.5px] font-semibold text-[var(--ink)]">
+                Reading {approvedNotice.count} {approvedNotice.count === 1 ? "document" : "documents"} in the background…
+              </p>
+              <p className="mt-0.5 text-[12px] text-[var(--ink-muted)]">
+                Open {approvedNotice.tripName} to review before saving.
+              </p>
+            </div>
+            <Link
+              href={`/trips/${approvedNotice.tripId}`}
+              className="inline-flex min-h-[38px] shrink-0 items-center rounded-xl bg-[var(--tokyo)] px-3 text-[12.5px] font-bold text-white"
+            >
+              Open {approvedNotice.tripName} →
+            </Link>
+          </div>
+        ) : null}
+
         {error ? (
           <div
             role="alert"
@@ -729,20 +813,29 @@ export function TripListView() {
 
         {!loading && visibleTrips.length > 0 ? (
           <ul className="space-y-4">
-            {visibleTrips.map((trip, index) => (
-              <li key={trip.id}>
-                {tab === "mine" && index === 0 ? (
-                  <NextTripHeroCard
-                    trip={trip}
-                    today={today}
-                    jstClock={jstClock}
-                    fallbackMember={me}
-                  />
-                ) : (
-                  <TripCard trip={trip} today={today} fallbackMember={me} />
-                )}
-              </li>
-            ))}
+            {visibleTrips.map((trip, index) => {
+              const matchingPendingCount = pendingMail.filter((mail) => mail.suggestedTripId === trip.id).length;
+              return (
+                <li key={trip.id}>
+                  {tab === "mine" && index === 0 ? (
+                    <NextTripHeroCard
+                      trip={trip}
+                      today={today}
+                      jstClock={jstClock}
+                      fallbackMember={me}
+                      matchingPendingCount={matchingPendingCount}
+                    />
+                  ) : (
+                    <TripCard
+                      trip={trip}
+                      today={today}
+                      fallbackMember={me}
+                      matchingPendingCount={matchingPendingCount}
+                    />
+                  )}
+                </li>
+              );
+            })}
           </ul>
         ) : null}
 
@@ -922,6 +1015,15 @@ export function TripListView() {
           </button>
         </form>
       </ModalSheet>
+
+      <PendingMailSheet
+        open={pendingSheetOpen}
+        pendingMail={pendingMail}
+        trips={trips.map((t) => ({ id: t.id, name: t.name }))}
+        onClose={() => setPendingSheetOpen(false)}
+        onChanged={refresh}
+        onApproved={(notice) => setApprovedNotice(notice)}
+      />
     </div>
   );
 }

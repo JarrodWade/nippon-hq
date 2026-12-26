@@ -9,6 +9,13 @@ import { getImage } from "./store";
 import { currentTripId } from "./trip-context";
 import { getTripDocument, updateTripDocument } from "./trip-documents";
 
+export type CreatedAttachmentTarget = {
+  kind: "stay" | "flight" | "idea";
+  id: string;
+  label: string;
+  confirmation?: string;
+};
+
 async function documentText(doc: TripFolderDocument): Promise<string> {
   const parts = [doc.name, doc.body];
   if (doc.kind === "file" && doc.mime === "application/pdf" && doc.imageId) {
@@ -27,7 +34,7 @@ function withFile(documents: TripDocument[], file: TripDocument): TripDocument[]
   return [...documents, file];
 }
 
-async function attachFileToItem(match: DocumentMatch, file: TripDocument, actor: Actor): Promise<void> {
+async function attachFileToItem(match: { kind: "stay" | "flight" | "idea"; id: string }, file: TripDocument, actor: Actor): Promise<void> {
   if (match.kind === "stay") {
     const stay = (await listStays()).find((row) => row.id === match.id);
     if (!stay) return;
@@ -45,6 +52,51 @@ async function attachFileToItem(match: DocumentMatch, file: TripDocument, actor:
     if (!idea) return;
     await updateIdea(idea.id, { documents: withFile(idea.documents, file) }, actor);
   }
+}
+
+/**
+ * Directly attach a document to the itinerary item(s) created from it during saveImport.
+ * Handles both single items (stay, idea, flight) and multi-leg flight confirmations (e.g. HX3780).
+ */
+export async function attachDocumentToCreatedTargets(
+  id: string,
+  targets: CreatedAttachmentTarget[],
+  actor: Actor,
+): Promise<TripFolderDocument | null> {
+  const doc = await getTripDocument(id);
+  if (!doc || targets.length === 0) return doc;
+
+  // Attach file bytes/reference to every created item when the document has an image/PDF id.
+  if (doc.imageId) {
+    const file: TripDocument = { id: doc.imageId, name: doc.name, mime: doc.mime };
+    for (const target of targets) {
+      await attachFileToItem(target, file, actor);
+    }
+  }
+
+  const first = targets[0]!;
+  let attachedKind: TripFolderDocument["attachedKind"] = first.kind;
+  let attachedId: string | null = first.id;
+  let attachedLabel: string | null = first.label;
+
+  if (targets.length > 1 && targets.every((t) => t.kind === "flight")) {
+    const confirmation = first.confirmation?.trim();
+    attachedKind = "flight";
+    attachedId = first.id;
+    attachedLabel = confirmation ? `${confirmation} (${targets.length} flights)` : `${targets.length} flights`;
+  } else if (targets.length > 1) {
+    attachedLabel = `${first.label} (+${targets.length - 1})`;
+  }
+
+  const category =
+    attachedKind === "stay" ? "stay" : attachedKind === "flight" ? "flight" : attachedKind === "idea" ? "activity" : doc.category;
+
+  return updateTripDocument(id, {
+    category,
+    attachedKind,
+    attachedId,
+    attachedLabel,
+  });
 }
 
 /** Keep the file in Documents. Attach it when one existing trip item is a clear match. */

@@ -436,6 +436,7 @@ export function TripShell({ children }: { children: ReactNode }) {
 
   const trip = bootstrap?.trip;
   const me = bootstrap?.me;
+  const pendingMailCount = bootstrap?.pendingMail?.length ?? 0;
   const pendingDrafts = expenses.filter((e) => e.status === "draft" || (e.status === "failed" && e.canSendToTracker)).length;
   const month = tripDateLabel(trip) ?? deriveTripDateRange(bootstrap?.cities ?? []) ?? monthLabel(trip?.month ?? null);
   const activeTab = tabs.find((tab) => tab.match(pathname));
@@ -508,9 +509,15 @@ export function TripShell({ children }: { children: ReactNode }) {
             <Link
               href={profileLink}
               className="relative inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-2 text-sm font-semibold text-[var(--ink)] active:scale-95"
-              aria-label="My profile"
+              aria-label={pendingMailCount > 0 ? `My profile (${pendingMailCount} pending emails)` : "My profile"}
             >
               <MemberAvatar id={me?.id} name={me?.name} photoUrl={me?.photoUrl} size={28} />
+              {pendingMailCount > 0 ? (
+                <span className="absolute -right-0.5 -top-0.5 inline-flex min-h-4 min-w-4 items-center justify-center rounded-full bg-[var(--tokyo)] px-1 text-[10px] font-bold leading-none tabular-nums text-black">
+                  {pendingMailCount}
+                  <span className="sr-only"> pending emails</span>
+                </span>
+              ) : null}
             </Link>
           </div>
         </div>

@@ -6,8 +6,8 @@ import type { TripFolderDocument } from "@/lib/contract";
 import { apiJson } from "./api";
 import { documentBadgeInfo } from "./document-viewer-helpers";
 import { DocumentViewer, folderDocToViewable } from "./DocumentViewer";
-import { LazyThumb } from "./LazyThumb";
 import { KabukiYoooPeek } from "./icons/JapanUIElements";
+import { LazyThumb } from "./LazyThumb";
 import { isKeptDocumentFile, prepareTripPhoto } from "./photo";
 import { currentAppPath, profileHref } from "./profile-return";
 import { ModalSheet } from "./StationBadge";
@@ -21,12 +21,53 @@ function keptDocuments(documents: TripFolderDocument[]): TripFolderDocument[] {
   return documents.filter((doc) => doc.status === "kept" || doc.status === "placed");
 }
 
+function waitingSummaryLabel(waiting: TripFolderDocument[]): string {
+  const reading = waiting.filter(
+    (doc) => doc.extractionStatus === "reading" || doc.extractionStatus === "queued" || doc.extractionStatus === "idle",
+  ).length;
+  const ready = waiting.filter((doc) => doc.extractionStatus === "ready").length;
+  const attention = waiting.filter(
+    (doc) => doc.extractionStatus === "needs_attention" || doc.extractionStatus === "failed",
+  ).length;
+
+  if (reading > 0) {
+    return `Reading ${reading} of ${waiting.length}…`;
+  }
+  if (ready > 0 && attention > 0) {
+    return `${ready} ready · ${attention} attention`;
+  }
+  if (ready > 0) {
+    return `${ready} ready to review`;
+  }
+  if (attention > 0) {
+    return `${attention} ${attention === 1 ? "needs" : "need"} attention`;
+  }
+  return `${waiting.length} waiting`;
+}
+
+function rowSubtitle(doc: TripFolderDocument, fallbackLabel: string): string {
+  if (doc.status === "waiting") {
+    const status = doc.extractionStatus ?? "idle";
+    if (status === "reading") return "Reading…";
+    if (status === "queued" || status === "idle") return "Queued to read";
+    if (status === "ready") return "Ready to review";
+    if (status === "needs_attention") return "Needs attention";
+    if (status === "failed") return doc.extractionError || "Failed to read";
+    return "Waiting for review";
+  }
+  return doc.attachedLabel ? `On ${doc.attachedLabel}` : fallbackLabel;
+}
+
 export function DocumentsFolder({
   documents,
+  tripId,
   onReview,
+  onOpenPendingMail,
 }: {
   documents: TripFolderDocument[];
+  tripId?: string;
   onReview: () => void;
+  onOpenPendingMail?: () => void;
 }) {
   const { requireMember, bootstrap, showToast } = useTrip();
   const [addOpen, setAddOpen] = useState(false);
@@ -35,10 +76,35 @@ export function DocumentsFolder({
   const waiting = documents.filter((doc) => doc.status === "waiting");
   const kept = keptDocuments(documents);
   const unmatched = bootstrap?.unmatchedMail.length ?? 0;
+  const pendingMail = bootstrap?.pendingMail ?? [];
+  const matchingPendingCount = tripId
+    ? pendingMail.filter((mail) => mail.suggestedTripId === tripId).length
+    : 0;
 
   return (
     <section className="relative mt-14 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
       <KabukiYoooPeek onClick={() => showToast("ヨォォォ! Safe travels!")} />
+
+      {pendingMail.length > 0 && onOpenPendingMail ? (
+        <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl border border-[var(--tokyo)]/30 bg-[var(--tokyo)]/10 px-3 py-2">
+          <p className="min-w-0 text-xs font-semibold text-[var(--ink)]">
+            {matchingPendingCount > 0
+              ? `${matchingPendingCount} forwarded ${matchingPendingCount === 1 ? "email matches" : "emails match"} this trip`
+              : `${pendingMail.length} forwarded ${pendingMail.length === 1 ? "email" : "emails"} waiting for approval`}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              if (!requireMember()) return;
+              onOpenPendingMail();
+            }}
+            className="min-h-[34px] shrink-0 rounded-lg bg-[var(--tokyo)] px-3 text-xs font-bold text-white"
+          >
+            Review
+          </button>
+        </div>
+      ) : null}
+
       <div className="flex items-center gap-2">
         <button
           type="button"
@@ -52,7 +118,7 @@ export function DocumentsFolder({
             {unmatched > 0
               ? `${unmatched} unmatched`
               : waiting.length > 0
-                ? `${waiting.length} waiting`
+                ? waitingSummaryLabel(waiting)
                 : kept.length === 0
                   ? "None yet"
                   : `${kept.length} ${kept.length === 1 ? "file" : "files"}`}
@@ -93,7 +159,7 @@ export function DocumentsFolder({
         </button>
       </div>
       <div id={entriesId} hidden={!expanded}>
-        {expanded ? <DocumentEntries documents={documents} /> : null}
+        {expanded ? <DocumentEntries documents={documents} onReview={onReview} /> : null}
       </div>
       <AddDocumentsSheet
         open={addOpen}
@@ -108,9 +174,16 @@ export function DocumentsFolder({
   );
 }
 
-function DocumentEntries({ documents }: { documents: TripFolderDocument[] }) {
-  const { requireMember, refresh } = useTrip();
+function DocumentEntries({
+  documents,
+  onReview,
+}: {
+  documents: TripFolderDocument[];
+  onReview: () => void;
+}) {
+  const { requireMember, refresh, showToast } = useTrip();
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [rereadId, setRereadId] = useState<string | null>(null);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [viewer, setViewer] = useState<{ index: number; opener: HTMLElement | null } | null>(null);
@@ -136,6 +209,25 @@ function DocumentEntries({ documents }: { documents: TripFolderDocument[] }) {
     }
   };
 
+  const reread = async (doc: TripFolderDocument) => {
+    if (!requireMember()) return;
+    setRereadId(doc.id);
+    setErr(null);
+    try {
+      await apiJson(`/api/documents/${encodeURIComponent(doc.id)}/extract`, {
+        method: "POST",
+        body: JSON.stringify({ background: true }),
+      });
+      await refresh();
+      showToast(`Re-reading "${doc.name}"…`);
+      onReview();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Could not re-read that document.");
+    } finally {
+      setRereadId(null);
+    }
+  };
+
   if (rows.length === 0) return null;
 
   return (
@@ -148,8 +240,13 @@ function DocumentEntries({ documents }: { documents: TripFolderDocument[] }) {
             const badge = documentBadgeInfo(doc);
             const confirming = confirmRemoveId === doc.id;
             const deleting = busyId === doc.id;
+            const rereading = rereadId === doc.id;
+            const canReread =
+              doc.status !== "waiting" ||
+              doc.extractionStatus === "failed" ||
+              doc.extractionStatus === "needs_attention";
             return (
-              <li key={doc.id} className="flex items-center gap-2.5 py-1.5">
+              <li key={doc.id} className="flex items-center gap-2 py-1.5">
                 <button
                   type="button"
                   onClick={(e) => {
@@ -176,15 +273,16 @@ function DocumentEntries({ documents }: { documents: TripFolderDocument[] }) {
                     </span>
                   )}
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold text-[var(--ink)]">
-                      {doc.name}
+                    <span className="flex items-center gap-1.5">
+                      <span className="truncate text-sm font-semibold text-[var(--ink)]">{doc.name}</span>
+                      {doc.isDuplicate ? (
+                        <span className="shrink-0 rounded-md border border-[var(--amber-border)] bg-[var(--amber-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--amber-ink)]">
+                          Duplicate
+                        </span>
+                      ) : null}
                     </span>
                     <span className="block truncate text-xs text-[var(--ink-muted)]">
-                      {doc.status === "waiting"
-                        ? "Waiting for review"
-                        : doc.attachedLabel
-                          ? `On ${doc.attachedLabel}`
-                          : badge.label}
+                      {rowSubtitle(doc, badge.label)}
                     </span>
                   </span>
                 </button>
@@ -209,15 +307,28 @@ function DocumentEntries({ documents }: { documents: TripFolderDocument[] }) {
                     </button>
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={busyId !== null}
-                    onClick={() => setConfirmRemoveId(doc.id)}
-                    aria-label={`Remove ${doc.name}`}
-                    className="inline-flex min-h-[40px] shrink-0 items-center rounded-lg px-2 text-xs font-semibold text-[var(--ink-muted)] transition hover:text-[var(--danger)] disabled:opacity-50"
-                  >
-                    Remove
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {canReread ? (
+                      <button
+                        type="button"
+                        disabled={rereadId !== null || busyId !== null}
+                        onClick={() => void reread(doc)}
+                        aria-label={`Re-read ${doc.name}`}
+                        className="inline-flex min-h-[36px] items-center rounded-lg border border-[var(--border)] px-2 text-xs font-semibold text-[var(--osaka)] disabled:opacity-50"
+                      >
+                        {rereading ? "…" : "Re-read"}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={busyId !== null || rereadId !== null}
+                      onClick={() => setConfirmRemoveId(doc.id)}
+                      aria-label={`Remove ${doc.name}`}
+                      className="inline-flex min-h-[40px] shrink-0 items-center rounded-lg px-2 text-xs font-semibold text-[var(--ink-muted)] transition hover:text-[var(--danger)] disabled:opacity-50"
+                    >
+                      Remove
+                    </button>
+                  </div>
                 )}
               </li>
             );
@@ -324,7 +435,8 @@ function AddDocumentsSheet({
             <button
               type="button"
               onClick={() => {
-                void navigator.clipboard?.writeText("bookings@nipponhq.app")
+                void navigator.clipboard
+                  ?.writeText("bookings@nipponhq.app")
                   .then(() => showToast("Forwarding address copied"))
                   .catch(() => setErr("Could not copy address."));
               }}
@@ -333,7 +445,10 @@ function AddDocumentsSheet({
               Copy
             </button>
           </div>
-          <a href={profileHref(currentAppPath(pathname, searchParams.toString()))} className="inline-flex min-h-[36px] items-center text-sm font-semibold text-[var(--osaka)]">
+          <a
+            href={profileHref(currentAppPath(pathname, searchParams.toString()))}
+            className="inline-flex min-h-[36px] items-center text-sm font-semibold text-[var(--osaka)]"
+          >
             Manage addresses
           </a>
         </div>
