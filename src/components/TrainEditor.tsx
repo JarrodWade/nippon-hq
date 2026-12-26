@@ -134,7 +134,7 @@ export function TrainEditor({ state, onClose }: { state: TrainEditorState; onClo
     <ModalSheet
       open
       title={train ? "Edit train" : "Add train"}
-      icon={<TrainIcon className="h-5 w-5 text-[var(--ink)]" />}
+      icon={<TrainIcon className="h-5 w-9" />}
       onClose={onClose}
     >
       <form onSubmit={(e) => void save(e)} className="space-y-4">
@@ -143,7 +143,7 @@ export function TrainEditor({ state, onClose }: { state: TrainEditorState; onClo
             {err}
           </div>
         ) : null}
-        <FormGroup title="Stations" icon={<TrainIcon className="h-3.5 w-3.5" />}>
+        <FormGroup title="Stations" icon={<TrainIcon className="h-3.5 w-6" />}>
           <FormRow label="From" htmlFor="train-origin">
             <FormInput id="train-origin" {...iosField.words} value={origin} onChange={(e) => setOrigin(e.target.value)} placeholder="Hakone" />
           </FormRow>
@@ -171,7 +171,7 @@ export function TrainEditor({ state, onClose }: { state: TrainEditorState; onClo
             <FormInput id="train-arrive-date" {...iosField.date} value={arriveDate} onChange={(e) => setArriveDate(e.target.value)} />
           </FormRow>
         </FormGroup>
-        <FormGroup title="Seats" icon={<TrainIcon className="h-3.5 w-3.5" />}>
+        <FormGroup title="Seats" icon={<TrainIcon className="h-3.5 w-6" />}>
           <FormRow label="Train" htmlFor="train-name">
             <FormInput id="train-name" {...iosField.words} value={trainName} onChange={(e) => setTrainName(e.target.value)} placeholder="Nozomi" />
           </FormRow>
@@ -191,7 +191,7 @@ export function TrainEditor({ state, onClose }: { state: TrainEditorState; onClo
             <FormInput id="train-seat" {...iosField.characters} value={seat} onChange={(e) => setSeat(e.target.value)} placeholder="12A" />
           </FormRow>
         </FormGroup>
-        <FormGroup title="Booking" icon={<TrainIcon className="h-3.5 w-3.5" />}>
+        <FormGroup title="Booking" icon={<TrainIcon className="h-3.5 w-6" />}>
           <FormRow label="Confirm" htmlFor="train-confirm-code">
             <FormInput
               id="train-confirm-code"

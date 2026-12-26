@@ -12,7 +12,7 @@ import { trainDateFromWhen, trainTimeFromWhen } from "@/lib/train-import";
 import { apiJson } from "./api";
 import { documentBadgeInfo, formatFileSize } from "./document-viewer-helpers";
 import { isPdfFile, prepareReceiptPhoto } from "./photo";
-import { BedIcon, PinIcon, PlaneIcon, TrainIcon } from "./TripIcons";
+import { BedIcon, FlightIcon, PinIcon, TrainIcon } from "./TripIcons";
 import { ModalSheet } from "./StationBadge";
 import { useTrip } from "./TripProvider";
 
@@ -481,11 +481,11 @@ export function ImportSheet({
               <span>
                 <span className="inline-flex items-center gap-1 text-xs font-semibold uppercase text-[var(--ink-muted)]">
                   {item.kind === "flight" ? (
-                    <PlaneIcon className="h-3.5 w-3.5" />
+                    <FlightIcon className="h-3.5 w-3.5" />
                   ) : item.kind === "hotel" ? (
                     <BedIcon className="h-3.5 w-3.5" />
                   ) : item.kind === "train" ? (
-                    <TrainIcon className="h-3.5 w-3.5" />
+                    <TrainIcon className="h-3.5 w-6" />
                   ) : (
                     <PinIcon className="h-3.5 w-3.5" />
                   )}

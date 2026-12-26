@@ -51,7 +51,7 @@ import { HopLine, MapsDirLink } from "./HopLine";
 import { ImportSheet } from "./ImportSheet";
 import { JapanStationBadge, ShinkansenIcon, ShinkansenProgressBar } from "./icons/JapanUIElements";
 import { ModalSheet, SafeLinkedText } from "./StationBadge";
-import { BedIcon, CategoryIcon, PinIcon, PlaneIcon, PlusIcon, SectionLabel, TrainIcon } from "./TripIcons";
+import { BedIcon, CategoryIcon, FlightIcon, PinIcon, PlusIcon, SectionLabel, TrainIcon } from "./TripIcons";
 import { StayEditor, type StayEditorState } from "./StayEditor";
 import { TaxiCardSheet, type TaxiTarget } from "./TaxiCardSheet";
 import { CategoryBubbles, type CategoryBubbleId } from "./CategoryBubbles";
@@ -193,7 +193,7 @@ function IdeaRow({
         <div className="flex items-start justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ink-muted)]">
-              <CategoryIcon category={idea.category} className="h-3.5 w-3.5" />
+              {idea.category === "travel" ? <TrainIcon className="h-3.5 w-6" /> : <PinIcon className="h-3.5 w-3.5" />}
               {categoryLabel(idea.category)}
             </span>
             {idea.isSample ? (
@@ -365,7 +365,7 @@ function DayFlightLine({
         Flight
       </p>
       <p className="mt-0.5 flex items-center gap-1.5 text-sm font-extrabold tabular-nums text-[var(--ink)]">
-        <PlaneIcon className="h-4 w-4 shrink-0" />
+        <FlightIcon className="h-4 w-4" />
         <span className="min-w-0 flex-1">
           {[flightDayCode(flight), flightDayAirport(flight, departing), clock, duration ? formatDurationMinutes(duration) : ""]
             .filter(Boolean)
@@ -1160,7 +1160,7 @@ export function TripView() {
                     <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5">
                       <div className="min-w-0">
                         <p className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-[0.06em] text-[var(--ink-muted)]">
-                          {nextTransit.kind === "flight" ? <PlaneIcon className="h-3 w-3" /> : <TrainIcon className="h-3 w-3" />}
+                          {nextTransit.kind === "flight" ? <FlightIcon className="h-3 w-3" /> : <TrainIcon className="h-3 w-6" />}
                           <span>{nextTransit.kind === "flight" ? "Next Flight" : "Next Train"}</span>
                         </p>
                         {nextTransit.kind === "flight" ? (
@@ -1445,7 +1445,9 @@ export function TripView() {
             }}
             className="flex min-h-[48px] items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
           >
-            <PlaneIcon className="h-4 w-4" />
+            <span className="inline-flex h-6 w-11 shrink-0 items-center justify-center">
+              <FlightIcon className="h-6 w-6" />
+            </span>
             Flight
           </button>
           <button
@@ -1457,7 +1459,9 @@ export function TripView() {
             }}
             className="flex min-h-[48px] items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
           >
-            <TrainIcon className="h-4 w-4" />
+            <span className="inline-flex h-6 w-11 shrink-0 items-center justify-center">
+              <TrainIcon className="h-6 w-11" />
+            </span>
             Train
           </button>
           <button
@@ -1469,7 +1473,9 @@ export function TripView() {
             }}
             className="flex min-h-[48px] items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
           >
-            <BedIcon className="h-4 w-4" />
+            <span className="inline-flex h-6 w-11 shrink-0 items-center justify-center">
+              <BedIcon className="h-6 w-6" />
+            </span>
             Hotel
           </button>
           <button
@@ -1481,7 +1487,9 @@ export function TripView() {
             }}
             className="flex min-h-[48px] items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-left text-sm font-semibold text-[var(--ink)]"
           >
-            <PinIcon className="h-4 w-4" />
+            <span className="inline-flex h-6 w-11 shrink-0 items-center justify-center">
+              <PinIcon className="h-6 w-6" />
+            </span>
             Activity
           </button>
         </div>

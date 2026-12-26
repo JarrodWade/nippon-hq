@@ -47,30 +47,33 @@ export function ReceiptIcon({ className }: IconProps) {
   );
 }
 
-export function PlaneIcon({ className }: IconProps) {
+export function FlightIcon({ className }: IconProps) {
   return (
-    <Svg className={className}>
-      <path d="M10 19l1.5-5.5L4 12l1-2 8 1.5L16 4l2 1-2.5 8.5L20 16l-1 2-5.5-1.5L12 21z" />
-    </Svg>
+    <img
+      src="/images/icon-flights.png"
+      alt=""
+      className={`dark-asset-blend pointer-events-none shrink-0 select-none object-contain ${className ?? "h-4 w-4"}`}
+    />
   );
 }
 
 export function BedIcon({ className }: IconProps) {
   return (
-    <Svg className={className}>
-      <path d="M3 18V8" />
-      <path d="M3 12h18v6" />
-      <path d="M7 12V9h5a3 3 0 0 1 3 3" />
-    </Svg>
+    <img
+      src="/images/icon-stays.png"
+      alt=""
+      className={`dark-asset-blend pointer-events-none shrink-0 select-none object-contain ${className ?? "h-4 w-4"}`}
+    />
   );
 }
 
 export function PinIcon({ className }: IconProps) {
   return (
-    <Svg className={className}>
-      <path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11z" />
-      <circle cx="12" cy="10" r="2.2" />
-    </Svg>
+    <img
+      src="/images/icon-activities.png"
+      alt=""
+      className={`dark-asset-blend pointer-events-none shrink-0 select-none object-contain ${className ?? "h-4 w-4"}`}
+    />
   );
 }
 
@@ -116,13 +119,11 @@ export function TicketIcon({ className }: IconProps) {
 
 export function TrainIcon({ className }: IconProps) {
   return (
-    <Svg className={className}>
-      <rect x="6" y="4" width="12" height="12" rx="2" />
-      <path d="M6 12h12" />
-      <path d="M9 20l-2 2M15 20l2 2" />
-      <circle cx="9" cy="14.5" r="0.6" fill="currentColor" />
-      <circle cx="15" cy="14.5" r="0.6" fill="currentColor" />
-    </Svg>
+    <img
+      src="/images/icon-trains.png"
+      alt=""
+      className={`dark-asset-blend pointer-events-none shrink-0 select-none object-contain ${className ?? "h-4 w-7"}`}
+    />
   );
 }
 
@@ -146,7 +147,7 @@ export function CategoryIcon({ category, className }: { category: IdeaCategory; 
   if (category === "food") return <ForkIcon className={className} />;
   if (category === "coffee") return <CupIcon className={className} />;
   if (category === "sites") return <LandmarkIcon className={className} />;
-  if (category === "travel") return <TrainIcon className={className} />;
+  if (category === "travel") return <TrainIcon className="h-3.5 w-6" />;
   return <TicketIcon className={className} />;
 }
 
