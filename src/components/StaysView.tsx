@@ -4,13 +4,13 @@ import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { Stay } from "@/lib/contract";
 import { formatDayClock } from "@/lib/day-items";
+import { googleMapsSearchUrl } from "@/lib/places/links";
 import { BackButton } from "./BackButton";
 import { cityPickerLabel, formatDateWithWeekday } from "./city-theme";
 import { DocumentThumbs } from "./DocumentAttach";
 import { ShinkansenProgressBar } from "./icons/JapanUIElements";
 import { safeHttpUrl } from "./safe-url";
 import { StayEditor, type StayEditorState } from "./StayEditor";
-import { TaxiCardSheet, type TaxiTarget } from "./TaxiCardSheet";
 import { BedIcon, PlusIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
 
@@ -29,7 +29,6 @@ export function StaysView() {
   const cities = bootstrap?.cities ?? [];
   const stays = useMemo(() => sortStays(bootstrap?.stays ?? []), [bootstrap?.stays]);
   const [stayEditor, setStayEditor] = useState<StayEditorState>({ open: false });
-  const [taxiTarget, setTaxiTarget] = useState<TaxiTarget | null>(null);
 
   return (
     <main className="flex-1 safe-x pt-4 pb-10">
@@ -72,7 +71,7 @@ export function StaysView() {
             const city = cities.find((row) => row.id === stay.cityId);
             const mapsHref =
               safeHttpUrl(stay.mapUrl) ??
-              `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stay.name)}`;
+              googleMapsSearchUrl(stay.name, city?.name ?? "");
             const checkIn = [formatDateWithWeekday(stay.checkIn), formatDayClock(stay.checkInTime)].filter(Boolean).join(" · ");
             const checkOut = [formatDateWithWeekday(stay.checkOut), formatDayClock(stay.checkOutTime)]
               .filter(Boolean)
@@ -100,25 +99,12 @@ export function StaysView() {
                   </span>
                 </button>
                 <div className="mt-1 flex items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setTaxiTarget({
-                        name: stay.name,
-                        subtitle: city ? city.name : undefined,
-                        notes: stay.notes || undefined,
-                        mapUrl: stay.mapUrl,
-                      })
-                    }
-                    className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-[var(--border)] px-3 text-xs font-semibold text-[var(--ink)]"
-                  >
-                    🚕 Taxi
-                  </button>
                   <a
                     href={mapsHref}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-xs font-semibold text-[var(--osaka)]"
+                    aria-label={`Open ${stay.name} in Maps`}
+                    className="inline-flex min-h-[36px] min-w-[44px] items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-3.5 text-xs font-bold text-[var(--osaka)]"
                   >
                     Map
                   </a>
@@ -131,7 +117,6 @@ export function StaysView() {
       )}
 
       <StayEditor state={stayEditor} onClose={() => setStayEditor({ open: false })} />
-      <TaxiCardSheet open={Boolean(taxiTarget)} target={taxiTarget} onClose={() => setTaxiTarget(null)} />
     </main>
   );
 }

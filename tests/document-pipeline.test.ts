@@ -5,7 +5,7 @@ import { POST as saveImportRoute } from "../src/app/api/import/save/route";
 import { POST as inboundAction } from "../src/app/api/inbound/route";
 import type { City, ImportItem } from "../src/lib/contract";
 import { sql } from "../src/lib/db";
-import { extractTripDocuments } from "../src/lib/document-extract";
+import { extractTripDocuments, scanDocumentSignals, verifyDocumentExtraction } from "../src/lib/document-extract";
 import { BOOKING_TEXT_MAX, prepareBookingDocumentText } from "../src/lib/document-text";
 import { planImportStops } from "../src/lib/import-legs";
 import { suggestTripForPendingMail } from "../src/lib/inbound-mail";
@@ -572,5 +572,191 @@ describe("end-to-end 6-booking Japan February pipeline, verification retry, conc
     expect(body.tripId).toBe(trip.id);
     expect(body.documentIds).toHaveLength(2);
     expect(body.extracting).toBe(true);
+  });
+
+  it("retries when a Lawson concert notice is misread as a train and lands it as an event", async () => {
+    const { scope } = await setupJapanFebruaryTrip();
+    process.env.XAI_API_KEY = "test-xai-key";
+    process.env.XAI_BASE_URL = "http://127.0.0.1:9999";
+
+    const realLawsonBody = [
+      "[ローチケ]購入完了のお知らせ",
+      "公演名：ASIAN KUNG-FU GENERATION",
+      "公演日：2027年2月19日 (Fri) 開場 17:30 / 開演 18:30",
+      "会場名：カナモトホール (Sapporo)",
+      "座席：1階 12列 14番",
+      "予約番号：9351958350",
+      "料金：6,600円",
+      "株式会社ローソンエンタテインメント 東京都品川区",
+    ].join("\n");
+
+    let calls = 0;
+    vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+      calls += 1;
+      const bodyStr = String(init?.body ?? "");
+      if (calls === 1) {
+        return xaiCompletion([
+          itemBase({
+            kind: "train",
+            title: "Tokyo to Shinagawa",
+            fromPlace: "Tokyo",
+            toPlace: "Shinagawa",
+            departAt: "2027-02-19T17:30:00",
+            arriveAt: "2027-02-19T18:30:00",
+            confirmation: "9351958350",
+          }),
+        ]);
+      }
+      expect(bodyStr).toContain("misclassified as a train");
+      return xaiCompletion([
+        itemBase({
+          kind: "idea",
+          title: "ASIAN KUNG-FU GENERATION",
+          city: "Sapporo",
+          category: "events",
+          checkIn: "2027-02-19",
+          startTime: "18:30",
+          area: "Kanamoto Hall",
+          notes: "Reservation 9351958350 · 6,600円",
+        }),
+      ]);
+    });
+
+    const doc = await runWithTrip(scope, () =>
+      addTripEmail({ name: "[ローチケ]購入完了のお知らせ", text: realLawsonBody }),
+    );
+    await extractTripDocuments(scope, [doc.id], { sessionHash: "sess-akg", userId: JARROD.id });
+    expect(calls).toBe(2);
+
+    const docs = await runWithTrip(scope, () => listTripDocuments());
+    const after = docs.find((d) => d.id === doc.id);
+    expect(after?.extractionStatus).toBe("ready");
+    expect(after?.extractedItems).toHaveLength(1);
+    expect(after?.extractedItems?.[0]).toMatchObject({
+      kind: "idea",
+      category: "events",
+      title: "ASIAN KUNG-FU GENERATION",
+      city: "Sapporo",
+      checkIn: "2027-02-19",
+      startTime: "18:30",
+    });
+  });
+
+  it("does not raise false missing-leg or needs_attention warnings on HND-CTS flight + Sapporo Grand Hotel or header route summaries", async () => {
+    const { scope } = await setupJapanFebruaryTrip();
+    process.env.XAI_API_KEY = "test-xai-key";
+    process.env.XAI_BASE_URL = "http://127.0.0.1:9999";
+
+    const noisyAnaBody = [
+      "United / ANA ROUND-TRIP CODE-SHARE eTicket Confirmation ICV7BP",
+      "Passenger: WADE/JARROD",
+      "Flight 1: Thu, Feb 18, 2027 NH63 Tokyo, JP (HND) 12:00 PM to Sapporo, JP (CTS) 01:35 PM",
+      "Operated by All Nippon Airways (ANA) · Terminal 2 Domestic (DOM)",
+      "Flight 2: Sun, Feb 21, 2027 NH60 Sapporo, JP (CTS) 11:30 AM to Tokyo, JP (HND) 01:10 PM",
+      "Operated by All Nippon Airways (ANA)",
+      "Check-in online 24 hours before departure. Check out our Marriott Bonvoy hotel partners for MileagePlus miles.",
+    ].join("\n");
+
+    const sapporoHotelWithAccess = [
+      "Booking.com - You're booked at Sapporo Grand Hotel",
+      "Check-in: Thu, Feb 18, 2027 (15:00)",
+      "Check-out: Sun, Feb 21, 2027 (11:00)",
+      "Sapporo, Hokkaido, Japan",
+      "Access: 8 min walk from JR Sapporo Station. Operated by Granvista Hotels & Resorts, Tokyo.",
+      "Confirmation Number: SGH88210",
+    ].join("\n");
+
+    // 1. Signal scanner produces only genuine airport legs and no false hotel/train signals.
+    const flightSignals = scanDocumentSignals(noisyAnaBody);
+    expect(flightSignals.airportPairs).toEqual([
+      { from: "HND", to: "CTS" },
+      { from: "CTS", to: "HND" },
+    ]);
+    expect(flightSignals.hasHotelSignal).toBe(false);
+    expect(flightSignals.hasTrainSignal).toBe(false);
+
+    const hotelSignals = scanDocumentSignals(sapporoHotelWithAccess);
+    expect(hotelSignals.hasHotelSignal).toBe(true);
+    expect(hotelSignals.hasTrainSignal).toBe(false);
+    expect(hotelSignals.airportPairs).toEqual([]);
+
+    // 2. Email header route summary PHX->NRT is satisfied by connected segments PHX->LAX + LAX->NRT.
+    const summarySignals = scanDocumentSignals(
+      "Trip summary: Phoenix (PHX) to Tokyo (NRT)\nFlight 1: PHX → LAX\nFlight 2: LAX → NRT",
+    );
+    const summaryCheck = verifyDocumentExtraction(
+      "Trip summary: Phoenix (PHX) to Tokyo (NRT)\nFlight 1: PHX → LAX\nFlight 2: LAX → NRT",
+      summarySignals,
+      [
+        itemBase({ kind: "flight", title: "UA2096", fromPlace: "PHX Phoenix", toPlace: "LAX Los Angeles" }),
+        itemBase({ kind: "flight", title: "UA7945", fromPlace: "LAX Los Angeles", toPlace: "NRT Tokyo" }),
+      ],
+      { truncated: false },
+    );
+    expect(summaryCheck.ok).toBe(true);
+    expect(summaryCheck.issues).toEqual([]);
+
+    // 3. End-to-end extraction on HND-CTS + Sapporo Grand Hotel succeeds as 'ready' with zero warnings and no fake train.
+    vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const bodyStr = String(init?.body ?? "");
+      if (bodyStr.includes("ICV7BP")) {
+        return xaiCompletion([
+          itemBase({
+            kind: "flight",
+            title: "NH63",
+            airline: "NH",
+            flightNumber: "63",
+            fromPlace: "Tokyo Haneda (HND) Terminal 2",
+            toPlace: "New Chitose (CTS) Domestic",
+            departAt: "2027-02-18T12:00:00",
+            arriveAt: "2027-02-18T13:35:00",
+            confirmation: "ICV7BP",
+            travelers: "Jarrod",
+          }),
+          itemBase({
+            kind: "flight",
+            title: "NH60",
+            airline: "NH",
+            flightNumber: "60",
+            fromPlace: "New Chitose (CTS)",
+            toPlace: "Tokyo Haneda (HND)",
+            departAt: "2027-02-21T11:30:00",
+            arriveAt: "2027-02-21T13:10:00",
+            confirmation: "ICV7BP",
+            travelers: "Jarrod",
+          }),
+        ]);
+      }
+      return xaiCompletion([
+        itemBase({
+          kind: "hotel",
+          title: "Sapporo Grand Hotel",
+          city: "Sapporo",
+          checkIn: "2027-02-18",
+          checkOut: "2027-02-21",
+          checkInTime: "15:00",
+          checkOutTime: "11:00",
+          notes: "Confirmation SGH88210",
+        }),
+      ]);
+    });
+
+    const { anaDoc, hotelDoc } = await runWithTrip(scope, async () => ({
+      anaDoc: await addTripEmail({ name: "United Confirmation ICV7BP", text: noisyAnaBody }),
+      hotelDoc: await addTripEmail({ name: "Sapporo Grand Hotel", text: sapporoHotelWithAccess }),
+    }));
+
+    await extractTripDocuments(scope, [anaDoc.id, hotelDoc.id], { sessionHash: "sess-sapporo", userId: JARROD.id });
+    const docs = await runWithTrip(scope, () => listTripDocuments());
+
+    const anaAfter = docs.find((d) => d.id === anaDoc.id);
+    const hotelAfter = docs.find((d) => d.id === hotelDoc.id);
+    expect(anaAfter?.extractionStatus).toBe("ready");
+    expect(anaAfter?.extractionWarnings ?? []).toEqual([]);
+    expect(anaAfter?.extractedItems?.map((i) => i.kind)).toEqual(["flight", "flight"]);
+
+    expect(hotelAfter?.extractionStatus).toBe("ready");
+    expect(hotelAfter?.extractionWarnings ?? []).toEqual([]);
+    expect(hotelAfter?.extractedItems?.map((i) => i.kind)).toEqual(["hotel"]);
   });
 });

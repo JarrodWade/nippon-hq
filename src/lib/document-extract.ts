@@ -25,7 +25,15 @@ import { extractPdfText } from "./pdf-text";
 import { getTrip, listCities } from "./plan";
 import { getImage, listMembers, llmConfigured } from "./store";
 import { overnightArriveDate } from "./train-display";
-import { looksLikeTrainTicket, parseTrainTicket, trainDateFromWhen, trainTimeFromWhen } from "./train-import";
+import {
+  EVENT_TICKET_RE,
+  hasExplicitRailSignal,
+  looksLikeEventTicket,
+  looksLikeTrainTicket,
+  parseTrainTicket,
+  trainDateFromWhen,
+  trainTimeFromWhen,
+} from "./train-import";
 import { currentTripId, runWithTrip, type TripScope } from "./trip-context";
 import {
   claimDocumentForExtraction,
@@ -42,23 +50,32 @@ const EXTRACTION_CONCURRENCY = 2;
 const NON_AIRPORT_CODES = new Set([
   "THE", "AND", "FOR", "ALL", "DAY", "MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN",
   "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
-  "EST", "PST", "CST", "MST", "JST", "UTC", "GMT", "PDT", "EDT", "CDT", "MDT",
-  "USD", "JPY", "EUR", "GBP", "CAD", "AUD", "TAX", "FEE", "BAG", "AIR", "NEW", "TOP",
+  "EST", "PST", "CST", "MST", "JST", "UTC", "GMT", "PDT", "EDT", "CDT", "MDT", "SGT", "KST", "ICT",
+  "USD", "JPY", "EUR", "GBP", "CAD", "AUD", "CNY", "TWD", "KRW", "SGD", "NZD", "CHF", "THB", "MYR",
+  "PHP", "VND", "INR", "MXN", "BRL", "AED", "SAR", "QAR", "PLN", "SEK", "NOK", "DKK", "IDR",
+  "ANA", "JAL", "UAL", "AAL", "SWA", "ASA", "ACA", "AFR", "KLM", "DLH", "BAW", "QFA", "CPA", "EVA", "KAL",
+  "DOM", "INT", "BIZ", "ECO", "PRE", "PRO", "TSA", "ADT", "CHD", "INF", "PAX", "TKT", "RES", "BKG",
+  "FLT", "DEP", "ARR", "SEQ", "GRP", "REG", "LOC", "OPT", "SVC", "VAT", "AMT", "BAL", "DUE", "NET",
+  "SUB", "TOT", "QTY", "NUM", "TEL", "FAX", "ORG", "COM", "GOV", "EDU",
+  "TAX", "FEE", "BAG", "AIR", "NEW", "TOP",
   "ONE", "TWO", "NON", "YES", "NOT", "GET", "CAN", "USE", "OUT", "NOW", "WAY", "WHO",
   "YOU", "OUR", "ARE", "HAS", "WAS", "PER", "VIA", "EXT", "REF", "PNR", "ETA", "ETD",
   "FAQ", "APP", "WEB", "URL", "PDF", "SMS", "VIP", "EXP", "END", "MAX", "MIN", "STD",
   "INC", "LTD", "LLC", "PTY", "USA", "JPN", "GBR", "AUS", "ADD", "SEE", "BUY", "PAY",
-  "CAR", "BUS", "MAP", "HRS", "MIN", "SEC", "NO", "ID", "TO", "AT", "IN", "ON", "OF",
+  "CAR", "BUS", "MAP", "HRS", "SEC", "NO", "ID", "TO", "AT", "IN", "ON", "OF",
 ]);
 
 const AIRLINE_PREFIX =
   /\b(UA|NH|JL|AA|DL|AC|AS|WN|B6|HA|SQ|CX|KE|OZ|BR|CI|QF|BA|LH|AF|KL|MM|GK|BC|7G|ANA|JAL)\s*-?\s*(\d{1,4})\b/g;
 
-const HOTEL_SIGNAL_RE =
-  /booking\s+is\s+confirmed|you(?:'|’)re\s+booked\s+at|upcoming\s+stay|hotel\s+reservation|world\s+of\s+hyatt|booking\.com|andaz\s+tokyo|hotel\s+monterey|sapporo\s+grand\s+hotel|agoda|rakuten\s+travel|expedia|hotels\.com|marriott|hilton|hyatt|ryokan|宿泊予約|チェックイン/i;
+const STRONG_HOTEL_BOOKING_RE =
+  /booking\s+is\s+confirmed|you(?:'|’)re\s+booked\s+at|upcoming\s+stay|hotel\s+reservation|宿泊予約|チェックイン[\s\S]{0,120}チェックアウト/i;
 
-const EVENT_SIGNAL_RE =
-  /\[?\s*ローチケ\s*\]?|ローソンチケット|lawson\s+ticket|イープラス|チケットぴあ|ticket\s+pia|公演日|公演名|会場名|開演|開場|購入完了のお知らせ|\bconcert\b|\bstart\b.*(?:hall|arena|dome|stadium|theater|theatre)|kanamoto\s+hall|カナモトホール|teamlab/i;
+const HOTEL_BRAND_RE =
+  /world\s+of\s+hyatt|booking\.com|andaz\s+tokyo|hotel\s+monterey|sapporo\s+grand\s+hotel|agoda|rakuten\s+travel|expedia|hotels\.com|marriott|hilton|hyatt|ryokan/i;
+
+const NON_PLACE_PAREN_PREFIX_RE =
+  /(?:airlines?|airways|operated\s+by|carrier|domestic|international|economy|business|first\s+class|adult|child|infant|passenger|terminal|gate|seat|class|fare|yen|dollar|currency|time\s*zone)\s*$/i;
 
 const BOOKING_KEYWORD_RE =
   /confirmation|reservation|itinerary|e-?ticket|boarding|shinkansen|flight|hotel|check-?in|check-?out|ticket|予約|公演|航空|新幹線|宿泊/i;
@@ -138,9 +155,10 @@ export function scanDocumentSignals(text: string): DocumentSignals {
   const confirmationCodes: string[] = [];
   const seenConfirm = new Set<string>();
 
-  // 1. Explicit arrow/dash/to airport pairs: PHX → LAX, PHX-LAX, (PHX) to (LAX)
+  // 1. Explicit arrow/dash/to airport pairs with strict token boundaries:
+  //    PHX → LAX, PHX-LAX, (PHX) to (LAX) — never substrings like ROUND-TRIP or CODE-SHARE.
   for (const match of text.matchAll(
-    /\(?([A-Z]{3})\)?\s*(?:→|->|–|—|-|\bto\b)\s*\(?([A-Z]{3})\)?/g,
+    /(?<![A-Za-z0-9])\(?([A-Z]{3})\)?(?![A-Za-z0-9])\s*(?:→|->|–|—|-|\bto\b)\s*(?<![A-Za-z0-9])\(?([A-Z]{3})\)?(?![A-Za-z0-9])/g,
   )) {
     addUniquePair(airportPairs, seenPairs, match[1]!, match[2]!);
   }
@@ -148,13 +166,22 @@ export function scanDocumentSignals(text: string): DocumentSignals {
   // 2. Parenthesized airport codes in flight segments (e.g. "Phoenix, AZ, US (PHX) ... Los Angeles, CA, US (LAX)")
   const parenMatches = [...text.matchAll(/\(([A-Z]{3})\)/g)]
     .map((m) => ({ code: m[1]!, index: m.index ?? 0 }))
-    .filter((entry) => isRealAirport(entry.code));
+    .filter((entry) => {
+      if (!isRealAirport(entry.code)) return false;
+      const before = text.slice(Math.max(0, entry.index - 40), entry.index);
+      return !NON_PLACE_PAREN_PREFIX_RE.test(before);
+    });
   for (let i = 0; i + 1 < parenMatches.length; i += 1) {
     const cur = parenMatches[i]!;
     const next = parenMatches[i + 1]!;
-    const between = text.slice(cur.index, next.index);
-    // Pair consecutive parenthesized airports on the same segment (within 260 chars and without a double blank break).
-    if (between.length <= 260 && !/\n\s*\n\s*\n/.test(between) && cur.code !== next.code) {
+    const between = text.slice(cur.index + 5, next.index);
+    // Pair consecutive parenthesized airports on the same segment without crossing blank paragraph breaks.
+    if (
+      between.length <= 220 &&
+      !/\n\s*\n/.test(between) &&
+      cur.code !== next.code &&
+      /(?:\bto\b|→|->|–|—|-|\d{1,2}:\d{2}|depart|arrive)/i.test(between)
+    ) {
       // Only pair sequential non-overlapping legs when the text looks like an airline itinerary.
       if (/(?:flight|depart|arrive|ua|nh|jl|united|ana|jal|\d{1,2}:\d{2})/i.test(text)) {
         addUniquePair(airportPairs, seenPairs, cur.code, next.code);
@@ -184,10 +211,16 @@ export function scanDocumentSignals(text: string): DocumentSignals {
     }
   }
 
-  const hasCheckInOut = /check[\s-]*in\b/i.test(text) && /check[\s-]*out\b/i.test(text);
-  const hasHotelSignal = HOTEL_SIGNAL_RE.test(text) || (hasCheckInOut && /(?:hotel|inn|resort|ryokan|stay|room|night)/i.test(text));
-  const hasEventSignal = EVENT_SIGNAL_RE.test(text);
-  const hasTrainSignal = looksLikeTrainTicket(text) && airportPairs.length === 0;
+  const hasCheckInOut =
+    /check[\s-]*in\b/i.test(text) && /(?:check-?out\b|check\s+out\s*[:\-\n\d])/i.test(text);
+  const hasStayWord = /(?:hotel|inn|resort|ryokan|stay|room|night)/i.test(text);
+  const hasHotelSignal =
+    airportPairs.length === 0
+      ? STRONG_HOTEL_BOOKING_RE.test(text) || HOTEL_BRAND_RE.test(text) || (hasCheckInOut && hasStayWord)
+      : STRONG_HOTEL_BOOKING_RE.test(text) ||
+        (hasCheckInOut && hasStayWord && Boolean(parseLabeledStayDates(text).checkIn));
+  const hasEventSignal = EVENT_TICKET_RE.test(text);
+  const hasTrainSignal = !hasEventSignal && !hasHotelSignal && airportPairs.length === 0 && looksLikeTrainTicket(text);
   const hasBookingKeywords =
     airportPairs.length > 0 ||
     flightNumbers.length > 0 ||
@@ -250,9 +283,43 @@ export function blankImportItem(partial: Partial<ImportItem> & Pick<ImportItem, 
   };
 }
 
+function extractFlightAirportCode(place: string | null | undefined): string {
+  const raw = (place ?? "").trim();
+  if (!raw) return "";
+  const parsed = parseFlightPlace(raw).code;
+  if (parsed) return parsed;
+  const paren = raw.match(/\(([A-Z]{3})\)/);
+  if (paren?.[1] && isRealAirport(paren[1])) return paren[1];
+  for (const m of raw.matchAll(/(?<![A-Za-z0-9])([A-Z]{3})(?![A-Za-z0-9])/g)) {
+    if (isRealAirport(m[1]!)) return m[1]!;
+  }
+  return "";
+}
+
+function isFlightLegCovered(graph: Map<string, Set<string>>, from: string, to: string): boolean {
+  if (graph.get(from)?.has(to)) return true;
+  // A summary origin->destination pair (e.g. PHX->NRT in an email header) is already covered
+  // when extracted connecting segments form a directed path PHX -> LAX -> NRT.
+  const visited = new Set<string>([from]);
+  const queue = [from];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    const neighbors = graph.get(cur);
+    if (!neighbors) continue;
+    for (const next of neighbors) {
+      if (next === to) return true;
+      if (!visited.has(next)) {
+        visited.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Deterministic Stage 3 verification checks run after extraction.
- * Catches collapsed flight legs, missing hotel dates/city, dropped Japanese concert tickets,
+ * Catches collapsed flight legs, missing hotel dates/city, dropped or misclassified Japanese concert tickets,
  * empty booking yields, and truncation warnings.
  */
 export function verifyDocumentExtraction(
@@ -271,14 +338,18 @@ export function verifyDocumentExtraction(
   // 1. Flight-leg coverage
   if (signals.airportPairs.length > 0) {
     const extractedFlights = items.filter((item) => item.kind === "flight");
-    const extractedPairs = new Set<string>();
+    const extractedGraph = new Map<string, Set<string>>();
     for (const f of extractedFlights) {
-      const fromCode = parseFlightPlace(f.fromPlace).code;
-      const toCode = parseFlightPlace(f.toPlace).code;
-      if (fromCode && toCode) extractedPairs.add(`${fromCode}->${toCode}`);
+      const fromCode = extractFlightAirportCode(f.fromPlace);
+      const toCode = extractFlightAirportCode(f.toPlace);
+      if (fromCode && toCode) {
+        const nextSet = extractedGraph.get(fromCode) ?? new Set<string>();
+        nextSet.add(toCode);
+        extractedGraph.set(fromCode, nextSet);
+      }
     }
     const missingPairs = signals.airportPairs.filter(
-      (pair) => !extractedPairs.has(`${pair.from}->${pair.to}`),
+      (pair) => !isFlightLegCovered(extractedGraph, pair.from, pair.to),
     );
     if (missingPairs.length > 0) {
       const list = missingPairs.map((p) => `${p.from}→${p.to}`).join(", ");
@@ -304,10 +375,16 @@ export function verifyDocumentExtraction(
     }
   }
 
-  // 3. Event/ticket yield
+  // 3. Event/ticket yield (concert tickets must land as events/ideas, not trains)
   if (signals.hasEventSignal) {
-    const hasYield = items.some((item) => item.kind === "idea" || item.kind === "train" || item.kind === "flight");
-    if (!hasYield) {
+    const hasEventIdea = items.some((item) => item.kind === "idea");
+    const misreadAsTrain =
+      !hasExplicitRailSignal(sourceText) && items.some((item) => item.kind === "train");
+    if (misreadAsTrain) {
+      issues.push(
+        "Concert or event ticket was misclassified as a train. Emit it as kind idea with category events, not kind train.",
+      );
+    } else if (!hasEventIdea) {
       issues.push("Event or ticket confirmation detected, but no event item was extracted.");
     }
   }
@@ -326,7 +403,10 @@ export function verifyDocumentExtraction(
 
 function classifyTrain(item: ImportItem, sourceText: string, dates: ImportDateContext): ImportItem {
   if (item.kind === "train") return item;
-  const parsed = parseTrainTicket(`${item.title}\n${item.notes}\n${sourceText}`, dates);
+  const combinedText = `${item.title}\n${item.notes}\n${sourceText}`;
+  if (item.kind === "idea" && item.category === "events") return item;
+  if (looksLikeEventTicket(combinedText) && !hasExplicitRailSignal(combinedText)) return item;
+  const parsed = parseTrainTicket(combinedText, dates);
   const stationPair = Boolean(item.fromPlace && item.toPlace && looksLikeTrainTicket(`${item.fromPlace} ${item.toPlace} ${sourceText}`));
   if (item.kind === "flight" && (parsed || stationPair) && !/\b[A-Z]{3}\b/.test(`${item.fromPlace ?? ""} ${item.toPlace ?? ""}`)) {
     return {
@@ -521,8 +601,12 @@ function hotelTitleFromText(text: string, fallbackName = ""): string | null {
 }
 
 function parseEventDemo(text: string, dates: ImportDateContext, fallbackName = ""): ImportItem | null {
-  if (!EVENT_SIGNAL_RE.test(`${fallbackName}\n${text}`)) return null;
-  const eventDate = normalizeImportDate(text, dates) ?? parseNoteDate(text);
+  if (!EVENT_TICKET_RE.test(`${fallbackName}\n${text}`)) return null;
+  const jpDateMatch = text.match(/(20\d{2})年\s*(\d{1,2})月\s*(\d{1,2})日/);
+  const jpDate = jpDateMatch
+    ? `${jpDateMatch[1]}-${jpDateMatch[2]!.padStart(2, "0")}-${jpDateMatch[3]!.padStart(2, "0")}`
+    : null;
+  const eventDate = jpDate ?? normalizeImportDate(text, dates) ?? parseNoteDate(text);
   const startMatch =
     text.match(/(?:開演|start)\s*[:：]?\s*(\d{1,2}:\d{2})/i) ??
     text.match(/(\d{1,2}:\d{2})\s*(?:START|開演)/i);
@@ -535,7 +619,7 @@ function parseEventDemo(text: string, dates: ImportDateContext, fallbackName = "
     text.match(/(?:公演名|artist|event|show)\s*[:：]\s*([^\n]+)/i) ??
     text.match(/\b(ASIAN KUNG-FU GENERATION[^\n]*)/i);
   const title = (titleMatch?.[1]?.trim() || fallbackName.replace(/^\[ローチケ\]\s*/, "").trim() || "Event").slice(0, 200);
-  const confirmMatch = text.match(/(?:予約番号|reservation(?:\s+number)?|confirmation)\s*[:：#]?\s*([A-Z0-9-]{4,})/i);
+  const confirmMatch = text.match(/(?:予約番号|引換票番号|申込番号|reservation(?:\s+number)?|confirmation)\s*[:：#]?\s*([A-Z0-9-]{4,})/i);
   const priceMatch = text.match(/([\d,]+\s*円|¥\s*[\d,]+)/);
   const notes = [
     confirmMatch?.[1] ? `Reservation ${confirmMatch[1]}` : "",
@@ -571,14 +655,14 @@ export function demoExtractDocument(
     items.push(...parseAirlineEticket(text, dates, members));
   }
 
-  if (signals.hasTrainSignal) {
-    const train = parseTrainTicket(text, dates);
-    if (train) items.push(train);
-  }
-
   if (signals.hasEventSignal && items.length === 0) {
     const event = parseEventDemo(text, dates, fallbackName);
     if (event) items.push(event);
+  }
+
+  if (signals.hasTrainSignal && items.length === 0) {
+    const train = parseTrainTicket(text, dates);
+    if (train) items.push(train);
   }
 
   if (signals.hasHotelSignal || (items.length === 0 && /(?:hotel|stay|inn)\b/i.test(text))) {
@@ -752,8 +836,8 @@ async function callGrokForSingleDocument(input: {
     "Emit every flight segment as its own item. Never collapse connecting flights (e.g., PHX→LAX and LAX→NRT must remain two separate flight items).",
     "For flights, put airport codes in fromPlace/toPlace (e.g., PHX, LAX, NRT, HND, CTS, SFO) and local departure/arrival timestamps as YYYY-MM-DDTHH:MM:00 in departAt and arriveAt.",
     "For hotels, always return checkIn and checkOut as YYYY-MM-DD, city, checkInTime/checkOutTime (HH:MM 24-hour) if stated, and confirmation number in notes.",
-    "For concerts, shows, museum tickets, or Japanese ticket notices (e.g., Lawson Ticket / ローチケ), emit an idea with category events, the event date in checkIn (YYYY-MM-DD), startTime (HH:MM 24-hour) if stated, venue in area, city inferred from the venue/trip context, and reservation/pickup/price details in notes.",
-    "A booked train or Shinkansen is kind train (not flight/idea). Put origin station in fromPlace, destination station in toPlace, seat in seat, car in car, and YYYY-MM-DDTHH:MM:00 in Japan time.",
+    "For concerts, shows, museum tickets, or Japanese ticket notices (e.g., Lawson Ticket / ローチケ / ローソンチケット, イープラス, チケットぴあ, 公演, 会場, 開場/開演, 座席), ALWAYS emit kind idea with category events — NEVER kind train, even when the email mentions seat numbers, times, or Japanese city names like Tokyo/Sapporo/Shinagawa in venue or company addresses. Put the event date in checkIn (YYYY-MM-DD), startTime (HH:MM 24-hour) if stated, venue in area, city inferred from the venue/trip context, and reservation/pickup/price details in notes.",
+    "A booked train or Shinkansen is kind train (not flight/idea). Only emit kind train when the document is an actual rail ticket (Smart EX, Eki-net, JR, Shinkansen). Never invent a train leg that was not booked. Put origin station in fromPlace, destination station in toPlace, seat in seat, car in car, and YYYY-MM-DDTHH:MM:00 in Japan time.",
     "Use null for unknown fields. Do not invent confirmation numbers or prices.",
     input.retryFeedback && input.retryFeedback.length > 0
       ? `IMPORTANT — A previous extraction pass missed required details:\n- ${input.retryFeedback.join("\n- ")}\nPlease re-read the document carefully and fix every item listed above.`

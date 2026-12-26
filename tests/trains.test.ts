@@ -3,7 +3,7 @@ import { restoreTo, undoChange } from "../src/lib/changes";
 import { previewImport } from "../src/lib/import-plan";
 import { createTrain, deleteTrain, listTrains, updateTrain } from "../src/lib/trains";
 import { formatTrainLeg, trainsOnDay } from "../src/lib/train-display";
-import { parseTrainTicket } from "../src/lib/train-import";
+import { looksLikeTrainTicket, parseTrainTicket } from "../src/lib/train-import";
 import type { City, Train } from "../src/lib/contract";
 
 const joel = { name: "Joel", via: "app" as const };
@@ -165,6 +165,62 @@ describe("trains", () => {
         confirmation: "E123456789",
       });
       expect((await listTrains()).length).toBe(0);
+    } finally {
+      if (previous === undefined) delete process.env.XAI_API_KEY;
+      else process.env.XAI_API_KEY = previous;
+    }
+  });
+
+  it("does not classify Japanese Lawson Ticket concert notices as trains while keeping Japanese Shinkansen tickets as trains", async () => {
+    const lawsonConcert = [
+      "[ローチケ]購入完了のお知らせ",
+      "公演名：ASIAN KUNG-FU GENERATION 30th Anniversary Tour",
+      "公演日：2027年2月19日 (Fri) 開場 17:30 / 開演 18:30",
+      "会場名：カナモトホール (札幌市民ホール) Kanamoto Hall (Sapporo)",
+      "座席：1階 12列 14番",
+      "予約番号：9351958350",
+      "料金：6,600円",
+      "株式会社ローソンエンタテインメント 東京都品川区大崎1-11-2",
+    ].join("\n");
+
+    const jpShinkansen = [
+      "スマートEX ご予約完了のお知らせ",
+      "新幹線 のぞみ23号",
+      "2027-05-12",
+      "東京駅 10:12 → 新大阪駅 12:47",
+      "8号車 12A",
+      "予約番号：1234-5678",
+    ].join("\n");
+
+    expect(looksLikeTrainTicket(lawsonConcert)).toBe(false);
+    expect(parseTrainTicket(lawsonConcert)).toBeNull();
+
+    expect(looksLikeTrainTicket(jpShinkansen)).toBe(true);
+    expect(parseTrainTicket(jpShinkansen)).toMatchObject({
+      kind: "train",
+      fromPlace: "東京",
+      toPlace: "新大阪",
+      seat: "12A",
+      car: "8",
+      trainNumber: "23",
+    });
+
+    const previous = process.env.XAI_API_KEY;
+    delete process.env.XAI_API_KEY;
+    try {
+      const concertPreview = await previewImport({
+        text: lawsonConcert,
+        imageDataUrl: null,
+        sessionHash: "concert-not-train",
+      });
+      expect(concertPreview.items).toHaveLength(1);
+      expect(concertPreview.items[0]).toMatchObject({
+        kind: "idea",
+        category: "events",
+        city: "Sapporo",
+        checkIn: "2027-02-19",
+        startTime: "18:30",
+      });
     } finally {
       if (previous === undefined) delete process.env.XAI_API_KEY;
       else process.env.XAI_API_KEY = previous;
