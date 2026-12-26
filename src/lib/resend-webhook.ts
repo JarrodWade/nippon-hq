@@ -11,10 +11,6 @@ export function resendApiKey(): string {
   return process.env.RESEND_API_KEY?.trim() ?? "";
 }
 
-export function resendConfigured(): boolean {
-  return resendWebhookSecret() !== "" && resendApiKey() !== "";
-}
-
 export function readWebhookHeaders(request: Request): { id: string; timestamp: string; signature: string } {
   return {
     id: request.headers.get("svix-id") ?? request.headers.get("webhook-id") ?? "",

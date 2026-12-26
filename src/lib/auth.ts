@@ -25,10 +25,6 @@ export type Person = {
   name: string;
 };
 
-export function passwordConfigured(): boolean {
-  return (process.env.ADMIN_PASSWORD ?? "").length > 0;
-}
-
 export function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
@@ -208,12 +204,4 @@ export async function requireSession(request: Request): Promise<Session> {
     tokenHash: person.sub,
     member: memberFromProfile(profile),
   };
-}
-
-export async function requirePageMember(): Promise<Member> {
-  const session = await getPageSession();
-  if (!session?.member) {
-    throw Object.assign(new Error("Locked"), { status: 401 });
-  }
-  return session.member;
 }
