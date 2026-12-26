@@ -26,8 +26,12 @@ const payload: ExpensePayload = {
 };
 
 describe("payment note text", () => {
-  it("writes date, what, full amount, currency, and who paid", () => {
-    expect(formatPaymentNote(payload)).toBe("2027-05-03 Dinner at Ramiro with Joel 4550 JPY, Ana paid");
+  it("keeps payer instructions out of the tracker title", () => {
+    expect(formatPaymentNote(payload)).toBe("2027-05-03 Dinner at Ramiro with Joel 4550 JPY");
+  });
+
+  it("includes a different payer when they share the bill with the sender", () => {
+    expect(formatPaymentNote(payload, "Joel")).toBe("2027-05-03 Dinner at Ramiro with Ana 4550 JPY");
   });
 
   it("keeps the same request_id for the same expense text", () => {
@@ -45,7 +49,7 @@ describe("payment note text", () => {
       notes: "not for export",
       lineItems: [{ original: "secret", translated: "private", quantity: 1, amountJpy: 100 }],
     });
-    expect(text).toBe("2027-05-03 Dinner with Joel 4550 JPY, Ana paid");
+    expect(text).toBe("2027-05-03 Dinner with Joel 4550 JPY");
   });
 
   it.each(["4111 1111 1111 1111", "password: secret", "vpt_example_value", "https://example.test", "０９０-１２３４-５６７８"])(

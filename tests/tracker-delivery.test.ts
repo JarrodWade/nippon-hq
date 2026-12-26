@@ -43,7 +43,7 @@ async function draft() {
     date: "2027-05-03", submittedBy: "Joel", notes: "PRIVATE RECEIPT",
   });
   await createDraft(payload);
-  const note = formatPaymentNote(payload);
+  const note = formatPaymentNote(payload, "Jarrod");
   const submit = (handler = confirm, cookie = jarrod, expectedNote = note, sendToTracker = true) =>
     handler(new Request("http://local/api/expenses/expense", {
       method: "POST", headers: mutateHeaders(cookie), body: JSON.stringify({ sendToTracker, expectedNote }),
@@ -119,11 +119,13 @@ it("can send a local-only expense later and recover after an interrupted deliver
   const { submit, note, id } = await draft();
   expect((await (await submit(confirm, jarrod, note, false)).json()).expense.status).toBe("logged");
   expect(post).not.toHaveBeenCalled();
+  const original = "2027-05-03 Dinner with Jarrod 4550 JPY, Joel paid";
   await sql(`update expenses set status='sending', tracker_retry_at = now() - interval '1 minute',
-    tracker_note=$1, tracker_request_id='previous-attempt' where id=$2`, [note, id]);
+    tracker_note=$1, tracker_request_id='previous-attempt' where id=$2`, [original, id]);
+  expect((await getExpense(id))?.trackerNote).toBe(original);
   post.mockResolvedValueOnce(accepted(true));
-  expect((await (await submit(retry)).json()).expense.status).toBe("sent");
-  expect(JSON.parse(post.mock.calls[0][1].body).request_id).toBe("previous-attempt");
+  expect((await (await submit(retry, jarrod, original)).json()).expense.status).toBe("sent");
+  expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({ request_id: "previous-attempt", text: original });
 });
 
 it("keeps a mistakenly pasted token out of messages and assistant requests", async () => {

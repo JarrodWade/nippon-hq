@@ -1,7 +1,7 @@
 export const JOEL_TRACKER_NAME = "Joel’s payment tracker";
 
 export const TRACKER_CONFIRM_DISCLOSURE =
-  "This note goes to your tracker inbox. Choose the payer and check the split there before adding the payment.";
+  "In the tracker, choose “I paid” or “Someone else paid” and check the split.";
 
 export function trackerTripUrl(tripId: string | undefined) {
   return tripId === "trip-nippon-v3"

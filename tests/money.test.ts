@@ -33,3 +33,18 @@ describe("ramen note", () => {
     expect(parsed?.participants.sort()).toEqual(["Jarrod", "Joel", "Robby"]);
   });
 });
+
+describe("ramen split defaults", () => {
+  const members = ["JAYRROD", "Joel", "Robby", "Sam"];
+  it.each([
+    ["", members],
+    [" for me and Joel", ["JAYRROD", "Joel"]],
+    [" with Joel", ["JAYRROD", "Joel"]],
+    [" for Joel only", ["Joel"]],
+    [" for everyone excluding me", ["Joel", "Robby", "Sam"]],
+    [" just for myself", ["JAYRROD"]],
+  ] as const)("respects participants in 'I paid 6000 yen for ramen%s'", (suffix, expected) => {
+    const note = parseExpenseNote("I paid 6000 yen for ramen" + suffix, members[0], members);
+    expect(note?.participants.slice().sort()).toEqual([...expected].sort());
+  });
+});

@@ -74,7 +74,7 @@ describe("tracker client", () => {
       submittedBy: "Jarrod",
       createdAt: "2026-12-22T00:00:00.000Z",
     };
-    expect(formatPaymentNote(payload)).toBe("2027-05-03 Ramen with Joel and Robby 9600 JPY, Jarrod paid");
+    expect(formatPaymentNote(payload)).toBe("2027-05-03 Ramen with Joel and Robby 9600 JPY");
   });
 });
 

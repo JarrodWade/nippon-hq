@@ -273,6 +273,7 @@ export const expenseSchema = z.object({
   id: z.string(),
   status: expenseStatusSchema,
   payload: expensePayloadSchema,
+  trackerNote: z.string().optional(),
   canSendToTracker: z.boolean().optional(),
   retryAt: z.string().nullable().optional(),
   error: z.string().nullable(),

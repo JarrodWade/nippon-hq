@@ -307,12 +307,16 @@ const tools: XaiTool[] = [
         description: { type: "string" },
         totalJpy: { type: "integer" },
         paidBy: { type: "string" },
-        participants: { type: "array", items: { type: "string" } },
+        participants: {
+          type: "array",
+          items: { type: "string" },
+          description: "Only people sharing the bill. Use [] for everyone when no split is specified. Use the traveler’s name for ‘me’. The payer can be excluded.",
+        },
         merchantName: { type: "string" },
         merchantOriginal: { type: "string" },
         date: { type: "string" },
         taxJpy: { type: "integer" },
-        notes: { type: "string" },
+        notes: { type: "string", description: "Only notes the traveler wants kept. Omit summaries and missing receipt details." },
         lineItems: {
           type: "array",
           items: {
@@ -443,6 +447,7 @@ async function runTool(
   name: string,
   raw: unknown,
   me: string,
+  members: string[],
   timeZone?: string,
 ): Promise<{ result: unknown; action?: ChatAction; expenseId?: string }> {
   const cities = await listCities();
@@ -816,7 +821,7 @@ async function runTool(
         description: z.string(),
         totalJpy: z.number().int(),
         paidBy: z.string().optional(),
-        participants: z.array(z.string()).min(1),
+        participants: z.array(z.string().trim().min(1)).default([]),
         merchantName: z.string().optional(),
         merchantOriginal: z.string().optional(),
         date: z.string().optional(),
@@ -837,6 +842,7 @@ async function runTool(
     const payload = await buildPayload({
       ...args,
       paidBy: args.paidBy || me,
+      participants: [...new Set(args.participants.length ? args.participants : members)],
       submittedBy: me,
       timeZone,
     });
@@ -1047,7 +1053,7 @@ export async function assistantTurn(input: {
               error: "Web search already ran this turn. Ask the person before changing the trip.",
             };
           } else {
-            const ran = await runTool(call.name, parsed, input.me, input.timeZone);
+            const ran = await runTool(call.name, parsed, input.me, input.members, input.timeZone);
             toolResult = ran.result;
             if (ran.action) actions.push(ran.action);
             if (ran.expenseId) expenseId = ran.expenseId;
