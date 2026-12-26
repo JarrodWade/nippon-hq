@@ -2,17 +2,22 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { ChatAction, ChatMessage, Expense } from "@/lib/contract";
+import { calendarDateInZone } from "@/lib/dates";
+import type { TripCardSummary } from "@/lib/trips";
 import { apiJson } from "./api";
 import { ChatComposer } from "./ChatComposer";
+import { ChatMarkdown } from "./ChatMarkdown";
 import type { ChatApiResult, TripMemoryFact } from "./chat-wait";
+import { formatDateRange, monthLabel } from "./city-theme";
 import { DocumentViewer } from "./DocumentViewer";
 import { LazyThumb } from "./LazyThumb";
 import { DarumaLoader, WavingNekoIcon, WavingNekoLoader } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
-import { SafeLinkedText } from "./StationBadge";
 import { preferredScrollBehavior } from "./scroll-behavior";
+import { sortActiveTrips, sortPastTrips } from "./trip-order";
+import { ChatIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
 
 const CHAT_POLL_MS = 4000;
@@ -119,12 +124,64 @@ export function ChatView({
   const [memory, setMemory] = useState<TripMemoryFact[]>([]);
   const [hasArchive, setHasArchive] = useState(false);
   const [archiveMessages, setArchiveMessages] = useState<ChatMessage[]>([]);
+  const [allTrips, setAllTrips] = useState<TripCardSummary[]>([]);
+  const [tripSwitcherOpen, setTripSwitcherOpen] = useState(false);
   const lastIdRef = useRef<string | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
+  const switcherRef = useRef<HTMLDivElement | null>(null);
   const viewportInsetRef = useRef<number | null>(null);
   const initialScrolledRef = useRef(false);
   const awaitingReplyRef = useRef(false);
   const localSendRef = useRef(false);
+
+  const today = useMemo(() => calendarDateInZone("Asia/Tokyo"), []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void apiJson<{ trips: TripCardSummary[] }>("/api/trips")
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.trips)) {
+          setAllTrips(res.trips);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!tripSwitcherOpen) return;
+    const onPointerDown = (event: MouseEvent | TouchEvent) => {
+      if (switcherRef.current && !switcherRef.current.contains(event.target as Node)) {
+        setTripSwitcherOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setTripSwitcherOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("touchstart", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("touchstart", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [tripSwitcherOpen]);
+
+  const orderedTrips = useMemo(() => {
+    const active: TripCardSummary[] = [];
+    const past: TripCardSummary[] = [];
+    for (const item of allTrips) {
+      if (item.endDate && item.endDate < today) {
+        past.push(item);
+      } else {
+        active.push(item);
+      }
+    }
+    return [...sortActiveTrips(active, today), ...sortPastTrips(past)];
+  }, [allTrips, today]);
 
   useLayoutEffect(() => {
     const composer = composerRef.current;
@@ -287,7 +344,20 @@ export function ChatView({
 
   const expenseById = new Map(expenses.map((e) => [e.id, e]));
   const me = bootstrap?.me;
+  const currentTrip = bootstrap?.trip ?? null;
   const visibleMessages = mergeMessages(archiveMessages, messages);
+  const tripDateText = (trip: { startDate?: string | null; endDate?: string | null; month?: number | null }) => {
+    if (trip.startDate) {
+      const formatted = formatDateRange(trip.startDate, trip.endDate ?? trip.startDate);
+      if (formatted) return formatted.replace("–", " – ");
+    }
+    if (trip.month) {
+      return monthLabel(trip.month) ?? null;
+    }
+    return null;
+  };
+  const currentTripDate = currentTrip ? tripDateText(currentTrip) : null;
+  const canSwitchTrips = orderedTrips.length > 1;
 
   useEffect(() => {
     if (!hasArchive) return;
@@ -306,6 +376,108 @@ export function ChatView({
       } as CSSProperties}
     >
       <main className="chat-content flex flex-1 flex-col safe-x pt-3">
+        {currentTrip ? (
+          <div ref={switcherRef} className="relative mb-3">
+            <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--tokyo)]/12 text-[var(--tokyo)]">
+                  <ChatIcon className="h-4 w-4" />
+                </span>
+                <div className="min-w-0 leading-tight">
+                  <p className="truncate text-sm font-bold text-[var(--ink)]">
+                    {currentTrip.name} chat
+                  </p>
+                  {currentTripDate ? (
+                    <p className="mt-0.5 truncate text-[11.5px] tabular-nums text-[var(--ink-muted)]">
+                      {currentTripDate}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+              {canSwitchTrips ? (
+                <button
+                  type="button"
+                  aria-expanded={tripSwitcherOpen}
+                  aria-haspopup="menu"
+                  onClick={() => setTripSwitcherOpen((prev) => !prev)}
+                  className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-3 text-xs font-semibold text-[var(--ink)] transition active:scale-95"
+                >
+                  <span>Switch</span>
+                  <svg
+                    viewBox="0 0 24 24"
+                    className={`h-3.5 w-3.5 text-[var(--ink-muted)] transition-transform ${tripSwitcherOpen ? "rotate-180" : ""}`}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m6 9 6 6 6-6" />
+                  </svg>
+                </button>
+              ) : null}
+            </div>
+
+            {canSwitchTrips && tripSwitcherOpen ? (
+              <div
+                role="menu"
+                aria-label="Switch trip chat"
+                className="sheet-panel absolute inset-x-0 top-full z-30 mt-1.5 overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] shadow-xl"
+              >
+                <div className="divide-y divide-[var(--border)]">
+                  {orderedTrips.map((item) => {
+                    const isCurrent = item.id === tripId;
+                    const dateStr = tripDateText(item);
+                    const isPast = Boolean(item.endDate && item.endDate < today);
+                    return (
+                      <Link
+                        key={item.id}
+                        href={`/trips/${item.id}/chat`}
+                        role="menuitem"
+                        onClick={() => setTripSwitcherOpen(false)}
+                        className={`flex min-h-[50px] items-center justify-between gap-3 px-3.5 py-2.5 text-left transition active:bg-[var(--surface-elevated)] ${
+                          isCurrent ? "bg-[var(--surface-elevated)]/60" : "hover:bg-[var(--surface-elevated)]/40"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="flex items-center gap-1.5 truncate text-sm font-semibold text-[var(--ink)]">
+                            <span className="truncate">{item.name}</span>
+                            {isPast ? (
+                              <span className="shrink-0 rounded-full border border-[var(--border)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ink-muted)]">
+                                Past
+                              </span>
+                            ) : null}
+                          </p>
+                          {dateStr ? (
+                            <p className="mt-0.5 truncate text-[11.5px] tabular-nums text-[var(--ink-muted)]">
+                              {dateStr}
+                            </p>
+                          ) : null}
+                        </div>
+                        {isCurrent ? (
+                          <svg
+                            viewBox="0 0 24 24"
+                            className="h-4.5 w-4.5 shrink-0 text-[var(--tokyo)]"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.6"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-label="Current chat"
+                          >
+                            <path d="M20 6 9 17l-5-5" />
+                          </svg>
+                        ) : null}
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
         {bootstrap?.status.llm === "demo" ? (
           <p className="mb-2 truncate text-xs text-[var(--ink-muted)]">
             <span className="font-bold text-[var(--ink)]">Demo assistant</span> · Ask about the trip or update the plan.
@@ -359,7 +531,9 @@ export function ChatView({
         ) : visibleMessages.length === 0 ? (
           <div className="my-auto flex flex-col items-center rounded-3xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)] px-5 py-8 text-center">
             <WavingNekoIcon size={46} />
-            <p className="mt-2.5 text-base font-bold text-[var(--ink)]">Start a conversation</p>
+            <p className="mt-2.5 text-base font-bold text-[var(--ink)]">
+              {currentTrip ? `Start a conversation about ${currentTrip.name}` : "Start a conversation"}
+            </p>
             <p className="mt-1 text-sm text-[var(--ink-muted)]">
               Ask about a city, translate a menu, or update the plan.
             </p>
@@ -419,11 +593,7 @@ export function ChatView({
                       </button>
                     ) : null}
 
-                    {msg.text ? (
-                      <p className="whitespace-pre-wrap break-words">
-                        <SafeLinkedText text={msg.text} />
-                      </p>
-                    ) : null}
+                    {msg.text ? <ChatMarkdown text={msg.text} /> : null}
 
                     {msg.replyFailure ? <p role="alert" className="mt-2 text-sm">{msg.replyFailure}</p> : null}
                     {msg.actions.length > 0 ? (
@@ -481,6 +651,7 @@ export function ChatView({
         className="chat-composer fixed inset-x-0 z-30 border-t border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-md"
       >
         <ChatComposer
+          placeholder={currentTrip ? `Ask or update ${currentTrip.name}` : "Ask or update the trip"}
           waiting={awaitingReply}
           onSendStart={(draft) => {
             const local: ChatMessage = {

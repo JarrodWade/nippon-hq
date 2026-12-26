@@ -15,6 +15,7 @@ import { MemberAvatar } from "./MemberAvatar";
 import { PendingMailSheet, type ApprovedMailNotice } from "./PendingMailSheet";
 import { profileHref } from "./profile-return";
 import { ModalSheet, NipponLogoBadge } from "./StationBadge";
+import { sortActiveTrips, sortPastTrips } from "./trip-order";
 import { ChatIcon, PlusIcon, ReceiptIcon } from "./TripIcons";
 
 type TripTab = "mine" | "past" | "shared";
@@ -596,7 +597,11 @@ export function TripListView() {
         }
       }
     }
-    return { mine: active, past: ended, shared: collab };
+    return {
+      mine: sortActiveTrips(active, today),
+      past: sortPastTrips(ended),
+      shared: sortActiveTrips(collab, today),
+    };
   }, [trips, today]);
 
   const visibleTrips = tab === "mine" ? mine : tab === "past" ? past : shared;
