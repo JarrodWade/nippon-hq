@@ -1,5 +1,11 @@
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { parseInlineTokens, parseMarkdownBlocks } from "@/components/ChatMarkdown";
+import {
+  ChatMarkdown,
+  parseInlineTokens,
+  parseMarkdownBlocks,
+} from "@/components/ChatMarkdown";
 
 describe("ChatMarkdown parser", () => {
   it("parses bold times and Japanese names cleanly", () => {
@@ -34,9 +40,58 @@ describe("ChatMarkdown parser", () => {
       { type: "text", value: "Book on " },
       { type: "link", label: "Smart EX", href: "https://smart-ex.jp/en/" },
       { type: "text", value: " or visit " },
-      { type: "link", label: "https://example.com/map", href: "https://example.com/map" },
+      { type: "link", label: "example.com", href: "https://example.com/map" },
       { type: "text", value: ")." },
     ]);
+  });
+
+  it("turns citation markers and bare URLs into site-name links", () => {
+    const tokens = parseInlineTokens(
+      "Try Ramen Yokocho [[2]] (https://japanactivity.com/sapporo-ramen-yokocho-guide) or a food tour [[4]](https://www.magical-trip.com/media/sapporo-food-tour).",
+    );
+    expect(tokens).toEqual([
+      { type: "text", value: "Try Ramen Yokocho " },
+      {
+        type: "link",
+        label: "japanactivity.com",
+        href: "https://japanactivity.com/sapporo-ramen-yokocho-guide",
+      },
+      { type: "text", value: " or a food tour " },
+      {
+        type: "link",
+        label: "magical-trip.com",
+        href: "https://www.magical-trip.com/media/sapporo-food-tour",
+      },
+      { type: "text", value: "." },
+    ]);
+  });
+
+  it("keeps a human markdown label and hides numeric citation labels", () => {
+    expect(parseInlineTokens("[Smart EX](https://smart-ex.jp/en/)")).toEqual([
+      { type: "link", label: "Smart EX", href: "https://smart-ex.jp/en/" },
+    ]);
+    expect(parseInlineTokens("[4](https://www.magical-trip.com/sapporo)")).toEqual([
+      {
+        type: "link",
+        label: "magical-trip.com",
+        href: "https://www.magical-trip.com/sapporo",
+      },
+    ]);
+  });
+
+  it("renders citation links without raw URLs or [[n]] markers", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ChatMarkdown, {
+        text: "See [[2]] (https://japanactivity.com/sapporo-ramen-yokocho-guide) and https://www.magical-trip.com/media/sapporo-food-tour.",
+      }),
+    );
+    expect(html).toContain('href="https://japanactivity.com/sapporo-ramen-yokocho-guide"');
+    expect(html).toContain(">japanactivity.com</a>");
+    expect(html).toContain('href="https://www.magical-trip.com/media/sapporo-food-tour"');
+    expect(html).toContain(">magical-trip.com</a>");
+    expect(html).not.toContain("[[2]]");
+    expect(html).not.toContain(">https://japanactivity.com");
+    expect(html).not.toContain(">https://www.magical-trip.com");
   });
 
   it("rejects javascript: links as plain text", () => {
