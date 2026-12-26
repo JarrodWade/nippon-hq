@@ -40,6 +40,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("payment note text", () => {
+  it("keeps payer instructions out of the tracker title", () => {
+    expect(formatPaymentNote(payload)).toBe("2027-05-03 Dinner at Ramiro with Joel 4550 JPY");
+  });
+});
+
 describe("notes endpoint", () => {
   it("posts only text and a stable request_id and treats duplicates as accepted", async () => {
     const post = vi.fn().mockResolvedValueOnce(accepted()).mockResolvedValueOnce(accepted(true));

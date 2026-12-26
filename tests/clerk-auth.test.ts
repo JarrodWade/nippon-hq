@@ -64,6 +64,18 @@ describe("Clerk request boundary", () => {
     await expect(setupRedirectIfNeeded(next)).rejects.toThrow("/closed");
   });
 
+  it("resolves the primary address by its ID when the Clerk getter is absent", async () => {
+    signIn(memberEmail);
+    currentUser.mockResolvedValue({
+      id: "user_joel", primaryEmailAddressId: "primary",
+      emailAddresses: [
+        { id: "other", emailAddress: "outsider@example.test", verification: { status: "verified" } },
+        { id: "primary", emailAddress: memberEmail, verification: { status: "verified" } },
+      ],
+    });
+    await expect(setupRedirectIfNeeded(next)).resolves.toBeUndefined();
+  });
+
   it("uses an invited email and the existing PIN to complete setup on the original profile", async () => {
     signIn(memberEmail);
     await sql("update users set pin_hash = $1 where id = 'm-joel'", [hashPin("13572468")]);

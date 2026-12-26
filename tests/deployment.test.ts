@@ -12,4 +12,9 @@ describe("deployment boundaries", () => {
       expect(() => databaseTarget({ ...preview, PREVIEW_DATABASE_URL: url })).toThrow("isolated");
     }
   });
+  it("keeps production on Postgres and tests in memory", () => {
+    expect(databaseTarget({ ...env, VERCEL_ENV: "production" }))
+      .toEqual({ url: "pool", migrationUrl: "direct", persistent: true });
+    expect(databaseTarget({ ...env, VITEST: "true" })).toEqual({ url: "", migrationUrl: "", persistent: false });
+  });
 });
