@@ -47,11 +47,13 @@ export function ReceiptIcon({ className }: IconProps) {
   );
 }
 
-export function PlaneIcon({ className }: IconProps) {
+export function FlightIcon({ className }: IconProps) {
   return (
-    <Svg className={className}>
-      <path d="M10 19l1.5-5.5L4 12l1-2 8 1.5L16 4l2 1-2.5 8.5L20 16l-1 2-5.5-1.5L12 21z" />
-    </Svg>
+    <img
+      src="/images/icon-flights.png"
+      alt=""
+      className={`dark-asset-blend pointer-events-none shrink-0 select-none object-contain ${className ?? "h-4 w-4"}`}
+    />
   );
 }
 
