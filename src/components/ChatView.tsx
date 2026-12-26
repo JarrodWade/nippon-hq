@@ -9,7 +9,13 @@ import type { TripCardSummary } from "@/lib/trips";
 import { apiJson } from "./api";
 import { ChatComposer } from "./ChatComposer";
 import { ChatMarkdown } from "./ChatMarkdown";
-import type { ChatApiResult, TripMemoryFact } from "./chat-wait";
+import {
+  normalizeChatProgress,
+  pendingStatusCopy,
+  type ChatApiResult,
+  type ChatProgress,
+  type TripMemoryFact,
+} from "./chat-wait";
 import { formatDateRange, monthLabel } from "./city-theme";
 import { DocumentViewer } from "./DocumentViewer";
 import { LazyThumb } from "./LazyThumb";
@@ -108,8 +114,12 @@ export function LegacyExpenseChip({
 
 export function ChatView({
   initialMessages,
+  initialPending = false,
+  initialProgress = null,
 }: {
   initialMessages?: ChatMessage[];
+  initialPending?: boolean;
+  initialProgress?: ChatProgress | null;
 }) {
   const { bootstrap, expenses, refresh, showToast, undoChange } = useTrip();
   const { tripId } = useParams<{ tripId: string }>();
@@ -120,7 +130,10 @@ export function ChatView({
   const [photoPreview, setPhotoPreview] = useState<{ url: string; opener: HTMLElement } | null>(null);
   const [keyboardOffset, setKeyboardOffset] = useState(0);
   const [composerHeight, setComposerHeight] = useState(65);
-  const [awaitingReply, setAwaitingReply] = useState(false);
+  const [awaitingReply, setAwaitingReply] = useState(initialPending);
+  const [progress, setProgress] = useState<ChatProgress | null>(() =>
+    initialPending ? normalizeChatProgress(initialProgress) : null,
+  );
   const [memory, setMemory] = useState<TripMemoryFact[]>([]);
   const [hasArchive, setHasArchive] = useState(false);
   const [archiveVisible, setArchiveVisible] = useState(false);
@@ -135,8 +148,10 @@ export function ChatView({
   const switcherRef = useRef<HTMLDivElement | null>(null);
   const viewportInsetRef = useRef<number | null>(null);
   const initialScrolledRef = useRef(false);
-  const awaitingReplyRef = useRef(false);
+  const awaitingReplyRef = useRef(initialPending);
   const localSendRef = useRef(false);
+  const activeRequestIdRef = useRef<string | null>(null);
+  const lastProgressPollAtRef = useRef(0);
 
   const today = useMemo(() => calendarDateInZone("Asia/Tokyo"), []);
 
@@ -228,6 +243,33 @@ export function ChatView({
   const setWaiting = useCallback((pending: boolean) => {
     awaitingReplyRef.current = pending;
     setAwaitingReply(pending);
+    if (!pending) {
+      activeRequestIdRef.current = null;
+      lastProgressPollAtRef.current = 0;
+      setProgress(null);
+    }
+  }, []);
+
+  const updateProgress = useCallback((next: ChatProgress | null, startedAt?: number) => {
+    if (startedAt !== undefined) {
+      if (startedAt < lastProgressPollAtRef.current) return;
+      lastProgressPollAtRef.current = startedAt;
+    }
+    const normalized = normalizeChatProgress(next);
+    if (
+      localSendRef.current &&
+      activeRequestIdRef.current &&
+      normalized &&
+      normalized.requestId !== activeRequestIdRef.current
+    ) {
+      return;
+    }
+    setProgress((prev) => {
+      if (prev?.requestId === normalized?.requestId && prev?.label === normalized?.label) {
+        return prev;
+      }
+      return normalized;
+    });
   }, []);
 
   useEffect(() => {
@@ -237,29 +279,42 @@ export function ChatView({
     return () => clearTimeout(timer);
   }, [awaitingReply, setWaiting]);
 
-  const applyMessages = useCallback((incoming: ChatMessage[], incremental: boolean, pending?: boolean) => {
-    setMessages((prev) => {
-      const accepted = new Set(incoming.filter((m) => m.role === "user").map((m) => m.requestId));
-      const kept = incremental
-        ? prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX) || !accepted.has(message.requestId))
-        : prev.filter((message) => message.id.startsWith(LOCAL_MESSAGE_PREFIX) && !accepted.has(message.requestId));
-      const next = mergeMessages(kept, incoming);
-      const lastReal = [...next].reverse().find((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX));
-      lastIdRef.current = lastReal?.id ?? null;
-      return next;
-    });
-    if (pending === true) {
-      setWaiting(true);
-    } else if (pending === false && !localSendRef.current) {
-      setWaiting(false);
-    }
-  }, [setWaiting]);
+  const applyMessages = useCallback(
+    (
+      incoming: ChatMessage[],
+      incremental: boolean,
+      pending?: boolean,
+      incomingProgress?: ChatProgress | null,
+      pollStartedAt?: number,
+    ) => {
+      setMessages((prev) => {
+        const accepted = new Set(incoming.filter((m) => m.role === "user").map((m) => m.requestId));
+        const kept = incremental
+          ? prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX) || !accepted.has(message.requestId))
+          : prev.filter((message) => message.id.startsWith(LOCAL_MESSAGE_PREFIX) && !accepted.has(message.requestId));
+        const next = mergeMessages(kept, incoming);
+        const lastReal = [...next].reverse().find((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX));
+        lastIdRef.current = lastReal?.id ?? null;
+        return next;
+      });
+      if (pending === true) {
+        setWaiting(true);
+        if (incomingProgress !== undefined) {
+          updateProgress(incomingProgress, pollStartedAt);
+        }
+      } else if (pending === false && !localSendRef.current) {
+        setWaiting(false);
+      }
+    },
+    [setWaiting, updateProgress],
+  );
 
   const loadMessages = useCallback(async (incremental: boolean) => {
+    const pollStartedAt = Date.now();
     try {
       const after = incremental && lastIdRef.current ? `?after=${encodeURIComponent(lastIdRef.current)}` : "";
       const res = await apiJson<ChatApiResult>(`/api/messages${after}`);
-      applyMessages(res.messages, incremental, res.pending);
+      applyMessages(res.messages, incremental, res.pending, res.progress, pollStartedAt);
       if (res.memory) setMemory(res.memory);
       if (typeof res.hasArchive === "boolean") setHasArchive(res.hasArchive);
       setError(null);
@@ -363,6 +418,7 @@ export function ChatView({
   };
   const currentTripDate = currentTrip ? tripDateText(currentTrip) : null;
   const canSwitchTrips = orderedTrips.length > 1;
+  const pendingCopy = pendingStatusCopy(progress);
 
   const toggleArchive = async () => {
     if (archiveVisible) {
@@ -762,7 +818,7 @@ export function ChatView({
                   <span>Nippon HQ</span>
                 </div>
                 <div className="flex max-w-[92%] items-center gap-2.5 rounded-2xl rounded-tl-md border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-[15px] text-[var(--ink)] shadow-xs">
-                  <DarumaLoader label="Thinking…" sublabel="考え中…" size={28} />
+                  <DarumaLoader label={pendingCopy.label} sublabel={pendingCopy.sublabel} size={28} />
                 </div>
               </div>
             ) : null}
@@ -770,7 +826,7 @@ export function ChatView({
         )}
         {awaitingReply && (loading || messages.length === 0 || error) ? (
           <div className="mt-3 flex items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm text-[var(--ink)]" aria-live="polite" aria-busy="true">
-            <DarumaLoader label="Thinking…" sublabel="考え中…" size={26} />
+            <DarumaLoader label={pendingCopy.label} sublabel={pendingCopy.sublabel} size={26} />
           </div>
         ) : null}
       </main>
@@ -796,6 +852,9 @@ export function ChatView({
               createdAt: new Date().toISOString(),
             };
             setMessages((prev) => [...prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX)), local]);
+            activeRequestIdRef.current = draft.requestId;
+            lastProgressPollAtRef.current = 0;
+            setProgress(null);
             localSendRef.current = true;
             setWaiting(true);
             setTimeout(() => {
@@ -806,10 +865,15 @@ export function ChatView({
             localSendRef.current = false;
             applyMessages(accepted, true, true);
           }}
+          onProgress={(nextProgress, startedAt) => {
+            if (awaitingReplyRef.current) {
+              updateProgress(nextProgress, startedAt ?? Date.now());
+            }
+          }}
           onSent={(sent) => {
             localSendRef.current = false;
             setMessages((prev) => prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX)));
-            applyMessages(sent, true, false);
+            applyMessages(sent, true, false, null);
             void loadMessages(true);
             setTimeout(() => {
               scrollToLatest(preferredScrollBehavior());
