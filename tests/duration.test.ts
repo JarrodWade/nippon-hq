@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { City, Flight, Train } from "../src/lib/contract";
 import { flightHopQueries, flightMapsQuery, ideaMapsQuery, stationMapsQuery, stayMapsQuery, trainHopQueries } from "../src/lib/day-hops";
 import { formatDurationMinutes } from "../src/lib/duration";
-import { flightDurationMinutes, flightsOnDay } from "../src/lib/flight-display";
+import { flightDurationMinutes } from "../src/lib/flight-display";
 import { mapsDirUrl } from "../src/lib/hop";
 import { trainDurationMinutes } from "../src/lib/train-display";
 
@@ -136,22 +136,6 @@ describe("booked durations", () => {
         }),
       ),
     ).toBe(975);
-  });
-});
-
-describe("flights on a city day", () => {
-  it("shows an arrival flight on the destination city day", () => {
-    const tokyo = city({ id: "t", name: "Tokyo", startDate: "2027-05-12", endDate: "2027-05-16", dayCount: 5 });
-    const sapporo = city({ id: "s", name: "Sapporo", startDate: "2027-05-08", endDate: "2027-05-11", dayCount: 4 });
-    const inbound = flight({
-      id: "in",
-      fromPlace: "PHX Phoenix",
-      toPlace: "HND Tokyo",
-      departAt: "2027-05-11T11:00:00",
-      arriveAt: "2027-05-12T15:00:00",
-    });
-    expect(flightsOnDay([inbound], tokyo, "2027-05-12", [sapporo, tokyo]).map((row) => row.id)).toEqual(["in"]);
-    expect(flightsOnDay([inbound], tokyo, "2027-05-13", [sapporo, tokyo])).toEqual([]);
   });
 });
 

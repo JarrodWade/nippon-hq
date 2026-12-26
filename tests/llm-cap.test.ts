@@ -1,23 +1,11 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { POST as me } from "../src/app/api/me/route";
-import { GET as members } from "../src/app/api/members/route";
 import { POST as messages } from "../src/app/api/messages/route";
 import { sql } from "../src/lib/db";
-import { mutateHeaders, openTestSession, TEST_PASSWORD } from "./helpers";
+import { openTestSession, TEST_PASSWORD } from "./helpers";
 import { closeServer, completed, functionCall, json, listen, messageOutput } from "./stub";
 
 async function readyCookie(): Promise<string> {
-  const cookie = await openTestSession("Jarrod");
-  const list = await members(new Request("http://local/api/members", { headers: { cookie, "x-nippon-trip": "trip-nippon-v3" } }));
-  const jarrod = ((await list.json()).members as { id: string; name: string }[]).find((m) => m.name === "Jarrod");
-  await me(
-    new Request("http://local/api/me", {
-      method: "POST",
-      headers: mutateHeaders(cookie),
-      body: JSON.stringify({ memberId: jarrod?.id }),
-    }),
-  );
-  return cookie;
+  return openTestSession("Jarrod");
 }
 
 describe("xAI caps and message length", () => {

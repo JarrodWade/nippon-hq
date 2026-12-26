@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { GET as cityPhotoRoute } from "../src/app/api/city-photo/route";
 import { cityPhoto, fileNameFromUrl, plainText, resetCityPhotoCacheForTests } from "../src/lib/cities/photo";
-import { mutateHeaders, openTestSession, TEST_PASSWORD } from "./helpers";
+import { openTestSession, TEST_PASSWORD } from "./helpers";
 import { closeServer, listen } from "./stub";
 
 describe("city photos", () => {

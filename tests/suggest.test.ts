@@ -1,11 +1,9 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { GET as suggest } from "../src/app/api/places/suggest/route";
 import { POST as messages } from "../src/app/api/messages/route";
-import { POST as members } from "../src/app/api/members/route";
-import { POST as me } from "../src/app/api/me/route";
 import { sql } from "../src/lib/db";
 import { suggestPlaces } from "../src/lib/places/suggest";
-import { mutateHeaders, openTestSession, TEST_PASSWORD } from "./helpers";
+import { openTestSession, TEST_PASSWORD } from "./helpers";
 import { closeServer, completed, json, listen, messageOutput } from "./stub";
 
 async function sessionCookie(): Promise<string> {

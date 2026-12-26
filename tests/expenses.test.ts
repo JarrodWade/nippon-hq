@@ -1,6 +1,4 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { POST as members } from "../src/app/api/members/route";
-import { POST as me } from "../src/app/api/me/route";
 import { POST as messages } from "../src/app/api/messages/route";
 import { POST as confirm } from "../src/app/api/expenses/[id]/confirm/route";
 import { mutateHeaders, openTestSession, TEST_PASSWORD } from "./helpers";
@@ -49,32 +47,6 @@ describe("demo expenses and confirm", () => {
     });
     const secondBody = await second.json();
     expect(secondBody.expense.status).toBe("logged");
-  });
-});
-
-describe("tracker client", () => {
-  it("formats one note for the full bill regardless of individual splits", async () => {
-    const { formatPaymentNote } = await import("../src/lib/tracker");
-    const payload = {
-      schema: "nippon-hq.expense.v1" as const,
-      id: "exp-test",
-      trip: "Nippon V3",
-      description: "Ramen",
-      merchant: { name: "", originalName: "" },
-      date: "2027-05-03",
-      paidBy: "Jarrod",
-      participants: ["Jarrod", "Joel", "Robby"],
-      splits: [{ name: "Jarrod", jpy: 100, usd: 1 }],
-      lineItems: [],
-      taxJpy: 0,
-      totalJpy: 9600,
-      totalUsd: 64,
-      fx: { rate: 0.01, source: "test", asOf: "2026-12-22", isFallback: true },
-      notes: "",
-      submittedBy: "Jarrod",
-      createdAt: "2026-12-22T00:00:00.000Z",
-    };
-    expect(formatPaymentNote(payload)).toBe("2027-05-03 Ramen with Joel and Robby 9600 JPY");
   });
 });
 

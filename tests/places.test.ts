@@ -1,6 +1,4 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { POST as members } from "../src/app/api/members/route";
-import { POST as me } from "../src/app/api/me/route";
 import { POST as find } from "../src/app/api/places/find/route";
 import { POST as google } from "../src/app/api/places/google/route";
 import { POST as messages } from "../src/app/api/messages/route";
