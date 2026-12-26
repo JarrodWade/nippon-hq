@@ -12,7 +12,7 @@ import { expireFreshCacheForTests, getTripWeather, resetWeatherCachesForTests } 
 import { loadTypical } from "../src/lib/weather/typical";
 import { knownWeather } from "../src/lib/weather/summary";
 import * as plan from "../src/lib/plan";
-import { mutateHeaders, openTestSession, readHeaders, TEST_PASSWORD } from "./helpers";
+import { mutateHeaders, openTestSession, TEST_PASSWORD } from "./helpers";
 
 const joel = { name: "Joel", via: "app" as const };
 

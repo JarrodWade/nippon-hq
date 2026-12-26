@@ -1,10 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { POST as members } from "../src/app/api/members/route";
-import { POST as me } from "../src/app/api/me/route";
 import { POST as messages } from "../src/app/api/messages/route";
 import { askedForChange } from "../src/lib/assistant";
 import { listIdeas } from "../src/lib/plan";
-import { mutateHeaders, openTestSession, TEST_PASSWORD } from "./helpers";
+import { openTestSession, TEST_PASSWORD } from "./helpers";
 import {
   closeServer,
   completed,

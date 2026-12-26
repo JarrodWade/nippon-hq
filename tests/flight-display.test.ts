@@ -32,9 +32,6 @@ describe("parseFlightPlace", () => {
     expect(parseFlightPlace("San Francisco, CA, US  (SFO)")).toEqual({ code: "SFO", city: "San Francisco" });
     expect(parseFlightPlace("Tokyo, JP  (HND)")).toEqual({ code: "HND", city: "Tokyo" });
     expect(parseFlightPlace("Tokyo, JP  (NRT)")).toEqual({ code: "NRT", city: "Tokyo" });
-  });
-
-  it("looks up confirmation codes on the real airport list and fills the city from that list", () => {
     expect(parseFlightPlace("Los Angeles, CA, US (LAX)")).toEqual({ code: "LAX", city: "Los Angeles" });
     expect(parseFlightPlace("San Francisco, CA, US (SFO)")).toEqual({ code: "SFO", city: "San Francisco" });
     expect(parseFlightPlace("Phoenix, AZ, US (PHX)")).toEqual({ code: "PHX", city: "Phoenix" });

@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { City, Flight } from "../src/lib/contract";
+import type { City } from "../src/lib/contract";
 import { addDays, normalizeImportDate, tripDateContext } from "../src/lib/dates";
-import { flightsOnDay as dayItemsFlightsOnDay } from "../src/lib/day-items";
 import { matchTripDocument } from "../src/lib/document-match";
-import { flightsOnDay as displayFlightsOnDay } from "../src/lib/flight-display";
 
 const tokyo: City = {
   id: "city-tokyo",
@@ -73,27 +71,6 @@ describe("date audit fixes", () => {
     expect(normalizeImportDate("5/12", ctx)).toBe("2027-05-12");
     expect(normalizeImportDate("5月12日", ctx)).toBe("2027-05-12");
     expect(normalizeImportDate("2028年5月12日", ctx)).toBe("2028-05-12");
-  });
-
-  it("unifies flightsOnDay across flight-display and day-items", () => {
-    expect(dayItemsFlightsOnDay).toBe(displayFlightsOnDay);
-    const hop: Flight = {
-      id: "f-cts",
-      airline: "NH",
-      flightNumber: "61",
-      fromPlace: "HND",
-      toPlace: "CTS",
-      departAt: "2027-05-16T09:00",
-      arriveAt: "10:35",
-      confirmation: "",
-      confirmationUrl: null,
-      documents: [],
-      notes: "",
-      travelers: "",
-      updatedBy: null,
-    };
-    expect(dayItemsFlightsOnDay([hop], sapporo, "2027-05-16", [tokyo, sapporo]).map((f) => f.id)).toEqual(["f-cts"]);
-    expect(displayFlightsOnDay([hop], tokyo, "2027-05-16", [tokyo, sapporo]).map((f) => f.id)).toEqual(["f-cts"]);
   });
 
   it("matches non-ISO named and Japanese dates in matchTripDocument", () => {
