@@ -273,13 +273,13 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   animation: shinkansen-dash 1.45s linear infinite;
 }
 
-@keyframes shinkansen-cruise {
-  0% { transform: translate3d(-380px, 0, 0); }
-  100% { transform: translate3d(540px, 0, 0); }
+@keyframes window-scenery-scroll {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(-1140px, 0, 0); }
 }
 
-.shinkansen-cruise {
-  animation: shinkansen-cruise 9s linear infinite;
+.window-scenery-scroll {
+  animation: window-scenery-scroll 34s linear infinite;
 }
 
 @keyframes neko-wave {
@@ -315,7 +315,7 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *:not(.shinkansen-cruise),
+  *:not(.window-scenery-scroll),
   *::before,
   *::after {
     animation-duration: 0.01ms !important;

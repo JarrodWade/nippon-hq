@@ -76,148 +76,138 @@ function PassCardIcon({ className }: { className?: string }) {
   );
 }
 
-function ShinkansenVector({ className }: { className?: string }) {
-  return (
-    <svg
-      width={360}
-      height={34}
-      viewBox="0 0 360 34"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className={className}
-      aria-hidden="true"
-    >
-      {/* Undercarriage shadow / bogies across 3 cars */}
-      <rect x="18" y="29" width="20" height="3.5" rx="1.75" fill="#27272A" />
-      <rect x="74" y="29" width="20" height="3.5" rx="1.75" fill="#27272A" />
-      <rect x="128" y="29" width="20" height="3.5" rx="1.75" fill="#27272A" />
-      <rect x="184" y="29" width="20" height="3.5" rx="1.75" fill="#27272A" />
-      <rect x="242" y="29" width="20" height="3.5" rx="1.75" fill="#27272A" />
-      <rect x="304" y="29" width="20" height="3.5" rx="1.75" fill="#27272A" />
-
-      {/* Main aerodynamic 3-car N700S side silhouette (heading right) */}
-      <path
-        d="M2 10.5C2 8.6 3.5 7.2 5.4 7.2H292C306.5 7.2 319 10.4 333 17.6C340.5 21.4 348.8 23.6 355.6 24.4C357.6 24.6 359 25.8 358.6 27.3C358.2 28.8 356.6 29.8 354.2 29.8H5.4C3.5 29.8 2 28.3 2 26.4V10.5Z"
-        fill="#FFFFFF"
-      />
-
-      {/* Subtle lower skirt shading */}
-      <path
-        d="M2 25.2H358.4C357.8 28 356.2 29.8 354.2 29.8H5.4C3.5 29.8 2 28.3 2 26.4V25.2Z"
-        fill="#E4E4E7"
-      />
-
-      {/* Classic JR royal-blue stripe + hairline sky-blue accent */}
-      <path
-        d="M2 20.6H336.5C339.2 21.8 342 22.8 345 23.5H2V20.6Z"
-        fill="#2563EB"
-      />
-      <rect x="2" y="24.2" width="326" height="1" fill="#60A5FA" />
-
-      {/* Soft roof line highlight */}
-      <path
-        d="M5.4 7.2H292C303 7.2 313 9 323 13"
-        stroke="#F4F4F5"
-        strokeWidth="0.9"
-        strokeLinecap="round"
-      />
-
-      {/* Car coupling seams (rear→middle at x=110, middle→lead at x=222) */}
-      <rect x="110" y="7.2" width="1.6" height="22.6" fill="#D4D4D8" />
-      <rect x="110.3" y="8" width="1" height="12.6" fill="#A1A1AA" fillOpacity="0.45" />
-      <rect x="222" y="7.2" width="1.6" height="22.6" fill="#D4D4D8" />
-      <rect x="222.3" y="8" width="1" height="12.6" fill="#A1A1AA" fillOpacity="0.45" />
-
-      {/* Angled dark cockpit windshield */}
-      <path
-        d="M306 10.6C311.5 10.6 318.5 12.2 325.5 15.8C326.4 16.3 326 17.5 325 17.5H310.5C308.5 17.5 306.5 16 305.5 13.8L304.7 11.9C304.4 11.2 305 10.6 306 10.6Z"
-        fill="#18181B"
-      />
-      <path
-        d="M310 11.6C314 12 318.5 13.1 322.5 15.1"
-        stroke="#FFFFFF"
-        strokeOpacity="0.32"
-        strokeWidth="0.9"
-        strokeLinecap="round"
-      />
-
-      {/* Rear car passenger windows */}
-      <rect x="12" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
-      <rect x="26" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
-      <rect x="40" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
-      <rect x="54" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
-      <rect x="68" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
-      <rect x="82" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
-      <rect x="96" y="13.2" width="8.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
-
-      {/* Middle car passenger windows */}
-      <rect x="120" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
-      <rect x="134" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
-      <rect x="148" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
-      <rect x="162" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
-      <rect x="176" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
-      <rect x="190" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
-      <rect x="204" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
-
-      {/* Lead car passenger windows */}
-      <rect x="232" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
-      <rect x="246" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
-      <rect x="260" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
-      <rect x="274" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
-      <rect x="288" y="13.2" width="9.5" height="4.4" rx="1.6" fill="#18181B" fillOpacity="0.88" />
-
-      {/* Subtle warm headlamp sliver */}
-      <ellipse cx="353" cy="25.6" rx="2.6" ry="0.9" fill="#FEF08A" />
-    </svg>
-  );
+function roundedWindowPath(x: number, y: number, w: number, h: number, r: number) {
+  return `M${x + r} ${y}H${x + w - r}A${r} ${r} 0 0 1 ${x + w} ${y + r}V${y + h - r}A${r} ${r} 0 0 1 ${x + w - r} ${y + h}H${x + r}A${r} ${r} 0 0 1 ${x} ${y + h - r}V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`;
 }
 
-function SignInStationHero() {
+function SignInTrainWindowHero() {
+  const winLeft = { x: -54, y: 18, w: 108, h: 128, r: 16 };
+  const winCenter = { x: 74, y: 18, w: 242, h: 128, r: 16 };
+  const winRight = { x: 336, y: 18, w: 108, h: 128, r: 16 };
+  const windows = [winLeft, winCenter, winRight];
+
+  const wallCutoutPath = [
+    "M-4 0H394V176H-4Z",
+    ...windows.map((win) => roundedWindowPath(win.x, win.y, win.w, win.h, win.r)),
+  ].join(" ");
+
   return (
     <div
-      className="relative mx-auto flex w-full max-w-lg shrink-0 flex-col items-center overflow-hidden bg-[#000000]"
-      style={{ paddingTop: "max(18px, var(--app-safe-top, env(safe-area-inset-top, 0px)))" }}
+      className="relative mx-auto w-full max-w-lg shrink-0 overflow-hidden bg-[#000000]"
+      style={{ paddingTop: "max(14px, var(--app-safe-top, env(safe-area-inset-top, 0px)))" }}
     >
-      {/* Hanging Japanese Ticket Gate Sign */}
-      <div className="flex flex-col items-center">
-        <div className="flex w-[168px] justify-between px-4" aria-hidden="true">
-          <span className="h-5 w-[2px] rounded-full bg-gradient-to-b from-white/10 to-white/30" />
-          <span className="h-5 w-[2px] rounded-full bg-gradient-to-b from-white/10 to-white/30" />
+      {/* Inside-the-Shinkansen multi-window viewport */}
+      <div className="relative h-[176px] w-full overflow-hidden bg-[#0a0a0c]" aria-hidden="true">
+        {/* Back layer: single seamlessly cross-faded 3-panel Japanese horizon panorama */}
+        <div className="window-scenery-scroll absolute inset-y-0 left-0 flex h-full w-[2280px]">
+          {[0, 1].map((idx) => (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              key={idx}
+              src="/images/signin-japan-panorama.jpg"
+              alt=""
+              aria-hidden="true"
+              className="h-full w-[1140px] shrink-0 object-cover object-[50%_46%] select-none"
+            />
+          ))}
         </div>
-        <div className="rounded-[12px] border border-white/[0.14] bg-[#141416] p-[3px] shadow-[0_10px_32px_rgba(34,197,94,0.14)]">
-          <div className="overflow-hidden rounded-[9px] bg-[#fafafa]">
-            <div className="h-[6px] w-full bg-[#22c55e]" />
-            <div className="px-5 py-2 text-[14px] font-extrabold tracking-[0.06em] text-[#141416] whitespace-nowrap">
-              改札口 · TICKET GATE
-            </div>
-          </div>
-        </div>
+
+        {/* Front layer: Shinkansen cabin wall with 3 rounded window cutouts (no CSS mask-image) */}
+        <svg
+          viewBox="0 0 390 176"
+          preserveAspectRatio="none"
+          className="pointer-events-none absolute inset-0 z-[2] h-full w-full"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id="cabinGlass" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.1" />
+              <stop offset="32%" stopColor="#FFFFFF" stopOpacity="0.02" />
+              <stop offset="56%" stopColor="#FFFFFF" stopOpacity="0" />
+              <stop offset="76%" stopColor="#FFFFFF" stopOpacity="0.05" />
+              <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+            </linearGradient>
+            <linearGradient id="cabinFadeBottom" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#09090b" stopOpacity="0" />
+              <stop offset="65%" stopColor="#000000" stopOpacity="0.88" />
+              <stop offset="100%" stopColor="#000000" stopOpacity="1" />
+            </linearGradient>
+            <linearGradient id="cabinHeaderFade" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#000000" stopOpacity="1" />
+              <stop offset="100%" stopColor="#09090b" stopOpacity="0" />
+            </linearGradient>
+            {windows.map((win, i) => (
+              <clipPath key={i} id={`shinkansenWinClip-${i}`}>
+                <rect x={win.x} y={win.y} width={win.w} height={win.h} rx={win.r} />
+              </clipPath>
+            ))}
+          </defs>
+
+          {/* Subtle glass reflection sheen & top roller-shade lip inside each window */}
+          {windows.map((win, i) => (
+            <g key={i} clipPath={`url(#shinkansenWinClip-${i})`}>
+              <rect
+                x={win.x}
+                y={win.y}
+                width={win.w}
+                height={win.h}
+                fill="url(#cabinGlass)"
+              />
+              {/* Pull-down shade lip */}
+              <rect x={win.x} y={win.y} width={win.w} height={8} fill="#18181c" fillOpacity="0.92" />
+              <line
+                x1={win.x}
+                y1={win.y + 8}
+                x2={win.x + win.w}
+                y2={win.y + 8}
+                stroke="rgba(255,255,255,0.16)"
+                strokeWidth="0.9"
+              />
+              {/* Centered silver pull handle */}
+              <rect
+                x={win.x + win.w / 2 - 14}
+                y={win.y + 3.2}
+                width={28}
+                height={2.2}
+                rx={1.1}
+                fill="rgba(255,255,255,0.28)"
+              />
+            </g>
+          ))}
+
+          {/* Solid cabin interior wall with 3 rounded cutouts */}
+          <path d={wallCutoutPath} fill="#09090b" fillRule="evenodd" />
+
+          {/* Crisp brushed-metal inner bezel strokes around each window */}
+          {windows.map((win, i) => (
+            <rect
+              key={i}
+              x={win.x}
+              y={win.y}
+              width={win.w}
+              height={win.h}
+              rx={win.r}
+              fill="none"
+              stroke="rgba(255,255,255,0.14)"
+              strokeWidth="1.5"
+            />
+          ))}
+
+          {/* Clean cabin sill edge highlight */}
+          <line x1="0" y1="154" x2="390" y2="154" stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
+
+          {/* Soft top and bottom melts into pure #000000 OLED */}
+          <rect x="0" y="0" width="390" height="16" fill="url(#cabinHeaderFade)" />
+          <rect x="0" y="154" width="390" height="22" fill="url(#cabinFadeBottom)" />
+        </svg>
+
+        {/* Left/right OLED edge vignette so peeking windows blend cleanly on wide screens */}
+        <div className="pointer-events-none absolute inset-y-0 left-0 z-[3] w-8 bg-gradient-to-r from-[#000000] to-transparent" />
+        <div className="pointer-events-none absolute inset-y-0 right-0 z-[3] w-8 bg-gradient-to-l from-[#000000] to-transparent" />
       </div>
 
-      {/* Apple-esque Minimalist Side-Scrolling Shinkansen */}
-      <div
-        className="relative mt-6 h-[48px] w-full overflow-hidden"
-        aria-hidden="true"
-      >
-        {/* Steel rail line + subtle sleeper ticks */}
-        <div className="absolute inset-x-0 bottom-[6px] h-[1.5px] bg-white/[0.18]" />
-        <div
-          className="absolute inset-x-0 bottom-[2px] h-[3px]"
-          style={{
-            backgroundImage: "repeating-linear-gradient(90deg, rgba(255,255,255,0.16) 0 4px, transparent 4px 14px)",
-          }}
-        />
-        {/* Endless left-to-right Shinkansen */}
-        <div className="shinkansen-cruise absolute bottom-[7px] left-0">
-          <ShinkansenVector className="block drop-shadow-[0_4px_14px_rgba(255,255,255,0.08)]" />
-        </div>
-        {/* Edge-fade overlays (avoid mask-image so iOS standalone WebKit keeps compositing smooth) */}
-        <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-12 bg-gradient-to-r from-[#000000] to-transparent" />
-        <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-12 bg-gradient-to-l from-[#000000] to-transparent" />
-      </div>
-
-      {/* Circular Nippon HQ crest below the Shinkansen track */}
-      <div className="relative z-10 mt-4 flex justify-center">
+      {/* Circular Nippon HQ crest overlapping the cabin sill */}
+      <div className="relative z-10 -mt-7 flex justify-center">
         <div className="rounded-full bg-[#000000] p-0.5 shadow-[0_6px_28px_rgba(240,90,70,0.28)]">
           <NipponLogoBadge size={68} />
         </div>
@@ -249,8 +239,8 @@ function UnlockShell({
 
   return (
     <div className="flex min-h-dvh w-full flex-col bg-[#000000] text-[var(--ink)]">
-      {/* Minimalist hanging ticket gate sign & side-scrolling Shinkansen hero */}
-      <SignInStationHero />
+      {/* Inside-the-Shinkansen multi-window horizon hero */}
+      <SignInTrainWindowHero />
 
       <main
         className="mx-auto flex w-full max-w-md flex-1 flex-col justify-between pb-6"
