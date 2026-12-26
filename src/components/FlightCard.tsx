@@ -1,5 +1,6 @@
 "use client";
 
+import { RenderObservation } from "./RenderObservation";
 import type { Flight, Member } from "@/lib/contract";
 import { assignedNames } from "@/lib/flight-people";
 import { flagForAirportPlace } from "@/lib/flags";
@@ -59,6 +60,7 @@ export function FlightCard({
   const people = assignedNames(flight.travelers, members);
   return (
     <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3">
+      <RenderObservation surface="flight" id={flight.id} />
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-[var(--osaka)]">
           <FlightIcon className="h-3.5 w-3.5" />

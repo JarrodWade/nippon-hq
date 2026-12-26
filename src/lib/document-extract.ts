@@ -1,3 +1,5 @@
+import { newId } from "./ids";
+import { observeExtraction, classification } from "./document-audit";
 import { after } from "next/server";
 import { z } from "zod";
 import { lookupAirport } from "./airports";
@@ -805,7 +807,7 @@ async function callGrokForSingleDocument(input: {
   sessionHash: string;
   userId?: string | null;
   retryFeedback?: string[];
-}): Promise<ImportItem[]> {
+}): Promise<{ original: ImportItem[]; items: ImportItem[] }> {
   if (!(await reserveLlmCall(input.sessionHash, input.userId))) {
     throw Object.assign(new Error(LLM_LIMIT_MESSAGE), { status: 429, code: "LLM_LIMIT" });
   }
@@ -861,9 +863,12 @@ async function callGrokForSingleDocument(input: {
   });
   const parsed = llmResultSchema.safeParse(JSON.parse(result.text || '{"items":[]}'));
   if (!parsed.success) throw Object.assign(new Error("Could not read that document"), { status: 502 });
-  return parsed.data.items.map((item) =>
-    placeExtractedItem(item, input.cities, input.members, input.dates, input.text),
-  );
+  return {
+    original: parsed.data.items,
+    items: parsed.data.items.map((item) =>
+      placeExtractedItem(item, input.cities, input.members, input.dates, input.text),
+    ),
+  };
 }
 
 type ExtractionUnit = {
@@ -926,10 +931,16 @@ export async function extractDocumentUnit(
   const claimedPrimary = await claimDocumentForExtraction(unit.primary.id, { force: options.force });
   if (!claimedPrimary) return null;
 
+  const runId = newId();
+  const primaryId = claimedPrimary.id;
+  await observeExtraction(primaryId, "extract_started", { runId });
   const claimedSiblings: TripFolderDocument[] = [];
   for (const sibling of unit.siblings) {
     const claimed = await claimDocumentForExtraction(sibling.id, { force: options.force });
-    if (claimed) claimedSiblings.push(claimed);
+    if (claimed) {
+      claimedSiblings.push(claimed);
+      await observeExtraction(claimed.id, "extract_started", { runId, primaryId });
+    }
   }
 
   try {
@@ -947,6 +958,7 @@ export async function extractDocumentUnit(
 
     if (!rawText.trim() && imageDataUrls.length === 0) {
       const saved = await saveDocumentExtraction(claimedPrimary.id, {
+        runId, primaryId,
         extractionStatus: "needs_attention",
         extractedItems: [],
         extractionMeta: {
@@ -958,6 +970,7 @@ export async function extractDocumentUnit(
       });
       for (const sib of claimedSiblings) {
         await saveDocumentExtraction(sib.id, {
+          runId, primaryId,
           extractionStatus: "ready",
           extractedItems: [],
           extractionMeta: { mergedDocumentIds: [claimedPrimary.id] },
@@ -969,6 +982,12 @@ export async function extractDocumentUnit(
     const prepared = prepareBookingDocumentText(rawText, BOOKING_TEXT_MAX);
     const signals = scanDocumentSignals(`${claimedPrimary.name}\n${prepared.text}`);
     let items: ImportItem[] = [];
+    const evidence = {
+      hasEventSignal: signals.hasEventSignal, hasTrainSignal: signals.hasTrainSignal,
+      explicitRail: hasExplicitRailSignal(prepared.text), hasHotelSignal: signals.hasHotelSignal,
+      flightPairs: signals.airportPairs.length, truncated: prepared.truncated,
+    };
+    let winner: "first" | "retry" = "first";
     let retried = false;
     let source: ExtractionMeta["source"] = "llm";
     let verification: VerificationResult;
@@ -987,6 +1006,7 @@ export async function extractDocumentUnit(
       source = "demo";
       if (!prepared.text && imageDataUrls.length > 0) {
         const saved = await saveDocumentExtraction(claimedPrimary.id, {
+          runId, primaryId,
           extractionStatus: "needs_attention",
           extractedItems: [],
           extractionMeta: {
@@ -998,6 +1018,7 @@ export async function extractDocumentUnit(
         });
         for (const sib of claimedSiblings) {
           await saveDocumentExtraction(sib.id, {
+            runId, primaryId,
             extractionStatus: "ready",
             extractedItems: [],
             extractionMeta: { mergedDocumentIds: [claimedPrimary.id] },
@@ -1008,7 +1029,7 @@ export async function extractDocumentUnit(
       items = demoExtractDocument(prepared.text, cities, members, dates, claimedPrimary.name);
       verification = verifyDocumentExtraction(prepared.text, signals, items, prepared);
     } else {
-      items = await callGrokForSingleDocument({
+      const first = await callGrokForSingleDocument({
         documentName: claimedPrimary.name,
         text: prepared.text,
         imageDataUrls,
@@ -1019,12 +1040,17 @@ export async function extractDocumentUnit(
         sessionHash: options.sessionHash,
         userId: options.userId,
       });
+      items = first.items;
       verification = verifyDocumentExtraction(prepared.text, signals, items, prepared);
+      await classification(primaryId, {
+        runId, source, attempt: "first", original: first.original, items, issues: verification.issues, evidence,
+      });
 
       if (!verification.ok) {
         retried = true;
+        await observeExtraction(primaryId, "retry_started", { runId });
         try {
-          const retryItems = await callGrokForSingleDocument({
+          const { items: retryItems, original } = await callGrokForSingleDocument({
             documentName: claimedPrimary.name,
             text: prepared.text,
             imageDataUrls,
@@ -1037,11 +1063,16 @@ export async function extractDocumentUnit(
             retryFeedback: verification.issues,
           });
           const retryCheck = verifyDocumentExtraction(prepared.text, signals, retryItems, prepared);
+          await classification(primaryId, {
+            runId, source, attempt: "retry", original, items: retryItems, issues: retryCheck.issues, evidence,
+          });
           if (retryCheck.ok || retryItems.length >= items.length) {
+            winner = "retry";
             items = retryItems;
             verification = retryCheck;
           }
         } catch (retryErr) {
+          await observeExtraction(primaryId, "retry_failed", { runId });
           const retryMsg = retryErr instanceof Error ? retryErr.message : "Retry failed";
           verification = {
             ok: false,
@@ -1052,6 +1083,10 @@ export async function extractDocumentUnit(
       }
     }
 
+    if (source !== "llm") {
+      await classification(primaryId, { runId, source, attempt: "first", items, issues: verification.issues, evidence });
+    }
+    await observeExtraction(primaryId, "selected", { runId, attempt: winner, items });
     const taggedItems = items.map((item) => ({
       ...item,
       sourceDocumentId: claimedPrimary.id,
@@ -1061,6 +1096,7 @@ export async function extractDocumentUnit(
     const extractionStatus = verification.ok ? "ready" : "needs_attention";
 
     const saved = await saveDocumentExtraction(claimedPrimary.id, {
+      runId, primaryId,
       extractionStatus,
       extractedItems: taggedItems,
       extractionMeta: {
@@ -1077,6 +1113,7 @@ export async function extractDocumentUnit(
 
     for (const sib of claimedSiblings) {
       await saveDocumentExtraction(sib.id, {
+        runId, primaryId,
         extractionStatus: "ready",
         extractedItems: [],
         extractionMeta: { mergedDocumentIds: [claimedPrimary.id] },
@@ -1087,6 +1124,7 @@ export async function extractDocumentUnit(
   } catch (err) {
     const message = err instanceof Error ? err.message : "Could not read this document.";
     const failed = await saveDocumentExtraction(claimedPrimary.id, {
+      runId, primaryId,
       extractionStatus: "failed",
       extractedItems: [],
       extractionMeta: { warnings: [message] },
@@ -1094,6 +1132,7 @@ export async function extractDocumentUnit(
     });
     for (const sib of claimedSiblings) {
       await saveDocumentExtraction(sib.id, {
+        runId, primaryId,
         extractionStatus: "failed",
         extractedItems: [],
         extractionError: message,

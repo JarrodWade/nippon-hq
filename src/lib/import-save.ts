@@ -1,3 +1,5 @@
+import { newId } from "./ids";
+import { audit } from "./document-audit";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { groupPlanChanges, type Actor } from "./changes";
@@ -67,6 +69,8 @@ async function saveItems(
   assigned: Map<number, City>,
   actor: Actor,
   dates: ImportDateContext,
+  runId: string,
+  sources: string[],
 ): Promise<Map<string, CreatedAttachmentTarget[]>> {
   const flights = items.some((item) => item.kind === "flight") ? await listFlights() : [];
   const trains = items.some((item) => item.kind === "train") ? await listTrains() : [];
@@ -80,6 +84,11 @@ async function saveItems(
   };
 
   for (const [index, item] of items.entries()) {
+    const recordSave = async (targetKind: "train" | "flight" | "stay" | "idea", targetId: string, reused = false) => {
+      for (const id of item.sourceDocumentId ? [item.sourceDocumentId] : sources) {
+        await audit(id, reused ? "reused" : "created", { runId, index, targetKind, targetId, items: [item] });
+      }
+    };
     const city = assigned.get(index);
     const url = item.url && /^https?:\/\//i.test(item.url) ? item.url : null;
     const booking = {
@@ -102,6 +111,7 @@ async function saveItems(
       const existing = flights.find((row) => sameFlightBooking(row, input));
       const savedFlight = existing ?? (await createFlight(input, actor)).value;
       if (!existing) flights.push(savedFlight);
+      await recordSave("flight", savedFlight.id, Boolean(existing));
       const code = `${savedFlight.airline} ${savedFlight.flightNumber}`.trim();
       const route = [savedFlight.fromPlace, savedFlight.toPlace].filter(Boolean).join(" to ");
       recordTarget(item.sourceDocumentId, {
@@ -127,9 +137,10 @@ async function saveItems(
         trainNumber: item.trainNumber ?? "",
         car: item.car ?? "",
       });
-      if (!trains.some((existing) => sameTrainBooking(existing, input))) {
-        trains.push((await createTrain(input, actor)).value);
-      }
+      const existing = trains.find((row) => sameTrainBooking(row, input));
+      const savedTrain = existing ?? (await createTrain(input, actor)).value;
+      if (!existing) trains.push(savedTrain);
+      await recordSave("train", savedTrain.id, Boolean(existing));
     } else if (item.kind === "hotel") {
       const created = (
         await createStay(
@@ -147,6 +158,7 @@ async function saveItems(
           actor,
         )
       ).value;
+      await recordSave("stay", created.id);
       recordTarget(item.sourceDocumentId, {
         kind: "stay",
         id: created.id,
@@ -168,6 +180,7 @@ async function saveItems(
           actor,
         )
       ).value;
+      await recordSave("idea", created.id);
       recordTarget(item.sourceDocumentId, {
         kind: "idea",
         id: created.id,
@@ -181,6 +194,8 @@ async function saveItems(
 
 export async function saveImport(input: ImportSave) {
   const { items, approved, documentIds } = input;
+  const runId = newId();
+  const reviewed = new Set<string>();
   const leaveDocumentIds = input.leaveDocumentIds ?? [];
   const deferredDocuments = input.deferredDocuments ?? [];
   const tripId = currentTripId();
@@ -318,7 +333,13 @@ export async function saveImport(input: ImportSave) {
         tripStartDate: currentTrip.startDate,
         tripEndDate: currentTrip.endDate,
       });
-      const targetsByDoc = await saveItems(items, assigned, actor, dates);
+      for (const id of appliedDocIds) {
+        reviewed.add(id);
+        await audit(id, "review_confirmed", {
+          runId, items: items.filter((item) => !item.sourceDocumentId || item.sourceDocumentId === id),
+        });
+      }
+      const targetsByDoc = await saveItems(items, assigned, actor, dates, runId, [...appliedDocIds]);
 
       // 4. Attach and transition ONLY the acted-upon documents.
       const fallbackCategory = categoryForImportItems(items) ?? input.leaveCategory;
@@ -348,6 +369,8 @@ export async function saveImport(input: ImportSave) {
 
       for (const id of skippedDocIds) {
         if (appliedDocIds.has(id)) continue;
+        reviewed.add(id);
+        await audit(id, "skipped", { runId });
         const updated = await updateTripDocument(id, {
           status: "kept",
           extractionStatus: "skipped",
@@ -360,6 +383,8 @@ export async function saveImport(input: ImportSave) {
       for (const [id, note] of deferredById.entries()) {
         const doc = await getTripDocument(id);
         if (!doc || doc.status !== "waiting") continue;
+        reviewed.add(id);
+        await audit(id, "deferred", { runId });
         const warnings = [...(doc.extractionWarnings ?? [])];
         if (note && !warnings.includes(note)) warnings.push(note);
         await saveDocumentExtraction(id, {
@@ -372,7 +397,11 @@ export async function saveImport(input: ImportSave) {
 
       return null;
     });
-    if (prior) return prior;
+    if (prior) {
+      for (const id of documentIds) await audit(id, "replayed", { runId, changeId: prior.changeId });
+      return prior;
+    }
+    for (const id of reviewed) await audit(id, "saved", { runId, changeId });
     await q("insert into import_saves (trip_id, request_hash, change_id) values ($1, $2, $3)", [tripId, hash, changeId]);
     return { changeId };
   });

@@ -1,5 +1,6 @@
 "use client";
 
+import { RenderObservation } from "./RenderObservation";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useId, useMemo, useState } from "react";
 import type { TripFolderDocument } from "@/lib/contract";
@@ -247,6 +248,7 @@ function DocumentEntries({
               doc.extractionStatus === "needs_attention";
             return (
               <li key={doc.id} className="flex items-center gap-2 py-1.5">
+                <RenderObservation surface="folder" id={doc.id} kind={doc.category} />
                 <button
                   type="button"
                   onClick={(e) => {

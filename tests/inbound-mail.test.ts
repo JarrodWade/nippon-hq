@@ -225,6 +225,10 @@ describe("inbound booking mail", () => {
       }),
     );
     expect(assigned.status).toBe(200);
+    const uploads = await db.sql(
+      "select document_id from document_audit where event='uploaded' and trace_id in (select trace_id from document_audit where event='inbound_assigned')",
+    );
+    expect(uploads).toHaveLength(3);
     const after = await bootstrap(new Request("http://local/api/bootstrap", { headers: readHeaders(cookie) }));
     const folder = (await after.json()) as {
       documents: { name: string; kind: string; status: string; body: string; mime: string; imageId: string | null }[];
@@ -302,6 +306,8 @@ describe("inbound booking mail", () => {
       }),
     );
     expect(approved.status).toBe(200);
+    expect(await db.sql("select event from document_audit where trace_id=$1 order by seq", [pending!.id]))
+      .toEqual([{ event: "inbound_approved" }, { event: "uploaded" }]);
     const after = await bootstrap(new Request("http://local/api/bootstrap", { headers: readHeaders(cookie) }));
     const folder = (await after.json()) as {
       documents: { name: string; kind: string; status: string }[];

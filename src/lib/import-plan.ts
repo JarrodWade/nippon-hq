@@ -209,6 +209,7 @@ function demoImport(text: string, cities: City[], dates: ImportDateContext): Imp
 }
 
 export async function previewImport(input: {
+  observeOriginal?: (items: ImportItem[], preparedText: string) => void;
   text: string;
   imageDataUrl?: string | null;
   imageDataUrls?: string[];
@@ -242,8 +243,10 @@ export async function previewImport(input: {
         status: 400,
       });
     }
+    const original = demoImport(prepared.text, cities, dates);
+    input.observeOriginal?.(original, prepared.text);
     return {
-      items: demoImport(prepared.text, cities, dates).map((item) => placeItem(item, cities, members, dates, prepared.text)),
+      items: original.map((item) => placeItem(item, cities, members, dates, prepared.text)),
       demo: true,
       whatsapp: prepared.whatsapp,
       truncated: prepared.truncated,
@@ -370,6 +373,7 @@ export async function previewImport(input: {
   });
   const parsed = resultSchema.safeParse(JSON.parse(result.text || "{\"items\":[]}"));
   if (!parsed.success) throw Object.assign(new Error("Could not read that import"), { status: 502 });
+  input.observeOriginal?.(parsed.data.items, prepared.text);
   return {
     items: parsed.data.items.map((item) => placeItem(item, cities, members, dates, prepared.text)),
     demo: false,

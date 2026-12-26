@@ -1,3 +1,5 @@
+import { auditFileChanges } from "./document-audit";
+import { parseDocuments } from "./documents";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Change, ChangeKind, ChangesResponse, ChangeVia, RestorePreview } from "./contract";
 import { sql, transaction, type Query } from "./db";
@@ -214,6 +216,10 @@ async function save(
       "insert into change_rows (set_id, entity, entity_id, before, after) values ($1, $2, $3, $4::jsonb, $5::jsonb)",
       [setId, row.entity, row.id, row.before === null ? null : JSON.stringify(row.before), JSON.stringify(row.after)],
     );
+    if ("documents" in row.after) {
+      const ids = (state: Row | null) => parseDocuments(state?.documents).map((file) => file.id);
+      await auditFileChanges(row.entity, row.id, setId, ids(row.before), ids(row.after));
+    }
   }
   return setId;
 }

@@ -1,3 +1,4 @@
+import { audit } from "./document-audit";
 import { lookupAirport } from "./airports";
 import type { Member } from "./contract";
 import { addDays, dateText, extractImportDates, tripDateContext } from "./dates";
@@ -361,6 +362,9 @@ async function placeOnTrip(
     const files = await q<InboundFileRow>("select name, mime, bytes from inbound_files where inbound_id = $1", [id]);
     const documentIds: string[] = [];
     await runWithTrip({ tripId, user: member, role: membership.role }, async () => {
+      await audit(null, status === "pending" ? "inbound_approved" : "inbound_assigned", {
+        traceId: id, inboundId: id,
+      });
       const emailDoc = await addTripEmail({
         name: mail.subject,
         text: `Subject: ${mail.subject}\n\n${mail.body}`,

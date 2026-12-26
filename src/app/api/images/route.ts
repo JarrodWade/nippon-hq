@@ -1,3 +1,5 @@
+import { audit } from "@/lib/document-audit";
+import { transaction } from "@/lib/db";
 import { error, json, withTrip } from "@/lib/http";
 import { assertDocument } from "@/lib/photos";
 import { saveImage } from "@/lib/store";
@@ -22,7 +24,11 @@ export async function POST(request: Request) {
       const bytes = Buffer.from(await file.arrayBuffer());
       const mime = assertDocument(bytes);
       const name = file.name?.trim() || (mime === "application/pdf" ? "Document.pdf" : "Photo");
-      const id = await saveImage(mime, bytes, name);
+      const id = await transaction(async () => {
+        const fileId = await saveImage(mime, bytes, name);
+        await audit(null, "uploaded", { traceId: fileId, fileId, source: "file" });
+        return fileId;
+      });
       saved.push({ id, name, mime });
     }
     const first = saved[0]!;

@@ -1,5 +1,6 @@
 "use client";
 
+import { RenderObservation } from "./RenderObservation";
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { Train } from "@/lib/contract";
@@ -96,6 +97,7 @@ export function TrainsView() {
                 key={train.id}
                 className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5"
               >
+                <RenderObservation surface="train" id={train.id} />
                 <button
                   type="button"
                   onClick={() => {

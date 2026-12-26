@@ -42,6 +42,7 @@ it("rolls back the entire review on a late failure, replays a success once and u
   expect(await stays()).toEqual([]);
   expect(await trip()).toEqual(before);
   expect(await sql("select status from trip_documents where id = 'source-10'")).toEqual([{ status: "waiting" }]);
+  expect(await sql("select seq from document_audit where document_id='source-10'")).toEqual([]);
   const flight = { ...hotel, kind: "flight", flightNumber: "NH9876", fromPlace: "HND", toPlace: "CTS" };
   const train = { ...hotel, kind: "train", trainNumber: "9876", fromPlace: "Tokyo", toPlace: "Osaka" };
   const send = () => submit(ids, [hotel, idea, flight, train, flight, train]);
@@ -56,6 +57,13 @@ it("rolls back the entire review on a late failure, replays a success once and u
   expect(await ideas()).toEqual([{ day: 1 }]);
   expect(await sql("select id from flights where flight_number = 'NH9876' and deleted_at is null")).toHaveLength(1);
   expect(await sql("select id from trains where train_number = '9876' and deleted_at is null")).toHaveLength(1);
+  const actions = await sql<{ event: string; target_id: string }>(
+    "select event, target_id from document_audit where document_id='source-10' and target_kind='train' order by seq",
+  );
+  expect(actions.map((row) => row.event)).toEqual(["created", "reused"]);
+  expect(actions[0]!.target_id).toBe(actions[1]!.target_id);
+  expect(await sql("select id from trains where id=$1", [actions[0]!.target_id])).toHaveLength(1);
+  expect(await sql("select seq from document_audit where document_id='source-10' and event='replayed'")).toHaveLength(2);
   expect(await trip()).not.toEqual(before);
   await runWithTrip({ tripId: TEST_TRIP, user: { id: "m-jarrod", name: "Jarrod", photoUrl: null }, role: "owner" },
     () => undoChange(receipt.changeId, "Jarrod"));

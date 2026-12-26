@@ -1,5 +1,6 @@
 "use client";
 
+import { RenderObservation } from "./RenderObservation";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { City, Flight, Idea, IdeaCategory, Stay, Train } from "@/lib/contract";
@@ -189,6 +190,7 @@ function IdeaRow({
   const ticketHref = safeHttpUrl(idea.ticketUrl);
   return (
     <article className="rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)] p-3">
+      <RenderObservation surface="idea" id={idea.id} />
       <button type="button" onClick={onOpen} className="min-h-[44px] w-full text-left">
         <div className="flex items-start justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -1311,6 +1313,9 @@ export function TripView() {
                                         className="absolute left-[3px] top-4 h-2.5 w-2.5 rounded-full ring-2 ring-[var(--surface)]"
                                         style={{ background: nodeColor }}
                                       />
+                                      {item.kind === "train" && <RenderObservation surface="train" id={item.train.id} />}
+                                      {item.kind === "flight" && <RenderObservation surface="flight" id={item.flight.id} />}
+                                      {item.kind === "stay" && <RenderObservation surface="stay" id={item.stay.id} />}
                                       <DayItemRow
                                         item={item}
                                         next={next}
