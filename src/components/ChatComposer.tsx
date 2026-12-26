@@ -14,7 +14,7 @@ type PhotoDraft = {
 };
 
 export function ChatComposer({
-  placeholder = "Ask or log an expense",
+  placeholder = "Ask or update the trip",
   waiting = false,
   onSendStart,
   onAccepted,
@@ -28,7 +28,7 @@ export function ChatComposer({
   onSent?: (messages: ChatMessage[]) => void;
   onSendFailed?: () => void;
 }) {
-  const { requireMember, refresh, refreshExpenses } = useTrip();
+  const { requireMember, refresh } = useTrip();
   const [text, setText] = useState("");
   const [photo, setPhoto] = useState<PhotoDraft | null>(null);
   const [preparingPhoto, setPreparingPhoto] = useState(false);
@@ -120,7 +120,6 @@ export function ChatComposer({
       if (waited.pending) setError("Message sent. Check chat for the reply before sending again.");
       onSent?.(waited.messages);
       void refresh();
-      void refreshExpenses();
     } catch (err) {
       onSendFailed?.();
       setText(trimmed);
@@ -173,7 +172,7 @@ export function ChatComposer({
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={photo.previewUrl}
-            alt="Selected receipt preview"
+            alt="Selected photo preview"
             className="h-12 w-12 shrink-0 rounded-xl object-cover"
           />
           <div className="min-w-0 flex-1">
@@ -208,7 +207,7 @@ export function ChatComposer({
           type="button"
           disabled={busy || preparingPhoto}
           onClick={() => fileInputRef.current?.click()}
-          aria-label="Attach photo or receipt"
+          aria-label="Attach a photo"
           className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] active:scale-95 disabled:opacity-50"
         >
           {preparingPhoto ? (

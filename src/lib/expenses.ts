@@ -51,6 +51,14 @@ export async function getExpense(id: string): Promise<Expense | null> {
   return rows[0] ? mapExpense(rows[0]) : null;
 }
 
+export async function getDraftByRequestId(requestId: string, createdBy: string): Promise<Expense | null> {
+  const rows = await sql<ExpenseRow>(
+    `select ${fields} from expenses where trip_id = $1 and created_by = $2 and draft_request_id = $3`,
+    [currentTripId(), createdBy, requestId],
+  );
+  return rows[0] ? mapExpense(rows[0]) : null;
+}
+
 export async function listExpenses(): Promise<Expense[]> {
   const rows = await sql<ExpenseRow>(
     `select ${fields} from expenses where trip_id = $1 order by created_at desc, id desc`,
@@ -108,10 +116,33 @@ function label(payload: ExpensePayload): string {
   return `${payload.description || "an expense"} (¥${payload.totalJpy.toLocaleString("en-US")})`;
 }
 
-export async function createDraft(payload: ExpensePayload, via: Actor["via"] = "assistant"): Promise<Expense> {
+export async function createDraft(
+  payload: ExpensePayload,
+  via: Actor["via"] = "assistant",
+  meta?: { requestId?: string; createdBy?: string },
+): Promise<Expense> {
+  const tripId = currentTripId();
+  if (meta?.requestId && meta.createdBy) {
+    return transaction(async (q) => {
+      const lockKey = `${tripId}:${meta.createdBy}:${meta.requestId}`;
+      await q("select pg_advisory_xact_lock(27, hashtext($1))", [lockKey]);
+      const existing = await q<ExpenseRow>(
+        `select ${fields} from expenses where trip_id = $1 and created_by = $2 and draft_request_id = $3`,
+        [tripId, meta.createdBy, meta.requestId],
+      );
+      if (existing[0]) return mapExpense(existing[0]);
+      await q(
+        `insert into expenses (id, trip_id, status, payload, draft_request_id, created_by)
+         values ($1, $2, 'draft', $3::jsonb, $4, $5)`,
+        [payload.id, tripId, JSON.stringify(payload), meta.requestId, meta.createdBy],
+      );
+      await logOnly({ name: payload.submittedBy, via }, "expense", `Drafted ${label(payload)}`);
+      return (await getExpense(payload.id))!;
+    });
+  }
   await sql("insert into expenses (id, trip_id, status, payload) values ($1, $2, 'draft', $3::jsonb)", [
     payload.id,
-    currentTripId(),
+    tripId,
     JSON.stringify(payload),
   ]);
   await logOnly({ name: payload.submittedBy, via }, "expense", `Drafted ${label(payload)}`);

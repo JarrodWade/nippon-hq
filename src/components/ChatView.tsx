@@ -1,13 +1,14 @@
 "use client";
 
+import Link from "next/link";
+import { useParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import type { ChatAction, ChatMessage } from "@/lib/contract";
+import type { ChatAction, ChatMessage, Expense } from "@/lib/contract";
 import { apiJson } from "./api";
 import { ChatComposer } from "./ChatComposer";
 import type { ChatApiResult, TripMemoryFact } from "./chat-wait";
 import { DocumentViewer } from "./DocumentViewer";
 import { LazyThumb } from "./LazyThumb";
-import { ExpenseCard } from "./ExpenseCard";
 import { DarumaLoader, WavingNekoIcon, WavingNekoLoader } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
 import { SafeLinkedText } from "./StationBadge";
@@ -41,10 +42,74 @@ function scrollToLatest(behavior: ScrollBehavior) {
   window.scrollTo({ top: document.documentElement.scrollHeight, behavior });
 }
 
-export function ChatView() {
+function legacyChipTone(status?: Expense["status"]): {
+  prefix: string;
+  ringColor: string;
+} {
+  switch (status) {
+    case "draft":
+      return { prefix: "Expense draft", ringColor: "var(--amber-ink)" };
+    case "logged":
+    case "sent":
+    case "sending":
+      return { prefix: "Expense", ringColor: "var(--rail-green)" };
+    case "failed":
+      return { prefix: "Expense issue", ringColor: "var(--danger)" };
+    case "discarded":
+      return { prefix: "Discarded expense", ringColor: "var(--ink-muted)" };
+    default:
+      return { prefix: "Expense", ringColor: "var(--tokyo)" };
+  }
+}
+
+export function LegacyExpenseChip({
+  expenseId,
+  expense,
+  tripId,
+}: {
+  expenseId: string;
+  expense?: Expense;
+  tripId?: string;
+}) {
+  const tone = legacyChipTone(expense?.status);
+  const href = tripId
+    ? `/trips/${encodeURIComponent(tripId)}/expenses#expense-${encodeURIComponent(expenseId)}`
+    : `#expense-${encodeURIComponent(expenseId)}`;
+  const amount =
+    expense && expense.payload.totalJpy > 0
+      ? `¥${Math.trunc(expense.payload.totalJpy).toLocaleString("en-US")}`
+      : null;
+  const title = expense?.payload.description?.trim() || null;
+  const detail = [amount, title].filter(Boolean).join(" ");
+  const summary = detail ? `${tone.prefix} · ${detail}` : `${tone.prefix} · View in Expenses`;
+
+  return (
+    <Link
+      href={href}
+      className="mt-2 inline-flex min-h-[44px] max-w-[92%] items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--ink)] shadow-xs transition hover:border-[var(--border-strong)] active:scale-[0.98]"
+    >
+      <span
+        aria-hidden="true"
+        className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--surface-elevated)] text-[8px] font-extrabold leading-none tracking-tight"
+        style={{ border: `2px solid ${tone.ringColor}`, color: tone.ringColor }}
+      >
+        EX
+      </span>
+      <span className="min-w-0 truncate tabular-nums">{summary}</span>
+      <span className="shrink-0 whitespace-nowrap font-bold text-[var(--tokyo)]">Expenses →</span>
+    </Link>
+  );
+}
+
+export function ChatView({
+  initialMessages,
+}: {
+  initialMessages?: ChatMessage[];
+}) {
   const { bootstrap, expenses, refresh, showToast, undoChange } = useTrip();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { tripId } = useParams<{ tripId: string }>();
+  const [messages, setMessages] = useState<ChatMessage[]>(() => initialMessages ?? []);
+  const [loading, setLoading] = useState(!initialMessages);
   const [error, setError] = useState<string | null>(null);
   const [doneActions, setDoneActions] = useState<Record<string, string>>({});
   const [photoPreview, setPhotoPreview] = useState<{ url: string; opener: HTMLElement } | null>(null);
@@ -243,7 +308,7 @@ export function ChatView() {
       <main className="chat-content flex flex-1 flex-col safe-x pt-3">
         {bootstrap?.status.llm === "demo" ? (
           <p className="mb-2 truncate text-xs text-[var(--ink-muted)]">
-            <span className="font-bold text-[var(--ink)]">Demo assistant</span> · Ask about the trip or draft an expense.
+            <span className="font-bold text-[var(--ink)]">Demo assistant</span> · Ask about the trip or update the plan.
           </p>
         ) : null}
 
@@ -296,7 +361,7 @@ export function ChatView() {
             <WavingNekoIcon size={46} />
             <p className="mt-2.5 text-base font-bold text-[var(--ink)]">Start a conversation</p>
             <p className="mt-1 text-sm text-[var(--ink-muted)]">
-              Ask about a city, add a stop, or drop a receipt.
+              Ask about a city, translate a menu, or update the plan.
             </p>
           </div>
         ) : (
@@ -347,7 +412,7 @@ export function ChatView() {
                       >
                         <LazyThumb
                           src={msg.imageUrl}
-                          alt="Uploaded receipt or trip photo"
+                          alt="Uploaded trip photo"
                           width={260}
                           height={195}
                         />
@@ -383,9 +448,11 @@ export function ChatView() {
                   </div>
 
                   {msg.expenseId ? (
-                    <div className="mt-2 w-full">
-                      <ExpenseCard expense={linkedExpense} expenseId={msg.expenseId} />
-                    </div>
+                    <LegacyExpenseChip
+                      expenseId={msg.expenseId}
+                      expense={linkedExpense}
+                      tripId={tripId}
+                    />
                   ) : null}
                 </div>
               );

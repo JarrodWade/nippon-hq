@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import type { ExpenseStatus } from "@/lib/contract";
 import { trackerTripUrl } from "@/lib/tracker-copy";
 import { apiJson } from "./api";
-import { sendChatTurn } from "./chat-wait";
+import { submitExpenseDraft } from "./expense-draft";
 import { ExpenseCard } from "./ExpenseCard";
 import { ExpenseSummaryCard, type ExpenseSummaryFilter } from "./ExpenseSummaryCard";
 import { isExpenseSummary, type ExpenseSummary, type ExpenseSummaryResponse } from "./expense-summary";
@@ -39,7 +39,7 @@ function matchesFilter(status: ExpenseStatus, filter: FilterKey): boolean {
 }
 
 function ExpenseEntry({ onDraft }: { onDraft: () => void }) {
-  const { requireMember, refresh, refreshExpenses, showToast } = useTrip();
+  const { requireMember, refreshExpenses, upsertExpenseLocal, showToast } = useTrip();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [preparing, setPreparing] = useState(false);
@@ -65,25 +65,18 @@ function ExpenseEntry({ onDraft }: { onDraft: () => void }) {
       form.append("timeZone", Intl.DateTimeFormat().resolvedOptions().timeZone);
       const id = retry?.text === trimmed && retry.photo === photo ? retry.id : crypto.randomUUID();
       setRetry({ id, text: trimmed, photo });
-      const res = await sendChatTurn(form, id);
+      const res = await submitExpenseDraft(form, id);
       setRetry(null);
       setText("");
+      upsertExpenseLocal(res.expense);
       await refreshExpenses();
-      void refresh();
-      const failure = res.messages.find((message) => message.replyFailure)?.replyFailure;
-      if (failure) setError(failure);
-      const draftId = [...res.messages].reverse().find((m) => m.expenseId)?.expenseId;
-      if (draftId) {
-        onDraft();
-        showToast("Draft ready for review in Nippon HQ.");
-        window.setTimeout(() => {
-          document.getElementById(`expense-${draftId}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        }, 80);
-      } else if (!failure) {
-        showToast("Note sent to chat.");
-      }
+      onDraft();
+      showToast(res.notice ?? "Draft ready for review in Nippon HQ.");
+      window.setTimeout(() => {
+        document.getElementById(`expense-${res.expense.id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }, 80);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not send.");
+      setError(err instanceof Error ? err.message : "Could not draft that expense.");
     } finally {
       setSending(false);
     }
@@ -93,15 +86,18 @@ function ExpenseEntry({ onDraft }: { onDraft: () => void }) {
     if (!file) return;
     setPreparing(true);
     setError(null);
+    let prepared: File;
     try {
-      const prepared = await prepareReceiptPhoto(file);
-      await send(prepared);
+      prepared = await prepareReceiptPhoto(file);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not read that photo.");
-    } finally {
       setPreparing(false);
       if (fileRef.current) fileRef.current.value = "";
+      return;
     }
+    setPreparing(false);
+    if (fileRef.current) fileRef.current.value = "";
+    await send(prepared);
   };
 
   return (
@@ -182,6 +178,18 @@ export function ExpensesView({
   const [liveSummary, setLiveSummary] = useState<ExpenseSummary | null>(null);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(!summaryOverride);
+  const scrolledHashRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (expenses.length === 0) return;
+    const hash = window.location.hash;
+    if (!hash.startsWith("#expense-") || scrolledHashRef.current === hash) return;
+    const target = document.getElementById(hash.slice(1));
+    if (target) {
+      scrolledHashRef.current = hash;
+      target.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [expenses]);
 
   const loadSummary = useCallback(async () => {
     if (summaryOverride) return;
