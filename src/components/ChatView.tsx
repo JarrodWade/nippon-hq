@@ -123,9 +123,13 @@ export function ChatView({
   const [awaitingReply, setAwaitingReply] = useState(false);
   const [memory, setMemory] = useState<TripMemoryFact[]>([]);
   const [hasArchive, setHasArchive] = useState(false);
+  const [archiveVisible, setArchiveVisible] = useState(false);
+  const [archiveLoading, setArchiveLoading] = useState(false);
   const [archiveMessages, setArchiveMessages] = useState<ChatMessage[]>([]);
   const [allTrips, setAllTrips] = useState<TripCardSummary[]>([]);
   const [tripSwitcherOpen, setTripSwitcherOpen] = useState(false);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [clearingChat, setClearingChat] = useState(false);
   const lastIdRef = useRef<string | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
   const switcherRef = useRef<HTMLDivElement | null>(null);
@@ -345,7 +349,8 @@ export function ChatView({
   const expenseById = new Map(expenses.map((e) => [e.id, e]));
   const me = bootstrap?.me;
   const currentTrip = bootstrap?.trip ?? null;
-  const visibleMessages = mergeMessages(archiveMessages, messages);
+  const visibleMessages = archiveVisible ? mergeMessages(archiveMessages, messages) : messages;
+  const canClearChat = messages.some((m) => !m.id.startsWith(LOCAL_MESSAGE_PREFIX));
   const tripDateText = (trip: { startDate?: string | null; endDate?: string | null; month?: number | null }) => {
     if (trip.startDate) {
       const formatted = formatDateRange(trip.startDate, trip.endDate ?? trip.startDate);
@@ -359,12 +364,50 @@ export function ChatView({
   const currentTripDate = currentTrip ? tripDateText(currentTrip) : null;
   const canSwitchTrips = orderedTrips.length > 1;
 
-  useEffect(() => {
-    if (!hasArchive) return;
-    void apiJson<ChatApiResult>("/api/messages?archive=1")
-      .then((res) => setArchiveMessages(res.messages))
-      .catch(() => undefined);
-  }, [hasArchive]);
+  const toggleArchive = async () => {
+    if (archiveVisible) {
+      setArchiveVisible(false);
+      return;
+    }
+    if (archiveMessages.length === 0) {
+      setArchiveLoading(true);
+      try {
+        const res = await apiJson<ChatApiResult>("/api/messages?archive=1");
+        setArchiveMessages(res.messages);
+        setArchiveVisible(true);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Could not load earlier group archive.", {
+          tone: "error",
+        });
+      } finally {
+        setArchiveLoading(false);
+      }
+      return;
+    }
+    setArchiveVisible(true);
+  };
+
+  const handleClearChat = async () => {
+    if (clearingChat) return;
+    setClearingChat(true);
+    try {
+      await apiJson<ChatApiResult>("/api/messages", { method: "DELETE" });
+      setMessages([]);
+      setArchiveMessages([]);
+      setArchiveVisible(false);
+      lastIdRef.current = null;
+      localSendRef.current = false;
+      setWaiting(false);
+      setClearConfirmOpen(false);
+      showToast("Chat cleared");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not clear chat.", {
+        tone: "error",
+      });
+    } finally {
+      setClearingChat(false);
+    }
+  };
 
   return (
     <div
@@ -375,10 +418,14 @@ export function ChatView({
         "--chat-keyboard-offset": `${keyboardOffset}px`,
       } as CSSProperties}
     >
-      <main className="chat-content flex flex-1 flex-col safe-x pt-3">
-        {currentTrip ? (
-          <div ref={switcherRef} className="relative mb-3">
-            <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5">
+      {currentTrip ? (
+        <div
+          ref={switcherRef}
+          className="sticky z-30 border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-md"
+          style={{ top: "calc(var(--app-header-h) + var(--app-toast-h))" }}
+        >
+          <div className="relative mx-auto max-w-lg safe-x py-2">
+            <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
               <div className="flex min-w-0 items-center gap-2.5">
                 <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--tokyo)]/12 text-[var(--tokyo)]">
                   <ChatIcon className="h-4 w-4" />
@@ -394,36 +441,98 @@ export function ChatView({
                   ) : null}
                 </div>
               </div>
-              {canSwitchTrips ? (
+              <div className="flex shrink-0 items-center gap-1.5">
+                {canSwitchTrips ? (
+                  <button
+                    type="button"
+                    aria-expanded={tripSwitcherOpen}
+                    aria-haspopup="menu"
+                    onClick={() => {
+                      setClearConfirmOpen(false);
+                      setTripSwitcherOpen((prev) => !prev);
+                    }}
+                    className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-3 text-xs font-semibold text-[var(--ink)] transition active:scale-95"
+                  >
+                    <span>Switch</span>
+                    <svg
+                      viewBox="0 0 24 24"
+                      className={`h-3.5 w-3.5 text-[var(--ink-muted)] transition-transform ${tripSwitcherOpen ? "rotate-180" : ""}`}
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="m6 9 6 6 6-6" />
+                    </svg>
+                  </button>
+                ) : null}
                 <button
                   type="button"
-                  aria-expanded={tripSwitcherOpen}
-                  aria-haspopup="menu"
-                  onClick={() => setTripSwitcherOpen((prev) => !prev)}
-                  className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-3 text-xs font-semibold text-[var(--ink)] transition active:scale-95"
+                  disabled={clearingChat || !canClearChat}
+                  aria-label="Clear my chat"
+                  aria-expanded={clearConfirmOpen}
+                  title="Clear my chat"
+                  onClick={() => {
+                    setTripSwitcherOpen(false);
+                    setClearConfirmOpen((prev) => !prev);
+                  }}
+                  className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--ink-muted)] transition hover:text-[var(--danger)] active:scale-95 disabled:opacity-40"
                 >
-                  <span>Switch</span>
                   <svg
                     viewBox="0 0 24 24"
-                    className={`h-3.5 w-3.5 text-[var(--ink-muted)] transition-transform ${tripSwitcherOpen ? "rotate-180" : ""}`}
+                    className="h-4 w-4"
                     fill="none"
                     stroke="currentColor"
-                    strokeWidth="2.4"
+                    strokeWidth="2"
                     strokeLinecap="round"
                     strokeLinejoin="round"
                     aria-hidden="true"
                   >
-                    <path d="m6 9 6 6 6-6" />
+                    <path d="M3 6h18" />
+                    <path d="M8 6V4h8v2" />
+                    <path d="M19 6l-1 14H6L5 6" />
                   </svg>
                 </button>
-              ) : null}
+              </div>
             </div>
+
+            {clearConfirmOpen ? (
+              <div
+                role="alertdialog"
+                aria-label="Clear my chat"
+                className="sheet-panel mt-2 rounded-2xl border border-[var(--danger)]/35 bg-[var(--surface)] p-3.5 shadow-lg"
+              >
+                <p className="text-xs leading-relaxed text-[var(--ink)]">
+                  Clear your <strong>{currentTrip.name}</strong> chat? Only your messages are deleted — other trip members keep theirs, and your itinerary stays intact.
+                </p>
+                <div className="mt-3 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={clearingChat}
+                    onClick={() => setClearConfirmOpen(false)}
+                    className="min-h-[38px] rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] px-3.5 text-xs font-semibold text-[var(--ink)] active:scale-95 disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={clearingChat}
+                    onClick={() => void handleClearChat()}
+                    className="min-h-[38px] rounded-xl bg-[var(--danger)] px-3.5 text-xs font-bold text-white active:scale-95 disabled:opacity-50"
+                  >
+                    {clearingChat ? "Clearing…" : "Clear chat"}
+                  </button>
+                </div>
+              </div>
+            ) : null}
 
             {canSwitchTrips && tripSwitcherOpen ? (
               <div
                 role="menu"
                 aria-label="Switch trip chat"
-                className="sheet-panel absolute inset-x-0 top-full z-30 mt-1.5 overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] shadow-xl"
+                className="sheet-panel absolute inset-x-4 top-full z-40 mt-1.5 overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] shadow-xl"
               >
                 <div className="divide-y divide-[var(--border)]">
                   {orderedTrips.map((item) => {
@@ -476,7 +585,10 @@ export function ChatView({
               </div>
             ) : null}
           </div>
-        ) : null}
+        </div>
+      ) : null}
+
+      <main className="chat-content flex flex-1 flex-col safe-x pt-3">
 
         {bootstrap?.status.llm === "demo" ? (
           <p className="mb-2 truncate text-xs text-[var(--ink-muted)]">
@@ -496,6 +608,23 @@ export function ChatView({
               ))}
             </ul>
           </section>
+        ) : null}
+
+        {hasArchive ? (
+          <div className="mb-3 flex justify-center">
+            <button
+              type="button"
+              disabled={archiveLoading}
+              onClick={() => void toggleArchive()}
+              className="min-h-[36px] rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-xs font-semibold text-[var(--ink-muted)] transition hover:text-[var(--ink)] active:scale-95 disabled:opacity-50"
+            >
+              {archiveLoading
+                ? "Loading archive…"
+                : archiveVisible
+                  ? "Hide earlier group archive"
+                  : "Show earlier group archive"}
+            </button>
+          </div>
         ) : null}
 
         {loading && messages.length === 0 ? (

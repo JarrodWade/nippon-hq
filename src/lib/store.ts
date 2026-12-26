@@ -165,6 +165,15 @@ export async function hasArchiveMessages(): Promise<boolean> {
   return Number(rows[0]?.n ?? 0) > 0;
 }
 
+/** Delete only the current user's private messages for the active trip. */
+export async function clearPrivateChat(): Promise<number> {
+  const rows = await sql<{ id: string }>(
+    "delete from chat_messages where trip_id = $1 and thread_user_id = $2 returning id",
+    [currentTripId(), currentUser().id],
+  );
+  return rows.length;
+}
+
 export async function latestMessage(): Promise<ChatMessage | null> {
   await ensureWelcome();
   const rows = await sql<MessageRow>(
