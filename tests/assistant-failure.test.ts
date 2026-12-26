@@ -10,7 +10,7 @@ describe("assistant failure after a tool", () => {
     process.env.PGLITE_MEMORY = "1";
   });
 
-  it("keeps Undo and the draft link when xAI fails after a tool", async () => {
+  it("keeps Undo when xAI fails after an itinerary tool", async () => {
     const stub = await listen((_req, res, body) => {
       if (body.includes("function_call_output")) {
         json(res, 500, { error: "nope" });
@@ -26,11 +26,6 @@ describe("assistant failure after a tool", () => {
             title: "Night walk",
             category: "sites",
           }),
-          functionCall("call-2", "create_expense_draft", {
-            description: "Ramen",
-            totalJpy: 9600,
-            participants: ["Jarrod", "Joel", "Robby"],
-          }),
         ]),
       );
     });
@@ -39,7 +34,7 @@ describe("assistant failure after a tool", () => {
 
     const cookie = await openTestSession("Jarrod");
     const form = new FormData();
-    form.set("text", "Add a walk and draft ramen");
+    form.set("text", "Add a night walk to Sapporo");
     const response = await messages(
       new Request("http://local/api/messages", {
         method: "POST",
@@ -50,7 +45,7 @@ describe("assistant failure after a tool", () => {
     expect(response.status).toBe(200);
     const assistant = (await response.json()).messages[1];
     expect(assistant.text).toContain("couldn't reach Grok");
-    expect(assistant.expenseId).toBeTruthy();
+    expect(assistant.expenseId).toBeNull();
     expect(assistant.actions.some((a: { kind: string }) => a.kind === "undo-change")).toBe(true);
 
     await closeServer(stub.server);

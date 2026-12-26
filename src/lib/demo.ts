@@ -1,8 +1,6 @@
 import type { ChatAction, City, Idea } from "./contract";
 import { cityLabel, findCity, mentionedCity, noSuchCity } from "./city-match";
-import { parseNoteDate } from "./dates";
 import { parseExpenseNote } from "./note";
-import { buildPayload, createDraft } from "./expenses";
 import { createIdea, deleteIdea, listCities, listIdeas, listStays } from "./plan";
 import { knownWeather } from "./weather/summary";
 
@@ -50,45 +48,25 @@ export async function demoReply(input: {
 }): Promise<DemoResult> {
   const text = input.text.trim();
   const lower = text.toLowerCase();
-  const noteDate = parseNoteDate(text);
   const cities = await listCities();
 
-  if (input.hasPhoto) {
-    const payload = await buildPayload({
-      description: text || "Receipt",
-      paidBy: input.me,
-      participants: [input.me],
-      totalJpy: 0,
-      notes: text,
-      submittedBy: input.me,
-      date: noteDate ?? undefined,
-      timeZone: input.timeZone,
-    });
-    const draft = await createDraft(payload);
+  const looksLikeExpenseRequest =
+    Boolean(parseExpenseNote(text, input.me, input.members)) ||
+    /\b(log|draft|split|record|add)\b.*\b(expense|receipt|bill|tab)\b/i.test(text) ||
+    /\b(expense|receipt)\b.*\b(log|draft|split|record|add)\b/i.test(text);
+
+  if (looksLikeExpenseRequest) {
     return {
-      text: "I kept the photo, but demo mode cannot read receipts. Fill in the draft from the photo.",
-      expenseId: draft.id,
+      text: "Use the Expenses tab to log expenses or upload receipt photos—drafts are created there so Chat stays conversational.",
+      expenseId: null,
       actions: [],
     };
   }
 
-  const note = parseExpenseNote(text, input.me, input.members);
-  if (note) {
-    const payload = await buildPayload({
-      description: note.description,
-      paidBy: note.paidBy,
-      participants: note.participants,
-      totalJpy: note.totalJpy,
-      notes: text,
-      submittedBy: input.me,
-      date: noteDate ?? undefined,
-      timeZone: input.timeZone,
-    });
-    const draft = await createDraft(payload);
-    const who = note.participants.join(", ");
+  if (input.hasPhoto) {
     return {
-      text: `Draft for ${note.description}: ¥${note.totalJpy.toLocaleString("en-US")} paid by ${note.paidBy}, split between ${who}. Confirm when it looks right.`,
-      expenseId: draft.id,
+      text: "Demo mode cannot read photos yet. For receipts and expenses, upload them in the Expenses tab.",
+      expenseId: null,
       actions: [],
     };
   }
@@ -174,7 +152,7 @@ export async function demoReply(input: {
   }
 
   return {
-    text: "Demo mode is on. I can say what's planned in a city, add or remove an activity, check the weather, or draft an expense from a note like “I covered ¥9,600 for ramen for me, Joel, and Robby”.",
+    text: "Demo mode is on. I can say what's planned in a city, add or remove an activity, or check the weather. To log an expense or receipt, use the Expenses tab.",
     expenseId: null,
     actions: [],
   };
