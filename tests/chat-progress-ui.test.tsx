@@ -33,6 +33,8 @@ const sampleBootstrap: Bootstrap = {
   status: { tracker: "live", llm: "live", google: "off", legacyTrackerToken: false },
 };
 
+let activeBootstrap: Bootstrap = sampleBootstrap;
+
 const sampleMessages: ChatMessage[] = [
   {
     id: "msg-1",
@@ -68,7 +70,7 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("../src/components/TripProvider", () => ({
   useTrip: () => ({
-    bootstrap: sampleBootstrap,
+    bootstrap: activeBootstrap,
     expenses: [
       {
         id: "exp-1",
@@ -107,6 +109,7 @@ vi.mock("../src/components/TripProvider", () => ({
 import { ChatView } from "../src/components/ChatView";
 
 afterEach(() => {
+  activeBootstrap = sampleBootstrap;
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -265,5 +268,39 @@ describe("ChatView pending progress rendering", () => {
     expect(html).not.toContain("Thinking…");
     expect(html).not.toContain("Checking weather");
     expect(html).not.toContain("Trip updated");
+  });
+
+  it("renders the Sharaku bot avatar on assistant messages and Thinking bubble, and shows Archived badge for past trips", () => {
+    const activeHtml = renderToStaticMarkup(
+      React.createElement(ChatView, {
+        initialMessages: sampleMessages,
+        initialPending: true,
+        initialProgress: null,
+      }),
+    );
+
+    const avatarMatches = activeHtml.match(/\/images\/yooo-avatar\.jpg/g) ?? [];
+    // Header (1) + assistant message (1) + Thinking bubble (1)
+    expect(avatarMatches.length).toBeGreaterThanOrEqual(3);
+    expect(activeHtml).not.toContain(">Archived<");
+
+    activeBootstrap = {
+      ...sampleBootstrap,
+      trip: {
+        ...sampleBootstrap.trip,
+        name: "Autumn Kyoto",
+        startDate: "2025-10-01",
+        endDate: "2025-10-12",
+      },
+    };
+    const pastHtml = renderToStaticMarkup(
+      React.createElement(ChatView, {
+        initialMessages: sampleMessages,
+        initialPending: false,
+      }),
+    );
+    expect(pastHtml).toContain("Autumn Kyoto chat");
+    expect(pastHtml).toContain(">Archived<");
+    expect(pastHtml).toContain("Ask about this archived trip");
   });
 });
