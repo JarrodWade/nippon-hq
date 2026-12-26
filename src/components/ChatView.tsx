@@ -150,13 +150,20 @@ export function ChatView() {
     setAwaitingReply(pending);
   }, []);
 
+  useEffect(() => {
+    if (!awaitingReply) return;
+    // A disconnected tab may never see the server expire the turn.
+    const timer = setTimeout(() => setWaiting(false), 180_000);
+    return () => clearTimeout(timer);
+  }, [awaitingReply, setWaiting]);
+
   const applyMessages = useCallback((incoming: ChatMessage[], incremental: boolean, pending?: boolean) => {
     setMessages((prev) => {
-      const incomingHasUser = incoming.some((message) => message.role === "user");
+      const accepted = new Set(incoming.filter((m) => m.role === "user").map((m) => m.requestId));
       const kept = incremental
-        ? prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX) || !incomingHasUser)
-        : [];
-      const next = incremental ? mergeMessages(kept, incoming) : incoming;
+        ? prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX) || !accepted.has(message.requestId))
+        : prev.filter((message) => message.id.startsWith(LOCAL_MESSAGE_PREFIX) && !accepted.has(message.requestId));
+      const next = mergeMessages(kept, incoming);
       const lastReal = [...next].reverse().find((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX));
       lastIdRef.current = lastReal?.id ?? null;
       return next;
@@ -401,6 +408,7 @@ export function ChatView() {
                       </p>
                     ) : null}
 
+                    {msg.replyFailure ? <p role="alert" className="mt-2 text-sm">{msg.replyFailure}</p> : null}
                     {msg.actions.length > 0 ? (
                       <div className="mt-2.5 flex flex-wrap gap-2">
                         {msg.actions.map((action) => {
@@ -457,7 +465,8 @@ export function ChatView() {
           waiting={awaitingReply}
           onSendStart={(draft) => {
             const local: ChatMessage = {
-              id: `${LOCAL_MESSAGE_PREFIX}${Date.now()}`,
+              id: `${LOCAL_MESSAGE_PREFIX}${draft.requestId}`,
+              requestId: draft.requestId,
               author: me ? { id: me.id, name: me.name, photoUrl: me.photoUrl } : null,
               role: "user",
               text: draft.text,

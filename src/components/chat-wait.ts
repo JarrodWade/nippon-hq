@@ -21,7 +21,7 @@ const REPLY_POLL_MS = 1000;
 
 export function isTransientChatFailure(err: unknown): boolean {
   if (err instanceof ApiClientError) {
-    return err.status === 408 || err.status === 502 || err.status === 503 || err.status === 504;
+    return err.status === 408 || err.status >= 500;
   }
   const message = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
   return (
@@ -36,21 +36,52 @@ export function isTransientChatFailure(err: unknown): boolean {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
-    window.setTimeout(resolve, ms);
+    setTimeout(resolve, ms);
   });
 }
 
-/** Poll until the assistant reply is stored, even if the original POST dropped. */
-export async function waitForChatReply(afterId: string | null): Promise<ChatApiResult> {
-  const deadline = Date.now() + REPLY_WAIT_MS;
-  let last: ChatApiResult = { messages: [], pending: true };
-  while (Date.now() < deadline) {
-    const query = afterId ? `?after=${encodeURIComponent(afterId)}` : "";
-    last = await apiJson<ChatApiResult>(`/api/messages${query}`);
-    if (!last.pending) return last;
-    await sleep(REPLY_POLL_MS);
+/** An uncertain POST may already have run tools. Only this request's stored
+ * user message acknowledges it. After that, read failures never restore a draft. */
+export async function sendChatTurn(
+  form: FormData,
+  requestId: string,
+  onAccepted?: (messages: ChatMessage[]) => void,
+): Promise<ChatApiResult> {
+  form.set("requestId", requestId);
+  const matching = (result: ChatApiResult) => {
+    const messages = result.messages.filter((message) => message.requestId === requestId);
+    return messages.some((message) => message.role === "user") ? { ...result, messages } : null;
+  };
+  let accepted: ChatApiResult | null = null;
+  try {
+    accepted = matching(await apiJson<ChatApiResult>("/api/messages", {
+      method: "POST", body: form, signal: AbortSignal.timeout(30_000),
+    }));
+  } catch (err) {
+    if (err instanceof ApiClientError && !isTransientChatFailure(err)) throw err;
   }
-  return last;
+
+  const deadline = Date.now() + REPLY_WAIT_MS;
+  const url = `/api/messages?requestId=${encodeURIComponent(requestId)}`;
+  if (!accepted) {
+    try {
+      accepted = matching(await apiJson<ChatApiResult>(url, { signal: AbortSignal.timeout(10_000) }));
+    } catch {
+      // Preserve the draft and its ID for an idempotent retry.
+    }
+    if (!accepted) throw new Error("Delivery unconfirmed. Retry this message to check or send it.");
+  }
+  onAccepted?.(accepted.messages);
+  while (accepted.pending && Date.now() < deadline) {
+    await sleep(REPLY_POLL_MS);
+    try {
+      const result = await apiJson<ChatApiResult>(url, { signal: AbortSignal.timeout(10_000) });
+      accepted = matching(result) ?? accepted;
+    } catch {
+      // Keep the acknowledgement across temporary polling failures.
+    }
+  }
+  return accepted;
 }
 
 export async function readChatMessages(afterId: string | null): Promise<ChatApiResult> {

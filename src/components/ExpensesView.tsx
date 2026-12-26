@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ExpenseStatus } from "@/lib/contract";
 import { apiJson } from "./api";
-import { isTransientChatFailure, waitForChatReply, type ChatApiResult } from "./chat-wait";
+import { sendChatTurn } from "./chat-wait";
 import { ExpenseCard } from "./ExpenseCard";
 import { ExpenseSummaryCard, type ExpenseSummaryFilter } from "./ExpenseSummaryCard";
 import { isExpenseSummary, type ExpenseSummary, type ExpenseSummaryResponse } from "./expense-summary";
@@ -42,6 +42,7 @@ function ExpenseEntry({ onDraft }: { onDraft: () => void }) {
   const [sending, setSending] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState<{ id: string; text: string; photo?: File | null } | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const send = async (photo?: File | null) => {
@@ -60,23 +61,15 @@ function ExpenseEntry({ onDraft }: { onDraft: () => void }) {
       if (trimmed) form.append("text", trimmed);
       if (photo) form.append("image", photo, photo.name);
       form.append("timeZone", Intl.DateTimeFormat().resolvedOptions().timeZone);
-      let res: ChatApiResult;
-      try {
-        res = await apiJson<ChatApiResult>("/api/messages", {
-          method: "POST",
-          body: form,
-        });
-      } catch (err) {
-        if (!isTransientChatFailure(err)) throw err;
-        res = { messages: [], pending: true };
-      }
-      if (res.pending || !res.messages.some((message) => message.role === "assistant")) {
-        const acceptedId = res.messages[0]?.id ?? null;
-        res = await waitForChatReply(acceptedId);
-      }
+      const id = retry?.text === trimmed && retry.photo === photo ? retry.id : crypto.randomUUID();
+      setRetry({ id, text: trimmed, photo });
+      const res = await sendChatTurn(form, id);
+      setRetry(null);
       setText("");
       await refreshExpenses();
       void refresh();
+      const failure = res.messages.find((message) => message.replyFailure)?.replyFailure;
+      if (failure) setError(failure);
       const draftId = [...res.messages].reverse().find((m) => m.expenseId)?.expenseId;
       if (draftId) {
         onDraft();
@@ -84,7 +77,7 @@ function ExpenseEntry({ onDraft }: { onDraft: () => void }) {
         window.setTimeout(() => {
           document.getElementById(`expense-${draftId}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
         }, 80);
-      } else {
+      } else if (!failure) {
         showToast("Note sent to chat.");
       }
     } catch (err) {
@@ -163,6 +156,10 @@ function ExpenseEntry({ onDraft }: { onDraft: () => void }) {
       {error ? (
         <p role="alert" className="mt-2 px-2 pb-1 text-xs text-[var(--danger)]">
           {error}
+          {retry?.photo && retry.text === text.trim() ? (
+            <button type="button" disabled={sending || preparing} onClick={() => void send(retry?.photo)}
+              className="ml-2 underline">Retry receipt</button>
+          ) : null}
         </p>
       ) : null}
     </form>

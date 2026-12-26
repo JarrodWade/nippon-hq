@@ -205,6 +205,9 @@ export const chatActionSchema = z.object({
 export type ChatAction = z.infer<typeof chatActionSchema>;
 
 export const chatMessageSchema = z.object({
+  requestId: z.string().optional(),
+  turnStatus: z.enum(["pending", "completed", "failed"]).optional(),
+  replyFailure: z.string().optional(),
   id: z.string(),
   author: memberSchema.nullable(),
   role: z.enum(["user", "assistant"]),

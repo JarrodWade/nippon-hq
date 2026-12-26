@@ -20,7 +20,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
         "content-type": image.mime,
         "content-disposition": `inline; filename="${asciiFilename}"; filename*=UTF-8''${utf8Filename}`,
         "x-content-type-options": "nosniff",
-        "cache-control": "private, max-age=3600",
+        "cache-control": "private, no-store",
       },
     });
   });
