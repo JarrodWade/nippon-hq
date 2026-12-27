@@ -24,7 +24,7 @@ import { MemberAvatar } from "./MemberAvatar";
 import { ImportSheet } from "./ImportSheet";
 import { DarumaIcon, ShinkansenProgressBar } from "./icons/JapanUIElements";
 import { ModalSheet, SafeLinkedText } from "./StationBadge";
-import { BedIcon, PinIcon, FlightIcon, PlusIcon, TrainIcon } from "./TripIcons";
+import { BedIcon, PinIcon, FlightIcon, FolderIcon, PlusIcon, TrainIcon } from "./TripIcons";
 import { StayEditor, type StayEditorState } from "./StayEditor";
 import type { VisitJapanPassSummary } from "@/lib/visit-japan-prep";
 import { PendingMailSheet, type PendingMailTripChoice } from "./PendingMailSheet";
@@ -353,6 +353,18 @@ export function TripView() {
         onClose={() => setAddChoiceOpen(false)}
       >
         <div className="grid gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (!requireMember()) return;
+              setAddChoiceOpen(false);
+              setReviewOpen(true);
+            }}
+            className="flex min-h-12 items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-sm font-semibold"
+          >
+            <FolderIcon className="size-4" />
+            {waitingDocuments.length ? "Review documents" : "Import bookings"}
+          </button>
           <button
             type="button"
             onClick={() => {

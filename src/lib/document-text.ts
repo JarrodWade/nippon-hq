@@ -142,3 +142,11 @@ export function prepareBookingDocumentText(raw: string, maxChars = BOOKING_TEXT_
     truncated: true,
   };
 }
+
+/** Minimize contact and ID details on the model copy only. */
+export function modelBookingText(text: string) {
+  return text
+    .replace(/^(?:from|to|cc|bcc|reply-to|sent|message-id):[^\n]*@[^\n]*$/gim, "")
+    .replace(/^[^\n]{0,20}\b(?:passport|credit card|phone|mobile|billing address|membership ID)\b\s*(?:number|no\.?)?\s*[:#：].*$/gim, "")
+    .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, "[email]");
+}

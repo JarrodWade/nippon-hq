@@ -24,17 +24,20 @@ describe("import photos", () => {
     );
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
-      items: { kind: string }[];
+      items: { kind: string; sourceDocumentId: string }[];
       demo: boolean;
-      documents: { name: string; status: string }[];
+      documents: { id: string; kind: string; name: string; status: string }[];
     };
     expect(body.demo).toBe(true);
     expect(body.items.map((item) => item.kind)).toEqual(["hotel", "flight"]);
-    expect(body.documents).toHaveLength(4);
+    expect(body.documents.filter(doc => doc.kind === "file")).toHaveLength(4);
+    const pasted = body.documents.find(doc => doc.kind === "email");
+    expect(pasted).toBeDefined();
+    expect(body.items.map(i => i.sourceDocumentId)).toEqual([pasted!.id, pasted!.id]);
     const trail = await sql<{ trace_id: string; event: string }>("select * from document_audit order by seq");
     expect(new Set(trail.map((row) => row.trace_id)).size).toBe(1);
     expect(trail.map((row) => row.event)).toEqual([
-      "preview_started", "classified", "selected", ...Array(4).fill("uploaded"), ...Array(4).fill("review_offered"),
+      "preview_started", "classified", "selected", ...Array(5).fill("uploaded"), ...Array(5).fill("review_offered"),
     ]);
     expect(JSON.stringify(trail)).not.toMatch(/Hyatt|booking-|jpg|HND|base64/);
     expect(body.documents.every((doc) => doc.status === "kept")).toBe(true);

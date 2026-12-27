@@ -83,20 +83,18 @@ export function formatTrainLeg(train: Pick<Train, "origin" | "destination" | "de
   return [route, times, seat].filter(Boolean).join(" · ");
 }
 
-export function sameTrainBooking(
-  a: { origin: string; destination: string; date?: string | null; trainNumber?: string | null; confirmation?: string | null },
-  b: { origin: string; destination: string; date?: string | null; trainNumber?: string | null; confirmation?: string | null },
-): boolean {
-  const aConfirm = (a.confirmation ?? "").trim().toUpperCase();
-  const bConfirm = (b.confirmation ?? "").trim().toUpperCase();
-  if (aConfirm && bConfirm && aConfirm === bConfirm) return true;
-  const sameRoute =
-    key(a.origin) === key(b.origin) && key(a.destination) === key(b.destination) && (a.date ?? "") === (b.date ?? "");
-  if (!sameRoute) return false;
-  const aNum = (a.trainNumber ?? "").trim();
-  const bNum = (b.trainNumber ?? "").trim();
-  if (aNum && bNum) return aNum === bNum;
-  return true;
+type TrainIdentity = Pick<Train, "origin" | "destination"> &
+  Partial<Pick<Train, "date" | "departTime" | "arriveDate" | "arriveTime" | "trainNumber" | "confirmation" | "car" | "seat" | "trainName">>;
+
+export function sameTrainBooking(a: TrainIdentity, b: TrainIdentity): boolean {
+  if (key(a.origin) !== key(b.origin) || key(a.destination) !== key(b.destination)) return false;
+  // Saved rows can carry the ride date as their implicit same-day arrival.
+  if ((a.arriveDate ?? a.date) !== (b.arriveDate ?? b.date)) return false;
+  for (const field of ["date", "departTime", "arriveTime", "trainNumber", "car", "seat", "trainName"] as const) {
+    if (key(a[field] ?? "") !== key(b[field] ?? "")) return false;
+  }
+  if (a.confirmation && b.confirmation) return key(a.confirmation) === key(b.confirmation);
+  return Boolean(a.trainNumber || (a.date && a.departTime));
 }
 
 function cityCoversDate(city: City, date: string): boolean {

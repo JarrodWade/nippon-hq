@@ -80,7 +80,7 @@ const DOCUMENT_RETURNING = `id, image_id, name, mime, kind, body, status, catego
   source_inbound_id, content_hash, extraction_status, extracted_items, extraction_meta,
   extraction_error, extraction_attempts, extraction_started_at::text, extracted_at::text`;
 
-const ATTACHED_KINDS = ["stay", "flight", "idea", "city", "day"] as const;
+const ATTACHED_KINDS = ["stay", "flight", "train", "idea", "city", "day"] as const;
 
 function attachedKind(value: string | null): TripFolderDocument["attachedKind"] {
   return ATTACHED_KINDS.includes(value as (typeof ATTACHED_KINDS)[number])

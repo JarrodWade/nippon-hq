@@ -64,10 +64,10 @@ export async function POST(request: Request) {
     const imageDataUrls: string[] = [];
     const folderDocuments: TripFolderDocument[] = [];
     const pendingFiles: PendingFile[] = [];
-    const pdfTexts: string[] = [];
+    const sources: { text: string; imageDataUrl?: string; scannedPdf?: Buffer }[] = [];
     const existingIds = documentIds(form);
     const files = importFiles(form);
-    if (files.length > IMPORT_FILE_MAX || existingIds.length > IMPORT_FILE_MAX) {
+    if (files.length + Number(!!text) > IMPORT_FILE_MAX || existingIds.length > IMPORT_FILE_MAX) {
       return error(`Review up to ${IMPORT_FILE_MAX} documents at a time`, 400);
     }
     const reviewingExisting = existingIds.length > 0;
@@ -120,17 +120,18 @@ export async function POST(request: Request) {
       pendingFiles.push({ bytes, mime, name });
       if (mime === "application/pdf") {
         const extracted = await extractPdfTextAsync(bytes);
-        if (extracted) pdfTexts.push(extracted);
+        sources.push({ text: extracted, scannedPdf: extracted.trim() ? undefined : bytes });
       } else {
         assertImage(bytes);
-        imageDataUrls.push(`data:${mime};base64,${bytes.toString("base64")}`);
+        const imageDataUrl = `data:${mime};base64,${bytes.toString("base64")}`;
+        imageDataUrls.push(imageDataUrl);
+        sources.push({ text: "", imageDataUrl });
       }
     }
-    if (pdfTexts.length > 0) {
-      text = [text, ...pdfTexts].filter(Boolean).join("\n\n").slice(0, IMPORT_RAW_TEXT_MAX);
-    }
+    if (text) sources.push({ text });
+    const previewText = sources.map(source => source.text).filter(Boolean).join("\n\n").slice(0, IMPORT_RAW_TEXT_MAX);
 
-    if (!text && imageDataUrls.length === 0) {
+    if (!previewText && imageDataUrls.length === 0 && !(llmConfigured() && sources.some(s => s.scannedPdf))) {
       if (pendingFiles.some((file) => file.mime === "application/pdf")) {
         return error("Could not read that PDF. Paste the confirmation text, or leave the file in Documents.", 400);
       }
@@ -145,8 +146,8 @@ export async function POST(request: Request) {
         original = items;
         preparedText = prepared;
       },
-      text,
-      imageDataUrls,
+      text: previewText,
+      sources,
       sessionHash: session.tokenHash,
       userId: session.member.id,
       filename,
@@ -167,31 +168,37 @@ export async function POST(request: Request) {
       },
     });
     await audit(null, "selected", { traceId, attempt: "first", items: preview.items });
-    const category = categoryForImportItems(preview.items);
+    // Never accept document IDs from a model. Only map indexes into this request.
+    const sourceOf = (item: ImportItem) => sources.length === 1 ? 0 : item.sourceIndex;
+    const categoryAt = (i: number) => categoryForImportItems(preview.items.filter(item => sourceOf(item) === i));
     await transaction(async () => {
-      for (const file of pendingFiles) {
-        folderDocuments.push(await addTripFile({ ...file, traceId, status: "kept", category }));
+      for (const [index, file] of pendingFiles.entries()) {
+        folderDocuments.push(await addTripFile({ ...file, traceId, status: "kept", category: categoryAt(index) }));
       }
-      if (pendingFiles.length === 0 && text) {
+      if (text) {
         folderDocuments.push(
           await addTripEmail({
             traceId, text,
             filename: filename || undefined,
             name: exporting ? filename || "WhatsApp export" : undefined,
             status: "kept",
-            category,
+            category: categoryAt(pendingFiles.length),
           }),
         );
       }
-      for (const doc of folderDocuments) {
-        await audit(doc.id, "review_offered", { primaryId: folderDocuments[0]?.id, items: preview.items });
+      for (const [index, doc] of folderDocuments.entries()) {
+        await audit(doc.id, "review_offered", { primaryId: doc.id, items: preview.items.filter(item => sourceOf(item) === index) });
       }
     });
-    const primaryDocId = folderDocuments[0]?.id ?? null;
+    // The insert response lacks duplicate information. Read it back under the same trip scope.
+    const documents = await Promise.all(folderDocuments.map(async doc => await getTripDocument(doc.id) ?? doc));
     return json({
       ...preview,
-      items: primaryDocId ? preview.items.map((item) => ({ ...item, sourceDocumentId: primaryDocId })) : preview.items,
-      documents: folderDocuments,
+      items: preview.items.map(item => {
+        const index = sourceOf(item);
+        return { ...item, sourceDocumentId: index == null ? null : documents[index]?.id ?? null };
+      }),
+      documents,
     });
   });
 }
