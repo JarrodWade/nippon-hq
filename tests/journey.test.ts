@@ -6,7 +6,7 @@ import { displayTrip } from "../src/lib/journey-range";
 import { createFlight, listFlights } from "../src/lib/flights";
 import { createTrain, listTrains } from "../src/lib/trains";
 import { createCity, createIdea, createStay, getTrip, listCities, listIdeas, listStays, updateIdea } from "../src/lib/plan";
-import { createTrip, listTripCardsForUser } from "../src/lib/trips";
+import { createTrip, deleteTrip, listTripCardsForUser } from "../src/lib/trips";
 import { currentUser, runWithTrip } from "../src/lib/trip-context";
 import { demoReply } from "../src/lib/demo";
 import { undoChange } from "../src/lib/changes";
@@ -16,7 +16,11 @@ const actor = { name: "Aki", via: "app" as const };
 async function fixture(run: (id: string) => Promise<void>) {
   const user = currentUser();
   const trip = await createTrip(user, { name: "Synthetic journey" });
-  await runWithTrip({ tripId: trip.id, user, role: "owner" }, () => run(trip.id));
+  try {
+    await runWithTrip({ tripId: trip.id, user, role: "owner" }, () => run(trip.id));
+  } finally {
+    await deleteTrip(trip.id, user.id);
+  }
 }
 async function data() {
   return {
@@ -141,10 +145,56 @@ it("selects the next timed stop by its local zone and hides Today outside the tr
   const at = (time: string, zone = "Asia/Taipei") => journeyToday(days, [], new Date(time), zone);
   expect(at("2027-02-28T09:00Z")).toBeNull();
   expect(at("2027-03-02T11:19Z")).toMatchObject({
-    today: "2027-03-02", next: { date: "2027-03-02", time: "19:20", item: { kind: "flight", arrival: true } },
+    today: "2027-03-02", next: { date: "2027-03-02", time: "19:20", arrival: true, item: { kind: "flight", arrival: true } },
   });
   expect(at("2027-03-02T11:21Z")?.next?.item.label).toBe("Taipei Inn");
-  expect(at("2027-03-03T02:00Z")?.next?.item.label).toBe("Museum");
+  // A missing departure time must not turn the known KIX arrival into a departure.
+  expect(at("2027-03-03T02:00Z")?.next).toMatchObject({ time: "14:20", arrival: true });
+  expect(at("2027-03-03T05:21Z")?.next?.item.label).toBe("Museum");
   expect(at("2027-03-03T08:01Z")?.next).toBeNull();
   expect(at("2027-03-04T16:01Z")).toBeNull();
+}));
+
+it("compares actual endpoint clocks on shared cards, overnight rail, and unknown endpoints", () => fixture(async () => {
+  const date = "2027-03-04";
+  await createCity({ name: "Taipei", timeZone: "Asia/Taipei" }, actor);
+  await createCity({ name: "Kyoto", timeZone: "Asia/Tokyo" }, actor);
+  await createFlight({ fromPlace: "Taipei", toPlace: "KIX", departAt: date + "T11:00", arriveAt: date + "T14:20" }, actor);
+  await createTrain({ origin: "Kansai Airport", destination: "Kyoto", date, departTime: "15:00", arriveTime: "16:20" }, actor);
+  await createTrain({ origin: "Kyoto", destination: "Tokyo", date, departTime: "23:30", arriveTime: "06:00" }, actor);
+  await createFlight({ fromPlace: "TBD", toPlace: "TPE", departAt: date + "T17:00", arriveAt: "18:00" }, actor);
+  const source = await data();
+  const { days } = buildJourney(source);
+  const next = (time: string) => journeyToday(days, source.cities, new Date(date + "T" + time + "Z"), "Asia/Tokyo")?.next;
+  expect(next("02:30")).toMatchObject({ time: "11:00", arrival: false });
+  expect(next("03:01")).toMatchObject({ time: "14:20", arrival: true, item: { key: next("02:30")?.item.key } });
+  expect(next("05:21")).toMatchObject({ time: "15:00", arrival: false });
+  expect(next("06:01")).toMatchObject({ time: "16:20", arrival: true, item: { kind: "train" } });
+  expect(next("07:21")).toMatchObject({ time: "23:30", arrival: false });
+  expect(next("14:31")).toMatchObject({ date: "2027-03-05", time: "06:00", arrival: true, item: { arrival: true } });
+  expect(next("21:01")).toBeNull();
+}));
+
+it("uses the device zone for untagged rail and the destination city zone when known", () => fixture(async () => {
+  await createCity({ name: "Paris", timeZone: "Europe/Paris" }, actor);
+  await createTrain({ origin: "London", destination: "Paris", date: "2027-03-04", departTime: "11:00", arriveTime: "14:20" }, actor);
+  const source = await data();
+  const { days } = buildJourney(source);
+  const next = (time: string) => journeyToday(days, source.cities, new Date("2027-03-04T" + time + "Z"), "Europe/London")?.next;
+  expect(next("10:59")).toMatchObject({ time: "11:00", arrival: false });
+  expect(next("11:00")).toMatchObject({ time: "14:20", arrival: true });
+  expect(next("13:21")).toBeNull();
+}));
+
+it("only names a unique hotel covering the device-local night, ignoring repeated markers", () => fixture(async () => {
+  await createStay({ name: "Inn", checkIn: "2027-03-01", checkOut: "2027-03-04" }, actor);
+  await createStay({ name: "Other", checkIn: "2027-03-03", checkOut: "2027-03-04" }, actor);
+  await createStay({ name: "Missing checkout", checkIn: "2027-03-04" }, actor);
+  await createIdea({ title: "Walk", category: "sites", scheduledDate: "2027-03-02" }, actor);
+  const { days } = await journey();
+  const at = (day: number) => journeyToday(days, [], new Date("2027-03-0" + day + "T16:00Z"), "Asia/Tokyo");
+  expect(at(1)).toMatchObject({ today: "2027-03-02", tonight: { label: "Inn" }, next: null });
+  expect(at(2)?.tonight).toBeNull();
+  expect(at(3)?.tonight).toBeNull();
+  expect(at(4)).toBeNull();
 }));

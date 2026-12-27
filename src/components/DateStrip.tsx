@@ -15,7 +15,13 @@ export function jumpTo(id: string) {
   window.scrollTo({ top, behavior: preferredScrollBehavior() });
 }
 
-export function DateStrip({ days, today, count }: { days: JourneyDay[]; today: string; count: number }) {
+export function DateStrip({ days, today, count, onJump, folded }: {
+  days: JourneyDay[];
+  today?: string;
+  count: number;
+  onJump: (target: { date: string }) => void;
+  folded: boolean;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState("");
   useLayoutEffect(() => {
@@ -45,19 +51,27 @@ export function DateStrip({ days, today, count }: { days: JourneyDay[]; today: s
       window.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", schedule);
     };
-  }, [days]);
+  }, [days, folded, today]);
 
   useLayoutEffect(() => {
     const rail = ref.current?.firstElementChild;
     const tab = rail?.querySelector<HTMLElement>('[aria-current="location"]');
     if (!rail || !tab) return;
-    const rect = tab.getBoundingClientRect(), bounds = rail.getBoundingClientRect();
-    if (rect.left < bounds.left || rect.right > bounds.right) rail.scrollBy({ left: rect.left - bounds.left - 10 });
-  }, [visible]);
+    const reveal = () => {
+      const rect = tab.getBoundingClientRect(), bounds = rail.getBoundingClientRect();
+      if (rect.left < bounds.left || rect.right > bounds.right) {
+        rail.scrollBy({ left: rect.left - bounds.left - (bounds.width - rect.width) / 2 });
+      }
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(rail);
+    return () => observer.disconnect();
+  }, [visible, days]);
 
   if (!days.length) return null;
   return (
-    <nav ref={ref} id="date-strip" className="trip-date-strip flex items-center gap-2 border-y border-[var(--border)] bg-[var(--bg)] py-2" aria-label="Journey dates">
+    <nav ref={ref} id="date-strip" className="trip-date-strip mt-2 flex items-center gap-2 border-y border-[var(--border)] bg-[var(--bg)] py-2" aria-label="Journey dates">
       <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto no-scrollbar">
         {days.map(({ date, items }, index) => {
           const active = date === visible;
@@ -65,8 +79,8 @@ export function DateStrip({ days, today, count }: { days: JourneyDay[]; today: s
           return (
             <button key={date} aria-current={active ? "location" : undefined}
               aria-label={`Jump to day ${index+1}, ${weekday}, ${monthDay}${date === today ? ", Today" : ""}`}
-              onClick={() => jumpTo("day-" + date)}
-              className={`flex h-14 min-w-14 flex-col items-center justify-center rounded-xl tabular-nums ${active ? "bg-[var(--ink)] text-[var(--bg)]" : "bg-[var(--surface)]"}`}>
+              onClick={() => onJump({ date })}
+              className={`flex h-12 min-w-14 flex-col items-center justify-center rounded-xl tabular-nums ${active ? "bg-[var(--ink)] text-[var(--bg)]" : "bg-[var(--surface)]"}`}>
               <span className="text-[10px] font-bold uppercase tracking-wide opacity-80">{date === today ? "Today" : weekday}</span>
               <span className="text-xs font-extrabold">{monthDay}</span>
               <span className={`mt-1 size-1 rounded-full ${items.length ? "bg-[var(--tokyo)]" : ""}`} />
@@ -75,7 +89,7 @@ export function DateStrip({ days, today, count }: { days: JourneyDay[]; today: s
         })}
       </div>
       <button onClick={() => jumpTo("backlog")} aria-current={visible === "backlog" ? "location" : undefined}
-        className="flex h-14 flex-col items-center justify-center rounded-xl px-1.5 text-[11px] font-bold aria-current:bg-[var(--surface-elevated)]">
+        className="flex h-12 flex-col items-center justify-center rounded-xl px-1.5 text-[11px] font-bold aria-current:bg-[var(--surface-elevated)]">
         <span className="mb-0.5 flex items-center gap-1"><PinIcon className="size-4" />{count}</span>Backlog
       </button>
     </nav>

@@ -365,6 +365,27 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   top: 15px;
   left: -28px;
 }
+.journey-shortcut {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  color: color-mix(in srgb, var(--osaka) 60%, var(--ink));
+}
+.journey-shortcut:hover { background: var(--surface-elevated); }
+.journey-stop[data-plan="booking"]::before { background: var(--line-color); }
+.journey-stop[data-plan="booking"] .journey-card {
+  border-color: color-mix(in srgb, var(--line-color) 34%, var(--border));
+  background: color-mix(in srgb, var(--line-color) 5%, var(--surface));
+}
+.journey-stop[data-plan="flexible"] .journey-card {
+  border-style: dashed;
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--surface) 60%, var(--bg));
+}
+.journey-suggestion svg { color: var(--ink-muted); }
 .journey-stop[data-drop] .journey-card {
   outline: 2px solid var(--tokyo);
   background: color-mix(in srgb, var(--tokyo) 12%, var(--surface));
