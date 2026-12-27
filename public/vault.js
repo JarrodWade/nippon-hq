@@ -1,4 +1,4 @@
-// Shared by the standalone reader and the signed-in app. No persisted keys.
+// Shared by the standalone reader and the signed-in app. Only personal-phone copies persist a nonextractable CryptoKey.
 export const DAY = 86400000;
 const encode = (text) => new TextEncoder().encode(text);
 const random = (size) => crypto.getRandomValues(new Uint8Array(size));
@@ -14,9 +14,26 @@ async function derive(password, salt) {
   );
 }
 
+// The shipped format has no mode field and always requires a passphrase.
+export const personal = (record) => record.mode === "personal";
+
+function usable(key) {
+  return (
+    key instanceof CryptoKey &&
+    !key.extractable &&
+    key.algorithm.name === "AES-GCM" &&
+    key.algorithm.length === 256 &&
+    key.usages.includes("decrypt")
+  );
+}
+
 function params(record, part, iv) {
   const { user, trip, saved, version } = record;
-  return { name: "AES-GCM", iv, additionalData: encode(JSON.stringify([1, user, trip, saved, version, part])) };
+  return {
+    name: "AES-GCM",
+    iv,
+    additionalData: encode(JSON.stringify([personal(record) ? 2 : 1, user, trip, saved, version, part])),
+  };
 }
 
 export async function seal(password, access, saved, data, qr) {
@@ -25,10 +42,19 @@ export async function seal(password, access, saved, data, qr) {
     trip: access.trip,
     saved,
     version: access.pass.updatedAt,
-    salt: random(16),
     id: crypto.randomUUID(),
   };
-  const key = await derive(password, record.salt);
+  let key;
+  if (password === null) {
+    record.mode = "personal";
+    key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    if (!usable(key)) throw Error("Secure device storage unavailable");
+    record.deviceKey = key;
+  } else {
+    if (typeof password !== "string" || password.trim().length < 12) throw Error("Passphrase required");
+    record.salt = random(16);
+    key = await derive(password, record.salt);
+  }
   async function encrypt(part, content) {
     const iv = random(12);
     return {
@@ -47,7 +73,9 @@ export function valid(record, days = 7) {
 }
 
 export async function unlock(password, record) {
-  const key = await derive(password, record.salt);
+  if (!valid(record)) throw Error("Expired");
+  if (personal(record) ? !usable(record.deviceKey) : typeof password !== "string") throw Error("Key unavailable");
+  const key = personal(record) ? record.deviceKey : await derive(password, record.salt);
   async function decrypt(part) {
     const { iv, bytes } = record[part];
     const result = await crypto.subtle.decrypt(params(record, part, iv), key, bytes);
@@ -75,7 +103,14 @@ function transaction(change, generationOnly = false) {
       read.onsuccess = () => {
         const records = read.result.filter((r) => r.trip);
         const generation = read.result.find((r) => !r.trip)?.generation || 0;
-        const changed = change(store, records, generation);
+        let changed;
+        try {
+          changed = change(store, records, generation);
+        } catch (error) {
+          tx.abort();
+          reject(error);
+          return;
+        }
         if (changed) store.put({ generation: generation + 1 }, "generation");
         result = { records, generation, changed };
       };
@@ -88,11 +123,21 @@ function transaction(change, generationOnly = false) {
 
 export const revision = async () => (await transaction(() => false, true)).generation;
 export const readVault = () => transaction(() => false);
-export const save = (record, expected) =>
+export const save = (record, expected, replaceProtectedId = null) =>
   transaction((store, records, generation) => {
     if (generation !== expected || !valid(record)) return false;
+    const previous = records.find((old) => old.trip === record.trip);
+    if (personal(record) && previous && !personal(previous) && previous.id !== replaceProtectedId) return false;
     for (const old of records) if (old.user !== record.user) store.delete(old.trip);
     store.put(record, record.trip);
+    // A browser that cannot clone CryptoKey through IndexedDB must roll back
+    // the entire refresh, retaining the last usable copy.
+    if (personal(record)) {
+      const check = store.get(record.trip);
+      check.onsuccess = () => {
+        if (!usable(check.result?.deviceKey)) store.transaction.abort();
+      };
+    }
     return true;
   });
 export const clearVault = () =>

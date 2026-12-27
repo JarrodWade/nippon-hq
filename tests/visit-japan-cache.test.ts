@@ -24,6 +24,8 @@ it("binds encrypted snapshots to account, trip and original time, with independe
   const record = await seal(password, access, saved, { name: "hotel" }, ["screenshot"]);
   expect(JSON.stringify(record)).not.toMatch(/hotel|screenshot/);
   expect(await unlock(password, record)).toEqual({ name: "hotel", qr: ["screenshot"] });
+  expect(record.deviceKey).toBeUndefined();
+  await expect(unlock(null, record)).rejects.toThrow();
   await expect(unlock("another", record)).rejects.toThrow();
   for (const change of [{ trip: "x" }, { user: "x" }, { saved: saved + 1 }]) {
     await expect(unlock(password, { ...record, ...change })).rejects.toThrow();
@@ -32,6 +34,27 @@ it("binds encrypted snapshots to account, trip and original time, with independe
   expect(await unlock(password, record)).toEqual({ name: "hotel", qr: null });
   vi.setSystemTime(saved + 7 * DAY);
   await expect(unlock(password, record)).rejects.toThrow();
+});
+
+it("persists a fresh nonextractable device key only for explicit personal mode", async () => {
+  vi.useFakeTimers();
+  const access = { user: "one", trip: "a", pass: { updatedAt: "1" } };
+  const saved = Date.now();
+  const record = structuredClone(await seal(null, access, saved, { name: "Inn" }, ["QR"]));
+  expect(record.mode).toBe("personal");
+  expect(record.deviceKey?.extractable).toBe(false);
+  await expect(crypto.subtle.exportKey("raw", record.deviceKey!)).rejects.toThrow();
+  expect(await unlock(null, record)).toEqual({ name: "Inn", qr: ["QR"] });
+  const other = await seal(null, access, saved, {}, null);
+  for (const change of [{ user: "two" }, { trip: "b" }, { saved: saved - 1 },
+    { deviceKey: undefined }, { deviceKey: other.deviceKey }, { mode: undefined }]) {
+    await expect(unlock(null, { ...record, ...change })).rejects.toThrow();
+  }
+  await expect(seal("", access, saved, {}, null)).rejects.toThrow();
+  vi.setSystemTime(saved + DAY);
+  expect(await unlock(null, record)).toEqual({ name: "Inn", qr: null });
+  vi.setSystemTime(saved + 7 * DAY);
+  await expect(unlock(null, record)).rejects.toThrow();
 });
 
 it("requires allowlist and membership, and only returns plan data on preparation", async () => {

@@ -2,6 +2,7 @@ import {
   DAY,
   accessFor,
   forgetQr,
+  personal,
   revision,
   purgeLegacy,
   readVault,
@@ -85,18 +86,22 @@ async function home(message = "") {
     element(card, "h2", record.trip === target ? "This trip" : "Saved trip " + (index + 1));
     if (record.qr) element(card, "p", "QR expires " + stamp(record.saved + DAY));
     element(card, "p", "Synced " + stamp(record.saved) + "\nExpires " + stamp(record.saved + 7 * DAY));
-    const field = password(card, "Offline passphrase");
+    const field = personal(record) ? null : password(card, "Offline passphrase");
+    if (!field) element(card, "p", "Personal phone · No extra passphrase");
     button(
       card,
-      "Unlock",
+      field ? "Unlock" : "Open trip",
       async () => {
-        const secret = field.value;
-        field.value = "";
+        const secret = field ? field.value : null;
+        if (field) field.value = "";
         let data;
         try {
           data = await unlock(secret, record);
         } catch {
-          if (screen === view) status.textContent = "Wrong passphrase, expired or damaged copy.";
+          if (screen === view)
+            status.textContent = field
+              ? "Wrong passphrase, expired or damaged copy."
+              : "Cannot open this device copy. Prepare again online.";
           return;
         }
         if (screen !== view) return;
@@ -158,11 +163,17 @@ async function download(path, access, qr) {
 async function prepare(trip) {
   const screen = view;
   status.textContent = "Checking trip access…";
-  const generation = await revision();
+  const { records, generation } = await readVault();
+  const previous = records.find((record) => record.trip === trip);
+  const protectedCopy = previous && !personal(previous);
   const access = await accessFor(trip, true);
   if (screen !== view) return;
   if (generation !== (await revision())) return home("Access changed. Prepare again.");
-  const form = reset("Private device only · Prepare in the Home Screen app while connected.");
+  if (previous && previous.user !== access.user) {
+    await reconcile(access.user);
+    return home("Account changed. Prepare again.");
+  }
+  const form = reset("Prepare in the Home Screen app while connected.");
   // Hide file names if a different tab clears or replaces this vault.
   async function checkForm() {
     if (view !== form) return;
@@ -189,79 +200,115 @@ async function prepare(trip) {
   if (access.choices.length)
     element(card, "p", "Optional tickets and documents · PDF or image · up to 18 MB total including QR");
   for (const file of access.choices) selected.push({ ...file, field: choice(card, file.name) });
-  element(
-    card,
-    "p",
-    "Use a unique passphrase of 12+ characters. Anyone with it can read this copy until expiry. There is no recovery. Sign-out clears all copies.",
-  );
-  const first = password(card, "New offline passphrase");
-  const second = password(card, "Repeat passphrase");
+  const extra = choice(card, "Require an extra passphrase");
+  extra.checked = Boolean(protectedCopy);
+  const explanation = element(card, "p");
+  const fields = element(card, "div");
+  const first = password(fields, "New offline passphrase");
+  const second = password(fields, "Repeat passphrase");
+  function showMode() {
+    fields.hidden = !extra.checked;
+    first.value = second.value = "";
+    explanation.textContent = extra.checked
+      ? "Use a unique passphrase of 12+ characters. You’ll need it each time you open this copy. There is no recovery."
+      : "Personal phone · Anyone with access to your unlocked phone can view this copy, including saved tickets and QR images.";
+  }
+  extra.onchange = showMode;
+  showMode();
   const notice = element(card, "output");
   button(
     card,
     "Save encrypted copy",
     async () => {
-      const password = first.value;
-      if (password.trim().length < 12 || password !== second.value) {
+      const password = extra.checked ? first.value : null;
+      if (password !== null && (password.trim().length < 12 || password !== second.value)) {
         notice.textContent = "Enter matching passphrases of at least 12 characters.";
         return;
       }
-      first.value = second.value = "";
-      const chosen = selected.filter((row) => row.field.checked);
-      notice.textContent = "Preparing reader…";
-      await navigator.serviceWorker.register("/offline-sw.js", { updateViaCache: "none" });
-      await Promise.race([navigator.serviceWorker.ready, new Promise((_, reject) => setTimeout(reject, 15000))]);
-      const shell = await Promise.all(
-        ["/offline.html", "/reader.js", "/vault.js"].map((path) => caches.match(path)),
-      );
-      if (shell.some((response) => !response)) throw Error("Reader unavailable");
-      if (form !== view) return;
-      const saved = Date.now();
-      const fresh = await accessFor(trip, true);
-      if (fresh.user !== access.user || fresh.pass.updatedAt !== access.pass.updatedAt)
-        return home("Access or QR changed. Prepare again.");
-      const files = [],
-        qr = [],
-        missing = [];
-      let remaining = 24 * 1024 * 1024;
-      for (const file of chosen) {
-        if (view !== form) return;
-        notice.textContent = "Saving " + file.name + "…";
-        try {
-          if (!file.kind && !fresh.choices.some((row) => row.id === file.id)) throw Error("Removed");
-          const path = file.kind
-            ? "/api/visit-japan/qr?kind=" + file.kind
-            : "/api/images/" + encodeURIComponent(file.id);
-          const url = await download(path, fresh, file.kind);
-          if (url.length > remaining) throw Error("Size limit");
-          remaining -= url.length;
-          (file.kind ? qr : files).push({ name: file.name, url });
-        } catch {
-          missing.push(file.name);
-        }
-      }
-      notice.textContent = "Encrypting…";
-      const record = await seal(
-        password,
-        fresh,
-        saved,
-        { plan: fresh.plan, files, missing, hadQr: !!qr.length },
-        qr.length ? qr : null,
-      );
-      const check = await accessFor(trip);
-      if (view !== form) return;
+      const downgrade = protectedCopy && password === null;
       if (
-        check.user !== access.user ||
-        check.pass.updatedAt !== access.pass.updatedAt ||
-        !(await save(record, generation)).changed
+        downgrade &&
+        !confirm(
+          "Replace your passphrase-protected copy? Anyone with access to your unlocked phone will be able to view the new copy without a passphrase.",
+        )
       )
-        return home("Access or storage changed. Prepare again.");
-      if (form !== view) return;
-      await home(
-        missing.length
-          ? "Partial copy. Unavailable: " + missing.join(", ")
-          : "Saved. Test unlocking before you travel.",
-      );
+        return;
+      first.value = second.value = "";
+      card.inert = true;
+      try {
+        const chosen = selected.filter((row) => row.field.checked);
+        notice.textContent = "Preparing reader…";
+        await navigator.serviceWorker.register("/offline-sw.js", { updateViaCache: "none" });
+        await Promise.race([navigator.serviceWorker.ready, new Promise((_, reject) => setTimeout(reject, 15000))]);
+        const shell = await Promise.all(
+          ["/offline.html", "/reader.js", "/vault.js"].map((path) => caches.match(path)),
+        );
+        if (shell.some((response) => !response)) throw Error("Reader unavailable");
+        if (form !== view) return;
+        const saved = Date.now();
+        const fresh = await accessFor(trip, true);
+        if (fresh.user !== access.user || fresh.pass.updatedAt !== access.pass.updatedAt)
+          return home("Access or QR changed. Prepare again.");
+        const files = [],
+          qr = [],
+          missing = [];
+        let remaining = 24 * 1024 * 1024;
+        for (const file of chosen) {
+          if (view !== form) return;
+          notice.textContent = "Saving " + file.name + "…";
+          try {
+            if (!file.kind && !fresh.choices.some((row) => row.id === file.id)) throw Error("Removed");
+            const path = file.kind
+              ? "/api/visit-japan/qr?kind=" + file.kind
+              : "/api/images/" + encodeURIComponent(file.id);
+            const url = await download(path, fresh, file.kind);
+            if (url.length > remaining) throw Error("Size limit");
+            remaining -= url.length;
+            (file.kind ? qr : files).push({ name: file.name, url });
+          } catch {
+            missing.push(file.name);
+          }
+        }
+        notice.textContent = "Encrypting…";
+        let record;
+        try {
+          record = await seal(
+            password,
+            fresh,
+            saved,
+            { plan: fresh.plan, files, missing, hadQr: !!qr.length },
+            qr.length ? qr : null,
+          );
+        } catch {
+          notice.textContent =
+            password === null
+              ? "Secure device key unavailable. Try an extra passphrase."
+              : "Encryption unavailable. Nothing saved.";
+          return;
+        }
+        const check = await accessFor(trip);
+        if (view !== form) return;
+        if (check.user !== access.user || check.pass.updatedAt !== access.pass.updatedAt)
+          return home("Access or QR changed. Prepare again.");
+        try {
+          const result = await save(record, generation, downgrade ? previous.id : null);
+          if (!result.changed) return home("Access or storage changed. Prepare again.");
+        } catch {
+          notice.textContent =
+            password === null
+              ? "Couldn’t store the encrypted copy. Check storage or try an extra passphrase."
+              : "Couldn’t store the encrypted copy. Check device storage.";
+          return;
+        }
+        if (form !== view) return;
+        await home(
+          missing.length
+            ? "Partial copy. Unavailable: " + missing.join(", ")
+            : "Saved. Test opening the copy before you travel.",
+        );
+      } finally {
+        card.inert = false;
+      }
     },
     true,
   );
@@ -279,7 +326,7 @@ function display(record, data, generation) {
   );
   const { plan, files, missing, qr, hadQr } = data;
   element(main, "h2", plan.name);
-  button(main, "Lock", () => home());
+  button(main, personal(record) ? "Close trip" : "Lock", () => home());
   if (missing.length) element(main, "output", "Partial · Unavailable: " + missing.join(", "));
   if (plan.review)
     element(main, "p", plan.review + " incomplete booking(s). Check Journey online for missing dates or routes.");
@@ -350,7 +397,7 @@ function display(record, data, generation) {
     const changed = generation !== (await revision());
     if (screen !== view) return;
     if (changed || !valid(record) || (qr && !valid(record, 1))) {
-      return home("Locked. A copy expired or changed.");
+      return home("A copy expired or changed.");
     }
     const remaining = record.saved + (qr ? DAY : 7 * DAY) - Date.now();
     timer = setTimeout(() => watch().catch(() => reset("Storage unavailable.")), Math.min(2000, remaining));

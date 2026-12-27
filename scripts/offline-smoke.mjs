@@ -85,70 +85,158 @@ try {
   const click = (name) => p.getByRole("button", { name, exact: true }).click();
   const seen = (name) => p.getByText(name, { exact: false }).first().waitFor();
   const phrase = "synthetic test phrase";
-  const prepare = async () => {
+  const extra = () => p.getByLabel("Require an extra passphrase");
+  const prepare = async (protectedMode = false) => {
     await p.goto(base + "/offline.html?trip=tokyo");
     await click("Prepare this trip");
     assert.equal(await p.getByLabel("Entry QR").isChecked(), false);
+    assert.equal(await extra().isChecked(), false);
+    await seen("Anyone with access to your unlocked phone");
     await snap("choices");
+    if (protectedMode) await extra().check();
     await p.getByLabel("Entry QR").check();
     await p.getByLabel("Ticket").check();
     await p.getByLabel("Missing").check();
-    await snap("prepare");
-    await p.getByPlaceholder("New offline passphrase").fill(phrase);
-    await p.getByPlaceholder("Repeat passphrase").fill(phrase);
+    await snap(protectedMode ? "protected" : "prepare");
+    if (protectedMode) {
+      await p.getByPlaceholder("New offline passphrase").fill(phrase);
+      await p.getByPlaceholder("Repeat passphrase").fill(phrase);
+    }
     await click("Save encrypted copy");
     await seen("Partial copy");
   };
-  const open = async () => {
-    await p.getByPlaceholder("Offline passphrase").fill(phrase);
-    await click("Unlock");
+  const open = async (protectedMode = false) => {
+    if (protectedMode) {
+      await p.getByPlaceholder("Offline passphrase").fill(phrase);
+      await click("Unlock");
+    } else {
+      await seen("Open trip");
+      assert.equal(await p.locator("input[type=password]").count(), 0);
+      await click("Open trip");
+    }
     await seen("Hotel Sakura");
   };
-  await prepare();
-  assert.deepEqual(
-    await p.evaluate(async () =>
-      (await (await caches.open("nhq-reader-1")).keys()).map((r) => new URL(r.url).pathname).sort(),
-    ),
-    ["/offline.html", "/reader.js", "/vault.js"],
-  );
-  await p.close();
-  offline = true;
-  await ctx.setOffline(true);
-  p = await page();
-  await p.goto(base + "/");
-  await seen("Saved trip");
-  await p.reload();
-  await snap("locked");
-  await p.getByPlaceholder("Offline passphrase").fill("bad password");
+  for (const protectedMode of [true, false]) {
+    await prepare(protectedMode);
+    assert.deepEqual(
+      await p.evaluate(async () =>
+        (await (await caches.open("nhq-reader-2")).keys()).map((r) => new URL(r.url).pathname).sort(),
+      ),
+      ["/offline.html", "/reader.js", "/vault.js"],
+    );
+    await p.close();
+    offline = true;
+    await ctx.setOffline(true);
+    p = await page();
+    await p.goto(base + "/");
+    await seen("Saved trip");
+    await p.reload();
+    await snap(protectedMode ? "locked" : "personal");
+    if (protectedMode) {
+      await p.getByPlaceholder("Offline passphrase").fill("bad password");
+      await click("Unlock");
+      await seen("Wrong passphrase");
+    }
+    await open(protectedMode);
+    await snap("journey");
+    await p.getByText("Entry QR", { exact: true }).click();
+    await p.waitForFunction(() => document.querySelector("img")?.naturalWidth > 0);
+    await p.getByText("Ticket", { exact: true }).click();
+    await p.waitForFunction(() => document.images[1]?.naturalWidth > 0);
+    await p.getByText("Saved backlog", { exact: false }).click();
+    await seen("Coffee in Ueno");
+    console.log(
+      protectedMode ? "passphrase" : "personal phone",
+      "cold launch, offline reload, QR, image, backlog, missing document passed",
+    );
+    await p.goto(base + "/trips/tokyo/entry");
+    await open(protectedMode);
+    await p.evaluate(() => {
+      const now = Date.now();
+      Date.now = () => now + 86401000;
+    });
+    await seen("A copy expired or changed.");
+    await open(protectedMode);
+    await seen("QR expired");
+    await p.evaluate(() => {
+      const now = Date.now();
+      Date.now = () => now + 7 * 86400000;
+    });
+    await seen("A copy expired or changed.");
+    assert.equal(await p.getByRole("button", { name: /Unlock|Open trip/ }).count(), 0);
+    console.log("deep link and live expiry passed");
+    offline = false;
+    await ctx.setOffline(false);
+  }
+  // Fixed ciphertext created by the shipped 30a4329 vault using the synthetic phrase.
+  await p.goto(base + "/offline.html");
+  await seen("No saved trips");
+  await p.evaluate(async () => {
+    const vault = await import("/vault.js");
+    Date.now = () => 1800000000100;
+    const bytes = (str) => Uint8Array.from(atob(str), (c) => c.charCodeAt(0));
+    const legacy = {
+      user: "one",
+      trip: "tokyo",
+      saved: 1800000000000,
+      version: "v1",
+      salt: bytes("tIT1mJ6kYCmLSVQafVBwkA=="),
+      id: "c89c5615-4fc4-4bee-9006-0952bb9967b8",
+      plan: {
+        iv: bytes("0SXXbH5rdcsGJlIn"),
+        bytes: bytes(
+          "01KtiH02C+ZRP9pBwEgLW69RYpEN9S6lI0FmjdX3SFpAhTyohFMz7ODqbj6nSMOw4smXBug24GlN1YL69wUFt+glsylAeQEhEOlKGNX60+BLlPLjP9QOLmi+U5ricc4CEVqIk/xn4Gh6c9oMmqe8hNQi3SWO",
+        ).buffer,
+      },
+    };
+    await vault.save(legacy, await vault.revision());
+    const candidate = await vault.seal(null, { ...legacy, pass: { updatedAt: "v1" } }, Date.now(), {}, null);
+    const result = await vault.save(candidate, await vault.revision());
+    if (result.changed) throw Error("An unconfirmed refresh replaced a protected copy");
+  });
+  await click("Check again");
+  await p.getByPlaceholder("Offline passphrase").fill(phrase);
   await click("Unlock");
-  await seen("Wrong passphrase");
-  await open();
-  await snap("journey");
-  await p.getByText("Entry QR", { exact: true }).click();
-  await p.waitForFunction(() => document.querySelector("img")?.naturalWidth > 0);
-  await p.getByText("Ticket", { exact: true }).click();
-  await p.waitForFunction(() => document.images[1]?.naturalWidth > 0);
-  await p.getByText("Saved backlog", { exact: false }).click();
-  await seen("Coffee in Ueno");
-  console.log("cold launch, offline reload, wrong phrase, QR, image, backlog, missing document passed");
-  await p.goto(base + "/trips/tokyo/entry");
-  await open();
+  await seen("Original protected trip");
+  await click("Lock");
+  await click("Refresh online");
+  assert.equal(await extra().isChecked(), true);
+  await extra().uncheck();
+  p.once("dialog", (d) => d.dismiss());
+  await click("Save encrypted copy");
+  await click("Cancel");
+  await seen("Unlock");
+  await click("Refresh online");
+  await extra().uncheck();
+  // Simulate unsupported CryptoKey storage and check that the old record survives.
   await p.evaluate(() => {
-    const now = Date.now();
-    Date.now = () => now + 86401000;
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (value.deviceKey) {
+        IDBObjectStore.prototype.put = put;
+        throw new DOMException("Unavailable", "DataCloneError");
+      }
+      return put.call(this, value, key);
+    };
   });
-  await seen("Locked.");
+  p.once("dialog", (d) => d.accept());
+  await click("Save encrypted copy");
+  await seen("Couldn’t store");
+  await click("Cancel");
+  await p.getByPlaceholder("Offline passphrase").fill(phrase);
+  await click("Unlock");
+  await seen("Original protected trip");
+  await click("Lock");
+  await click("Refresh online");
+  await extra().uncheck();
+  p.once("dialog", (d) => d.accept());
+  await click("Save encrypted copy");
   await open();
-  await seen("QR expired");
-  await p.evaluate(() => {
-    const now = Date.now();
-    Date.now = () => now + 7 * 86400000;
-  });
-  await seen("Locked.");
-  assert.equal(await p.getByRole("button", { name: "Unlock" }).count(), 0);
-  console.log("deep link and live expiry passed");
-  offline = false;
-  await ctx.setOffline(false);
+  await click("Close trip");
+  p.once("dialog", (d) => d.accept());
+  await click("Remove from device");
+  await seen("Removed from this device");
+  console.log("shipped copy, cancelled replacement, storage failure and explicit replacement passed");
   await prepare();
   user = "two";
   await p.reload();
@@ -173,7 +261,7 @@ try {
     }),
     false,
   );
-  await seen("Locked.");
+  await seen("A copy expired or changed.");
   await prepare();
   p.on("dialog", (dialog) => dialog.accept());
   await click("Remove from device");
