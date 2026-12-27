@@ -35,7 +35,10 @@ import { useTrip } from "./TripProvider";
 export function TripView() {
   const { tripId } = useParams<{ tripId: string }>();
   const searchParams = useSearchParams();
-  const { bootstrap, loading, error, refresh, setEstimateLocal, requireMember, toastUndo, showToast, setNamePickerOpen, setTripEditorOpen } = useTrip();
+  const {
+    bootstrap, loading, error, refresh, reorder, savingOrder, setEstimateLocal, requireMember,
+    toastUndo, showToast, dismissToast, setNamePickerOpen, setTripEditorOpen,
+  } = useTrip();
   const { days, review, backlog } = useMemo(() => bootstrap ? buildJourney(bootstrap) : { days: [], review: [], backlog: [] }, [bootstrap]);
   const { cities = [], members = [], documents = [], unmatchedMail = [] } = bootstrap ?? {};
   const waitingDocuments = documents.filter(doc => doc.status === "waiting");
@@ -151,7 +154,7 @@ export function TripView() {
   };
 
   const move = async (idea: Idea, patch: IdeaPatch) => {
-    if (busy || !requireMember()) return;
+    if (busy || savingOrder || !requireMember()) return;
     setBusy(true);
     try {
       const res = await apiJson<{ changeId: number | null }>(`/api/ideas/${encodeURIComponent(idea.id)}`, {
@@ -159,7 +162,7 @@ export function TripView() {
       });
       setSchedule(null);
       await refresh();
-      toastUndo(patch.slotOrder ? "Activity reordered" : patch.scheduledDate
+      toastUndo(patch.scheduledDate
         ? "Scheduled for " + formatDateWithWeekday(patch.scheduledDate) : "Moved to backlog", res.changeId);
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Could not move activity.", { tone: "error" });
@@ -167,7 +170,15 @@ export function TripView() {
       setBusy(false);
     }
   };
-  const actions: Actions = { cities, edit, move, busy, schedule: setSchedule };
+  const actions: Actions = {
+    cities, edit, move, busy, savingOrder, schedule: setSchedule,
+    reorder: (day, id, index) => {
+      if (busy || !requireMember()) return;
+      // Retire the prior Undo before this slot starts changing again.
+      dismissToast();
+      reorder(day, id, index);
+    },
+  };
 
   return (
     <main id="journey" className="flex-1 safe-x pt-3 pb-10">
@@ -306,9 +317,9 @@ export function TripView() {
             void move(schedule, { scheduledDate: String(new FormData(e.currentTarget).get("date")) });
           }}>
             <input type="date" aria-label="Activity date" name="date" required className="min-w-0 flex-1 rounded-xl bg-[var(--surface)] px-3" />
-            <button disabled={busy} className="journey-action">Schedule</button>
+            <button disabled={busy || savingOrder} className="journey-action">Schedule</button>
           </form>
-          {days.map(day => <button key={day.date} disabled={busy} className="block min-h-12 w-full border-b border-[var(--border)] text-left text-sm font-semibold"
+          {days.map(day => <button key={day.date} disabled={busy || savingOrder} className="block min-h-12 w-full border-b border-[var(--border)] text-left text-sm font-semibold"
             onClick={() => void move(schedule, { scheduledDate: day.date })}>{formatDateWithWeekday(day.date)} · {day.date.slice(0,4)}</button>)}
         </>}
       </ModalSheet>

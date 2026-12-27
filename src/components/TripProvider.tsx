@@ -11,7 +11,9 @@ import {
   type ReactNode,
 } from "react";
 import type { Bootstrap, City, Expense, Idea, ManualEstimate, Stay, Trip } from "@/lib/contract";
+import { useParams } from "next/navigation";
 import { ApiClientError, apiJson } from "./api";
+import { applyOrder, createOrderQueue, type Order } from "./journey-reorder";
 
 export type ToastAction = {
   label: string;
@@ -32,6 +34,8 @@ type TripContextValue = {
   error: string | null;
   expensesError: string | null;
   refresh: () => Promise<void>;
+  reorder: ReturnType<typeof createOrderQueue>;
+  savingOrder: boolean;
   refreshExpenses: () => Promise<void>;
   namePickerOpen: boolean;
   setNamePickerOpen: (open: boolean) => void;
@@ -106,7 +110,12 @@ function sameJson(a: unknown, b: unknown): boolean {
 }
 
 export function TripProvider({ children }: { children: ReactNode }) {
-  const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null);
+  const { tripId } = useParams<{ tripId: string }>();
+  const [saved, setBootstrap] = useState<Bootstrap | null>(null);
+  const [pending, setPending] = useState<Order[]>([]);
+  const bootstrap = useMemo(() => saved && pending.reduce(applyOrder, saved), [saved, pending]);
+  const refreshVersion = useRef(0);
+  const refreshFloor = useRef(0);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -148,19 +157,24 @@ export function TripProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refresh = useCallback(async () => {
+    const version = ++refreshVersion.current;
     try {
-      const data = await apiJson<Bootstrap>("/api/bootstrap");
+      const data = await apiJson<Bootstrap>("/api/bootstrap", { headers: { "x-nippon-trip": tripId } });
+      // Slow connections can overlap polls. Accept monotonically newer reads
+      // without starving the initial load when a request exceeds POLL_MS.
+      if (version < refreshFloor.current) return;
+      refreshFloor.current = version;
       setBootstrap((prev) => (prev && sameJson(prev, data) ? prev : data));
       setError(null);
       if (!data.me && !promptedOnceRef.current) {
         promptedOnceRef.current = true;
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load trip data.");
+      if (version >= refreshFloor.current) setError(err instanceof Error ? err.message : "Could not load trip data.");
     } finally {
-      setLoading(false);
+      if (version >= refreshFloor.current) setLoading(false);
     }
-  }, []);
+  }, [tripId]);
 
   const undoChange = useCallback(
     async (changeId: number, force = false) => {
@@ -205,6 +219,29 @@ export function TripProvider({ children }: { children: ReactNode }) {
     },
     [showToast, undoChange],
   );
+
+  const reorder = useMemo(() => createOrderQueue({
+    save: ({ id, patch }) => apiJson(`/api/ideas/${encodeURIComponent(id)}`, {
+      method: "PATCH", headers: { "x-nippon-trip": tripId }, body: JSON.stringify(patch),
+    }),
+    publish: (orders, committed) => {
+      // A poll started before this write cannot replace its confirmed rank.
+      refreshFloor.current = ++refreshVersion.current;
+      if (committed) setBootstrap(prev => prev && applyOrder(prev, committed));
+      setPending(orders);
+    },
+    settled: (last, failed) => {
+      if (failed) {
+        const changeId = last?.changeId;
+        showToast(last ? "Some moves failed. Showing the saved order." : "Couldn’t save the move. Order restored.", {
+          tone: "error",
+          action: changeId != null ? { label: "Undo last save", onAction: () => undoChange(changeId) } : undefined,
+        });
+      } else if (last) toastUndo("Activity reordered", last.changeId);
+      // Reconcile other edits and personal transit estimates independently of PATCH.
+      void refresh();
+    },
+  }), [refresh, showToast, toastUndo, tripId, undoChange]);
 
   useEffect(() => {
     void refresh();
@@ -326,6 +363,8 @@ export function TripProvider({ children }: { children: ReactNode }) {
   const value = useMemo<TripContextValue>(
     () => ({
       bootstrap,
+      reorder,
+      savingOrder: pending.length > 0,
       expenses,
       loading,
       error,
@@ -358,6 +397,8 @@ export function TripProvider({ children }: { children: ReactNode }) {
     }),
     [
       bootstrap,
+      reorder,
+      pending,
       expenses,
       loading,
       error,

@@ -146,6 +146,11 @@ export function movableRows(day: JourneyDay) {
 }
 
 export function placement(day: JourneyDay, id: string, index: number) {
+  return planPlacement(day, id, index)?.patch ?? null;
+}
+
+// The optimistic rows and persisted ranks come from exactly the same move.
+export function planPlacement(day: JourneyDay, id: string, index: number) {
   const rows = movableRows(day);
   const source = rows.findIndex(i => flexible(i) && i.idea.id === id);
   if (source < 0 || index < 0 || index >= rows.length || source === index) return null;
@@ -153,10 +158,11 @@ export function placement(day: JourneyDay, id: string, index: number) {
   let first = index, last = index;
   while (first && flexible(rows[first - 1])) first--;
   while (last + 1 < rows.length && flexible(rows[last + 1])) last++;
-  return {
+  const patch = {
     scheduledDate: day.date, afterKey: rows[first - 1]?.key ?? "start",
     slotOrder: rows.slice(first, last + 1).filter(flexible).map(i => i.idea.id),
   };
+  return { patch, rows };
 }
 
 function savedMap(item: JourneyItem) {
