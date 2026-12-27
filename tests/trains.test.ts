@@ -1,10 +1,12 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { restoreTo, undoChange } from "../src/lib/changes";
+import { parseSavedEmail, stripForwardedEmailHeaders } from "../src/lib/email-text";
 import { previewImport } from "../src/lib/import-plan";
 import { createTrain, deleteTrain, listTrains, updateTrain } from "../src/lib/trains";
 import { formatTrainLeg, trainsOnDay } from "../src/lib/train-display";
 import { looksLikeTrainTicket, parseTrainTicket } from "../src/lib/train-import";
 import type { City, Train } from "../src/lib/contract";
+import { completed, messageOutput } from "./stub";
 
 const joel = { name: "Joel", via: "app" as const };
 
@@ -190,6 +192,268 @@ describe("trains", () => {
     } finally {
       if (previous === undefined) delete process.env.XAI_API_KEY;
       else process.env.XAI_API_KEY = previous;
+    }
+  });
+
+  it("parses a forwarded Smart EX reminder email without picking up email headers or metadata clocks", async () => {
+    const body = [
+      "Membership ID: 8949252342",
+      "",
+      "Thank you for using this service.",
+      "This email is to inform you of the reservation for today.",
+      "*This email is sent according to the information as of 2025/03/23 08:42. (Note that the time listed below does not reflect the operation status such as delays and suspension.)",
+      "",
+      "-Reservation details",
+      "Reservation number:2003",
+      "Departure date: Mar 23, 2025",
+      "Kyoto(10:01)-->NOZOMI 6-->Tokyo(12:15)",
+      "Series N700 with 16 cars ",
+      "Green",
+      "Car.9 Seat.1-D",
+      "",
+      "-Service Information",
+      "Status of NOZOMI 6",
+      "https://traininfo.jr-central.co.jp/shinkansen/sp/en/ti07.html?traintype=6&train=6",
+      "Your reservation is seats with an oversized baggage area.",
+      "https://smart-ex.jp/en/entraining/oversized-baggage/",
+      "",
+      "-IC Card for Boarding",
+      "1.JE80F-0250-3072-2773",
+      'Touch your IC card and pick up your "Seat Information".',
+    ].join("\n");
+
+    const gmailForward = [
+      "---------- Forwarded message ---------",
+      "From: <yoyaku@expy.jp>",
+      "Date: Sun, Mar 23, 2025 at 4:43 AM",
+      "Subject: Notice of Reservation Service",
+      "To: <jayrodwade98@gmail.com>",
+      "",
+      body,
+    ].join("\n");
+
+    const expected = {
+      kind: "train",
+      title: "Nozomi 6",
+      fromPlace: "Kyoto",
+      toPlace: "Tokyo",
+      departAt: "2025-03-23T10:01:00",
+      arriveAt: "2025-03-23T12:15:00",
+      trainName: "Nozomi",
+      trainNumber: "6",
+      car: "9",
+      seat: "1D",
+      confirmation: "2003",
+      url: null,
+      notes: "Green Car · Oversized baggage area · IC card boarding",
+    };
+
+    const previous = process.env.XAI_API_KEY;
+    delete process.env.XAI_API_KEY;
+    try {
+      const saved = parseSavedEmail(`Subject: Fwd: Notice of Reservation Service\n\n${gmailForward}`);
+      expect(saved.body).toContain("Kyoto(10:01)-->NOZOMI 6-->Tokyo(12:15)");
+      expect(parseTrainTicket(saved.body)).toMatchObject(expected);
+      expect(stripForwardedEmailHeaders(EKI_NET)).toContain("From: Tokyo");
+
+      const preview = await previewImport({
+        text: saved.body,
+        imageDataUrl: null,
+        sessionHash: "train-smart-ex-forwarded",
+      });
+      expect(preview.items).toHaveLength(1);
+      expect(preview.items[0]).toMatchObject(expected);
+
+      vi.stubGlobal("fetch", async () =>
+        Response.json(
+          completed([
+            messageOutput(
+              JSON.stringify({
+                items: [
+                  {
+                    kind: "train",
+                    title: "NOZOMI 6",
+                    city: null,
+                    notes: "",
+                    url: "https://smart-ex.jp/en/entraining/oversized-baggage/",
+                    checkIn: null,
+                    checkOut: null,
+                    checkInTime: null,
+                    checkOutTime: null,
+                    startTime: null,
+                    category: null,
+                    area: null,
+                    airline: null,
+                    flightNumber: null,
+                    fromPlace: "yoyaku@expy.jp",
+                    toPlace: "jayrodwade98@gmail.com",
+                    departAt: "2025-03-23T10:01:00",
+                    arriveAt: "2025-03-23T12:15:00",
+                    confirmation: "Service",
+                    travelers: null,
+                    seat: "Seat.1-D",
+                    trainName: "NOZOMI 6",
+                    trainNumber: null,
+                    car: "Car.9",
+                  },
+                ],
+              }),
+            ),
+          ]),
+        ),
+      );
+      process.env.XAI_API_KEY = "test-xai-key";
+      const llm = await previewImport({
+        text: gmailForward,
+        imageDataUrl: null,
+        sessionHash: "train-smart-ex-llm-repair",
+      });
+      expect(llm.demo).toBe(false);
+      expect(llm.items).toHaveLength(1);
+      expect(llm.items[0]).toMatchObject(expected);
+    } finally {
+      vi.unstubAllGlobals();
+      if (previous === undefined) delete process.env.XAI_API_KEY;
+      else process.env.XAI_API_KEY = previous;
+    }
+  });
+
+  it("reads a real round-trip Tigerair Taiwan confirmation as two flights without triggering WhatsApp cleaning or train parsing", async () => {
+    const realTigerair = [
+      "---------- Forwarded message ----------",
+      'From: "台灣虎航"',
+      "Date: Sat, 28 Feb 2026 21:55:09 -0600",
+      "Subject: Confirmation from Tigerair Taiwan Z7R17Z",
+      "To:",
+      "",
+      "台灣虎航行程確認單 Z7R17Z",
+      "Booking Confirmation",
+      "*Booking Reference：Z7R17Z*",
+      "Issue Date：2026/01/19",
+      "*Passenger name*",
+      "* MR JARROD JAMES WADE *",
+      "Flight Information",
+      "Departing tigerlight",
+      "Flight Number",
+      "IT212",
+      "Departure",
+      "TPE Taiwan Taoyuan International Airport",
+      "2026-03-06 14:40 PM",
+      "Terminal 1",
+      "Arrival",
+      "KIX Kansai International Airport",
+      "2026-03-06 17:55 PM",
+      "Terminal 1",
+      "Manage Booking",
+      "Returning tigerlight",
+      "Flight Number",
+      "IT211",
+      "Departure",
+      "KIX Kansai International Airport",
+      "2026-03-10 11:30 AM",
+      "Terminal 1",
+      "Arrival",
+      "TPE Taiwan Taoyuan International Airport",
+      "2026-03-10 13:50 PM",
+      "Terminal 1",
+      "Manage Booking",
+      "Important information",
+      "The check-in counter at MFM airport is closed 60 minutes prior to scheduled takeoff.",
+      "In such an event, his or her parent or custodian shall stay at the airport until the minor's flight takes off.",
+    ].join("\n");
+
+    expect(parseTrainTicket(realTigerair)).toBeNull();
+
+    const previousKey = process.env.XAI_API_KEY;
+    delete process.env.XAI_API_KEY;
+    try {
+      const preview = await previewImport({
+        text: realTigerair,
+        imageDataUrl: null,
+        sessionHash: "flight-tigerair-roundtrip",
+      });
+      expect(preview.whatsapp).toBe(false);
+      expect(preview.items).toHaveLength(2);
+      expect(preview.items[0]).toMatchObject({
+        kind: "flight",
+        airline: "Tigerair Taiwan",
+        flightNumber: "IT212",
+        fromPlace: "TPE Taipei",
+        toPlace: "KIX Osaka",
+        departAt: "2026-03-06T14:40:00",
+        arriveAt: "2026-03-06T17:55:00",
+        confirmation: "Z7R17Z",
+        travelers: "Jarrod",
+      });
+      expect(preview.items[1]).toMatchObject({
+        kind: "flight",
+        airline: "Tigerair Taiwan",
+        flightNumber: "IT211",
+        fromPlace: "KIX Osaka",
+        toPlace: "TPE Taipei",
+        departAt: "2026-03-10T11:30:00",
+        arriveAt: "2026-03-10T13:50:00",
+        confirmation: "Z7R17Z",
+        travelers: "Jarrod",
+      });
+
+      // Even if the LLM omits IATA codes, classifyTrain must keep a flight as a flight.
+      vi.stubGlobal("fetch", async () =>
+        Response.json(
+          completed([
+            messageOutput(
+              JSON.stringify({
+                items: [
+                  {
+                    kind: "flight",
+                    title: "Tigerair Taiwan IT212",
+                    city: null,
+                    notes: "",
+                    url: null,
+                    checkIn: null,
+                    checkOut: null,
+                    checkInTime: null,
+                    checkOutTime: null,
+                    startTime: null,
+                    category: null,
+                    area: null,
+                    airline: "Tigerair Taiwan",
+                    flightNumber: "IT212",
+                    fromPlace: "Taipei",
+                    toPlace: "Osaka",
+                    departAt: "2026-03-06T14:40:00",
+                    arriveAt: "2026-03-06T17:55:00",
+                    confirmation: "Z7R17Z",
+                    travelers: "Jarrod",
+                    seat: null,
+                    trainName: null,
+                    trainNumber: null,
+                    car: null,
+                  },
+                ],
+              }),
+            ),
+          ]),
+        ),
+      );
+      process.env.XAI_API_KEY = "test-xai-key";
+      const llm = await previewImport({
+        text: realTigerair,
+        imageDataUrl: null,
+        sessionHash: "flight-tigerair-llm",
+      });
+      expect(llm.demo).toBe(false);
+      expect(llm.items).toHaveLength(1);
+      expect(llm.items[0]).toMatchObject({
+        kind: "flight",
+        airline: "Tigerair Taiwan",
+        flightNumber: "IT212",
+        confirmation: "Z7R17Z",
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      if (previousKey === undefined) delete process.env.XAI_API_KEY;
+      else process.env.XAI_API_KEY = previousKey;
     }
   });
 });
