@@ -5,7 +5,7 @@ import { stripForwardedEmailHeaders } from "./email-text";
 import { overnightArriveDate } from "./train-display";
 
 export const EVENT_TICKET_RE =
-  /\[?\s*ローチケ\s*\]?|ローソンチケット|\blawson\s+ticket\b|\bl-tike\b|イープラス|\beplus\b|チケットぴあ|\bticket\s+pia\b|公演日|公演日時|公演名|公演|会場名|会場|開演|開場|購入完了のお知らせ|当選のお知らせ|抽選結果|引換票番号|整理番号|ライブ|コンサート|ツアー|\bloppi\b|電子チケット|\bconcert\b|\blive\s+tour\b|\bdoors\s+open\b|\bstart\b.*(?:hall|arena|dome|stadium|theater|theatre)|\bkanamoto\s+hall\b|カナモトホール|\bbudokan\b|武道館|\bzepp\s+\w+\b|\bteamlab\b/i;
+  /\basian\s+kung[\s‐‑–-]*fu\s+generation\b|アジアン[・\s]*カンフー[・\s]*ジェネレーション|アジカン|\bakg\s+(?:tour|live|show)\b|\b(?:event\s+ticket|performance\s+date|doors\s*[:\d]|show\s*time|venue\s*:|artist\s*:)|\[?\s*ローチケ\s*\]?|ローソンチケット|\blawson\s+ticket\b|\bl-tike\b|イープラス|\beplus\b|チケットぴあ|\bticket\s+pia\b|公演日|公演日時|公演名|公演|会場名|会場|開演|開場|購入完了のお知らせ|当選のお知らせ|抽選結果|引換票番号|整理番号|ライブ|コンサート|ツアー|\bloppi\b|電子チケット|\bconcert\b|\blive\s+tour\b|\bdoors\s+open\b|\bstart\b.*(?:hall|arena|dome|stadium|theater|theatre)|\bkanamoto\s+hall\b|カナモトホール|\bbudokan\b|武道館|\bzepp\s+\w+\b|\bteamlab\b/i;
 
 const STRONG_RAIL_HINT =
   /smart\s*ex|smartex|expy\.jp|ex\s*app|eki-?net|shinkansen|west\s*qr|jr[\s-]*(?:east|central|west|kyushu|hokkaido|shikoku)|jr(?:東日本|東海|西日本|九州|北海道|四国)|新幹線|スマート\s*EX|えきねっと|乗車券|特急券|新幹線eチケット|みどりの窓口|関空特急|はるか|haruka|narita\s*express|n'ex|skyliner|スカイライナー|(?:tokaido|sanyo|kyushu)\s+shinkansen/i;
@@ -17,7 +17,7 @@ const HOTEL_CONFIRM_HINT =
   /booking\s+is\s+confirmed|you(?:'|’)re\s+booked\s+at|upcoming\s+stay|hotel\s+reservation|宿泊予約|(?:check[\s-]*in\b[\s\S]{0,240}check-?out\b)/i;
 
 const TRANSIT_CUE_RE =
-  /\b(?:station|train|rail|railway|express|platform|car\s*[:#.]?\s*\d+|coach\s*[:#.]?\s*\d+|seat|depart(?:ure|s|ing)?|arriv(?:e|es|al|ing)?|jr)\b|駅|号車|指定席|自由席|出発|到着|番線|特急/i;
+  /\b(?:station|train|rail|railway|express|platform|car\s*[:#.]?\s*\d+|coach\s*[:#.]?\s*\d+|jr)\b|駅|号車|番線|特急/i;
 
 const FLIGHT_HINT =
   /\b(?:airlines?|airways|tigerair|eva\s*air|china\s*airlines|starlux|peach\s*aviation|zipair|scoot|jetstar|cathay\s*pacific|singapore\s*airlines|korean\s*air|asiana|flight\s*(?:no\.?|number|#|details?|itinerary|info|confirmation|status)?|boarding\s*(?:pass|gate|time)|e-?ticket|baggage\s*allowance|checked\s*baggage|check-?in\s*counter|(?:departure|arrival)\s*terminal|terminal\s*[1-4]|airport\s*code|pnr)\b|台灣虎航|台湾虎航|虎航|長榮航空|长荣航空|中華航空|中华航空|星宇航空|樂桃航空|乐桃航空|全日空|日本航空|航空公司|航空|航班|班機|班机|航段|航廈|航厦|登機證|登机牌|登機門|登机口|機票|机票|電子機票|电子客票|託運行李|托运行李|手提行李|機場|机场|桃園國際機場|桃园国际机场|關西國際機場|关西国际机场|関西国際空港|成田国際空港|羽田空港|航空券|搭乗券|フライト/i;
@@ -45,8 +45,17 @@ export function looksLikeEventTicket(text: string): boolean {
   return EVENT_TICKET_RE.test(text);
 }
 
+// Access directions and venue seating are common in concert and hotel notices.
+const ACCESS = /\b(?:access|directions|getting (?:there|here)|nearest station|how to (?:get|reach)|recommended route|walk from)\b|アクセス|最寄り?駅|徒歩|交通案内/i;
+const RAIL_TICKET = /\b(?:train|rail|shinkansen) (?:ticket|booking|reservation)|smart\s*ex|expy\.jp|eki-?net|west\s*qr|えきねっと|乗車券|特急券|乗車日|号車|\b(?:car|coach)[\s:#.]*\d+/i;
+
 export function hasExplicitRailSignal(text: string): boolean {
-  return STRONG_RAIL_HINT.test(text) || NAMED_TRAIN_HINT.test(text);
+  const body = text.split(/\r?\n/).filter(line => !ACCESS.test(line)).join("\n");
+  if (!STRONG_RAIL_HINT.test(body) && !NAMED_TRAIN_HINT.test(body) && !RAIL_TICKET.test(body)) return false;
+  if (!looksLikeEventTicket(text) && !HOTEL_CONFIRM_HINT.test(text) && !ACCESS.test(text)) return true;
+  // Mixed documents need independent booking evidence and an actual station pair.
+  return RAIL_TICKET.test(body) && Boolean(parseRouteLeg(body) ||
+    (/(?:departure station|乗車駅|^from:)/im.test(body) && /(?:arrival station|降車駅|^to:)/im.test(body)));
 }
 
 /** Find distinct valid 3-letter IATA airport codes across the text, ignoring common English/currency words. */
@@ -648,7 +657,8 @@ export function looksLikeTrainTicket(text: string): boolean {
   if (!text.trim()) return false;
   const cleaned = stripForwardedEmailHeaders(text);
   if (!cleaned) return false;
-  if (looksLikeEventTicket(cleaned) && !STRONG_RAIL_HINT.test(text)) return false;
+  if ((looksLikeEventTicket(cleaned) || HOTEL_CONFIRM_HINT.test(cleaned) || ACCESS.test(cleaned)) &&
+      !hasExplicitRailSignal(text)) return false;
   if (looksLikeFlightConfirmation(cleaned)) {
     const named = trainNameAndNumber(cleaned);
     if (named.trainName && named.trainNumber) return true;
@@ -659,11 +669,11 @@ export function looksLikeTrainTicket(text: string): boolean {
     }
     return false;
   }
-  if (STRONG_RAIL_HINT.test(text)) return true;
+  if (STRONG_RAIL_HINT.test(text) || RAIL_TICKET.test(cleaned)) return true;
   if (NAMED_TRAIN_HINT.test(cleaned) && !looksLikeEventTicket(cleaned)) return true;
   if (HOTEL_CONFIRM_HINT.test(cleaned)) return false;
   const route = parseRouteLeg(cleaned);
-  if (route && TRANSIT_CUE_RE.test(cleaned)) return true;
+  if (route && TRANSIT_CUE_RE.test(cleaned) && (route.departTime || route.arriveTime || confirmationFrom(cleaned))) return true;
   return false;
 }
 
@@ -706,14 +716,14 @@ export function parseTrainTicket(text: string, dates?: ImportDateContext): Impor
   const { seat, car } = seatFrom(cleaned);
   const confirmation = confirmationFrom(cleaned);
   const title = [trainName, trainNumber].filter(Boolean).join(" ") || `${origin} to ${destination}`;
-  const arriveDate = overnightArriveDate(date, departTime, arriveTime);
+  const arriveDate = arriveTime ? overnightArriveDate(date, departTime, arriveTime) : null;
 
   return blankTrain({
     title,
     fromPlace: origin,
     toPlace: destination,
-    departAt: date && departTime ? `${date}T${departTime}:00` : date,
-    arriveAt: arriveDate && arriveTime ? `${arriveDate}T${arriveTime}:00` : arriveDate,
+    departAt: date && departTime ? `${date}T${departTime}:00` : date ?? departTime,
+    arriveAt: arriveDate && arriveTime ? `${arriveDate}T${arriveTime}:00` : arriveDate ?? arriveTime,
     confirmation,
     seat,
     trainName,

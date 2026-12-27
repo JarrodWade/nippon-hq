@@ -5,13 +5,14 @@ import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Idea, IdeaPatch } from "@/lib/contract";
 import { buildJourney, type Booking } from "@/lib/journey";
-import { addDays, calendarDateInZone } from "@/lib/dates";
+import { addDays } from "@/lib/dates";
 import { apiJson } from "./api";
 import { formatDateWithWeekday, cityPickerLabel } from "./city-theme";
 import { CityEditor, type CityEditorState } from "./CityEditor";
 import { CityWeather } from "./CityWeather";
 import { DateStrip, jumpTo } from "./DateStrip";
 import { DaySection, type Actions } from "./JourneyCards";
+import { JourneyToday, useJourneyToday, type JourneyJump } from "./JourneyToday";
 import { JourneyBacklog } from "./JourneyBacklog";
 import { IdeaEditor, type IdeaEditorState } from "./IdeaEditor";
 import { CityPhoto } from "./CityPhoto";
@@ -23,7 +24,7 @@ import { MemberAvatar } from "./MemberAvatar";
 import { ImportSheet } from "./ImportSheet";
 import { DarumaIcon, ShinkansenProgressBar } from "./icons/JapanUIElements";
 import { ModalSheet, SafeLinkedText } from "./StationBadge";
-import { BedIcon, PinIcon, FlightIcon, PlusIcon, TrainIcon } from "./TripIcons";
+import { BedIcon, PinIcon, FlightIcon, FolderIcon, PlusIcon, TrainIcon } from "./TripIcons";
 import { StayEditor, type StayEditorState } from "./StayEditor";
 import type { VisitJapanPassSummary } from "@/lib/visit-japan-prep";
 import { PendingMailSheet, type PendingMailTripChoice } from "./PendingMailSheet";
@@ -39,8 +40,14 @@ export function TripView() {
   const waitingDocuments = documents.filter(doc => doc.status === "waiting");
   const [cityId, setCityId] = useState<string | null>(null);
   const city = cities.find(c => c.id === cityId);
-  const [tools, setTools] = useState(false);
+  const [showCities, setShowCities] = useState(false);
+  const [showTools, setShowTools] = useState(false);
+  const [showEarlier, setShowEarlier] = useState(false);
+  const summary = useJourneyToday(days, cities);
+  const earlier = summary ? days.findIndex(day => day.date === summary.today) : 0;
+  const foldEarlier = earlier >= 2 && !showEarlier;
   const [busy, setBusy] = useState(false);
+  const [journeyJump, setJourneyJump] = useState<JourneyJump | null>(null);
   const [schedule, setSchedule] = useState<Idea | null>(null);
   const [addChoiceOpen, setAddChoiceOpen] = useState(false);
   const [cityEditor, setCityEditor] = useState<CityEditorState>({ open: false });
@@ -113,13 +120,26 @@ export function TripView() {
       .catch(() => setTripChoices(bootstrap?.trip ? [{ id: tripId, name: bootstrap.trip.name }] : []));
   }, [pendingOpen, tripId, bootstrap?.trip]);
 
-  const ready = !!bootstrap;
+  function goTo(target: JourneyJump) {
+    if (summary && target.date < summary.today) setShowEarlier(true);
+    setJourneyJump(target);
+  }
+
+  const ready = !!bootstrap && summary !== undefined;
   const dateParam = searchParams.get("date");
+  const earlierTarget = !!(dateParam && summary && dateParam < summary.today);
   useEffect(() => {
     if (!ready) return;
-    const id = dateParam ? "day-" + dateParam : jump === "places" || jump === "backlog" ? "backlog" : jump === "days" ? "days-section" : null;
-    if (id) jumpTo(id);
-  }, [ready, jump, dateParam]);
+    if (dateParam) {
+      if (earlierTarget) setShowEarlier(true);
+      setJourneyJump({ date: dateParam });
+    } else if (jump === "places" || jump === "backlog") {
+      jumpTo("backlog");
+    } else if (jump === "days") {
+      setShowEarlier(true);
+      jumpTo("days-section");
+    }
+  }, [ready, jump, dateParam, earlierTarget]);
 
   const edit = (value: Idea | Booking) => {
     if (!requireMember()) return;
@@ -178,28 +198,11 @@ export function TripView() {
               <PlusIcon className="size-4" /> Add
             </button>
           </div>
-          <div className="mt-2 flex justify-between gap-1 rounded-2xl bg-[var(--surface)] px-2 text-xs font-bold text-[var(--ink-secondary)]">
-            {(["flights", "trains", "stays"] as const).map(kind => (
-              <Link className="flex min-h-11 items-center gap-1 capitalize" key={kind} href={`/trips/${tripId}/${kind}`}>
-                <img src={`/images/icon-${kind}.png`} alt={kind === "trains" ? "Trains" : ""} aria-hidden="true" className="dark-asset-blend size-5 object-contain sm:size-6" />{kind}
-              </Link>
-            ))}
-            <button onClick={() => { setCityId(cityId ?? cities[0]?.id ?? null); setTools(!tools); }} aria-expanded={tools}>Cities {tools ? "▴" : "▾"}</button>
-          </div>
-          {tools && <section className="mt-2 rounded-2xl bg-[var(--surface)] p-3">
-            <div className="flex flex-wrap items-center gap-2">
-              {cities.map(c => <button key={c.id} className="flex min-h-11 items-center gap-1 rounded-xl border border-[var(--border)] px-1.5 text-xs aria-pressed:border-[var(--tokyo)]" aria-pressed={c.id === cityId} onClick={() => setCityId(c.id)}>
-                <CityPhoto name={c.name} size={24}/>{cityPickerLabel(c, cities)}
-              </button>)}
-              <button className="journey-action" onClick={() => requireMember() && setCityEditor({ open: true, mode: "create" })}>+ City</button>
-            </div>
-            {city && <>
-              <button className="journey-action" onClick={() => requireMember() && setCityEditor({ open: true, mode: "edit", city })}>Edit {city.name}</button>
-              <SafeLinkedText text={city.notes} />
-              <CityWeather cityId={city.id} cities={cities} />
-            </>}
-          </section>}
-          <div className="relative mt-2 flex min-h-11 items-center gap-2">
+          <JourneyToday summary={summary} onJump={goTo} />
+          <div className="relative flex min-h-11 flex-wrap items-center gap-x-1 pr-24 sm:gap-x-3">
+            <button className="journey-action" aria-expanded={showTools} aria-controls="journey-tools" aria-label="Trip tools" onClick={() => setShowTools(!showTools)}>
+              <span className="min-[361px]:hidden">Tools</span><span className="max-[361px]:hidden">Trip tools</span> {showTools ? "▴" : "▾"}
+            </button>
             <Link href={`/trips/${tripId}/entry`} className="journey-action">
               <svg
                 viewBox="0 0 24 24"
@@ -226,8 +229,8 @@ export function TripView() {
               ) : null}
             </Link>
             {days.length > 0 && (
-              <button className="journey-action" onClick={() => setTripEditorOpen(true)}>
-                {days.length} {days.length === 1 ? "day" : "days"} · Edit dates
+              <button className="journey-action" aria-label={`Edit dates, ${days.length} days`} onClick={() => setTripEditorOpen(true)}>
+                <span className="min-[361px]:hidden">Dates</span><span className="max-[361px]:hidden">Edit dates</span>
               </button>
             )}
           </div>
@@ -238,15 +241,43 @@ export function TripView() {
             onReview={() => setReviewOpen(true)}
             onOpenPendingMail={() => setPendingOpen(true)}
           />
-          {review.length > 0 && <section className="my-3 rounded-xl bg-[var(--amber-bg)] px-3 py-2">
-            <h2 className="text-sm font-bold">Review incomplete bookings</h2>
+          <div hidden={!showTools} id="journey-tools">
+            <div className="mt-2 flex justify-between gap-1 rounded-2xl bg-[var(--surface)] px-2 text-xs font-bold text-[var(--ink-secondary)]">
+              {(["flights", "trains", "stays"] as const).map(kind => (
+                <Link className="flex min-h-11 items-center gap-1 capitalize" key={kind} href={`/trips/${tripId}/${kind}`}>
+                  <img src={`/images/icon-${kind}.png`} alt={kind === "trains" ? "Trains" : ""} aria-hidden="true" className="dark-asset-blend size-5 object-contain sm:size-6" />{kind}
+                </Link>
+              ))}
+              <button onClick={() => { setCityId(cityId ?? cities[0]?.id ?? null); setShowCities(!showCities); }} aria-expanded={showCities}>Cities {showCities ? "▴" : "▾"}</button>
+            </div>
+            {showCities && <section className="mt-2 rounded-2xl bg-[var(--surface)] p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {cities.map(c => <button key={c.id} className="flex min-h-11 items-center gap-1 rounded-xl border border-[var(--border)] px-1.5 text-xs aria-pressed:border-[var(--tokyo)]" aria-pressed={c.id === cityId} onClick={() => setCityId(c.id)}>
+                  <CityPhoto name={c.name} size={24}/>{cityPickerLabel(c, cities)}
+                </button>)}
+                <button className="journey-action" onClick={() => requireMember() && setCityEditor({ open: true, mode: "create" })}>+ City</button>
+              </div>
+              {city && <>
+                <button className="journey-action" onClick={() => requireMember() && setCityEditor({ open: true, mode: "edit", city })}>Edit {city.name}</button>
+                <SafeLinkedText text={city.notes} />
+                <CityWeather cityId={city.id} cities={cities} />
+              </>}
+            </section>}
+          </div>
+          {review.length > 0 && <details className="mt-2 rounded-xl bg-[var(--amber-bg)] px-3">
+            <summary className="cursor-pointer py-3 text-sm font-bold">Review incomplete bookings ({review.length})</summary>
             {review.map(value => <button key={value.id} className="block min-h-11 text-left text-sm" onClick={() => edit(value)}>
               {"name" in value ? value.name : "origin" in value ? value.origin + " → " + value.destination : value.fromPlace + " → " + value.toPlace} · Edit
             </button>)}
-          </section>}
-          <DateStrip days={days} today={calendarDateInZone(Intl.DateTimeFormat().resolvedOptions().timeZone)} count={backlog.length} />
+          </details>}
+          <DateStrip days={days} today={summary?.today} count={backlog.length} onJump={goTo} folded={foldEarlier} />
           <div id="days-section">
-            {days.map((day, i) => <DaySection key={day.date} day={day} number={i + 1} actions={actions}
+            {earlier >= 2 && <button className="journey-action" aria-expanded={showEarlier} onClick={() => {
+              setJourneyJump(null);
+              setShowEarlier(!showEarlier);
+            }}>{showEarlier ? "Hide" : "Show"} {earlier} earlier days {showEarlier ? "▴" : "▾"}</button>}
+            {days.map((day, i) => foldEarlier && i < earlier ? null : <DaySection key={day.date} day={day} number={i + 1} actions={actions}
+              jump={journeyJump?.date === day.date ? journeyJump : null}
               nextMorning={days[i + 1]?.date === addDays(day.date, 1) ? days[i + 1].items[0] : undefined}
               add={() => requireMember() && setIdeaEditor({ open: true, create: true, cityId: null, date: day.date })} />)}
             {!days.length && <div className="mt-4 rounded-2xl border border-dashed border-[var(--border-strong)] p-4">
@@ -322,6 +353,18 @@ export function TripView() {
         onClose={() => setAddChoiceOpen(false)}
       >
         <div className="grid gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (!requireMember()) return;
+              setAddChoiceOpen(false);
+              setReviewOpen(true);
+            }}
+            className="flex min-h-12 items-center gap-3 rounded-2xl bg-[var(--surface)] px-4 text-sm font-semibold"
+          >
+            <FolderIcon className="size-4" />
+            {waitingDocuments.length ? "Review documents" : "Import bookings"}
+          </button>
           <button
             type="button"
             onClick={() => {

@@ -29,7 +29,7 @@ import {
   importStops,
   rangeCrossesAnotherCity,
 } from "./import-itinerary";
-import { createCity, createIdea, createStay, getTrip, listCities, patchTrip, updateCity } from "./plan";
+import { createCity, createIdea, createStay, getTrip, listCities, listIdeas, listStays, patchTrip, updateCity } from "./plan";
 import { googleMapsSearchUrl } from "./places/links";
 import { overnightArriveDate, sameTrainBooking } from "./train-display";
 import { trainDateFromWhen, trainTimeFromWhen } from "./train-import";
@@ -74,18 +74,23 @@ async function saveItems(
 ): Promise<Map<string, CreatedAttachmentTarget[]>> {
   const flights = items.some((item) => item.kind === "flight") ? await listFlights() : [];
   const trains = items.some((item) => item.kind === "train") ? await listTrains() : [];
+  const stays = items.some(item => item.kind === "hotel") ? await listStays() : [];
+  const ideas = items.some(item => item.kind === "idea") ? await listIdeas(null) : [];
   const targetsByDoc = new Map<string, CreatedAttachmentTarget[]>();
 
-  const recordTarget = (docId: string | null | undefined, target: CreatedAttachmentTarget) => {
-    if (!docId) return;
-    const list = targetsByDoc.get(docId) ?? [];
-    list.push(target);
-    targetsByDoc.set(docId, list);
+  const recordTarget = (item: ImportItem, target: CreatedAttachmentTarget) => {
+    for (const docId of [item.sourceDocumentId, item.attachmentDocumentId]) {
+      if (!docId) continue;
+      const list = targetsByDoc.get(docId) ?? [];
+      if (!list.some(t => t.id === target.id && t.kind === target.kind)) list.push(target);
+      targetsByDoc.set(docId, list);
+    }
   };
 
   for (const [index, item] of items.entries()) {
     const recordSave = async (targetKind: "train" | "flight" | "stay" | "idea", targetId: string, reused = false) => {
-      for (const id of item.sourceDocumentId ? [item.sourceDocumentId] : sources) {
+      for (const id of item.sourceDocumentId ? [item.sourceDocumentId, item.attachmentDocumentId] : sources) {
+        if (!id) continue;
         await audit(id, reused ? "reused" : "created", { runId, index, targetKind, targetId, items: [item] });
       }
     };
@@ -104,7 +109,7 @@ async function saveItems(
         ...booking,
         airline: item.airline ?? "",
         flightNumber: item.flightNumber ?? "",
-        fromPlace: item.fromPlace || item.title,
+        fromPlace: item.fromPlace || "TBD",
         toPlace: item.toPlace || "TBD",
         departAt: item.departAt,
         arriveAt: item.arriveAt,
@@ -115,7 +120,7 @@ async function saveItems(
       await recordSave("flight", savedFlight.id, Boolean(existing));
       const code = `${savedFlight.airline} ${savedFlight.flightNumber}`.trim();
       const route = [savedFlight.fromPlace, savedFlight.toPlace].filter(Boolean).join(" to ");
-      recordTarget(item.sourceDocumentId, {
+      recordTarget(item, {
         kind: "flight",
         id: savedFlight.id,
         label: [code, route].filter(Boolean).join(" · ") || "Flight",
@@ -127,12 +132,12 @@ async function saveItems(
       const arriveTime = trainTimeFromWhen(item.arriveAt);
       const input = trainCreateSchema.parse({
         ...booking,
-        origin: item.fromPlace || item.title,
+        origin: item.fromPlace || "TBD",
         destination: item.toPlace || "TBD",
         date,
         departTime,
         arriveTime,
-        arriveDate: trainDateFromWhen(item.arriveAt, dates) ?? overnightArriveDate(date, departTime, arriveTime),
+        arriveDate: trainDateFromWhen(item.arriveAt, dates) ?? (arriveTime ? overnightArriveDate(date, departTime, arriveTime) : null),
         seat: item.seat ?? "",
         trainName: item.trainName ?? "",
         trainNumber: item.trainNumber ?? "",
@@ -142,48 +147,50 @@ async function saveItems(
       const savedTrain = existing ?? (await createTrain(input, actor)).value;
       if (!existing) trains.push(savedTrain);
       await recordSave("train", savedTrain.id, Boolean(existing));
+      recordTarget(item, {
+        kind: "train", id: savedTrain.id, label: savedTrain.origin + " → " + savedTrain.destination,
+      });
     } else if (item.kind === "hotel") {
-      const created = (
-        await createStay(
-          stayCreateSchema.parse({
-            cityId: city?.id ?? null,
-            mapUrl: googleMapsSearchUrl(item.title, city?.name ?? location ?? ""),
-            name: item.title.slice(0, 160),
-            checkIn: calendar(item.checkIn),
-            checkOut: calendar(item.checkOut),
-            checkInTime: clockTime(item.checkInTime),
-            checkOutTime: clockTime(item.checkOutTime),
-            url,
-            confirmationUrl: url,
-            notes: item.notes,
-          }),
-          actor,
-        )
-      ).value;
-      await recordSave("stay", created.id);
-      recordTarget(item.sourceDocumentId, {
+      const input = stayCreateSchema.parse({
+        cityId: city?.id ?? null,
+        mapUrl: googleMapsSearchUrl(item.title, city?.name ?? location ?? ""),
+        name: item.title.slice(0, 160),
+        checkIn: calendar(item.checkIn),
+        checkOut: calendar(item.checkOut),
+        checkInTime: clockTime(item.checkInTime),
+        checkOutTime: clockTime(item.checkOutTime),
+        url, confirmationUrl: url, notes: item.notes,
+      });
+      const existing = stays.find(row => input.checkIn && input.checkOut && row.name === input.name &&
+        row.cityId === input.cityId && row.checkIn === input.checkIn && row.checkOut === input.checkOut &&
+        row.checkInTime === input.checkInTime && row.checkOutTime === input.checkOutTime &&
+        row.notes === input.notes && row.mapUrl === input.mapUrl && row.url === url && row.confirmationUrl === url);
+      const created = existing ?? (await createStay(input, actor)).value;
+      if (!existing) stays.push(created);
+      await recordSave("stay", created.id, Boolean(existing));
+      recordTarget(item, {
         kind: "stay",
         id: created.id,
         label: created.name,
       });
     } else {
-      const created = (
-        await createIdea(
-          ideaCreateSchema.parse({
-            cityId: city?.id ?? null,
-            scheduledDate: bookingDates(item)[0] ?? null,
-            startTime: clockTime(item.startTime) ?? clockTime(trainTimeFromWhen(item.departAt)),
-            category: item.category ?? "events",
-            title: item.title.slice(0, 200),
-            area: [item.area, location].filter(Boolean).join(", ").slice(0, 120),
-            notes: item.notes,
-            url,
-          }),
-          actor,
-        )
-      ).value;
-      await recordSave("idea", created.id);
-      recordTarget(item.sourceDocumentId, {
+      const input = ideaCreateSchema.parse({
+        cityId: city?.id ?? null,
+        scheduledDate: calendar(item.checkIn) ?? calendar(item.departAt?.slice(0, 10) ?? null),
+        startTime: clockTime(item.startTime) ?? clockTime(trainTimeFromWhen(item.departAt)),
+        category: item.category ?? "events",
+        title: item.title.slice(0, 200),
+        area: [item.area, location && !item.area?.includes(location) && location].filter(Boolean).join(", ").slice(0, 120),
+        notes: item.notes, url,
+      });
+      const existing = ideas.find(row => input.scheduledDate && row.title === input.title &&
+        row.cityId === input.cityId && row.area === input.area && row.category === input.category &&
+        row.scheduledDate === input.scheduledDate && row.startTime === input.startTime &&
+        row.notes === input.notes && row.url === url);
+      const created = existing ?? (await createIdea(input, actor)).value;
+      if (!existing) ideas.push(created);
+      await recordSave("idea", created.id, Boolean(existing));
+      recordTarget(item, {
         kind: "idea",
         id: created.id,
         label: created.title,
@@ -196,6 +203,10 @@ async function saveItems(
 
 export async function saveImport(input: ImportSave) {
   const { items, approved, documentIds } = input;
+  if (items.some(item => (item.sourceDocumentId && !documentIds.includes(item.sourceDocumentId)) ||
+    (item.attachmentDocumentId && !item.sourceDocumentId))) {
+    throw Object.assign(new Error("Check the source documents and reopen the review."), { status: 400 });
+  }
   const runId = newId();
   const reviewed = new Set<string>();
   const leaveDocumentIds = input.leaveDocumentIds ?? [];
@@ -248,16 +259,19 @@ export async function saveImport(input: ImportSave) {
         for (const item of items) {
           if (item.sourceDocumentId) appliedDocIds.add(item.sourceDocumentId);
         }
-        // Include sibling attachments sharing the same sourceInboundId as an applied email.
-        const allTripDocs = await listTripDocuments();
-        const appliedInboundIds = new Set(
-          allTripDocs
-            .filter((d) => appliedDocIds.has(d.id) && d.sourceInboundId)
-            .map((d) => d.sourceInboundId!),
-        );
-        for (const doc of allTripDocs) {
-          if (doc.sourceInboundId && appliedInboundIds.has(doc.sourceInboundId) && doc.status === "waiting") {
-            appliedDocIds.add(doc.id);
+        // A reviewed attachment must belong to this same inbound message on this trip.
+        // Other attachments can be unrelated or still reading. Leave them alone.
+        if (items.some(item => item.attachmentDocumentId)) {
+          const docs = new Map((await listTripDocuments()).map(doc => [doc.id, doc]));
+          for (const item of items) {
+            if (!item.attachmentDocumentId) continue;
+            const primary = docs.get(item.sourceDocumentId!);
+            const file = docs.get(item.attachmentDocumentId);
+            if (!primary?.sourceInboundId || primary.kind !== "email" || file?.kind !== "file" ||
+              file.sourceInboundId !== primary.sourceInboundId || file.extractionStatus !== "ready") {
+              throw Object.assign(new Error("The attachment changed. Reopen the review."), { status: 409 });
+            }
+            appliedDocIds.add(file.id);
           }
         }
         // Only act on documents explicitly applied or explicitly left in Documents.
@@ -332,7 +346,7 @@ export async function saveImport(input: ImportSave) {
       for (const id of appliedDocIds) {
         reviewed.add(id);
         await audit(id, "review_confirmed", {
-          runId, items: items.filter((item) => !item.sourceDocumentId || item.sourceDocumentId === id),
+          runId, items: items.filter((item) => !item.sourceDocumentId || item.sourceDocumentId === id || item.attachmentDocumentId === id),
         });
       }
       const targetsByDoc = await saveItems(items, assigned, actor, dates, runId, [...appliedDocIds]);
@@ -340,7 +354,7 @@ export async function saveImport(input: ImportSave) {
       // 4. Attach and transition ONLY the acted-upon documents.
       const fallbackCategory = categoryForImportItems(items) ?? input.leaveCategory;
       for (const id of appliedDocIds) {
-        const docItems = items.filter((item) => item.sourceDocumentId === id);
+        const docItems = items.filter((item) => item.sourceDocumentId === id || item.attachmentDocumentId === id);
         const docCategory = (docItems.length > 0 ? categoryForImportItems(docItems) : fallbackCategory) ?? undefined;
         const createdTargets = targetsByDoc.get(id) ?? [];
 

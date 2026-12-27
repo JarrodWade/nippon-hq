@@ -7,11 +7,12 @@ import { extractPdfTextAsync } from "./pdf-text";
 import { listFlights, updateFlight } from "./flights";
 import { listCities, listIdeas, listStays, updateIdea, updateStay } from "./plan";
 import { getImage } from "./store";
+import { listTrains, updateTrain } from "./trains";
 import { currentTripId } from "./trip-context";
 import { getTripDocument, updateTripDocument } from "./trip-documents";
 
 export type CreatedAttachmentTarget = {
-  kind: "stay" | "flight" | "idea";
+  kind: "stay" | "flight" | "train" | "idea";
   id: string;
   label: string;
   confirmation?: string;
@@ -35,7 +36,7 @@ function withFile(documents: TripDocument[], file: TripDocument): TripDocument[]
   return [...documents, file];
 }
 
-async function attachFileToItem(match: { kind: "stay" | "flight" | "idea"; id: string }, file: TripDocument, actor: Actor): Promise<void> {
+async function attachFileToItem(match: { kind: "stay" | "flight" | "train" | "idea"; id: string }, file: TripDocument, actor: Actor): Promise<void> {
   if (match.kind === "stay") {
     const stay = (await listStays()).find((row) => row.id === match.id);
     if (!stay) return;
@@ -46,6 +47,12 @@ async function attachFileToItem(match: { kind: "stay" | "flight" | "idea"; id: s
     const flight = (await listFlights()).find((row) => row.id === match.id);
     if (!flight) return;
     await updateFlight(flight.id, { documents: withFile(flight.documents, file) }, actor);
+    return;
+  }
+  if (match.kind === "train") {
+    const train = (await listTrains()).find((row) => row.id === match.id);
+    if (!train) return;
+    await updateTrain(train.id, { documents: withFile(train.documents, file) }, actor);
     return;
   }
   if (match.kind === "idea") {
@@ -90,7 +97,7 @@ export async function attachDocumentToCreatedTargets(
   }
 
   const category =
-    attachedKind === "stay" ? "stay" : attachedKind === "flight" ? "flight" : attachedKind === "idea" ? "activity" : doc.category;
+    attachedKind === "stay" ? "stay" : attachedKind === "flight" ? "flight" : attachedKind === "train" ? "train" : attachedKind === "idea" ? "activity" : doc.category;
 
   return updateTripDocument(id, {
     category,

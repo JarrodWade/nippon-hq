@@ -266,27 +266,22 @@ export function compareFlightsByDeparture(
   return flightDepartSortKey(a).localeCompare(flightDepartSortKey(b)) || a.id.localeCompare(b.id);
 }
 
-function normalizeFlightNumber(value: string | null | undefined): string {
-  const digits = (value ?? "").replace(/\D/g, "");
-  return digits || (value ?? "").replace(/[\s-]+/g, "").toUpperCase();
-}
+type FlightIdentity = Pick<Flight, "fromPlace" | "toPlace"> &
+  Partial<Pick<Flight, "airline" | "flightNumber" | "departAt" | "arriveAt" | "confirmation">>;
 
-/** Same booked segment, even when From/To were saved in different city-string styles. */
-export function sameFlightBooking(
-  a: { flightNumber?: string | null; fromPlace: string; toPlace: string; departAt?: string | null; confirmation?: string | null },
-  b: { flightNumber?: string | null; fromPlace: string; toPlace: string; departAt?: string | null; confirmation?: string | null },
-): boolean {
-  const aNum = normalizeFlightNumber(a.flightNumber);
-  const bNum = normalizeFlightNumber(b.flightNumber);
-  if (aNum && bNum && aNum === bNum) {
-    const aDate = parseFlightWhen(a.departAt).date;
-    const bDate = parseFlightWhen(b.departAt).date;
-    if (aDate && bDate) return aDate === bDate;
-    const aConfirm = (a.confirmation ?? "").trim().toUpperCase();
-    const bConfirm = (b.confirmation ?? "").trim().toUpperCase();
-    if (aConfirm && bConfirm && aConfirm === bConfirm) return true;
+/** A shared confirmation or flight number alone cannot identify a leg. */
+export function sameFlightBooking(a: FlightIdentity, b: FlightIdentity): boolean {
+  const key = (s?: string | null) => (s ?? "").replace(/[\s-]+/g, "").toUpperCase();
+  const endpoint = (s: string) => parseFlightPlace(s).code || key(s);
+  if (endpoint(a.fromPlace) !== endpoint(b.fromPlace) || endpoint(a.toPlace) !== endpoint(b.toPlace)) return false;
+  if (a.confirmation && b.confirmation && key(a.confirmation) !== key(b.confirmation)) return false;
+  if (a.airline && b.airline && key(a.airline) !== key(b.airline)) return false;
+  if (key(a.flightNumber) !== key(b.flightNumber)) return false;
+  for (const field of ["departAt", "arriveAt"] as const) {
+    const left = parseFlightWhen(a[field]), right = parseFlightWhen(b[field]);
+    if (left.date !== right.date || left.time !== right.time) return false;
   }
-  return a.fromPlace === b.fromPlace && a.toPlace === b.toPlace && aNum === bNum;
+  return Boolean(a.flightNumber || (a.confirmation && b.confirmation) || parseFlightWhen(a.departAt).date);
 }
 
 export type NextTransitSelection =

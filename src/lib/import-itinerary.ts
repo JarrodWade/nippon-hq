@@ -31,11 +31,14 @@ export function activityDay(city: City | undefined, item: ImportItem) {
 
 export function importStops(items: ImportItem[], picked: boolean[], cities: City[], choices: Record<number, string>) {
   const plan = planImportStops(items, picked, cities, choices);
-  // A day trip need not extend a city's dates. Keep the planner's flight and return-visit proposals.
+  // Airport connections alone do not imply a stay. Only offer city changes
+  // supported by selected accommodation or activity evidence.
   for (const stop of plan.stops.values()) {
-    if (stop.city) {
-      stop.dates = stop.indexes.flatMap(index => items[index]?.kind === "hotel" ? bookingDates(items[index]) : []).sort();
+    if (!stop.indexes.length) {
+      plan.stops.delete(stop.key);
+      continue;
     }
+    stop.dates = stop.indexes.flatMap(index => items[index]?.kind === "hotel" ? bookingDates(items[index]) : []).sort();
   }
   return plan;
 }

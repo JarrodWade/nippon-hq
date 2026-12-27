@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import type { City, Idea, IdeaPatch } from "@/lib/contract";
 import { airportTimeZone } from "@/lib/airports";
 import { formatDayClock } from "@/lib/day-items";
@@ -8,8 +8,11 @@ import { parseFlightPlace, parseFlightWhen, flightDurationMinutes } from "@/lib/
 import { overnightArriveDate, trainDurationMinutes } from "@/lib/train-display";
 import { formatDurationMinutes } from "@/lib/duration";
 import { connection, flexible, knownEndpoint, movableRows, placement, type Booking, type JourneyDay, type JourneyItem } from "@/lib/journey";
+import { tonightAt } from "@/lib/journey-today";
 import { directions, ideaLocation, placeQuery, travelRoute } from "@/lib/journey-places";
 import { formatDateWithWeekday, categoryLabel } from "./city-theme";
+import { jumpTo } from "./DateStrip";
+import type { JourneyJump } from "./JourneyToday";
 import { DocumentThumbs } from "./DocumentAttach";
 import { safeHttpUrl } from "./safe-url";
 import { BedIcon, CategoryIcon, FlightIcon, PlusIcon, TrainIcon } from "./TripIcons";
@@ -140,14 +143,44 @@ export function Activity({ idea, actions, backlog = false, distance }: {
   );
 }
 
-export function DaySection({ day, number, actions, add, nextMorning }: {
+function daySummary(day: JourneyDay, rows: JourneyItem[]) {
+  const legs = rows.filter(item => item.kind === "train" || item.kind === "flight");
+  const activities = rows.filter(item => item.kind === "idea").length;
+  const stay = tonightAt(day);
+  const leave = rows.find(item => item.kind === "hotel" && item.phase === "out");
+  const leg = legs[0];
+  return [
+    legs.length > 1 ? legs.length + " legs" : leg && (leg.arrival ? "Arrive " : "") + leg.label,
+    activities > 0 && (activities === 1 ? "1 activity" : activities + " activities"),
+    stay ? "Night at " + stay.label : leave && "Checkout · " + leave.label,
+  ].filter(Boolean).join(" · ");
+}
+
+export function DaySection({ day, number, actions, add, nextMorning, jump }: {
+  jump: JourneyJump | null;
   nextMorning?: JourneyItem;
   day: JourneyDay; number: number; actions: Actions; add: () => void;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [drag, setDrag] = useState<{ id: string; to: number } | null>(null);
   const list = useRef<HTMLDivElement>(null);
+  const lastJump = useRef<JourneyJump | null>(null);
+  const dayId = "day-" + day.date;
+  useLayoutEffect(() => {
+    if (!jump || lastJump.current === jump) return;
+    if (collapsed) {
+      setCollapsed(false);
+      return;
+    }
+    const targetId = jump.itemKey ? dayId + "-" + jump.itemKey : dayId;
+    const target = document.getElementById(targetId);
+    if (!target) return;
+    lastJump.current = jump;
+    target.focus({ preventScroll: true });
+    jumpTo(targetId);
+  }, [jump, collapsed, dayId]);
   const rows = movableRows(day);
+  const summary = daySummary(day, rows);
   function reorder(idea: Idea, index: number) {
     const patch = placement(day, idea.id, index);
     if (patch) actions.move(idea, patch);
@@ -157,14 +190,14 @@ export function DaySection({ day, number, actions, add, nextMorning }: {
     return targets.reduce((best, node, i) => node.getBoundingClientRect().top <= e.clientY ? i : best, 0);
   }
   return (
-    <section id={"day-" + day.date} data-trip-day={day.date} className="pt-4">
+    <section id={dayId} tabIndex={-1} data-trip-day={day.date} className="pt-2">
       <div className="mb-2 flex items-center gap-2">
-        <button className="flex min-h-11 flex-1 items-center gap-2.5 text-left" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
+        <button className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 text-left" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
           <DayStationBadge dayNumber={number} cityCode="DAY" colorVar="var(--tokyo)" size={36} />
-          <span>
+          <span className="min-w-0">
             <span className="sr-only">Day {number}, </span>
             <span className="block text-lg font-extrabold tracking-tight">{formatDateWithWeekday(day.date)}</span>
-            {collapsed && <span className="block text-xs text-[var(--ink-muted)]">{rows.map(i => i.label).join(" · ") || "No stops"}</span>}
+            {summary && <span className="line-clamp-2 text-xs text-[var(--ink-secondary)]">{summary}</span>}
           </span>
           <span aria-hidden className="text-xs text-[var(--ink-muted)]">{collapsed ? "▸" : "▾"}</span>
         </button>
@@ -179,8 +212,9 @@ export function DaySection({ day, number, actions, add, nextMorning }: {
             const pos = rows.indexOf(item);
             const color = { flight: "var(--osaka)", train: "var(--rail-teal)", idea: "var(--kyoto)", hotel: "var(--rail-amber)" }[item.kind];
             return (
-              <div key={item.key} data-position={pos >= 0 ? pos : undefined} className="journey-stop"
+              <div key={item.key} id={dayId + "-" + item.key} tabIndex={-1} data-position={pos >= 0 ? pos : undefined} className="journey-stop"
                 style={{ "--line-color": color } as React.CSSProperties}
+                data-plan={flexible(item) ? "flexible" : item.kind === "idea" ? "timed" : "booking"}
                 data-drop={drag?.to === pos || undefined}>
                 {item.kind === "hotel" ? <Hotel actions={actions} item={item} /> : item.kind === "idea"
                   ? <Activity idea={item.idea} actions={actions} /> : <Leg actions={actions} item={item} />}
@@ -217,9 +251,9 @@ export function DaySection({ day, number, actions, add, nextMorning }: {
                   </div>
                 )}
                 {next && link && <a target="_blank" rel="noopener noreferrer" href={link}
-                  className="flex min-h-11 items-center gap-1.5 py-1 text-[11px] font-semibold text-[var(--ink-muted)]">
+                  className="journey-suggestion flex min-h-11 items-center gap-1.5 py-1 text-[11px] font-medium text-[var(--ink-secondary)]">
                   <TrainIcon className="size-3.5 shrink-0" />
-                  <span>Suggested transit{!day.items[i + 1] && " to next day"} · {item.kind === "idea" || item.kind === "hotel" ? item.label : item.exit} → {next.kind === "idea" || next.kind === "hotel" ? next.label : next.enter} ↗</span>
+                  <span>Suggested transit{!day.items[i + 1] && " to next day"} · {item.kind === "idea" || item.kind === "hotel" ? item.label : item.exit} → {next.kind === "idea" || next.kind === "hotel" ? next.label : next.enter} ↗</span>
                 </a>}
               </div>
             );

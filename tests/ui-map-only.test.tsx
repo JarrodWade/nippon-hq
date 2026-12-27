@@ -179,6 +179,42 @@ import { MapsDirLink } from "../src/components/HopLine";
 import { StaysView } from "../src/components/StaysView";
 import { TrainsView } from "../src/components/TrainsView";
 import { TripView } from "../src/components/TripView";
+import { JourneyToday } from "../src/components/JourneyToday";
+import { buildJourney } from "../src/lib/journey";
+import { journeyToday } from "../src/lib/journey-today";
+
+describe("Today shortcuts", () => {
+  function render(now: string, trip = japanFebBootstrap) {
+    const summary = journeyToday(buildJourney(trip).days, trip.cities, new Date(now), "Asia/Tokyo");
+    return renderToStaticMarkup(React.createElement(JourneyToday, { summary, onJump: vi.fn() }));
+  }
+
+  it("uses the arrival station on a shared train card and offers the saved file and tonight’s hotel", () => {
+    const html = render("2027-02-15T01:00Z", {
+      ...japanFebBootstrap,
+      trains: [{ ...japanFebBootstrap.trains[0], documents: [{ id: "pass", name: "Pass", mime: "image/png" }] }],
+    });
+    expect(html).toContain("Arrive Kyoto");
+    expect(html).toContain("destination=Kyoto+Station");
+    expect(html).not.toContain("destination=Tokyo+Station");
+    expect(html).toContain("Documents for Nozomi 23");
+    expect(html).toContain("Tonight");
+    expect(html).toContain("Hotel Monterey Akasaka");
+    expect(html).not.toContain("Confirmation for");
+  });
+
+  it("only links actual safe tickets and keeps lodging visible without upcoming timed plans", () => {
+    const concert = (ticketUrl: string) => render("2027-02-19T08:00Z", {
+      ...japanFebBootstrap, ideas: [{ ...japanFebBootstrap.ideas[0], ticketUrl }],
+    });
+    expect(concert("https://example.org/ticket")).toContain('href="https://example.org/ticket"');
+    expect(concert("javascript:alert(1)")).not.toContain("Ticket for");
+    expect(render("2027-02-19T11:00Z", {
+      ...japanFebBootstrap, stays: japanFebBootstrap.stays.map(stay => ({ ...stay, checkOutTime: null })),
+    })).toMatch(/No upcoming timed plans.*Tonight.*Sapporo Grand Hotel/);
+    expect(render("2027-02-24T01:00Z")).toBe("");
+  });
+});
 
 describe("Map-only UI, generic day-hop train icon, Shinkansen trains tab, and G badge removal", () => {
   it("renders TripView Tokyo with Map-only stays, no Taxi buttons, no hardcoded Ginza G badge, Japanese day-stop badges kept, and Shinkansen only on the top Trains tab", () => {

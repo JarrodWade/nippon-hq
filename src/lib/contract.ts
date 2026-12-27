@@ -111,6 +111,8 @@ export const importItemSchema = z.object({
   trainNumber: z.string().nullable(),
   car: z.string().nullable(),
   sourceDocumentId: z.string().nullable().optional(),
+  attachmentDocumentId: z.string().max(100).nullish(),
+  sourceIndex: z.number().int().nonnegative().nullable().optional(),
 });
 export type ImportItem = z.infer<typeof importItemSchema>;
 
@@ -124,7 +126,7 @@ export const tripFolderDocumentSchema = z.object({
   imageId: z.string().nullable(),
   body: z.string(),
   createdAt: z.string(),
-  attachedKind: z.enum(["stay", "flight", "idea", "city", "day"]).nullable(),
+  attachedKind: z.enum(["stay", "flight", "train", "idea", "city", "day"]).nullable(),
   attachedId: z.string().nullable(),
   attachedLabel: z.string().nullable(),
   extractionStatus: extractionStatusSchema.optional(),
