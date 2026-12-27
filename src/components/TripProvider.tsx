@@ -83,6 +83,9 @@ function sortStays(stays: Stay[]): Stay[] {
 
 function sortIdeas(ideas: Idea[]): Idea[] {
   return [...ideas].sort((a, b) => {
+    if (a.scheduledDate !== b.scheduledDate) {
+      return (a.scheduledDate ?? "z").localeCompare(b.scheduledDate ?? "z");
+    }
     if (a.day !== b.day) {
       if (a.day === null) return 1;
       if (b.day === null) return -1;
@@ -263,8 +266,8 @@ export function TripProvider({ children }: { children: ReactNode }) {
       return {
         ...prev,
         cities: prev.cities.filter((row) => row.id !== cityId),
-        stays: prev.stays.filter((row) => row.cityId !== cityId),
-        ideas: prev.ideas.filter((row) => row.cityId !== cityId),
+        stays: prev.stays.map(row => row.cityId === cityId ? { ...row, cityId: null } : row),
+        ideas: prev.ideas.map(row => row.cityId === cityId ? { ...row, cityId: null, day: null } : row),
       };
     });
   }, []);

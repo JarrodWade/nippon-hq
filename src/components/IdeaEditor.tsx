@@ -4,19 +4,19 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { City, Idea, IdeaCategory, TripDocument } from "@/lib/contract";
 import { googleMapsSearchUrl } from "@/lib/places/links";
 import { apiJson } from "./api";
-import { IDEA_CATEGORIES, cityPickerLabel, formatDayHeading, getCityTheme } from "./city-theme";
+import { IDEA_CATEGORIES, cityPickerLabel } from "./city-theme";
 import { DocumentAttach, firstImageId } from "./DocumentAttach";
 import { FormActions, FormGroup, FormInput, FormRow, FormSelect, FormStack, FormTextarea, iosField } from "./FormBits";
 import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
-import { CityLineMark, DayStationBadge, ModalSheet } from "./StationBadge";
+import { CityLineMark, ModalSheet } from "./StationBadge";
 import { CategoryIcon, PinIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
 
 export type IdeaEditorState =
   | { open: false }
   | { open: true; idea: Idea }
-  | { open: true; create: true; cityId: string | null };
+  | { open: true; create: true; cityId: string | null; date?: string };
 
 function optionalUrl(label: string, value: string): string | null {
   const trimmed = value.trim();
@@ -26,7 +26,7 @@ function optionalUrl(label: string, value: string): string | null {
   return safe;
 }
 
-function isCreate(state: IdeaEditorState): state is { open: true; create: true; cityId: string | null } {
+function isCreate(state: IdeaEditorState): state is { open: true; create: true; cityId: string | null; date?: string } {
   return state.open && "create" in state;
 }
 
@@ -54,7 +54,7 @@ export function IdeaEditor({
   const [ticketUrl, setTicketUrl] = useState("");
   const [documents, setDocuments] = useState<TripDocument[]>([]);
   const [startTime, setStartTime] = useState("");
-  const [day, setDay] = useState<number | null>(null);
+  const [date, setDate] = useState("");
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -84,7 +84,7 @@ export function IdeaEditor({
       setTicketUrl(idea.ticketUrl ?? "");
       setDocuments(idea.documents ?? []);
       setStartTime(idea.startTime ?? "");
-      setDay(idea.day);
+      setDate(idea.scheduledDate ?? "");
     } else {
       setTitle("");
       setCategory("food");
@@ -97,7 +97,7 @@ export function IdeaEditor({
       setTicketUrl("");
       setDocuments([]);
       setStartTime("");
-      setDay(null);
+      setDate(creating ? state.date ?? "" : "");
     }
   }, [state, creating, idea]);
 
@@ -105,7 +105,6 @@ export function IdeaEditor({
   if (!creating && !idea) return null;
 
   const city = cities.find((c) => c.id === cityId) ?? null;
-  const cityTheme = city ? getCityTheme(city.name) : null;
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
@@ -152,7 +151,8 @@ export function IdeaEditor({
         confirmationImageId: firstImageId(documents),
         documents,
         startTime: time || null,
-        day: cityId ? day : null,
+        // Preserve an undated legacy day when editing unrelated fields.
+        scheduledDate: !date && idea?.day && !idea.scheduledDate ? undefined : date || null,
       };
       if (idea) {
         const res = await apiJson<{ idea: Idea; changeId: number | null }>(
@@ -202,9 +202,7 @@ export function IdeaEditor({
       open={state.open}
       title={creating ? "Add an activity" : "Activity"}
       icon={
-        city && cityTheme && day != null ? (
-          <DayStationBadge dayNumber={day} cityCode={cityTheme.code} colorVar={cityTheme.cssVar} size={36} />
-        ) : city ? (
+        city ? (
           <CityLineMark name={city.name} size={28} />
         ) : (
           <PinIcon className="h-5 w-5 text-[var(--ink)]" />
@@ -256,10 +254,9 @@ export function IdeaEditor({
               onChange={(e) => {
                 const next = e.target.value || null;
                 setCityId(next);
-                if (!next) setDay(null);
               }}
             >
-              <option value="">Whole trip</option>
+              <option value="">Optional</option>
               {cities.map((c) => (
                 <option key={c.id} value={c.id}>
                   {cityPickerLabel(c, cities)}
@@ -270,6 +267,11 @@ export function IdeaEditor({
           <FormRow label="Area" htmlFor="idea-area">
             <FormInput id="idea-area" {...iosField.words} value={area} onChange={(e) => setArea(e.target.value)} />
           </FormRow>
+          <FormRow label="Date" htmlFor="idea-date">
+            <FormInput id="idea-date" type="date" value={date} onChange={e => setDate(e.target.value)} />
+            {date ? <button type="button" onClick={() => setDate("")} className="min-h-11 text-xs font-bold">Clear</button> : null}
+          </FormRow>
+          <p className="px-3.5 py-2 text-xs text-[var(--ink-muted)]">{date ? "Leave time empty to move this activity between bookings." : "No date saves this activity to the backlog."}</p>
           <FormRow label="Time" htmlFor="idea-time">
             <FormInput id="idea-time" {...iosField.time} value={startTime} onChange={(e) => setStartTime(e.target.value)} />
           </FormRow>
@@ -301,45 +303,6 @@ export function IdeaEditor({
             ))}
           </div>
         </div>
-
-        {city && city.dayCount > 0 ? (
-          <div>
-            <span className="mb-1.5 flex items-center gap-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-              {day != null && cityTheme ? (
-                <DayStationBadge dayNumber={day} cityCode={cityTheme.code} colorVar={cityTheme.cssVar} size={32} />
-              ) : (
-                <CityLineMark name={city.name} size={18} />
-              )}
-              Day
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => setDay(null)}
-                className={`min-h-[44px] rounded-full border px-3 text-xs font-semibold ${
-                  day === null ? "border-transparent bg-[var(--ink)] text-[var(--bg)]" : "border-[var(--border)] bg-[var(--surface)]"
-                }`}
-              >
-                Backlog
-              </button>
-              {Array.from({ length: city.dayCount }, (_, i) => i + 1).map((n) => {
-                const heading = formatDayHeading(n, city.startDate);
-                return (
-                  <button
-                    key={n}
-                    type="button"
-                    onClick={() => setDay(n)}
-                    className={`min-h-[44px] rounded-full border px-3 text-xs font-semibold ${
-                      day === n ? "border-transparent bg-[var(--ink)] text-[var(--bg)]" : "border-[var(--border)] bg-[var(--surface)]"
-                    }`}
-                  >
-                    {heading.dateLabel ? `${heading.primary} · ${heading.dateLabel}` : heading.primary}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ) : null}
 
         <FormGroup title="Links" icon={<PinIcon className="h-3.5 w-3.5" />}>
           <FormRow label="Link" htmlFor="idea-url">

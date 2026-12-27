@@ -31,6 +31,40 @@ describe("flights, confirmations, hops and import", () => {
     expect((await listFlights())[0]?.flightNumber).toBe("61");
   });
 
+  it("pairs driving estimates with the driving mode in Maps", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes("nominatim")) {
+          const tokyo = url.includes("Tokyo");
+          return new Response(JSON.stringify([{ lat: tokyo ? "35.68" : "35.66", lon: tokyo ? "139.76" : "139.70" }]), {
+            status: 200,
+          });
+        }
+        return new Response(JSON.stringify({ routes: [{ duration: 720, distance: 5400 }] }), { status: 200 });
+      }),
+    );
+    const hop = await hopBetween("Tokyo Station Tokyo", "Shibuya Tokyo");
+    expect(hop.mapsUrl).toBe(mapsDirUrl("Tokyo Station Tokyo", "Shibuya Tokyo", "driving"));
+    expect(hop.mapsUrl).toContain("travelmode=driving");
+    expect(hop.minutes).toBe(12);
+    expect(hop.km).toBe(5.4);
+  });
+
+  it("falls back to the Maps link when a place cannot be found", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify([]), { status: 200 })),
+    );
+    const hop = await hopBetween("Nowhere", "Elsewhere");
+    expect(hop).toEqual({
+      minutes: null,
+      km: null,
+      mapsUrl: mapsDirUrl("Nowhere", "Elsewhere"),
+    });
+  });
+
   it("previews a pasted hotel and flight without saving them", async () => {
     const previous = process.env.XAI_API_KEY;
     delete process.env.XAI_API_KEY;

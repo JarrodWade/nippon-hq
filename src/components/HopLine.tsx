@@ -18,11 +18,13 @@ export function MapsDirLink({ from, to, toLabel }: { from: string; to: string; t
 }
 
 export function HopLine({ from, to, toLabel }: { from: string; to: string; toLabel?: string }) {
-  const [label, setLabel] = useState("Route");
+  const [label, setLabel] = useState("Transit");
   const [href, setHref] = useState(mapsDirUrl(from, to));
 
   useEffect(() => {
     let cancelled = false;
+    setLabel("Transit");
+    setHref(mapsDirUrl(from, to));
     void apiJson<{ minutes: number | null; km: number | null; mapsUrl: string }>(
       `/api/hop?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
     )
@@ -39,7 +41,7 @@ export function HopLine({ from, to, toLabel }: { from: string; to: string; toLab
 
   return (
     <a href={href} target="_blank" rel="noopener noreferrer" className={hopClass}>
-      <TrainIcon className="h-3.5 w-3.5 shrink-0" />
+      {label === "Transit" && <TrainIcon className="h-3.5 w-3.5 shrink-0" />}
       {label} to {toLabel ?? to}
     </a>
   );

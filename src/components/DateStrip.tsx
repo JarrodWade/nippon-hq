@@ -1,91 +1,83 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
-import { dayDate } from "@/lib/trip-day";
-import { formatDayHeading, getCityTheme } from "./city-theme";
+import { useLayoutEffect, useRef, useState } from "react";
+import type { JourneyDay } from "@/lib/journey";
+import { preferredScrollBehavior } from "./scroll-behavior";
+import { formatDateWithWeekday } from "./city-theme";
+import { PinIcon } from "./TripIcons";
 
-const weekdayFormat = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" });
+export function jumpTo(id: string) {
+  const target = document.getElementById(id);
+  if (!target) return;
+  const strip = document.getElementById("date-strip");
+  const offset = strip ? parseFloat(getComputedStyle(strip).top) + strip.offsetHeight : 70;
+  const top = target.getBoundingClientRect().top + window.scrollY - offset;
+  window.scrollTo({ top, behavior: preferredScrollBehavior() });
+}
 
-export function DateStrip({
-  dayCount,
-  startDate,
-  cityName,
-  plannedDays,
-  today,
-  visibleDay,
-  onPick,
-}: {
-  dayCount: number;
-  startDate: string | null;
-  cityName: string;
-  plannedDays: Set<number>;
-  today: string;
-  visibleDay: number | null;
-  onPick: (day: number) => void;
-}) {
-  const stripRef = useRef<HTMLDivElement | null>(null);
-  const theme = getCityTheme(cityName);
+export function DateStrip({ days, today, count }: { days: JourneyDay[]; today: string; count: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState("");
+  useLayoutEffect(() => {
+    const strip = ref.current;
+    const content = document.getElementById("days-section");
+    if (!strip || !content) return;
+    const sections = Array.from(content.querySelectorAll<HTMLElement>("[data-trip-day]"));
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const top = strip.getBoundingClientRect().bottom + 8;
+      const bottom = document.getElementById("backlog")!.getBoundingClientRect().top;
+      const atEnd = Math.ceil(window.scrollY + window.innerHeight) >= document.documentElement.scrollHeight;
+      const active = sections.find(s => s.getBoundingClientRect().bottom > top);
+      setVisible(bottom <= top + 25 || (atEnd && bottom < window.innerHeight * .7) ? "backlog" : active?.dataset.tripDay ?? "");
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
+    const observer = new ResizeObserver(schedule);
+    observer.observe(content);
+    observer.observe(strip);
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    measure();
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+    };
+  }, [days]);
 
   useLayoutEffect(() => {
-    const strip = stripRef.current;
-    const current = strip?.querySelector<HTMLButtonElement>('[aria-current="location"]');
-    if (!strip || !current) return;
-    if (strip.contains(document.activeElement) && document.activeElement !== current) return;
+    const rail = ref.current?.firstElementChild;
+    const tab = rail?.querySelector<HTMLElement>('[aria-current="location"]');
+    if (!rail || !tab) return;
+    const rect = tab.getBoundingClientRect(), bounds = rail.getBoundingClientRect();
+    if (rect.left < bounds.left || rect.right > bounds.right) rail.scrollBy({ left: rect.left - bounds.left - 10 });
+  }, [visible]);
 
-    const stripRect = strip.getBoundingClientRect();
-    const buttonRect = current.getBoundingClientRect();
-    const leftOverflow = buttonRect.left - stripRect.left - 8;
-    const rightOverflow = buttonRect.right - stripRect.right + 8;
-    if (leftOverflow < 0 || rightOverflow > 0) {
-      strip.scrollBy({ left: leftOverflow < 0 ? leftOverflow : rightOverflow });
-    }
-  }, [visibleDay]);
-
-  if (dayCount <= 0) return null;
-
+  if (!days.length) return null;
   return (
-    <div id="date-strip" className="trip-date-strip mt-3 border-b border-[var(--border)] bg-[var(--bg)]">
-      <div
-        ref={stripRef}
-        className="-mx-2 flex gap-1.5 overflow-x-auto px-2 py-1.5 no-scrollbar"
-        role="group"
-        aria-label={`${cityName} itinerary days`}
-      >
-        {Array.from({ length: dayCount }, (_, i) => i + 1).map((day) => {
-          const heading = formatDayHeading(day, startDate);
-          const date = dayDate(startDate, day);
-          const isToday = date === today;
-          const current = visibleDay === day;
-          const weekday = date ? weekdayFormat.format(new Date(`${date}T00:00:00Z`)) : `D${day}`;
-          const dayNum = date ? String(Number(date.slice(8, 10))) : String(day);
-          const label = [heading.primary, heading.dateLabel, isToday ? "Today" : null].filter(Boolean).join(", ");
+    <nav ref={ref} id="date-strip" className="trip-date-strip flex items-center gap-2 border-y border-[var(--border)] bg-[var(--bg)] py-2" aria-label="Journey dates">
+      <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto no-scrollbar">
+        {days.map(({ date, items }, index) => {
+          const active = date === visible;
+          const [weekday, monthDay] = formatDateWithWeekday(date)!.split(", ");
           return (
-            <button
-              key={day}
-              type="button"
-              aria-current={current ? "location" : undefined}
-              aria-controls={`day-${day}`}
-              aria-label={label}
-              onClick={() => onPick(day)}
-              className={`flex min-h-12 min-w-12 shrink-0 flex-col items-center justify-center rounded-xl border px-2 py-1 tabular-nums active:scale-[0.97] ${
-                current
-                  ? "border-black/60 bg-white font-bold text-black"
-                  : "border-white/[0.08] bg-[#1C1C1E] text-white"
-              } ${isToday && !current ? "ring-1 ring-inset ring-[var(--tokyo)]" : ""}`}
-            >
-              <span className={`text-[10px] uppercase ${current ? "font-bold" : "font-semibold text-white/70"}`}>
-                {weekday}
-              </span>
-              <span className="text-sm font-extrabold">{dayNum}</span>
-              <span
-                className="mt-0.5 h-1.5 w-1.5 rounded-full"
-                style={plannedDays.has(day) ? { background: current ? theme.cssVar : "var(--tokyo)" } : undefined}
-                aria-hidden="true"
-              />
+            <button key={date} aria-current={active ? "location" : undefined}
+              aria-label={`Jump to day ${index+1}, ${weekday}, ${monthDay}${date === today ? ", Today" : ""}`}
+              onClick={() => jumpTo("day-" + date)}
+              className={`flex h-14 min-w-14 flex-col items-center justify-center rounded-xl tabular-nums ${active ? "bg-[var(--ink)] text-[var(--bg)]" : "bg-[var(--surface)]"}`}>
+              <span className="text-[10px] font-bold uppercase tracking-wide opacity-80">{date === today ? "Today" : weekday}</span>
+              <span className="text-xs font-extrabold">{monthDay}</span>
+              <span className={`mt-1 size-1 rounded-full ${items.length ? "bg-[var(--tokyo)]" : ""}`} />
             </button>
           );
         })}
       </div>
-    </div>
+      <button onClick={() => jumpTo("backlog")} aria-current={visible === "backlog" ? "location" : undefined}
+        className="flex h-14 flex-col items-center justify-center rounded-xl px-1.5 text-[11px] font-bold aria-current:bg-[var(--surface-elevated)]">
+        <span className="mb-0.5 flex items-center gap-1"><PinIcon className="size-4" />{count}</span>Backlog
+      </button>
+    </nav>
   );
 }

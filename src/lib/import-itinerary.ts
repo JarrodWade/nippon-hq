@@ -30,7 +30,14 @@ export function activityDay(city: City | undefined, item: ImportItem) {
 }
 
 export function importStops(items: ImportItem[], picked: boolean[], cities: City[], choices: Record<number, string>) {
-  return planImportStops(items, picked, cities, choices);
+  const plan = planImportStops(items, picked, cities, choices);
+  // A day trip need not extend a city's dates. Keep the planner's flight and return-visit proposals.
+  for (const stop of plan.stops.values()) {
+    if (stop.city) {
+      stop.dates = stop.indexes.flatMap(index => items[index]?.kind === "hotel" ? bookingDates(items[index]) : []).sort();
+    }
+  }
+  return plan;
 }
 
 export const IMPORT_FILE_MAX = 8;

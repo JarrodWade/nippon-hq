@@ -103,7 +103,7 @@ async function osmSuggest(query: string, city: string | undefined, fetchImpl: Fe
   const hits: PlaceSuggestHit[] = [];
   for (const row of payload) {
     if (!row || typeof row !== "object") continue;
-    const item = row as { name?: unknown; display_name?: unknown; address?: Record<string, unknown> };
+    const item = row as { name?: unknown; lat?: unknown; lon?: unknown; address?: Record<string, unknown> };
     const name = typeof item.name === "string" && item.name.trim() ? item.name.trim() : "";
     if (!name) continue;
     const address = item.address ?? {};
@@ -111,7 +111,10 @@ async function osmSuggest(query: string, city: string | undefined, fetchImpl: Fe
       .filter((part): part is string => typeof part === "string" && part.trim() !== "")
       .slice(0, 2)
       .join(", ");
-    hits.push({ name, area, mapsUrl: googleMapsSearchUrl(name, area || "Japan") });
+    const lat = Number(item.lat), lon = Number(item.lon);
+    const pinned = item.lat != null && item.lon != null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
+    const mapsUrl = pinned ? googleMapsSearchUrl(`${lat},${lon}`, "") : googleMapsSearchUrl(name, area || "Japan");
+    hits.push({ name, area, mapsUrl });
     if (hits.length >= LIMIT) break;
   }
   return hits;

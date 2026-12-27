@@ -1,5 +1,7 @@
 "use client";
 
+import { displayTrip } from "@/lib/journey-range";
+
 import { DateRangeField } from "./DateRangeField";
 
 import Link from "next/link";
@@ -332,7 +334,7 @@ function TripDropdownMenu() {
 
   const currentTripSummary = allTrips.find((t) => t.id === tripId);
   const isOwner = currentTripSummary?.role === "owner";
-  const currentTrip = bootstrap?.trip;
+  const currentTrip = bootstrap ? displayTrip(bootstrap) : undefined;
 
   if (!tripMenuOpen) return null;
 
@@ -770,7 +772,7 @@ export function TripShell({ children }: { children: ReactNode }) {
     dismissToast,
   } = useTrip();
 
-  const trip = bootstrap?.trip;
+  const trip = bootstrap ? displayTrip(bootstrap) : undefined;
   const me = bootstrap?.me;
   const pendingMailCount = bootstrap?.pendingMail?.length ?? 0;
   const pendingDrafts = expenses.filter((e) => e.status === "draft" || (e.status === "failed" && e.canSendToTracker)).length;

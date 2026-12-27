@@ -43,7 +43,7 @@ export function StaysView() {
           aria-label="Add hotel"
           onClick={() => {
             if (!requireMember()) return;
-            setStayEditor({ open: true, mode: "create", city: cities[0] ?? null });
+            setStayEditor({ open: true, mode: "create", city: null });
           }}
           className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-[var(--tokyo)] text-white"
         >
@@ -84,7 +84,7 @@ export function StaysView() {
                   type="button"
                   onClick={() => {
                     if (!requireMember()) return;
-                    const targetCity = city ?? cities[0] ?? null;
+                    const targetCity = city ?? null;
                     setStayEditor({ open: true, mode: "edit", city: targetCity, stay });
                   }}
                   className="flex min-h-[44px] w-full items-start gap-3 text-left"
@@ -96,7 +96,7 @@ export function StaysView() {
                     <span className="block truncate text-sm font-bold text-[var(--ink)]">{stay.name}</span>
                     <span className="block text-xs text-[var(--ink-muted)]">{city ? cityPickerLabel(city, cities) : "City not set"}</span>
                     <span className="mt-1 block text-xs font-semibold text-[var(--ink)]">
-                      {checkIn || checkOut ? `${checkIn ?? "Check-in not set"} → ${checkOut ?? "Check-out not set"}` : "Stay dates not set"}
+                      {checkIn || checkOut ? `${checkIn || "Check-in not set"} → ${checkOut || "Check-out not set"}` : "Stay dates not set"}
                     </span>
                   </span>
                 </button>

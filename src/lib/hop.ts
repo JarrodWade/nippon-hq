@@ -21,8 +21,8 @@ export type Hop = {
 
 type Point = { lat: number; lon: number };
 
-export function mapsDirUrl(from: string, to: string): string {
-  return `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(from)}&destination=${encodeURIComponent(to)}&travelmode=transit`;
+export function mapsDirUrl(from: string, to: string, mode: "transit" | "driving" = "transit"): string {
+  return `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(from)}&destination=${encodeURIComponent(to)}&travelmode=${mode}`;
 }
 
 async function locate(query: string): Promise<Point | null> {
@@ -74,7 +74,7 @@ export async function hopBetween(from: string, to: string): Promise<Hop> {
       const hop = {
         minutes: typeof route?.duration === "number" ? Math.max(1, Math.round(route.duration / 60)) : null,
         km: typeof route?.distance === "number" ? Math.round((route.distance / 1000) * 10) / 10 : null,
-        mapsUrl,
+        mapsUrl: route ? mapsDirUrl(from, to, "driving") : mapsUrl,
       };
       cache.set(key, hop);
       return hop;

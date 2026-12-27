@@ -2,7 +2,8 @@ import { runTurnWrite, setWeatherProgress } from "./chat-turn";
 import {
   flightCreateSchema,
   flightPatchSchema,
-  ideaCategorySchema,
+  ideaCreateSchema,
+  ideaPatchSchema,
   trainCreateSchema,
   trainPatchSchema,
   type ChatAction,
@@ -10,7 +11,11 @@ import {
   type Idea,
   type TripFolderDocument,
 } from "./contract";
-import { cityLabel, findCity, noSuchCity, type CityWhen } from "./city-match";
+import { cityLabel, findCity, noSuchCity } from "./city-match";
+import { cityHint, ideaLocation, mapText } from "./journey-places";
+import { cityHitsFlightPlace } from "./flight-display";
+import { cityMatchesStation } from "./train-display";
+import { buildJourney } from "./journey";
 import { resolveTimeZone } from "./dates";
 import { demoReply } from "./demo";
 import { LLM_LIMIT_MESSAGE, reserveLlmCall } from "./llm-budget";
@@ -93,7 +98,7 @@ const baseFunctionTools: XaiTool[] = [
   {
     type: "function",
     name: "add_idea",
-    description: "Add an activity. Types are food, coffee, sites, events, and travel. Omit day to put it in the backlog. City is a name on the trip.",
+    description: "Add an activity. Use scheduledDate (YYYY-MM-DD local) or omit it for the trip backlog. City and startTime are optional.",
     parameters: {
       type: "object",
       properties: {
@@ -103,7 +108,7 @@ const baseFunctionTools: XaiTool[] = [
         area: { type: "string" },
         notes: { type: "string" },
         url: { type: "string" },
-        day: { type: "integer" },
+        scheduledDate: { type: "string" },
         startTime: { type: "string" },
       },
       required: ["title", "category"],
@@ -112,7 +117,7 @@ const baseFunctionTools: XaiTool[] = [
   {
     type: "function",
     name: "update_idea",
-    description: "Update an activity by id.",
+    description: "Update an activity by id. Set scheduledDate to a local YYYY-MM-DD or null for the backlog.",
     parameters: {
       type: "object",
       properties: {
@@ -123,7 +128,7 @@ const baseFunctionTools: XaiTool[] = [
         area: { type: "string" },
         notes: { type: "string" },
         url: { type: "string" },
-        day: { type: ["integer", "null"] },
+        scheduledDate: { type: ["string", "null"] },
         startTime: { type: ["string", "null"] },
       },
       required: ["id"],
@@ -170,7 +175,7 @@ const baseFunctionTools: XaiTool[] = [
   {
     type: "function",
     name: "add_hotel",
-    description: "Add a hotel to a city on the trip.",
+    description: "Add a hotel. The city is optional.",
     parameters: {
       type: "object",
       properties: {
@@ -183,7 +188,7 @@ const baseFunctionTools: XaiTool[] = [
         url: { type: "string" },
         notes: { type: "string" },
       },
-      required: ["city", "name"],
+      required: ["name"],
     },
   },
   {
@@ -385,8 +390,8 @@ function buildTurnTools(cities: City[]): XaiTool[] {
  */
 export function askedForChange(text: string): boolean {
   const value = text.trim();
-  if (/^(please\s+)?(add|save|put|remove|delete|update|change|edit|move|rename)\b/i.test(value)) return true;
-  return /\b(can|could|would|will) you\b.*\b(add|save|put|remove|delete|update|change|edit|move|rename)\b/i.test(
+  if (/^(please\s+)?(add|save|put|remove|delete|update|change|edit|move|schedule|unschedule|rename)\b/i.test(value)) return true;
+  return /\b(can|could|would|will) you\b.*\b(add|save|put|remove|delete|update|change|edit|move|schedule|unschedule|rename)\b/i.test(
     value,
   );
 }
@@ -400,20 +405,6 @@ function actor(me: string) {
   return { name: me, via: "assistant" as const };
 }
 
-async function resolveCity(
-  name: string | undefined,
-  cities: City[],
-  when?: CityWhen,
-): Promise<City | { error: string }> {
-  if (!name?.trim()) {
-    if (cities[0]) return cities[0];
-    return { error: "There are no cities on the trip yet." };
-  }
-  const city = findCity(cities, name, when);
-  if (!city) return { error: noSuchCity(cities, name) };
-  return city;
-}
-
 function tripSnapshot(
   cities: City[],
   hotels: Awaited<ReturnType<typeof listStays>>,
@@ -422,7 +413,6 @@ function tripSnapshot(
   trains: Awaited<ReturnType<typeof listTrains>>,
   city?: City,
 ) {
-  const cityIds = city ? new Set([city.id]) : null;
   return {
     cities: (city ? [city] : cities).map((row) => ({
       id: row.id,
@@ -434,7 +424,8 @@ function tripSnapshot(
       notes: row.notes,
     })),
     hotels: hotels
-      .filter((stay) => !cityIds || cityIds.has(stay.cityId))
+      .filter(stay => !city || stay.cityId === city.id ||
+        (!stay.cityId && cityHint(stay.name + " " + mapText(stay.mapUrl), cities) === city.name))
       .map((stay) => ({
         id: stay.id,
         cityId: stay.cityId,
@@ -445,33 +436,34 @@ function tripSnapshot(
         checkOutTime: stay.checkOutTime,
         notes: stay.notes,
       })),
-    trains: trains.map((train) => ({
-      id: train.id,
-      origin: train.origin,
-      destination: train.destination,
-      date: train.date,
-      departTime: train.departTime,
-      arriveTime: train.arriveTime,
-      seat: train.seat,
-      confirmation: train.confirmation,
-      notes: train.notes,
-    })),
-    flights: city
-      ? []
-      : flights.map((flight) => ({
-          id: flight.id,
-          airline: flight.airline,
-          flightNumber: flight.flightNumber,
-          fromPlace: flight.fromPlace,
-          toPlace: flight.toPlace,
-          departAt: flight.departAt,
-          arriveAt: flight.arriveAt,
-          confirmation: flight.confirmation,
-          travelers: flight.travelers,
-          notes: flight.notes,
-        })),
+    trains: trains.filter(train => !city || cityMatchesStation(city, train.origin) || cityMatchesStation(city, train.destination))
+      .map((train) => ({
+        id: train.id,
+        origin: train.origin,
+        destination: train.destination,
+        date: train.date,
+        departTime: train.departTime,
+        arriveTime: train.arriveTime,
+        arriveDate: train.arriveDate,
+        seat: train.seat,
+        confirmation: train.confirmation,
+        notes: train.notes,
+      })),
+    flights: flights.filter(flight => !city || cityHitsFlightPlace(city, flight.fromPlace) || cityHitsFlightPlace(city, flight.toPlace))
+      .map((flight) => ({
+        id: flight.id,
+        airline: flight.airline,
+        flightNumber: flight.flightNumber,
+        fromPlace: flight.fromPlace,
+        toPlace: flight.toPlace,
+        departAt: flight.departAt,
+        arriveAt: flight.arriveAt,
+        confirmation: flight.confirmation,
+        travelers: flight.travelers,
+        notes: flight.notes,
+      })),
     ideas: ideas
-      .filter((idea) => !cityIds || idea.cityId === city?.id || idea.cityId === null)
+      .filter(idea => !city || idea.cityId === city.id || (!idea.cityId && ideaLocation(idea, cities).label === city.name))
       .map((idea) => ({
         id: idea.id,
         cityId: idea.cityId,
@@ -479,7 +471,9 @@ function tripSnapshot(
         title: idea.title,
         area: idea.area,
         notes: idea.notes,
-        day: idea.day,
+        scheduledDate: idea.scheduledDate,
+        afterKey: idea.afterKey,
+        sortOrder: idea.sortOrder,
         startTime: idea.startTime,
       })),
   };
@@ -541,71 +535,20 @@ async function runTool(
     return { result: { documents: selectDocumentsForAssistant(docs, args.query) } };
   }
 
-  if (name === "add_idea") {
-    const args = z
-      .object({
-        city: z.string().optional(),
-        title: z.string(),
-        category: ideaCategorySchema,
-        area: z.string().optional(),
-        notes: z.string().optional(),
-        url: z.string().optional(),
-        day: z.number().int().optional(),
-        startTime: z.string().optional(),
-      })
-      .parse(raw);
-    const city = await resolveCity(args.city, cities);
-    if ("error" in city) return { result: city };
-    const created = await createIdea(
-      {
-        cityId: city.id,
-        category: args.category,
-        title: args.title,
-        area: args.area,
-        notes: args.notes,
-        url: args.url ?? null,
-        day: args.day ?? null,
-        startTime: args.startTime ?? null,
-      },
-      actor(me),
-    );
-    return { result: created.value, action: undoAction(created.changeId) };
-  }
-
-  if (name === "update_idea") {
-    const args = z
-      .object({
-        id: z.string(),
-        city: z.string().optional(),
-        title: z.string().optional(),
-        category: ideaCategorySchema.optional(),
-        area: z.string().optional(),
-        notes: z.string().optional(),
-        url: z.string().nullable().optional(),
-        day: z.number().int().nullable().optional(),
-        startTime: z.string().nullable().optional(),
-      })
-      .parse(raw);
-    let cityId: string | undefined;
-    if (args.city) {
-      const city = findCity(cities, args.city);
-      if (!city) return { result: { error: noSuchCity(cities, args.city) } };
-      cityId = city.id;
+  if (name === "add_idea" || name === "update_idea") {
+    const { city: cityName, id } = z.object({ city: z.string().optional(), id: z.string().optional() }).parse(raw);
+    const fields = {
+      title: true, category: true, area: true, notes: true, url: true, scheduledDate: true, startTime: true,
+    } as const;
+    const args = ideaPatchSchema.pick(fields).parse(raw);
+    const city = cityName ? findCity(cities, cityName, { date: args.scheduledDate }) : null;
+    if (cityName && !city && !args.area) args.area = cityName.slice(0, 120);
+    if (name === "add_idea") {
+      const created = await createIdea(ideaCreateSchema.parse({ ...args, cityId: city?.id ?? null }), actor(me));
+      return { result: created.value, action: undoAction(created.changeId) };
     }
-    const updated = await updateIdea(
-      args.id,
-      {
-        cityId,
-        title: args.title,
-        category: args.category,
-        area: args.area,
-        notes: args.notes,
-        url: args.url,
-        day: args.day,
-        startTime: args.startTime,
-      },
-      actor(me),
-    );
+    if (!id) return { result: { error: "Activity id required" } };
+    const updated = await updateIdea(id, { ...args, cityId: city?.id }, actor(me));
     if (!updated) return { result: { error: "Activity not found" } };
     return { result: updated.value, action: undoAction(updated.changeId) };
   }
@@ -672,7 +615,7 @@ async function runTool(
   if (name === "add_hotel") {
     const args = z
       .object({
-        city: z.string(),
+        city: z.string().optional(),
         name: z.string(),
         checkIn: z.string().optional(),
         checkOut: z.string().optional(),
@@ -682,11 +625,11 @@ async function runTool(
         notes: z.string().optional(),
       })
       .parse(raw);
-    const city = findCity(cities, args.city, { start: args.checkIn ?? null, end: args.checkOut ?? null });
-    if (!city) return { result: { error: noSuchCity(cities, args.city) } };
+    const city = args.city ? findCity(cities, args.city, { start: args.checkIn, end: args.checkOut }) : null;
+    if (args.city && !city) return { result: { error: noSuchCity(cities, args.city) } };
     const created = await createStay(
       {
-        cityId: city.id,
+        cityId: city?.id ?? null,
         name: args.name,
         checkIn: args.checkIn ?? null,
         checkOut: args.checkOut ?? null,
@@ -838,7 +781,7 @@ async function runTool(
         date: args.date ?? null,
         departTime: args.departTime ?? null,
         arriveTime: args.arriveTime ?? null,
-        arriveDate: args.arriveDate ?? args.date ?? null,
+        arriveDate: args.arriveDate,
         seat: args.seat,
         trainName: args.trainName,
         trainNumber: args.trainNumber,
@@ -895,12 +838,13 @@ async function tripBrief(): Promise<string> {
     listFlights(),
     listTrains(),
   ]);
+  const { days, backlog } = buildJourney({ trip, cities, stays: hotels, ideas, flights, trains });
   const cityName = (id: string | null) => {
     const city = cities.find((row) => row.id === id);
     return city ? cityLabel(cities, city) : "the whole trip";
   };
   const lines = [
-    `Trip: ${trip.name}. ${trip.windowNote}`.trim(),
+    `Trip: ${trip.name}. ${days[0]?.date ?? ""} ${days.at(-1)?.date ?? ""} ${trip.windowNote}`.trim(),
     `Cities: ${
       cities
         .map((city) => {
@@ -924,15 +868,15 @@ async function tripBrief(): Promise<string> {
       flights
         .map((flight) => {
           const code = [flight.airline, flight.flightNumber].filter(Boolean).join(" ");
-          const when = flight.departAt ? ` ${flight.departAt}` : "";
-          return `${code ? `${code} ` : ""}${flight.fromPlace} to ${flight.toPlace}${when}`;
+          const when = [flight.departAt, flight.arriveAt].filter(Boolean).join(" → ");
+          return `${code ? `${code} ` : ""}${flight.fromPlace} to ${flight.toPlace} ${when}`;
         })
         .join("; ") || "none yet"
     }.`,
     `Trains: ${
       trains
         .map((train) => {
-          const when = [train.date, train.departTime && train.arriveTime ? `${train.departTime} to ${train.arriveTime}` : train.departTime]
+          const when = [train.date, train.departTime, train.arriveDate, train.arriveTime]
             .filter(Boolean)
             .join(" ");
           return `${train.origin} to ${train.destination}${when ? ` ${when}` : ""}`;
@@ -940,19 +884,17 @@ async function tripBrief(): Promise<string> {
         .join("; ") || "none yet"
     }.`,
     `Itinerary: ${
-      ideas
-        .filter((idea) => idea.day !== null)
-        .map((idea) => {
-          const clock = idea.startTime ? ` (${idea.startTime})` : "";
-          return `${cityName(idea.cityId)} day ${idea.day}${clock}: ${idea.title}`;
-        })
+      days.flatMap(({ date, items }, index) => items.map(item => {
+        const detail = item.kind === "idea" ? ideaLocation(item.idea, cities).label || "activity"
+          : item.kind === "hotel" ? "hotel " + item.phase : item.kind + (item.arrival ? " arrival" : " departure");
+        return `Day ${index + 1}, ${date}${item.time ? " " + item.time : ""} ${detail}: ${item.label}`;
+      }))
         .join("; ") || "nothing placed yet"
     }.`,
     `Backlog: ${
-      ideas
-        .filter((idea) => idea.day === null)
+      backlog
         .slice(0, 40)
-        .map((idea) => `${idea.title} (${cityName(idea.cityId)})`)
+        .map((idea) => `${idea.title} (${ideaLocation(idea, cities).label || "trip"})`)
         .join("; ") || "empty"
     }.`,
   ];
@@ -975,10 +917,10 @@ function systemPrompt(
     "Use tools to read or change the shared trip. City arguments are names already on the trip.",
     "Use read_trip for full item IDs, notes, and confirmations; read_weather for live or typical forecasts; read_documents for uploaded confirmations, emails, and tickets.",
     "A trip can stop in the same city twice. Pick the stretch by dates, or by a label such as Tokyo (2).",
-    "Call places, food, coffee, temples, and sites activities. New activities go to the backlog unless the person names a day.",
+    "Call places, food, coffee, temples, and sites activities. Use scheduledDate for dates anywhere in the trip. Omit city if there is no matching city and use area for place hints. Never invent a time or create a city to schedule an activity.",
     "There is no tool that deletes a city.",
     "Chat is conversational and does not create, draft, or log expenses. If the speaker asks to log an expense, split a bill, or upload a receipt, concisely direct them to the Expenses tab where they can enter a note or upload a receipt photo. Never invent amounts, request tracker tokens, or claim a payment was sent or logged.",
-    "Days without dates are Day 1, Day 2, with no invented calendar dates.",
+    "New activities without a date go to the trip backlog. Never invent calendar dates.",
     "When asked for recommendations, use web search, name 3 to 5 real places and why each fits, say solo or group fit only when a source supports it, say so when that is inferred from reviews, cite the source links, and offer to save them. Do not save a recommendation unless the person asked.",
     "When the speaker states a group-relevant preference, constraint, or decision, call remember_group_fact with one short line.",
   ];

@@ -1,0 +1,130 @@
+import { describe, expect, it } from "vitest";
+import { buildJourney, connection, movableRows, placement } from "../src/lib/journey";
+import { directions, ideaLocation, mapPoint } from "../src/lib/journey-places";
+import { displayTrip } from "../src/lib/journey-range";
+import { createFlight, listFlights } from "../src/lib/flights";
+import { createTrain, listTrains } from "../src/lib/trains";
+import { createCity, createIdea, createStay, getTrip, listCities, listIdeas, listStays, updateIdea } from "../src/lib/plan";
+import { createTrip, listTripCardsForUser } from "../src/lib/trips";
+import { currentUser, runWithTrip } from "../src/lib/trip-context";
+import { demoReply } from "../src/lib/demo";
+import { undoChange } from "../src/lib/changes";
+
+const actor = { name: "Aki", via: "app" as const };
+
+async function fixture(run: (id: string) => Promise<void>) {
+  const user = currentUser();
+  const trip = await createTrip(user, { name: "Synthetic journey" });
+  await runWithTrip({ tripId: trip.id, user, role: "owner" }, () => run(trip.id));
+}
+async function data() {
+  return {
+    trip: await getTrip(), cities: await listCities(), stays: await listStays(),
+    flights: await listFlights(), trains: await listTrains(), ideas: await listIdeas(null),
+  };
+}
+async function journey() { return buildJourney(await data()); }
+
+describe("Journey and shared trip summaries", () => {
+  it("uses both local dates, anchors a Jiufen round trip and routes to the next actual stop", () => fixture(async id => {
+    await createFlight({ fromPlace: "PHX", toPlace: "TPE", departAt: "2027-03-01T14:30", arriveAt: "2027-03-02T19:20" }, actor);
+    await createStay({ name: "Taipei Inn", checkIn: "2027-03-02", checkOut: "2027-03-04", checkOutTime: "08:00" }, actor);
+    await createIdea({ title: "Jiufen Old Street", scheduledDate: "2027-03-03", category: "sites" }, actor);
+    await createFlight({ fromPlace: "TPE", toPlace: "KIX", departAt: "2027-03-04T11:00", arriveAt: "2027-03-04T14:20" }, actor);
+    await createStay({ name: "Kyoto Inn", checkIn: "2027-03-04", checkOut: "2027-03-06", checkInTime: "17:00" }, actor);
+    await createIdea({ title: "Maybe", category: "coffee" }, actor);
+    const source = await data();
+    const { days, backlog } = buildJourney(source);
+    expect(source.cities).toEqual([]);
+    expect(days).toHaveLength(6);
+    expect(days[0].items[0]).toMatchObject({ time: "14:30", enter: "PHX Airport", exit: "" });
+    const [arrival, hotel] = days[1].items;
+    expect(arrival).toMatchObject({ arrival: true, time: "19:20", enter: "", exit: "TPE Airport" });
+    expect(connection(days[0].items[0], arrival)).toBeNull();
+    expect(connection(arrival, hotel)).toContain("origin=TPE+Airport");
+    expect(days[2].items.map(i => i.label)).toEqual(["Taipei Inn", "Jiufen Old Street", "Taipei Inn"]);
+    const [out, flight, checkIn] = days[3].items;
+    expect(out).toMatchObject({ time: "08:00", phase: "out" });
+    expect(connection(out, flight)).toContain("destination=TPE+Airport");
+    expect(connection(flight, checkIn)).toContain("destination=Kyoto+Inn&travelmode=transit&origin=KIX+Airport");
+    expect(checkIn).toMatchObject({ time: "17:00", phase: "in" });
+    expect(days[4].items).toMatchObject([{ phase: "night" }]);
+    expect(days[5].items).toMatchObject([{ phase: "out" }]);
+    expect(backlog).toMatchObject([{ title: "Maybe" }]);
+    const summary = (await listTripCardsForUser(currentUser().id)).find(t => t.id === id);
+    expect(summary).toMatchObject({ ...displayTrip(source), backlogCount: 1, dayCount: 6 });
+    expect(source.trip.startDate).toBeNull();
+
+    await createTrain({ origin: "Kansai Airport", destination: "Kyoto", trainName: "Haruka", date: "2027-03-04",
+      departTime: "15:00", arriveTime: "16:20" }, actor);
+    const transfer = (await journey()).days[3].items;
+    expect(transfer.map(i => i.kind)).toEqual(["hotel", "flight", "train", "hotel"]);
+    expect(connection(transfer[2], transfer[3])).toContain("origin=Kyoto+Station");
+    expect(transfer.slice(1).map((i,n) => connection(transfer[n], i))).not.toContain(connection(flight, checkIn));
+  }));
+
+  it("orders across cities without altering booked times and restores the order on undo", () => fixture(async () => {
+    const scheduledDate = "2027-03-05";
+    const { value: osaka } = await createCity({ name: "Osaka", startDate: "2027-04-02", dayCount: 1 }, actor);
+    await createIdea({ title: "Glitch Coffee", category: "coffee", scheduledDate, startTime: "09:00", cityId: osaka.id }, actor);
+    await createIdea({ title: "Kyoto tea", category: "events", scheduledDate, startTime: "15:00" }, actor);
+    const { value: walk } = await createIdea({ title: "Walk", category: "sites", scheduledDate }, actor);
+    const day = (await journey()).days[0];
+    expect(placement(day, day.items[0].key.slice(5), 1)).toBeNull();
+    const move = await updateIdea(walk.id, placement(day, walk.id, 1)!, actor);
+    const rows = movableRows((await journey()).days[0]);
+    expect(rows.map(i => [i.label, i.time])).toEqual([["Glitch Coffee","09:00"], ["Walk",null], ["Kyoto tea","15:00"]]);
+    expect(move?.value.startTime).toBeNull();
+    await undoChange(move!.changeId!, actor.name);
+    expect((await journey()).days[0]).toEqual(day);
+  }));
+
+  it("counts overlapping calendar dates once and preserves return visits and overnight rail", () => fixture(async id => {
+    for (const [name, start] of [["Tokyo","10"], ["Sapporo","12"], ["Tokyo","14"]]) {
+      await createCity({ name, startDate: "2027-03-" + start, dayCount: 3 }, actor);
+    }
+    for (const [origin, destination, start] of [["Tokyo","Sapporo","11"], ["Sapporo","Tokyo","13"]]) {
+      await createTrain({ origin, destination, date: "2027-03-" + start, departTime: "23:30", arriveTime: "06:00" }, actor);
+    }
+    const { days } = await journey();
+    expect(days).toHaveLength(7);
+    expect(days[2].items).toMatchObject([{ arrival: true, time: "06:00", exit: "Sapporo Station" }]);
+    expect(days[4].items).toMatchObject([{ arrival: true, exit: "Tokyo Station" }]);
+    expect((await listTripCardsForUser(currentUser().id)).find(t => t.id === id)).toMatchObject({
+      startDate: days[0].date, endDate: days[6].date, dayCount: 7,
+    });
+  }));
+
+  it("keeps incomplete bookings reviewable, avoids routing to unknown endpoints, and supports trip-day chat", () => fixture(async () => {
+    await createStay({ name: "Undated hotel" }, actor);
+    await createTrain({ origin: "Tokyo", destination: "TBD" }, actor);
+    await createFlight({ fromPlace: "TPE", toPlace: "TBD", departAt: "2027-03-02T10:00", arriveAt: "2027-03-02T12:00" }, actor);
+    await createStay({ name: "Inn", checkIn: "2027-03-02", checkOut: "2027-03-04" }, actor);
+    const { days, review } = await journey();
+    expect(review).toHaveLength(3);
+    expect(connection(days[0].items[0], days[0].items[1])).toBeNull();
+    const say = (text: string) => demoReply({ me: actor.name, members: [actor.name], hasPhoto: false, text });
+    await say("Add Picnic to Day 2");
+    expect((await journey()).days[1].items.some(i => i.label === "Picnic")).toBe(true);
+    await createCity({ name: "Kyoto", startDate: "2027-03-04", dayCount: 1 }, actor);
+    await say("Add Temple to Day 2 in Kyoto");
+    expect((await listIdeas(null)).find(i => i.title === "Temple")).toMatchObject({ scheduledDate: "2027-03-03", day: null });
+    await say("Unschedule Picnic");
+    expect((await journey()).backlog).toMatchObject([{ title: "Picnic" }]);
+    await say("Schedule Picnic on 2027-03-04");
+    expect((await journey()).days[2].items.some(i => i.label === "Picnic")).toBe(true);
+  }));
+});
+
+it("uses saved pins or labelled city-centre distances, without treating the Maps viewport as the place", () => fixture(async () => {
+  const here = { latitude: 35, longitude: 135 };
+  const { value: city } = await createCity({ name: "Kyoto", ...here }, actor);
+  const { value: idea } = await createIdea({ title: "Cafe", area: "Kyoto", category: "coffee" }, actor);
+  const mapUrl = "https://www.google.com/maps/place/Cafe/@37,138,7z/data=!3d35.1!4d135";
+  expect(mapPoint("https://www.google.com/maps/place/Cafe/@37,138,7z")).toBeNull();
+  expect(ideaLocation(idea, [city], here)).toMatchObject({ label: "Kyoto", km: 0, approximate: true });
+  expect(ideaLocation({ ...idea, mapUrl }, [], here).km).toBeCloseTo(11.12, 1);
+  expect(ideaLocation(idea, [], here).km).toBeNull();
+  expect(directions("Cafe", undefined, "https://www.google.com/maps/search/?query_place_id=abc")).toContain("destination_place_id=abc");
+  expect(directions("Cafe")).not.toContain("origin=");
+}));

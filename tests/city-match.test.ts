@@ -33,6 +33,12 @@ describe("city match", () => {
     ).toBe(sapporo.id);
   });
 
+  it("keeps the hotel location when dates coincide with a different city", () => {
+    const dated = { ...sapporo, startDate: "2027-05-08", endDate: "2027-05-12" };
+    expect(cityForHotel([tokyo, dated], { name: "Hotel", checkIn: "2027-05-09", checkOut: "2027-05-10" },
+      tokyo.id, { explicit: true })).toBe(tokyo.id);
+  });
+
   it("picks the later Tokyo stretch by dates or by Tokyo (2)", () => {
     const first = { ...tokyo, id: "t1", startDate: "2027-02-11", endDate: "2027-02-14", dayCount: 4 };
     const sapporoStop = { ...sapporo, startDate: "2027-02-15", endDate: "2027-02-20", dayCount: 6 };

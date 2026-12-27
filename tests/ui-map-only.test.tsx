@@ -192,8 +192,11 @@ describe("Map-only UI, generic day-hop train icon, Shinkansen trains tab, and G 
 
     // Hardcoded Ginza Line G badge (#F39700) is removed from hotel rows
     expect(html).not.toContain("#F39700");
-    // Japanese train-stop day badges remain on day cards (TY 01, TY 02, ...)
-    expect(html).toContain(">TY<");
+    // Station numbers run across the whole trip, regardless of the old city parameter.
+    expect(html).toContain(">DAY<");
+    expect(html).toContain(">13<");
+    expect(html).toContain("Entry QR");
+    expect(html).toContain("Sapporo Grand Hotel");
     expect(html).toContain(">01<");
 
     // Shinkansen PNG appears only once in TripView: on the top Trains tab pill under cities
@@ -208,7 +211,8 @@ describe("Map-only UI, generic day-hop train icon, Shinkansen trains tab, and G 
 
     expect(html).not.toContain("🚕");
     expect(html).not.toContain("Taxi");
-    expect(html).toContain("Maps to Sapporo Grand Hotel");
+    expect(html).toContain("Suggested transit · CTS Airport → Sapporo Grand Hotel");
+    expect(html).toContain("Hotel Monterey Akasaka → HND Airport");
     expect(html).not.toContain("#F39700");
 
     // Still only 1 Shinkansen image on the whole page (the top Trains tab pill)

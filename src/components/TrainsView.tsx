@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { Train } from "@/lib/contract";
 import { RAIL_APPS, railAppForTrain } from "@/lib/rail-apps";
-import { formatTrainLeg } from "@/lib/train-display";
+import { formatTrainLeg, overnightArriveDate } from "@/lib/train-display";
 import { BackButton } from "./BackButton";
 import { DocumentThumbs } from "./DocumentAttach";
 import { ShinkansenProgressBar } from "./icons/JapanUIElements";
@@ -89,6 +89,7 @@ export function TrainsView() {
       ) : (
         <div className="mt-4 space-y-2.5">
           {trains.map((train) => {
+            const arrival = train.arriveDate ?? overnightArriveDate(train.date, train.departTime, train.arriveTime);
             const ticketHref = safeHttpUrl(train.confirmationUrl);
             const railApp = railAppForTrain(train);
             const title = [train.trainName, train.trainNumber].filter(Boolean).join(" ") || "Train";
@@ -112,7 +113,8 @@ export function TrainsView() {
                   </p>
                   <p className="mt-0.5 text-[15px] font-bold text-[var(--ink)]">{formatTrainLeg(train)}</p>
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--ink-muted)]">
-                    {train.date ? <span className="tabular-nums">{train.date}</span> : null}
+                    {train.date && <span className="tabular-nums">{train.date}</span>}
+                    {arrival && arrival !== train.date && <span className="tabular-nums">Arrives {arrival}</span>}
                     {train.car ? (
                       <span className="rounded-md border border-[var(--border)] bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--ink)]">
                         Car {train.car}
