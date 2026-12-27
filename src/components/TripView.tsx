@@ -12,6 +12,7 @@ import { CityEditor, type CityEditorState } from "./CityEditor";
 import { CityWeather } from "./CityWeather";
 import { DateStrip, jumpTo } from "./DateStrip";
 import { DaySection, type Actions } from "./JourneyCards";
+import { JourneyToday, type JourneyJump } from "./JourneyToday";
 import { JourneyBacklog } from "./JourneyBacklog";
 import { IdeaEditor, type IdeaEditorState } from "./IdeaEditor";
 import { CityPhoto } from "./CityPhoto";
@@ -41,6 +42,7 @@ export function TripView() {
   const city = cities.find(c => c.id === cityId);
   const [tools, setTools] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [journeyJump, setJourneyJump] = useState<JourneyJump | null>(null);
   const [schedule, setSchedule] = useState<Idea | null>(null);
   const [addChoiceOpen, setAddChoiceOpen] = useState(false);
   const [cityEditor, setCityEditor] = useState<CityEditorState>({ open: false });
@@ -244,9 +246,11 @@ export function TripView() {
               {"name" in value ? value.name : "origin" in value ? value.origin + " → " + value.destination : value.fromPlace + " → " + value.toPlace} · Edit
             </button>)}
           </section>}
+          <JourneyToday days={days} cities={cities} onJump={setJourneyJump} />
           <DateStrip days={days} today={calendarDateInZone(Intl.DateTimeFormat().resolvedOptions().timeZone)} count={backlog.length} />
           <div id="days-section">
             {days.map((day, i) => <DaySection key={day.date} day={day} number={i + 1} actions={actions}
+              jump={journeyJump?.date === day.date ? journeyJump : null}
               nextMorning={days[i + 1]?.date === addDays(day.date, 1) ? days[i + 1].items[0] : undefined}
               add={() => requireMember() && setIdeaEditor({ open: true, create: true, cityId: null, date: day.date })} />)}
             {!days.length && <div className="mt-4 rounded-2xl border border-dashed border-[var(--border-strong)] p-4">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import type { City, Idea, IdeaPatch } from "@/lib/contract";
 import { airportTimeZone } from "@/lib/airports";
 import { formatDayClock } from "@/lib/day-items";
@@ -10,6 +10,8 @@ import { formatDurationMinutes } from "@/lib/duration";
 import { connection, flexible, knownEndpoint, movableRows, placement, type Booking, type JourneyDay, type JourneyItem } from "@/lib/journey";
 import { directions, ideaLocation, placeQuery, travelRoute } from "@/lib/journey-places";
 import { formatDateWithWeekday, categoryLabel } from "./city-theme";
+import { jumpTo } from "./DateStrip";
+import type { JourneyJump } from "./JourneyToday";
 import { DocumentThumbs } from "./DocumentAttach";
 import { safeHttpUrl } from "./safe-url";
 import { BedIcon, CategoryIcon, FlightIcon, PlusIcon, TrainIcon } from "./TripIcons";
@@ -140,13 +142,29 @@ export function Activity({ idea, actions, backlog = false, distance }: {
   );
 }
 
-export function DaySection({ day, number, actions, add, nextMorning }: {
+export function DaySection({ day, number, actions, add, nextMorning, jump }: {
+  jump: JourneyJump | null;
   nextMorning?: JourneyItem;
   day: JourneyDay; number: number; actions: Actions; add: () => void;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [drag, setDrag] = useState<{ id: string; to: number } | null>(null);
   const list = useRef<HTMLDivElement>(null);
+  const lastJump = useRef<JourneyJump | null>(null);
+  const dayId = "day-" + day.date;
+  useLayoutEffect(() => {
+    if (!jump || lastJump.current === jump) return;
+    if (collapsed) {
+      setCollapsed(false);
+      return;
+    }
+    const targetId = jump.itemKey ? dayId + "-" + jump.itemKey : dayId;
+    const target = document.getElementById(targetId);
+    if (!target) return;
+    lastJump.current = jump;
+    target.focus({ preventScroll: true });
+    jumpTo(targetId);
+  }, [jump, collapsed, dayId]);
   const rows = movableRows(day);
   function reorder(idea: Idea, index: number) {
     const patch = placement(day, idea.id, index);
@@ -157,7 +175,7 @@ export function DaySection({ day, number, actions, add, nextMorning }: {
     return targets.reduce((best, node, i) => node.getBoundingClientRect().top <= e.clientY ? i : best, 0);
   }
   return (
-    <section id={"day-" + day.date} data-trip-day={day.date} className="pt-4">
+    <section id={dayId} tabIndex={-1} data-trip-day={day.date} className="pt-4">
       <div className="mb-2 flex items-center gap-2">
         <button className="flex min-h-11 flex-1 items-center gap-2.5 text-left" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
           <DayStationBadge dayNumber={number} cityCode="DAY" colorVar="var(--tokyo)" size={36} />
@@ -179,7 +197,7 @@ export function DaySection({ day, number, actions, add, nextMorning }: {
             const pos = rows.indexOf(item);
             const color = { flight: "var(--osaka)", train: "var(--rail-teal)", idea: "var(--kyoto)", hotel: "var(--rail-amber)" }[item.kind];
             return (
-              <div key={item.key} data-position={pos >= 0 ? pos : undefined} className="journey-stop"
+              <div key={item.key} id={dayId + "-" + item.key} tabIndex={-1} data-position={pos >= 0 ? pos : undefined} className="journey-stop"
                 style={{ "--line-color": color } as React.CSSProperties}
                 data-drop={drag?.to === pos || undefined}>
                 {item.kind === "hotel" ? <Hotel actions={actions} item={item} /> : item.kind === "idea"

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildJourney, connection, movableRows, placement } from "../src/lib/journey";
 import { directions, ideaLocation, mapPoint } from "../src/lib/journey-places";
+import { journeyToday } from "../src/lib/journey-today";
 import { displayTrip } from "../src/lib/journey-range";
 import { createFlight, listFlights } from "../src/lib/flights";
 import { createTrain, listTrains } from "../src/lib/trains";
@@ -127,4 +128,23 @@ it("uses saved pins or labelled city-centre distances, without treating the Maps
   expect(ideaLocation(idea, [], here).km).toBeNull();
   expect(directions("Cafe", undefined, "https://www.google.com/maps/search/?query_place_id=abc")).toContain("destination_place_id=abc");
   expect(directions("Cafe")).not.toContain("origin=");
+}));
+
+
+it("selects the next timed stop by its local zone and hides Today outside the trip", () => fixture(async () => {
+  await createFlight({ fromPlace: "PHX", toPlace: "TPE", departAt: "2027-03-01T14:30", arriveAt: "2027-03-02T19:20" }, actor);
+  await createFlight({ fromPlace: "TPE", toPlace: "KIX", departAt: "2027-03-03", arriveAt: "2027-03-03T14:20" }, actor);
+  await createStay({ name: "Taipei Inn", checkIn: "2027-03-02", checkOut: "2027-03-04", checkInTime: "20:00" }, actor);
+  await createIdea({ title: "Flexible walk", scheduledDate: "2027-03-03", category: "sites" }, actor);
+  await createIdea({ title: "Museum", scheduledDate: "2027-03-03", startTime: "16:00", category: "sites" }, actor);
+  const { days } = await journey();
+  const at = (time: string, zone = "Asia/Taipei") => journeyToday(days, [], new Date(time), zone);
+  expect(at("2027-02-28T09:00Z")).toBeNull();
+  expect(at("2027-03-02T11:19Z")).toMatchObject({
+    today: "2027-03-02", next: { date: "2027-03-02", time: "19:20", item: { kind: "flight", arrival: true } },
+  });
+  expect(at("2027-03-02T11:21Z")?.next?.item.label).toBe("Taipei Inn");
+  expect(at("2027-03-03T02:00Z")?.next?.item.label).toBe("Museum");
+  expect(at("2027-03-03T08:01Z")?.next).toBeNull();
+  expect(at("2027-03-04T16:01Z")).toBeNull();
 }));
