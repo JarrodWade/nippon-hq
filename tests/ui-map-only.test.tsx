@@ -249,6 +249,10 @@ describe("Map-only UI, generic day-hop train icon, Shinkansen trains tab, and G 
     expect(html).not.toContain("Taxi");
     expect(html).toContain("Suggested transit · CTS Airport → Sapporo Grand Hotel");
     expect(html).toContain("Hotel Monterey Akasaka → HND Airport");
+    expect(html).toContain("Leave by · Plan departure for HND Airport");
+    expect(html).toContain("Leave by · Plan departure for ASIAN KUNG-FU GENERATION");
+    expect(html).not.toContain("Plan departure for Sapporo Grand Hotel");
+    expect(html).not.toContain("travelmode=driving");
     expect(html).not.toContain("#F39700");
 
     // Still only 1 Shinkansen image on the whole page (the top Trains tab pill)

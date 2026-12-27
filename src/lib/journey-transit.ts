@@ -1,0 +1,66 @@
+import { airportTimeZone } from "./airports";
+import type { City } from "./contract";
+import { addDays } from "./dates";
+import { parseFlightPlace, parseFlightWhen, zonedLocalToUtcMs } from "./flight-display";
+import type { JourneyItem } from "./journey";
+import { ideaLocation, travelRoute } from "./journey-places";
+import { cityMatchesStation, isClockTime } from "./train-display";
+
+function zoneAt(item: JourneyItem, entering: boolean, cities: City[]) {
+  if (item.kind === "flight") {
+    return airportTimeZone(parseFlightPlace(entering ? item.flight.fromPlace : item.flight.toPlace).code);
+  }
+  if (item.kind === "train") {
+    const station = entering ? item.train.origin : item.train.destination;
+    return cities.find(city => cityMatchesStation(city, station))?.timeZone;
+  }
+  if (item.kind === "idea" && travelRoute(item.idea)) return null;
+  const name = item.kind === "hotel" ? item.city : ideaLocation(item.idea, cities).label;
+  return cities.find(city => city.name === name)?.timeZone;
+}
+
+// Use actual endpoint clocks. A card's sort time can be an arrival fallback,
+// and a hotel's check-in time is not an arrival deadline.
+export function transferWindow(from: JourneyItem, to: JourneyItem, date: string, tomorrow: boolean, cities: City[]) {
+  if (to.kind === "hotel" || ((to.kind === "train" || to.kind === "flight") && to.arrival)) return null;
+  const target = to.kind === "flight" ? parseFlightWhen(to.flight.departAt).time :
+    to.kind === "train" ? to.train.departTime : to.idea.startTime;
+  if (!target || !isClockTime(target)) return null;
+
+  const earliest = from.kind === "flight" ? parseFlightWhen(from.flight.arriveAt).time :
+    from.kind === "train" ? from.train.arriveTime : from.kind === "idea" ? from.idea.startTime : null;
+  if ((from.kind === "flight" || from.kind === "train") && !isClockTime(earliest)) return null;
+  const startZone = zoneAt(from, false, cities), endZone = zoneAt(to, true, cities);
+  if (startZone && endZone && startZone !== endZone) return null;
+  return {
+    date, targetDate: tomorrow ? addDays(date, 1) : date, target,
+    earliest: isClockTime(earliest) ? earliest : null,
+    zone: endZone || startZone, confirmClock: !startZone || !endZone,
+  };
+}
+
+type TransferWindow = NonNullable<ReturnType<typeof transferWindow>>;
+
+// Wall-clock subtraction is safe only across an unchanged local clock.
+// Avoid ambiguous or missing times near daylight-saving transitions.
+function stableClock(date: string, zone: string) {
+  try {
+    const noon = (offset: number) => zonedLocalToUtcMs(addDays(date, offset), "12:00", zone);
+    const before = noon(-2), after = noon(1);
+    return before != null && after != null && after - before === 3 * 86_400_000;
+  } catch {
+    return false;
+  }
+}
+
+export function leaveBy(plan: TransferWindow, travel: string, buffer: string, confirmed: boolean) {
+  if (plan.confirmClock && !confirmed) return null;
+  if (!/^\d{1,4}$/.test(travel) || !/^\d{1,4}$/.test(buffer) || !Number(travel) ||
+      Number(travel) + Number(buffer) > 1440) return null;
+  if (plan.zone && !stableClock(plan.targetDate, plan.zone)) return "clock";
+  // UTC here is just a calendar scale, independent of the viewer's device.
+  const deadline = Date.parse(plan.targetDate + "T" + plan.target + ":00Z");
+  const leave = new Date(deadline - (Number(travel) + Number(buffer)) * 60_000).toISOString();
+  if (plan.earliest && leave < plan.date + "T" + plan.earliest) return "conflict";
+  return { date: leave.slice(0, 10), time: leave.slice(11, 16) };
+}

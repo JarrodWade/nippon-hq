@@ -12,6 +12,7 @@ import { tonightAt } from "@/lib/journey-today";
 import { directions, ideaLocation, placeQuery, travelRoute } from "@/lib/journey-places";
 import { formatDateWithWeekday, categoryLabel } from "./city-theme";
 import { jumpTo } from "./DateStrip";
+import { JourneyTransfer } from "./JourneyTransfer";
 import type { JourneyJump } from "./JourneyToday";
 import { DocumentThumbs } from "./DocumentAttach";
 import { safeHttpUrl } from "./safe-url";
@@ -132,7 +133,8 @@ export function Activity({ idea, actions, backlog = false, distance }: {
       <div className="mt-1 -mb-2 flex flex-wrap items-center gap-x-3 text-xs font-semibold">
         {backlog ? <button className="journey-action" onClick={() => actions.schedule(idea)}>Schedule</button>
           : <button disabled={actions.busy} className="journey-action" onClick={() => actions.move(idea, { scheduledDate: null })}>To backlog</button>}
-        <a className="journey-action" target="_blank" rel="noopener noreferrer" href={directions(route?.to ?? query, undefined, idea.mapUrl)}>Directions ↗</a>
+        {knownEndpoint(route?.to ?? query) && <a className="journey-action" target="_blank" rel="noopener noreferrer"
+          href={directions(route?.to ?? query, undefined, idea.mapUrl)}>Directions ↗</a>}
         {links.map(([label, url]) => {
           const href = safeHttpUrl(url);
           return href && <a key={label} className="journey-action" target="_blank" rel="noopener noreferrer" href={href}>{label}</a>;
@@ -250,11 +252,7 @@ export function DaySection({ day, number, actions, add, nextMorning, jump }: {
                       onClick={() => reorder(item.idea, pos+1)}>↓</button>
                   </div>
                 )}
-                {next && link && <a target="_blank" rel="noopener noreferrer" href={link}
-                  className="journey-suggestion flex min-h-11 items-center gap-1.5 py-1 text-[11px] font-medium text-[var(--ink-secondary)]">
-                  <TrainIcon className="size-3.5 shrink-0" />
-                  <span>Suggested transit{!day.items[i + 1] && " to next day"} · {item.kind === "idea" || item.kind === "hotel" ? item.label : item.exit} → {next.kind === "idea" || next.kind === "hotel" ? next.label : next.enter} ↗</span>
-                </a>}
+                {next && link && <JourneyTransfer link={link} from={item} to={next} date={day.date} tomorrow={!day.items[i + 1]} cities={actions.cities} />}
               </div>
             );
           })}
