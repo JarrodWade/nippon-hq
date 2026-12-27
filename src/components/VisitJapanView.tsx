@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
+  VISIT_JAPAN_LIVE_URL,
   VISIT_JAPAN_WEB_URL,
   extractVisitJapanPrep,
   type VisitJapanPassSummary,
@@ -22,6 +23,13 @@ const EMPTY_PASS: VisitJapanPassSummary = {
   hasEntryQr: false,
   hasTaxFreeQr: false,
   updatedAt: null,
+};
+
+type HotelLookupResult = {
+  postalCode: string | null;
+  address: string | null;
+  phone: string | null;
+  source: "google" | "osm" | null;
 };
 
 function cacheKey(tripId: string, userId: string, kind: VisitJapanQrKind): string {
@@ -94,16 +102,77 @@ function QrSvgIcon({ className = "h-4 w-4" }: { className?: string }) {
   );
 }
 
-function CopyButton({ value, label, onCopy }: { value: string; label: string; onCopy: (v: string) => void }) {
+function CopyButton({
+  value,
+  label,
+  copied,
+  onCopy,
+}: {
+  value: string;
+  label: string;
+  copied?: boolean;
+  onCopy: (v: string) => void;
+}) {
   return (
     <button
       type="button"
       onClick={() => onCopy(value)}
       aria-label={`Copy ${label}`}
-      className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--border-strong)] active:scale-95"
+      className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-semibold transition-colors active:scale-95 ${
+        copied
+          ? "border-[var(--rail-green)]/50 bg-[var(--success-bg)] text-[var(--rail-green)]"
+          : "border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--ink)] hover:border-[var(--border-strong)]"
+      }`}
     >
-      Copy
+      {copied ? "Copied ✓" : "Copy"}
     </button>
+  );
+}
+
+function CopyFieldRow({
+  fieldKey,
+  label,
+  value,
+  sublabel,
+  hint,
+  copiedKeys,
+  onCopy,
+  mono = false,
+}: {
+  fieldKey: string;
+  label: string;
+  value: string;
+  sublabel?: string | null;
+  hint?: string | null;
+  copiedKeys: Record<string, boolean>;
+  onCopy: (key: string, value: string) => void;
+  mono?: boolean;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2.5 py-2.5 first:pt-1 last:pb-0.5">
+      <div className="min-w-0">
+        <p className="text-[11px] font-medium text-[var(--ink-muted)]">{label}</p>
+        <p
+          className={`mt-0.5 break-words text-sm font-bold text-[var(--ink)] ${
+            mono ? "tabular-nums tracking-wide" : ""
+          }`}
+        >
+          {value}
+        </p>
+        {sublabel ? (
+          <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">{sublabel}</p>
+        ) : null}
+        {hint ? (
+          <p className="mt-0.5 text-[11px] leading-snug text-[var(--ink-muted)]/85">{hint}</p>
+        ) : null}
+      </div>
+      <CopyButton
+        value={value}
+        label={label}
+        copied={Boolean(copiedKeys[fieldKey])}
+        onCopy={(v) => onCopy(fieldKey, v)}
+      />
+    </div>
   );
 }
 
@@ -127,6 +196,9 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
   const [removing, setRemoving] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [fullScreen, setFullScreen] = useState(false);
+  const [copiedKeys, setCopiedKeys] = useState<Record<string, boolean>>({});
+  const [hotelLookup, setHotelLookup] = useState<HotelLookupResult | null>(null);
+  const [lookingUpHotel, setLookingUpHotel] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const prep = useMemo(
@@ -138,6 +210,43 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
       ),
     [bootstrap?.flights, bootstrap?.stays, bootstrap?.cities],
   );
+
+  // Auto-look up missing hotel postal code / address / phone once per stay.
+  const stayName = prep.firstStay?.name ?? "";
+  const stayCity = prep.firstStay?.cityName ?? "";
+  const stayCityId = prep.firstStay?.cityId ?? "";
+  const needsHotelLookup = Boolean(
+    prep.firstStay &&
+      (!prep.firstStay.postalCode || !prep.firstStay.address || !prep.firstStay.phone),
+  );
+
+  useEffect(() => {
+    if (!stayName || !needsHotelLookup) {
+      setHotelLookup(null);
+      setLookingUpHotel(false);
+      return;
+    }
+    const controller = new AbortController();
+    setLookingUpHotel(true);
+    const qs = new URLSearchParams({ name: stayName });
+    if (stayCity) qs.set("city", stayCity);
+    if (stayCityId) qs.set("cityId", stayCityId);
+
+    apiJson<HotelLookupResult>(`/api/visit-japan/hotel-lookup?${qs.toString()}`, {
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (!controller.signal.aborted) setHotelLookup(res);
+      })
+      .catch(() => {
+        // Non-fatal: cheat sheet still shows known trip details.
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLookingUpHotel(false);
+      });
+
+    return () => controller.abort();
+  }, [stayName, stayCity, stayCityId, needsHotelLookup]);
 
   // Hydrate offline cached QR data URLs when user/trip is available
   useEffect(() => {
@@ -213,14 +322,45 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
     ? `Private to ${me.name} · Only you can see your QR codes.`
     : "Private to you · Only you can see your QR codes.";
 
-  const copyText = async (value: string) => {
+  const hotelPostalCode = prep.firstStay?.postalCode ?? hotelLookup?.postalCode ?? null;
+  const hotelAddress = prep.firstStay?.address ?? hotelLookup?.address ?? null;
+  const hotelPhone = prep.firstStay?.phone ?? hotelLookup?.phone ?? null;
+
+  const copyField = async (key: string, value: string, toastMsg = "Copied") => {
     try {
       await navigator.clipboard?.writeText(value);
-      showToast("Copied");
+      setCopiedKeys((prev) => ({ ...prev, [key]: true }));
+      showToast(toastMsg);
     } catch {
       showToast("Could not copy", { tone: "error" });
     }
   };
+
+  const copyAllSummary = () => {
+    const lines: string[] = [];
+    if (prep.arrivalFlight) {
+      if (prep.arrivalFlight.arrivalDate) {
+        lines.push(`Arrival date: ${prep.arrivalFlight.arrivalDateDisplay ?? prep.arrivalFlight.arrivalDate} (${prep.arrivalFlight.arrivalDate})`);
+      }
+      if (prep.arrivalFlight.airline) lines.push(`Airline: ${prep.arrivalFlight.airline}`);
+      if (prep.arrivalFlight.flightNumberDigits) {
+        lines.push(`Flight number: ${prep.arrivalFlight.flightNumberDigits}`);
+      }
+      if (prep.arrivalFlight.embarkationPoint) {
+        lines.push(`Point of embarkation: ${prep.arrivalFlight.embarkationPoint}`);
+      }
+    }
+    if (prep.firstStay) {
+      if (hotelPostalCode) lines.push(`Postal code: ${hotelPostalCode}`);
+      if (hotelAddress) lines.push(`Address: ${hotelAddress}`);
+      lines.push(`Hotel: ${prep.firstStay.nameUpper}`);
+      if (hotelPhone) lines.push(`Phone: ${hotelPhone}`);
+    }
+    if (lines.length === 0) return;
+    void copyField("all", lines.join("\n"), "Copied all details");
+  };
+
+  const hasAnyCheatSheetData = Boolean(prep.arrivalFlight || prep.firstStay);
 
   const triggerUpload = () => {
     setConfirmRemove(false);
@@ -293,10 +433,6 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
       setRemoving(false);
     }
   };
-
-  const arrivalFlightText = prep.arrivalFlight
-    ? [prep.arrivalFlight.airline, prep.arrivalFlight.flightNumber].filter(Boolean).join(" ")
-    : "";
 
   return (
     <main className="flex-1 safe-x pt-4 pb-12">
@@ -467,7 +603,7 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
           {/* Official Portal Card */}
           <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
             <a
-              href={VISIT_JAPAN_WEB_URL}
+              href={VISIT_JAPAN_LIVE_URL}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex min-h-[48px] w-full items-center justify-center gap-1.5 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 text-sm font-bold text-[var(--ink)] transition-colors hover:bg-[var(--surface)] active:scale-[0.99]"
@@ -477,18 +613,38 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
             </a>
             <p className="mt-2.5 text-xs leading-relaxed text-[var(--ink-muted)]">
               Web-only (Japan Digital Agency) — there is no official App Store app. Save a screenshot
-              of your unified QR code here for offline airport access.
+              of your unified QR code here for offline airport access.{" "}
+              <a
+                href={VISIT_JAPAN_WEB_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-[var(--osaka)] underline-offset-2 hover:underline"
+              >
+                Official guide ↗
+              </a>
             </p>
           </section>
 
-          {/* Your Trip Cheat Sheet */}
+          {/* Your Trip Cheat Sheet (ordered to match Visit Japan Web screens) */}
           <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
-            <h2 className="text-sm font-extrabold tracking-tight text-[var(--ink)]">
-              Your trip cheat sheet
-            </h2>
-            <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-              Copy these details straight into the Visit Japan Web form.
-            </p>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-sm font-extrabold tracking-tight text-[var(--ink)]">
+                  Your trip cheat sheet
+                </h2>
+                <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
+                  Fields match Visit Japan Web in order. Copied items stay checked as you swipe back.
+                </p>
+              </div>
+              {hasAnyCheatSheetData ? (
+                <CopyButton
+                  value="all"
+                  label="all details"
+                  copied={Boolean(copiedKeys.all)}
+                  onCopy={() => copyAllSummary()}
+                />
+              ) : null}
+            </div>
 
             <div className="mt-3 space-y-2.5">
               {/* Arrival Flight */}
@@ -497,30 +653,54 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
                   Arrival flight
                 </p>
                 {prep.arrivalFlight ? (
-                  <div className="mt-1.5 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-[var(--ink)]">
-                          {arrivalFlightText}
-                        </p>
-                        <p className="truncate text-xs text-[var(--ink-muted)]">
-                          {prep.arrivalFlight.route}
-                          {prep.arrivalFlight.arrivalAirport
-                            ? ` · ${prep.arrivalFlight.arrivalAirport}`
-                            : ""}
-                        </p>
-                        {prep.arrivalFlight.arrivalDate ? (
-                          <p className="mt-0.5 text-xs font-medium tabular-nums text-[var(--ink-muted)]">
-                            {prep.arrivalFlight.arrivalDate}
-                          </p>
-                        ) : null}
-                      </div>
-                      <CopyButton
-                        value={prep.arrivalFlight.flightNumber || arrivalFlightText}
-                        label="flight number"
-                        onCopy={(v) => void copyText(v)}
+                  <div className="mt-1 divide-y divide-[var(--border)]">
+                    {prep.arrivalFlight.arrivalDate ? (
+                      <CopyFieldRow
+                        fieldKey="arrival-date"
+                        label="Planned arrival date"
+                        value={prep.arrivalFlight.arrivalDate}
+                        sublabel={prep.arrivalFlight.arrivalDateDisplay}
+                        copiedKeys={copiedKeys}
+                        onCopy={(k, v) => void copyField(k, v)}
+                        mono
                       />
-                    </div>
+                    ) : null}
+                    {prep.arrivalFlight.airline ? (
+                      <CopyFieldRow
+                        fieldKey="airline"
+                        label="Airline"
+                        value={prep.arrivalFlight.airline}
+                        copiedKeys={copiedKeys}
+                        onCopy={(k, v) => void copyField(k, v)}
+                      />
+                    ) : null}
+                    {prep.arrivalFlight.flightNumberDigits ? (
+                      <CopyFieldRow
+                        fieldKey="flight-number"
+                        label="Flight number (numbers only)"
+                        value={prep.arrivalFlight.flightNumberDigits}
+                        sublabel={[prep.arrivalFlight.airline, prep.arrivalFlight.flightNumber]
+                          .filter(Boolean)
+                          .join(" ")}
+                        copiedKeys={copiedKeys}
+                        onCopy={(k, v) => void copyField(k, v)}
+                        mono
+                      />
+                    ) : null}
+                    {prep.arrivalFlight.embarkationPoint ? (
+                      <CopyFieldRow
+                        fieldKey="embarkation"
+                        label="Point of embarkation"
+                        value={prep.arrivalFlight.embarkationPoint}
+                        sublabel={
+                          prep.arrivalFlight.embarkationCode
+                            ? `${prep.arrivalFlight.embarkationCode} · ${prep.arrivalFlight.route}`
+                            : prep.arrivalFlight.route
+                        }
+                        copiedKeys={copiedKeys}
+                        onCopy={(k, v) => void copyField(k, v)}
+                      />
+                    ) : null}
                   </div>
                 ) : (
                   <div className="mt-1 flex items-center justify-between gap-2">
@@ -537,37 +717,57 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
 
               {/* First Stay */}
               <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)]/60 p-3">
-                <p className="text-[11px] font-bold uppercase tracking-wide text-[var(--ink-muted)]">
-                  First stay
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-[var(--ink-muted)]">
+                    First stay
+                  </p>
+                  {lookingUpHotel ? (
+                    <p className="text-[10.5px] font-medium text-[var(--ink-muted)]">
+                      Looking up postal code &amp; phone…
+                    </p>
+                  ) : null}
+                </div>
                 {prep.firstStay ? (
-                  <div className="mt-1.5 space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-[var(--ink)]">{prep.firstStay.name}</p>
-                        <p className="text-xs text-[var(--ink-muted)]">
-                          {[prep.firstStay.cityName, prep.firstStay.checkIn]
-                            .filter(Boolean)
-                            .join(" · ")}
-                        </p>
-                      </div>
-                      <CopyButton
-                        value={prep.firstStay.name}
-                        label="hotel name"
-                        onCopy={(v) => void copyText(v)}
+                  <div className="mt-1 divide-y divide-[var(--border)]">
+                    {hotelPostalCode ? (
+                      <CopyFieldRow
+                        fieldKey="postal-code"
+                        label="Postal code (hyphen not required)"
+                        value={hotelPostalCode}
+                        hint="Paste then tap 'Enter automatically using postal code'"
+                        copiedKeys={copiedKeys}
+                        onCopy={(k, v) => void copyField(k, v)}
+                        mono
                       />
-                    </div>
-                    {prep.firstStay.phone ? (
-                      <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] pt-2">
-                        <p className="truncate text-xs font-medium tabular-nums text-[var(--ink)]">
-                          {prep.firstStay.phone}
-                        </p>
-                        <CopyButton
-                          value={prep.firstStay.phone}
-                          label="hotel phone"
-                          onCopy={(v) => void copyText(v)}
-                        />
-                      </div>
+                    ) : null}
+                    {hotelAddress ? (
+                      <CopyFieldRow
+                        fieldKey="hotel-address"
+                        label="Address"
+                        value={hotelAddress}
+                        copiedKeys={copiedKeys}
+                        onCopy={(k, v) => void copyField(k, v)}
+                      />
+                    ) : null}
+                    <CopyFieldRow
+                      fieldKey="hotel-name"
+                      label="Hotel name, place of stay"
+                      value={prep.firstStay.nameUpper}
+                      sublabel={[prep.firstStay.cityName, prep.firstStay.checkIn]
+                        .filter(Boolean)
+                        .join(" · ")}
+                      copiedKeys={copiedKeys}
+                      onCopy={(k, v) => void copyField(k, v)}
+                    />
+                    {hotelPhone ? (
+                      <CopyFieldRow
+                        fieldKey="hotel-phone"
+                        label="Contact phone number (hyphen not required)"
+                        value={hotelPhone}
+                        copiedKeys={copiedKeys}
+                        onCopy={(k, v) => void copyField(k, v)}
+                        mono
+                      />
                     ) : null}
                   </div>
                 ) : (

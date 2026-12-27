@@ -34,7 +34,7 @@ const sampleBootstrap: Bootstrap = {
     {
       id: "stay-1",
       cityId: "city-tokyo",
-      name: "Park Hyatt Tokyo",
+      name: "Hotel Monterey Akasaka",
       checkIn: "2027-02-12",
       checkOut: "2027-02-16",
       checkInTime: "15:00",
@@ -44,7 +44,7 @@ const sampleBootstrap: Bootstrap = {
       confirmationUrl: null,
       confirmationImageId: null,
       documents: [],
-      notes: "Phone: +81 3-5322-1234",
+      notes: "Address: 〒107-0052 4-9-24 Akasaka, Minato-ku, Tokyo\nPhone: +81 3-3401-7111",
       updatedBy: null,
     },
   ],
@@ -52,9 +52,9 @@ const sampleBootstrap: Bootstrap = {
   flights: [
     {
       id: "flight-1",
-      airline: "ANA",
-      flightNumber: "NH7",
-      fromPlace: "SFO",
+      airline: "UA",
+      flightNumber: "UA 7945",
+      fromPlace: "LAX",
       toPlace: "HND",
       departAt: "2027-02-11T12:10",
       arriveAt: "2027-02-12T16:25",
@@ -100,11 +100,20 @@ describe("VisitJapanView SSR", () => {
   it("renders official portal URL, web-only warning, cheat sheet with copy buttons, privacy note, and empty upload CTA", () => {
     const html = renderToStaticMarkup(React.createElement(VisitJapanView));
 
+    expect(html).toContain("https://vjw.digital.go.jp/");
     expect(html).toContain("https://services.digital.go.jp/en/visit-japan-web/");
     expect(html).toContain("no official App Store app");
-    expect(html).toContain("ANA NH7");
-    expect(html).toContain("Park Hyatt Tokyo");
-    expect(html).toContain("Copy");
+    expect(html).toContain("Planned arrival date");
+    expect(html).toContain("Feb 12, 2027");
+    expect(html).toContain("Flight number (numbers only)");
+    expect(html).toContain("7945");
+    expect(html).toContain("Point of embarkation");
+    expect(html).toContain("LOS ANGELES");
+    expect(html).toContain("Postal code");
+    expect(html).toContain("1070052");
+    expect(html).toContain("HOTEL MONTEREY AKASAKA");
+    expect(html).toContain("81334017111");
+    expect(html).toContain("Copy all details");
     expect(html).toContain("Private to Jarrod");
     expect(html).toContain("Save QR screenshot");
   });
