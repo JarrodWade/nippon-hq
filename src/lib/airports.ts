@@ -54,11 +54,16 @@ function normalizePlaceName(value: string): string {
     .replace(/\s+/g, " ");
 }
 
+const JAPAN_CITIES = new Set<string>();
 const CITY_NAMES = (() => {
   const names = new Set<string>();
   for (const row of Object.values(AIRPORTS)) {
     const city = normalizePlaceName(row[0]);
     const municipality = normalizePlaceName(row[4] ?? row[0]);
+    if (row[1] === "JP") {
+      if (city) JAPAN_CITIES.add(city);
+      if (municipality) JAPAN_CITIES.add(municipality);
+    }
     if (city) names.add(city);
     if (municipality) names.add(municipality);
   }
@@ -66,6 +71,15 @@ const CITY_NAMES = (() => {
 })();
 
 const CITY_NAMES_BY_LENGTH = [...CITY_NAMES].sort((a, b) => b.length - a.length);
+
+/** Also recognize regional domestic flights saved without airport codes. */
+export function isJapaneseAirportCity(text: string): boolean {
+  const name = normalizePlaceName(text);
+  for (const city of JAPAN_CITIES) {
+    if (name === city || name.startsWith(city + " ")) return true;
+  }
+  return false;
+}
 
 /** True when the saved text is a city name, not a confirmation airport code. */
 export function looksLikeCityPlace(text: string): boolean {

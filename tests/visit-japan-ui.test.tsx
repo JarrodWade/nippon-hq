@@ -119,11 +119,29 @@ describe("VisitJapanView SSR", () => {
     expect(html).not.toContain("〒");
     expect(html).toContain("HOTEL MONTEREY AKASAKA");
     expect(html).toContain("81334017111");
-    expect(html).toContain("Period of stay: 5 days");
+    expect(html).toContain("Check your international arrival and departure dates");
+    expect(html).not.toContain("Period of stay: 5 days");
+    expect(html).not.toContain("Copy period of stay");
     expect(html).toContain(">Copy all<");
     expect(html).toContain("Copy all details");
     expect(html).toContain("Private to Jarrod");
     expect(html).toContain("Save QR screenshot");
+  });
+
+  it("shows the Japan date basis and an editable suggestion", () => {
+    sampleBootstrap.flights.push({
+      ...sampleBootstrap.flights[0], id: "return", fromPlace: "NRT", toPlace: "LAX",
+      departAt: "2027-02-23T16:00", arriveAt: "2027-02-23T09:30",
+    });
+    try {
+      const html = renderToStaticMarkup(React.createElement(VisitJapanView));
+      expect(html).toContain("Feb 12, 2027 – Feb 23, 2027");
+      expect(html).toContain("11 nights · 12 calendar dates · JST");
+      expect(html).toContain('value="11"');
+      expect(html).toContain("Copy period of stay");
+    } finally {
+      sampleBootstrap.flights.pop();
+    }
   });
 
   it("renders Show full screen, Replace, and Remove when an entry QR is saved", () => {

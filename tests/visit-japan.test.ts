@@ -110,6 +110,82 @@ async function uploadQr(cookie: string, tripId: string, bytes: Buffer, kind?: st
 }
 
 describe("extractVisitJapanPrep", () => {
+  const inbound = makeFlight({
+    id: "entry", fromPlace: "Los Angeles (LAX)", toPlace: "Narita (NRT)",
+    departAt: "2027-02-11T12:00-08:00", arriveAt: "2027-02-12T16:25+09:00",
+  });
+  const outbound = makeFlight({
+    id: "exit", fromPlace: "Haneda (HND)", toPlace: "LAX",
+    departAt: "2027-02-23T18:00", arriveAt: "2027-02-23T11:00-08:00",
+  });
+
+  it("uses Japan crossings for Feb 12–23 despite 16 city days, home connections and domestic flights", () => {
+    const flights = [
+      makeFlight({ fromPlace: "PHX", toPlace: "LAX", departAt: "2027-02-11T06:15" }),
+      inbound,
+      makeFlight({ fromPlace: "HND", toPlace: "CTS", departAt: "2027-02-16T09:35" }),
+      makeFlight({ fromPlace: "Sapporo", toPlace: "Tokyo", arriveAt: "2027-02-20T11:00" }),
+      outbound,
+      makeFlight({ fromPlace: "LAX", toPlace: "PHX", departAt: "2027-02-24T07:00" }),
+    ];
+    const prep = extractVisitJapanPrep(flights.reverse(), [], [
+      makeCity({ dayCount: 8 }), makeCity({ name: "Sapporo", dayCount: 5 }), makeCity({ dayCount: 3 }),
+    ]);
+    expect(prep.arrivals).toHaveLength(1);
+    expect(prep.arrivalFlight?.embarkationCode).toBe("LAX");
+    expect(prep.period).toEqual({ arrival: "2027-02-12", departure: "2027-02-23", nights: 11, calendarDays: 12 });
+    expect(prep.tripDays).toBe(11);
+  });
+
+  it("uses the Japan-local dates of both endpoints and ignores another traveler's earlier exit", () => {
+    const me = { id: "a", name: "Aki", photoUrl: null };
+    const members = [me, { ...me, id: "b", name: "Ben" }];
+    const prep = extractVisitJapanPrep([
+      { ...inbound, travelers: "Aki", arriveAt: "2027-02-11T23:40Z" },
+      { ...outbound, travelers: "Ben", departAt: "2027-02-15" },
+      { ...outbound, travelers: "Aki", departAt: "2027-02-22T16:20+00:00" },
+    ], [], [], { me, members });
+    expect(prep.tripDays).toBe(11);
+    expect(extractVisitJapanPrep([{ ...inbound, travelers: "Ben" }, outbound], [], [], { me, members }).arrivalFlight).toBeNull();
+  });
+
+  it("pairs each entry separately and changes hotel when the chosen visit changes", () => {
+    const flights = [
+      inbound, { ...outbound, toPlace: "ICN", departAt: "2027-02-15" },
+      { ...inbound, id: "again", fromPlace: "ICN", toPlace: "KIX", arriveAt: "2027-02-19" }, outbound,
+    ];
+    const stays = [
+      makeStay({ name: "Before", checkIn: "2027-02-11", checkOut: "2027-02-12" }),
+      makeStay({ name: "Tokyo", checkIn: "2027-02-12", checkOut: "2027-02-15" }),
+      makeStay({ name: "Osaka", checkIn: "2027-02-19", checkOut: "2027-02-23" }),
+    ];
+    expect(extractVisitJapanPrep(flights, stays, [])).toMatchObject({ tripDays: 3, firstStay: { name: "Tokyo" } });
+    expect(extractVisitJapanPrep(flights, stays, [], { arrivalId: "again" })).toMatchObject({
+      tripDays: 4, firstStay: { name: "Osaka" }, arrivalFlight: { arrivalAirport: "KIX" },
+    });
+  });
+
+  it("shows same-day travel as one date without inventing a night", () => {
+    const exit = { ...outbound, departAt: "2027-02-12T22:00" };
+    expect(extractVisitJapanPrep([exit, inbound], [], [])).toMatchObject({
+      tripDays: 1, period: { nights: 0, calendarDays: 1 },
+    });
+    expect(extractVisitJapanPrep([{ ...exit, departAt: "2027-02-12" }, inbound], [], []).tripDays).toBe(1);
+    expect(extractVisitJapanPrep([{ ...exit, departAt: "2027-02-12T08:00" }, inbound], [], []).tripDays).toBeNull();
+  });
+
+  it("does not invent durations for missing, contradictory, unknown or ambiguous flights", () => {
+    for (const flights of [
+      [], [inbound], [outbound], [{ ...inbound, arriveAt: "2027-02-30" }, outbound],
+      [inbound, { ...outbound, departAt: null }], [inbound, { ...outbound, toPlace: "TBD" }],
+      [inbound, { ...outbound, toPlace: "Ishigaki" }],
+      [inbound, { ...outbound, departAt: "2027-02-17" }, outbound],
+      [inbound, { ...inbound, id: "second", arriveAt: "2027-02-20" }, outbound],
+    ]) {
+      expect(extractVisitJapanPrep(flights, [], [makeCity({ dayCount: 16 })]).tripDays).toBeNull();
+    }
+  });
+
   it("prefers Japan-bound arrival flight over return or domestic non-Japan flights", () => {
     const flights = [
       makeFlight({
@@ -150,7 +226,6 @@ describe("extractVisitJapanPrep", () => {
       route: "SFO → HND",
       arrivalDate: "2026-05-03",
       arrivalDateDisplay: "May 3, 2026",
-      arrivalDateEstimated: false,
       isCodeshare: false,
       arrivalAirport: "HND",
       embarkationPoint: "SAN FRANCISCO",
@@ -158,7 +233,7 @@ describe("extractVisitJapanPrep", () => {
     });
   });
 
-  it("falls back to earliest flight overall when none match Japan destinations", () => {
+  it("does not present a home connection as a Japan arrival", () => {
     const flights = [
       makeFlight({
         id: "f-late",
@@ -177,20 +252,8 @@ describe("extractVisitJapanPrep", () => {
     ];
 
     const prep = extractVisitJapanPrep(flights, [], []);
-    expect(prep.arrivalFlight).toEqual({
-      airline: "Delta",
-      carrierCode: "DL",
-      flightNumber: "DL 12",
-      flightNumberDigits: "12",
-      route: "AUS → LAX",
-      arrivalDate: "2026-05-01",
-      arrivalDateDisplay: "May 1, 2026",
-      arrivalDateEstimated: true,
-      isCodeshare: false,
-      arrivalAirport: "LAX",
-      embarkationPoint: "AUSTIN",
-      embarkationCode: "AUS",
-    });
+    expect(prep.arrivalFlight).toBeNull();
+    expect(prep.tripDays).toBeNull();
   });
 
   it("ignores domestic Japan legs, supports regional JP airports, respects group travelers, and converts UTC to JST", () => {
@@ -241,11 +304,10 @@ describe("extractVisitJapanPrep", () => {
       embarkationCode: "LAX",
       arrivalDate: "2027-02-12",
       arrivalDateDisplay: "Feb 12, 2027",
-      arrivalDateEstimated: false,
     });
   });
 
-  it("falls back to departAt with arrivalDateEstimated when arriveAt is time-only", () => {
+  it("never substitutes an overseas departure date for a missing Japan arrival", () => {
     const prep = extractVisitJapanPrep(
       [
         makeFlight({
@@ -259,13 +321,12 @@ describe("extractVisitJapanPrep", () => {
       [],
     );
     expect(prep.arrivalFlight).toMatchObject({
-      arrivalDate: "2027-02-11",
-      arrivalDateDisplay: "Feb 11, 2027",
-      arrivalDateEstimated: true,
+      arrivalDate: null,
+      arrivalDateDisplay: null,
     });
   });
 
-  it("picks earliest stay by checkIn, skips pre-trip hotel, uses city startDate for undated stays, and sums tripDays", () => {
+  it("picks earliest stay by checkIn, skips pre-trip hotel, uses city startDate for undated stays, and leaves missing departure unknown", () => {
     const cities = [
       makeCity({ id: "c-tokyo", name: "Tokyo", dayCount: 5, startDate: "2026-05-03", sortOrder: 0 }),
       makeCity({ id: "c-kyoto", name: "Kyoto", dayCount: 4, startDate: "2026-05-08", sortOrder: 1 }),
@@ -326,7 +387,7 @@ describe("extractVisitJapanPrep", () => {
       address: null,
       phone: "81362521111",
     });
-    expect(prep.tripDays).toBe(12);
+    expect(prep.tripDays).toBeNull();
   });
 
   it("extracts domestic Japanese phone formats, postal codes, and ASCII street addresses cleanly", () => {
@@ -488,6 +549,7 @@ describe("extractVisitJapanPrep", () => {
       arrivalFlight: null,
       firstStay: null,
       tripDays: null,
+      arrivals: [], arrivalId: null, period: null,
     });
   });
 });

@@ -1,6 +1,7 @@
-import { looksLikeCityPlace, lookupAirport } from "./airports";
+import { isJapaneseAirportCity, looksLikeCityPlace, lookupAirport } from "./airports";
 import type { City, Flight, Member, Stay } from "./contract";
-import { compareFlightsByDeparture, parseFlightPlace } from "./flight-display";
+import { daysBetween, isCalendarDate } from "./dates";
+import { parseFlightPlace } from "./flight-display";
 import { assignedNames } from "./flight-people";
 
 export const VISIT_JAPAN_WEB_URL = "https://services.digital.go.jp/en/visit-japan-web/";
@@ -24,7 +25,6 @@ export type VisitJapanPrep = {
     route: string;
     arrivalDate: string | null;
     arrivalDateDisplay: string | null;
-    arrivalDateEstimated: boolean;
     isCodeshare: boolean;
     arrivalAirport: string;
     embarkationPoint: string;
@@ -41,6 +41,9 @@ export type VisitJapanPrep = {
     address: string | null;
     phone: string | null;
   } | null;
+  arrivals: { id: string; label: string }[];
+  arrivalId: string | null;
+  period: { arrival: string; departure: string; nights: number; calendarDays: number } | null;
   tripDays: number | null;
 };
 
@@ -143,16 +146,16 @@ export function sanitizeVjwAscii(
   return opts?.uppercase ? text.toUpperCase() : text;
 }
 
-function isJapanPlace(place: string): boolean {
-  const trimmed = place.trim();
-  if (!trimmed) return false;
-  const parsed = parseFlightPlace(trimmed);
-  if (parsed.code && lookupAirport(parsed.code)?.country === "JP") return true;
-  for (const match of trimmed.matchAll(/\(([A-Za-z]{3})\)/g)) {
-    const code = match[1]?.toUpperCase();
-    if (code && lookupAirport(code)?.country === "JP") return true;
-  }
-  return JAPAN_CODE_REGEX.test(trimmed) || JAPAN_CITY_REGEX.test(trimmed);
+function flightRegion(place: string): "Japan" | "abroad" | null {
+  const text = place.trim();
+  // TBD is itself an airport code, but in a partial booking it is a placeholder.
+  if (!text || /^(?:TBD|TBA|unknown|N\/A|\?+)$/i.test(text)) return null;
+  const code = text.match(/\(([A-Za-z]{3})\)/)?.[1] ?? parseFlightPlace(text).code;
+  const airport = lookupAirport(code);
+  if (airport) return airport.country === "JP" ? "Japan" : "abroad";
+  if (isJapaneseAirportCity(text) || JAPAN_CODE_REGEX.test(text) || JAPAN_CITY_REGEX.test(text) ||
+      /\bJapan\b|日本|成田|羽田|東京|関西|大阪|札幌|新千歳/i.test(text)) return "Japan";
+  return looksLikeCityPlace(text) ? "abroad" : null;
 }
 
 function compareNullableAsc(a: string | null, b: string | null): number {
@@ -162,23 +165,52 @@ function compareNullableAsc(a: string | null, b: string | null): number {
   return a.localeCompare(b);
 }
 
-function extractJapanDateOnly(value: string | null): string | null {
-  if (!value) return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)) {
-    const parsed = new Date(trimmed);
-    if (!Number.isNaN(parsed.getTime())) {
-      return new Intl.DateTimeFormat("en-CA", {
-        timeZone: "Asia/Tokyo",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-      }).format(parsed);
+// Only call for the Japan endpoint. A floating time is already local.
+// Explicit offsets must be converted before comparing days or same-day legs.
+function japanTime(raw: string | null): string | null {
+  const value = raw?.trim() ?? "";
+  if (!isCalendarDate(value.slice(0, 10))) return null;
+  if (value.length === 10) return value;
+  if (!/^\d{4}-\d{2}-\d{2}[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/i.test(value)) return null;
+  const iso = value.replace(" ", "T");
+  if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso)) return iso.slice(0, 16);
+  const instant = Date.parse(iso);
+  if (!Number.isFinite(instant)) return null;
+  // JST is UTC+09 year-round for contemporary Japanese itineraries.
+  return new Date(instant + 9 * 3600_000).toISOString().slice(0, 16);
+}
+
+function japanVisits(flights: Flight[], me: Member | null, members: Member[]) {
+  const crossings = flights.flatMap(flight => {
+    if (me && flight.travelers.trim() && !/^everyone$/i.test(flight.travelers.trim()) &&
+        !assignedNames(flight.travelers, members.length ? members : [me]).includes(me.name)) return [];
+    const from = flightRegion(flight.fromPlace);
+    const to = flightRegion(flight.toPlace);
+    if (!from || !to || from === to) return [];
+    const entry = to === "Japan";
+    const local = japanTime(entry ? flight.arriveAt : flight.departAt);
+    // A date-only exit may follow a timed arrival on the same day. Sort
+    // after that day's timestamps without assigning a time to the flight.
+    const order = local?.length === 10 && !entry ? local + "Z" : local;
+    return [{ flight, entry, local, order }];
+  }).sort((a, b) => compareNullableAsc(a.order, b.order) || Number(b.entry) - Number(a.entry));
+  const incomplete = crossings.some(c => !c.local);
+  return crossings.flatMap(({ entry, flight, local }, i) => {
+    if (!entry) return [];
+    const arrival = local?.slice(0, 10) ?? null;
+    const next = crossings[i + 1];
+    const departure = next && !next.entry ? next.local?.slice(0, 10) : null;
+    // Never bridge a second entry or choose between incompatible exits.
+    let ambiguous = incomplete;
+    for (const other of crossings.slice(i + 2)) {
+      if (other.entry) break;
+      if (other.local?.slice(0, 10) !== departure) ambiguous = true;
     }
-  }
-  const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
-  return match ? match[1]! : null;
+    const nights = arrival && departure ? daysBetween(arrival, departure) : null;
+    const period = !ambiguous && arrival && departure && nights !== null && nights >= 0
+      ? { arrival, departure, nights, calendarDays: nights + 1 } : null;
+    return [{ flight, arrival, period }];
+  });
 }
 
 /** Formats an already-isolated Japanese 7-digit postal code with no hyphen (e.g. "〒107-0052" -> "1070052"). */
@@ -410,43 +442,20 @@ export function extractVisitJapanPrep(
   flights: Flight[],
   stays: Stay[],
   cities: City[],
-  options?: { me?: Member | null; members?: Member[] },
+  options?: { me?: Member | null; members?: Member[]; arrivalId?: string },
 ): VisitJapanPrep {
-  const me = options?.me ?? null;
-  const members = options?.members ?? [];
-
-  const selectArrivalFlight = (list: Flight[]): Flight | null => {
-    const sorted = [...list].sort(compareFlightsByDeparture);
-    return (
-      sorted.find((flight) => isJapanPlace(flight.toPlace) && !isJapanPlace(flight.fromPlace)) ??
-      sorted.find((flight) => isJapanPlace(flight.toPlace)) ??
-      sorted[0] ??
-      null
-    );
-  };
-
-  let chosenFlight: Flight | null = null;
-  if (me && members.length > 0 && flights.length > 0) {
-    const myFlights = flights.filter((flight) => {
-      const names = assignedNames(flight.travelers, members);
-      return names.length === 0 || names.includes(me.name);
-    });
-    const myCandidate = selectArrivalFlight(myFlights);
-    if (myCandidate && isJapanPlace(myCandidate.toPlace) && !isJapanPlace(myCandidate.fromPlace)) {
-      chosenFlight = myCandidate;
-    } else {
-      chosenFlight = selectArrivalFlight(flights);
-    }
-  } else {
-    chosenFlight = selectArrivalFlight(flights);
-  }
+  const visits = japanVisits(flights, options?.me ?? null, options?.members ?? []);
+  const selected = visits.find(v => v.flight.id === options?.arrivalId) ?? visits[0];
+  const chosenFlight = selected?.flight;
+  const period = selected?.period ?? null;
+  const arrivalDate = selected?.arrival ?? null;
+  const arrivals = visits.map(({ flight, arrival }) => ({
+    id: flight.id,
+    label: [formatVjwDateDisplay(arrival) ?? "Date unknown", flight.flightNumber, flight.toPlace].filter(Boolean).join(" · "),
+  }));
 
   const arrivalFlight = chosenFlight
     ? (() => {
-        const arriveDateOnly = extractJapanDateOnly(chosenFlight.arriveAt);
-        const departDateOnly = extractJapanDateOnly(chosenFlight.departAt);
-        const arrivalDate = arriveDateOnly ?? departDateOnly;
-        const arrivalDateEstimated = !arriveDateOnly && Boolean(departDateOnly);
         const embarkation = resolveEmbarkationPoint(chosenFlight.fromPlace);
         const parsedNumber = parseVjwFlightNumber(chosenFlight.flightNumber);
         const isCodeshare =
@@ -460,7 +469,6 @@ export function extractVisitJapanPrep(
           route: `${chosenFlight.fromPlace} → ${chosenFlight.toPlace}`,
           arrivalDate,
           arrivalDateDisplay: formatVjwDateDisplay(arrivalDate),
-          arrivalDateEstimated,
           isCodeshare,
           arrivalAirport: chosenFlight.toPlace,
           embarkationPoint: embarkation.label,
@@ -487,13 +495,11 @@ export function extractVisitJapanPrep(
         a.stay.id.localeCompare(b.stay.id),
     );
 
-  const arrivalDate = arrivalFlight?.arrivalDate ?? null;
-  const chosenEntry =
-    (arrivalDate
-      ? stayEntries.find((entry) => !entry.effectiveEnd || entry.effectiveEnd >= arrivalDate)
-      : null) ??
-    stayEntries[0] ??
-    null;
+  const chosenEntry = arrivalDate
+    ? stayEntries.find(({ stay, effectiveStart, effectiveEnd }) =>
+        effectiveEnd && (stay.checkOut ? effectiveEnd > arrivalDate : effectiveEnd >= arrivalDate) &&
+        (!period || !effectiveStart || effectiveStart <= period.departure))
+    : stayEntries[0];
 
   const firstStay = chosenEntry
     ? {
@@ -509,12 +515,8 @@ export function extractVisitJapanPrep(
       }
     : null;
 
-  const totalDays = cities.reduce((sum, city) => sum + city.dayCount, 0);
-  const tripDays = totalDays > 0 ? totalDays : null;
-
-  return {
-    arrivalFlight,
-    firstStay,
-    tripDays,
-  };
+  // Suggested short-stay count only. Visit Japan Web does not specify
+  // endpoint counting. Keep both calendar counts available for review.
+  const tripDays = period && period.nights <= 180 ? Math.max(1, period.nights) : null;
+  return { arrivalFlight, firstStay, arrivals, arrivalId: chosenFlight?.id ?? null, period, tripDays };
 }

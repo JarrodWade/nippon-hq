@@ -7,6 +7,7 @@ import {
   VISIT_JAPAN_LIVE_URL,
   VISIT_JAPAN_WEB_URL,
   extractVisitJapanPrep,
+  formatVjwDateDisplay,
   type VisitJapanPassSummary,
   type VisitJapanQrKind,
 } from "@/lib/visit-japan-prep";
@@ -252,16 +253,28 @@ function EntryPass({ tripId, initialPass }: { tripId: string; initialPass?: Visi
   const [lookingUpHotel, setLookingUpHotel] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [arrivalId, setArrivalId] = useState<string>();
+  const [durationEdit, setDurationEdit] = useState<{ basis: string; value: string } | null>(null);
   const prep = useMemo(
     () =>
       extractVisitJapanPrep(
         bootstrap?.flights ?? [],
         bootstrap?.stays ?? [],
         bootstrap?.cities ?? [],
-        { me: bootstrap?.me ?? null, members: bootstrap?.members ?? [] },
+        { me: bootstrap?.me ?? null, members: bootstrap?.members ?? [], arrivalId },
       ),
-    [bootstrap?.flights, bootstrap?.stays, bootstrap?.cities, bootstrap?.me, bootstrap?.members],
+    [bootstrap?.flights, bootstrap?.stays, bootstrap?.cities, bootstrap?.me, bootstrap?.members, arrivalId],
   );
+  // Corrections are private to this screen and expire if the flight dates change.
+  const { period } = prep;
+  const basis = JSON.stringify([tripId, meId, prep.arrivalId, prep.arrivalFlight?.arrivalDate, period?.departure]);
+  const edited = durationEdit?.basis === basis;
+  const duration = edited ? durationEdit.value : String(prep.tripDays ?? "");
+  const days = /^\d{1,3}$/.test(duration) && Number(duration) >= 1 && Number(duration) <= 180 ? Number(duration) : null;
+  useEffect(() => {
+    setCopiedKeys({});
+    setDurationEdit(null);
+  }, [basis]);
 
   // Reset transient per-trip UI state when switching trips.
   useEffect(() => {
@@ -449,9 +462,7 @@ function EntryPass({ tripId, initialPass }: { tripId: string; initialPass?: Visi
         lines.push(`Point of embarkation: ${prep.arrivalFlight.embarkationPoint}`);
       }
     }
-    if (prep.tripDays) {
-      lines.push(`Period of stay: ${prep.tripDays} days`);
-    }
+    if (days) lines.push(`Period of stay: ${days} ${days === 1 ? "day" : "days"}`);
     if (prep.firstStay) {
       if (hotelPostalCode) lines.push(`Postal code: ${hotelPostalCode}`);
       if (hotelPrefectureCity) lines.push(`Prefecture / City: ${hotelPrefectureCity}`);
@@ -463,7 +474,7 @@ function EntryPass({ tripId, initialPass }: { tripId: string; initialPass?: Visi
     void copyField("all", lines.join("\n"), "Copied all details");
   };
 
-  const hasAnyCheatSheetData = Boolean(prep.arrivalFlight || prep.firstStay);
+  const hasAnyCheatSheetData = Boolean(prep.arrivalFlight || prep.firstStay || days);
 
   const triggerUpload = () => {
     setConfirmRemove(false);
@@ -747,13 +758,62 @@ function EntryPass({ tripId, initialPass }: { tripId: string; initialPass?: Visi
               ) : null}
             </div>
 
-            {prep.tripDays ? (
-              <div className="mt-2.5 flex items-center">
-                <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ink-muted)] tabular-nums">
-                  Period of stay: {prep.tripDays} {prep.tripDays === 1 ? "day" : "days"}
-                </span>
+            <div className="mt-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)]/60 p-3">
+              {prep.arrivals.length > 1 && (
+                <label className="mb-3 block text-xs font-semibold text-[var(--ink)]">
+                  Japan arrival
+                  <select
+                    className="mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-base"
+                    value={prep.arrivalId ?? ""}
+                    onChange={e => setArrivalId(e.target.value)}
+                  >
+                    {prep.arrivals.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+                  </select>
+                </label>
+              )}
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[var(--ink-muted)]">Stay in Japan</p>
+              {period && (
+                <>
+                  <p className="mt-1 text-sm font-bold text-[var(--ink)]">
+                    {formatVjwDateDisplay(period.arrival)} – {formatVjwDateDisplay(period.departure)}
+                  </p>
+                  <p className="text-xs text-[var(--ink-muted)]">
+                    {period.nights} {period.nights === 1 ? "night" : "nights"} · {period.calendarDays} {period.calendarDays === 1 ? "calendar date" : "calendar dates"} · JST
+                  </p>
+                </>
+              )}
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <label className="flex min-h-11 flex-1 items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+                  Days to copy
+                  <input
+                    inputMode="numeric" value={duration} placeholder="—"
+                    aria-describedby="stay-basis" aria-invalid={edited && !days}
+                    className="h-11 w-16 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-center text-base tabular-nums"
+                    onChange={e => {
+                      setDurationEdit({ basis, value: e.target.value });
+                      setCopiedKeys(prev => ({ ...prev, all: false, duration: false }));
+                    }}
+                  />
+                </label>
+                {days && <CopyButton value={String(days)} label="period of stay" copied={copiedKeys.duration}
+                  onCopy={value => void copyField("duration", value)} />}
               </div>
-            ) : null}
+              <p id="stay-basis" className="mt-1 text-xs leading-relaxed text-[var(--ink-muted)]">
+                {edited && !days ? "Enter 1–180 whole days. This field won’t be copied until valid."
+                  : edited ? "Your edit applies to this cheat sheet until you leave."
+                  : !period ? "Check your international arrival and departure dates or enter the days here."
+                  : !period.nights ? "Same-day visit. Check whether you’re entering Japan or only connecting."
+                  : !days ? "For a longer stay, check the years and months fields on Visit Japan Web."
+                  : "Suggested count starts the day after arrival and includes departure. Adjust if needed."}
+              </p>
+              {edited && (
+                <button type="button" className="min-h-11 text-xs font-bold text-[var(--tokyo)]"
+                  onClick={() => {
+                    setDurationEdit(null);
+                    setCopiedKeys(prev => ({ ...prev, all: false, duration: false }));
+                  }}>Reset days</button>
+              )}
+            </div>
 
             <div className="mt-3 space-y-2.5">
               {/* Arrival Flight */}
@@ -771,11 +831,6 @@ function EntryPass({ tripId, initialPass }: { tripId: string; initialPass?: Visi
                         sublabel={
                           prep.arrivalFlight.arrivalDateDisplay
                             ? prep.arrivalFlight.arrivalDate
-                            : null
-                        }
-                        hint={
-                          prep.arrivalFlight.arrivalDateEstimated
-                            ? "Based on departure date — international flights to Japan usually arrive +1 day"
                             : null
                         }
                         copiedKeys={copiedKeys}
