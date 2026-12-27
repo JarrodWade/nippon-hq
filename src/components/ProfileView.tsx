@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { RESEND_COOLDOWN_MS, resendSecondsLeft } from "@/lib/resend-cooldown";
 import { parseTemperatureUnit, type TemperatureUnit } from "@/lib/temperature";
+import { clearVault } from "../../public/vault.js";
 import { apiJson } from "./api";
 import { BackButton } from "./BackButton";
 import {
@@ -918,7 +919,7 @@ export function ProfileView() {
               type="button"
               disabled={busy}
               onClick={() => {
-                window.location.assign("/sign-out");
+                void clearVault().catch(() => {}).then(() => window.location.assign("/sign-out"));
               }}
               className="flex min-h-[52px] w-full items-center justify-between px-4 text-left text-[15px] font-semibold text-[var(--danger)] active:bg-[var(--surface-elevated)] disabled:opacity-60"
             >

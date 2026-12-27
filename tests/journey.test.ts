@@ -1,3 +1,4 @@
+import { essentials } from "../src/lib/offline";
 import { describe, expect, it } from "vitest";
 import { buildJourney, connection, connectionLabel, movableRows, placement } from "../src/lib/journey";
 import { directions, ideaLocation, mapPoint } from "../src/lib/journey-places";
@@ -32,6 +33,24 @@ async function data() {
 async function journey() { return buildJourney(await data()); }
 
 describe("Journey and shared trip summaries", () => {
+  it("projects offline bookings, Japanese addresses and backlog without retaining unselected documents", () => fixture(async () => {
+    await createFlight({ fromPlace: "SEA", toPlace: "HND", departAt: "2027-03-01T14:30",
+      arriveAt: "2027-03-02T19:20", confirmation: "AIR-ABC" }, actor);
+    await createStay({ name: "Inn", checkIn: "2027-03-02", checkOut: "2027-03-03", notes: "住所：東京都千代田区" }, actor);
+    await createTrain({ origin: "Tokyo", destination: "Kyoto", date: "2027-03-03", departTime: "15:00",
+      arriveTime: "17:10", confirmation: "TRAIN-ABC" }, actor);
+    await createIdea({ title: "Cafe", category: "coffee" }, actor);
+    const source = await data();
+    source.stays[0].documents.push({ name: "secret.pdf", id: "image", mime: "application/pdf" });
+    const { plan, choices } = essentials({ ...source, documents: [] });
+    expect(plan.days[1].rows.join(" ")).toContain("AIR-ABC");
+    expect(plan.days[2].rows.join(" ")).toContain("TRAIN-ABC");
+    expect(plan.stays[0]).toContain("住所：東京都千代田区");
+    expect(plan.backlog).toContain("Cafe");
+    expect(choices[0].id).toBe("image");
+    expect(JSON.stringify(plan)).not.toContain("secret.pdf");
+  }));
+
   it("uses both local dates, anchors a Jiufen round trip and routes to the next actual stop", () => fixture(async id => {
     await createFlight({ fromPlace: "PHX", toPlace: "TPE", departAt: "2027-03-01T14:30", arriveAt: "2027-03-02T19:20" }, actor);
     await createStay({ name: "Taipei Inn", checkIn: "2027-03-02", checkOut: "2027-03-04", checkOutTime: "08:00" }, actor);

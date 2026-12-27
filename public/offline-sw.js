@@ -1,0 +1,54 @@
+// Bump together with the reader. Never cache navigation or API responses.
+const version = "nhq-reader-1";
+const assets = ["/offline.html", "/reader.js", "/vault.js"];
+self.addEventListener("install", (event) =>
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(version);
+      for (const asset of assets) {
+        const response = await fetch(asset, { cache: "reload", redirect: "error" });
+        if (
+          !response.ok ||
+          !response.headers.get("content-type")?.includes(asset.endsWith("js") ? "javascript" : "html")
+        )
+          throw Error(asset);
+        await cache.put(asset, response);
+      }
+      await self.skipWaiting();
+    })(),
+  ),
+);
+self.addEventListener("activate", (event) =>
+  event.waitUntil(
+    (async () => {
+      for (const key of await caches.keys()) {
+        if (key.startsWith("nhq-reader-") && key !== version) await caches.delete(key);
+      }
+      await self.clients.claim();
+    })(),
+  ),
+);
+self.addEventListener("fetch", (event) => {
+  const request = event.request;
+  const url = new URL(request.url);
+  if (request.method !== "GET" || url.origin !== self.location.origin) return;
+  const cached = (path) => caches.match(path, { cacheName: version });
+  if (assets.includes(url.pathname)) {
+    event.respondWith(cached(url.pathname).then((hit) => hit || fetch(request)));
+  } else if (
+    request.mode === "navigate" &&
+    /^\/(?:trips(?:\/.*)?|profile|ideas|expenses|chat)?$/.test(url.pathname)
+  ) {
+    event.respondWith(
+      (async () => {
+        const fallback = await cached("/offline.html");
+        if (!fallback) return fetch(request);
+        const network = fetch(request).then(
+          (res) => (res.status >= 500 ? fallback : res),
+          () => fallback,
+        );
+        return Promise.race([network, new Promise((resolve) => setTimeout(() => resolve(fallback), 6500))]);
+      })(),
+    );
+  }
+});

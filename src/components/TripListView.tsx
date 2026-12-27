@@ -9,6 +9,7 @@ import type { TripPreview } from "@/lib/journey-today";
 import { useJourneyClock } from "./useJourneyClock";
 import { compactDateRange, countdownLabel, isPastTrip, isTripOngoing } from "./trip-dates";
 import { tripFlags } from "@/lib/flags";
+import { reconcile } from "../../public/vault.js";
 import { apiJson } from "./api";
 import { countSpanDays, formatShortDate, monthLabel } from "./city-theme";
 import { DateRangeField } from "./DateRangeField";
@@ -243,6 +244,7 @@ export function TripListView() {
     const data = await apiJson<{ trips: TripCardSummary[]; me: Member; pendingMail?: UnmatchedMail[] }>("/api/trips");
     setTrips(data.trips);
     setMe(data.me);
+    void reconcile(data.me.id).catch(() => {});
     setPendingMail(data.pendingMail ?? []);
   };
 
@@ -390,6 +392,9 @@ export function TripListView() {
           paddingBottom: "calc(94px + env(safe-area-inset-bottom, 0px))",
         }}
       >
+        <a href="/offline.html" className="journey-action self-start">
+          <span lang="ja" className="text-[var(--tokyo)]">旅</span> Offline essentials
+        </a>
         {/* Segmented control: My Trips / Past / Shared */}
         <div
           role="tablist"

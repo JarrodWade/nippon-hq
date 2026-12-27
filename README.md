@@ -48,8 +48,28 @@ Run `npm run clerk:invite -- m-joel` to validate a selection locally. With no pr
 - Before rollout, check the forwarding address in Documents → Add documents. An explicit `BOOKING_FORWARD_ADDRESS` takes precedence. Discovery uses `bookings@` on the receiving domain nipponhq.app, then a single managed Resend domain, then a sole enabled custom domain. Set an explicit address for multiple custom domains or if the key cannot list all domains. A malformed override or unresolved domain disables forwarding and returns 503 to signed deliveries. Both the signed event and received envelope must include the intended recipient. Only the original trip owner can triage unmatched mail into trips they own.
 - Keep the receiving webhook enabled for immediate delivery. If forwarding is unavailable, verify the receiving domain, API key permissions, exact mailbox and webhook secret. After correcting the settings, reopen All Trips or Profile to check recent mail. Check provider delivery history for gaps and retry missed deliveries while available. Older messages may need forwarding again. A repeat delivery with the same provider email ID is deduplicated.
 - Chat notes are shared through Shared notes. Authors and trip owners can remove them. Existing shared notes are retained. Confirmation previews expire after 15 minutes or another plan edit. Clearing private chat removes its private photos. Migration 036 restricts historical unattributed photos with no shared references and marks private photos from older workers during rollout.
-- Entry QR device copies require an explicit choice, expire after 24 hours and are cleared on sign-out. Keep a separate secure backup for offline airport use. Opening the app may require connectivity.
+- Entry QR device copies require an explicit choice, expire after 24 hours and are cleared on sign-out. Keep a separate secure backup for offline airport use. Prepare the installed app before departure.
 - Reload an already-open app after upgrading. Older clients lack the revision information required to reorder, restore or edit expense drafts safely.
+
+## Offline essentials
+
+On your private iPhone, install Nippon HQ on the Home Screen and open **that icon** while connected. In Journey choose **Offline essentials → Prepare this trip**. Select any tickets, reservation files and Entry or Tax-Free QR images. Create a unique offline passphrase of at least 12 characters. There is no recovery. Check the partial-copy warning, then test in airplane mode by closing the app and reopening the icon. Check each ticket and keep a separate secure backup. Safari and the installed app may have separate storage. iOS can evict the reader or its data.
+
+- The read-only snapshot opens on the current or next travel day by device date. It includes dated Journey rows, stays, confirmations in booking fields and notes, and the unscheduled backlog. Japanese text in saved hotel notes and supported Google Maps queries is preserved. Add missing addresses to stay notes before preparing. No external lookups, linked websites, mailbox, chat or expense data are included.
+- Select PDF, PNG, JPEG or WebP files explicitly. The approximate combined limit is 18 MB including QR images. Browser PDF support varies, especially for multiple pages. A failed or unsupported file appears as unavailable. **Refresh online** replaces the entire copy including attachments, even if only some files succeeded. Select them again. **Remove from device** deletes one trip. The unlocked reader can remove just the QR images.
+- The copy becomes stale after a day and expires after seven days. QR images expire after 24 hours or when the app learns either QR has changed. Lock before sharing the screen. Hiding the reader also locks it. Sign-out clears all trips in this storage context. A different account, denied session or revoked trip removes affected copies when detected. Revocation cannot be detected while disconnected. Changes to individual bookings or files require a refresh.
+- The service worker handles the manifest start URL `/` and app document navigations on network failure, server errors or a 6.5-second timeout. It caches only three public reader assets. Bump the version in `public/offline-sw.js` when changing those assets. The reader is also reachable at `/offline.html`. Authentication, API calls and writes are never served from its cache.
+- IndexedDB holds encrypted data and unencrypted identifiers, timestamps, QR version, salts and IVs. Web Crypto derives a nonpersistent AES-GCM key using PBKDF2-SHA256 with 600,000 iterations. Expiration uses the device clock. Cleanup occurs when the app runs. This cannot protect against a compromised browser, copied storage plus a guessed passphrase, or a manipulated device clock. Clear website data if storage errors prevent removal.
+
+For synthetic mobile checks, run from the repo root with Chrome installed. The test starts a loopback fixture without Clerk or external providers. Set `SHOTS` to an existing directory to capture previews.
+
+```sh
+tmp=$(mktemp -d)
+npm install --prefix "$tmp" playwright-core
+NODE_PATH="$tmp/node_modules" node scripts/offline-smoke.mjs
+PLAYWRIGHT_BROWSERS_PATH="$tmp/browsers" "$tmp/node_modules/.bin/playwright-core" install webkit
+PLAYWRIGHT_BROWSERS_PATH="$tmp/browsers" NODE_PATH="$tmp/node_modules" node scripts/offline-smoke.mjs --webkit
+```
 
 ## Deploying and checking a release
 

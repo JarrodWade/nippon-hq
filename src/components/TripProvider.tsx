@@ -13,7 +13,7 @@ import {
 import type { Bootstrap, City, Expense, Idea, ManualEstimate, Stay, Trip } from "@/lib/contract";
 import { useParams } from "next/navigation";
 import { createTripSync } from "./trip-sync";
-import { pruneQrCache } from "./visit-japan-cache";
+import { reconcile } from "../../public/vault.js";
 import { ApiClientError, apiJson } from "./api";
 import { applyOrder, createOrderQueue, type Order } from "./journey-reorder";
 
@@ -131,7 +131,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastIdRef = useRef(0);
   useEffect(() => {
-    if (bootstrap?.me?.id) pruneQrCache(bootstrap.me.id);
+    if (bootstrap?.me?.id) void reconcile(bootstrap.me.id).catch(() => {});
   }, [bootstrap?.me?.id]);
 
   const dismissToast = useCallback(() => {

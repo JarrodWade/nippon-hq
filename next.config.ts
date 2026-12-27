@@ -11,6 +11,16 @@ const pdfRuntime = [
 ];
 
 const nextConfig: NextConfig = {
+  async headers() {
+    return ["/offline-sw.js", "/offline.html", "/vault.js", "/reader.js"].map(source => ({
+      source,
+      headers: [
+        { key: "Cache-Control", value: "no-cache, must-revalidate" },
+        { key: "X-Frame-Options", value: "DENY" },
+        { key: "X-Content-Type-Options", value: "nosniff" },
+      ],
+    }));
+  },
   outputFileTracingIncludes: {
     "/api/import": pdfRuntime,
     "/api/import/save": pdfRuntime,

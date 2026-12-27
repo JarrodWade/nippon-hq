@@ -9,7 +9,9 @@ function parseKind(raw: string | null): VisitJapanQrKind | null {
 }
 
 export async function GET(request: Request) {
-  return withTrip(request, {}, async () => {
+  return withTrip(request, {}, async session => {
+    const owner = request.headers.get("x-offline-owner");
+    if (owner && owner !== session.member?.id) return error("Locked", 401);
     const kind = parseKind(new URL(request.url).searchParams.get("kind"));
     if (!kind) {
       return error("Invalid QR kind. Use 'entry' or 'taxfree'", 400);
