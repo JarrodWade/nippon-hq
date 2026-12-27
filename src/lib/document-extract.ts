@@ -809,10 +809,12 @@ async function loadUnitPayload(unit: ExtractionUnit): Promise<{
     } else if (doc.mime === "application/pdf") {
       pdfCount += 1;
       const { text: extracted, pdfSheet, pdfTruncated } = await readImportPdf(image.bytes);
-      if (extracted) {
+      const extractedSignals = extracted ? scanDocumentSignals(`${doc.name}\n${extracted}`) : null;
+      const usableText = Boolean(extracted && extractedSignals?.hasBookingKeywords);
+      if (usableText) {
         textSections.push({ index, name: doc.name, text: extracted, pdfSheet, pdfTruncated });
       }
-      if (needsPdfScan(extracted)) {
+      if (!usableText || needsPdfScan(extracted)) {
         lowTextPdfs.push({ index, name: doc.name, bytes: image.bytes });
       }
     }
@@ -1043,6 +1045,15 @@ export async function extractDocumentUnit(
             issues: [...verification.issues, retryMsg],
             warnings: verification.warnings,
           };
+        }
+      }
+
+      if (items.length === 0) {
+        const parsedTrain = parseTrainTicket(prepared.text, dates);
+        if (parsedTrain) {
+          items = [placeExtractedItem(parsedTrain, cities, members, dates, prepared.text)];
+          verification = verifyDocumentExtraction(prepared.text, signals, items, prepared);
+          source = "parser";
         }
       }
     }

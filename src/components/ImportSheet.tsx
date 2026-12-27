@@ -30,7 +30,7 @@ import {
 import { parseFlightWhen } from "@/lib/flight-display";
 import { apiJson } from "./api";
 import { categoryLabel, tripDateLabel } from "./city-theme";
-import { documentBadgeInfo, formatFileSize } from "./document-viewer-helpers";
+import { documentBadgeInfo, folderDocToViewable, formatFileSize } from "./document-viewer-helpers";
 import { EXCEL, WORD, officeMime, legacyOffice, OFFICE_HELP } from "@/lib/office";
 import { isPdfFile, prepareReceiptPhoto } from "./photo";
 import { ModalSheet } from "./StationBadge";
@@ -1310,6 +1310,16 @@ export function ImportSheet({
                     </button>
                   </div>
 
+                  {doc.imageId || doc.kind === "email" ? (
+                    <button
+                      type="button"
+                      className="journey-action mt-2"
+                      aria-label={`View original ${doc.name}`}
+                      onClick={(event) => setOriginal({ doc, opener: event.currentTarget })}
+                    >
+                      View original
+                    </button>
+                  ) : null}
                 </div>
               );
             })}
@@ -1486,9 +1496,6 @@ export function ImportSheet({
           {(unfinished(manualProgress) || manualSourceDocs.some(doc => unfinished(doc.sectionProgress))) &&
             <p className="text-xs text-[var(--amber-ink)]">For missing sections, upload or paste just those parts separately.</p>}
           <ImportConnections groups={connections} docs={docs} />
-          {original && <DocumentViewer documents={[{
-            ...original.doc, url: previewUrls[manualSourceDocs.indexOf(original.doc)] ?? null,
-          }]} initialIndex={0} opener={original.opener} onClose={() => setOriginal(null)} />}
           {allDrafts.length === 0 ? (
             <p className="text-sm text-[var(--ink-muted)]">Nothing clear enough to import.</p>
           ) : (
@@ -1497,6 +1504,18 @@ export function ImportSheet({
           {renderProposalsAndFooter()}
         </div>
       )}
+      {original ? (
+        <DocumentViewer
+          documents={[
+            original.doc.imageId || original.doc.kind === "email"
+              ? folderDocToViewable(original.doc)
+              : { ...original.doc, url: previewUrls[manualSourceDocs.indexOf(original.doc)] ?? null },
+          ]}
+          initialIndex={0}
+          opener={original.opener}
+          onClose={() => setOriginal(null)}
+        />
+      ) : null}
     </ModalSheet>
   );
 }

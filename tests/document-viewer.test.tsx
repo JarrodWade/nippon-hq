@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it } from "vitest";
 import { GET as readImage } from "../src/app/api/images/[id]/route";
 import { POST as uploadImage } from "../src/app/api/images/route";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { DocumentViewer } from "../src/components/DocumentViewer";
 import { downloadUrlFor } from "../src/components/document-viewer-helpers";
 import { pdfWithText } from "../src/lib/pdf-text";
@@ -32,6 +34,17 @@ describe("DocumentViewer PDF lightbox", () => {
     expect(html).toContain("Save");
     expect(html).not.toContain('target="_blank"');
     expect(html).not.toContain("Open PDF in viewer");
+  });
+
+  it("opens ImportSheet originals in the in-app viewer instead of a new tab", () => {
+    const source = readFileSync(path.join(process.cwd(), "src/components/ImportSheet.tsx"), "utf8");
+    expect(source).toContain("DocumentViewer");
+    expect(source).toContain("folderDocToViewable");
+    expect(source).toContain("View original");
+    expect(source).not.toContain('target="_blank"');
+    const viewer = readFileSync(path.join(process.cwd(), "src/components/DocumentViewer.tsx"), "utf8");
+    expect(viewer).toContain('aria-label="Close viewer"');
+    expect(viewer).toContain("Done");
   });
 
   it("formats download URLs cleanly with download=1", () => {

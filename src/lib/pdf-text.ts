@@ -23,15 +23,64 @@ function resolveCMapUrl(): string | null {
   return cachedCMapUrl;
 }
 
+function isReadablePdfChar(char: string): boolean {
+  const code = char.charCodeAt(0);
+  if (code === 9 || code === 10 || code === 13 || (code >= 32 && code < 127)) return true;
+  return /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(char);
+}
+
+/** True when extracted PDF text is mostly ASCII or Japanese/Korean letters, not stream bytes. */
+export function isReadablePdfText(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  let readable = 0;
+  for (const char of trimmed) {
+    if (isReadablePdfChar(char)) readable += 1;
+  }
+  return readable / trimmed.length >= 0.85 && /[\p{L}\p{N}]/u.test(trimmed);
+}
+
+function readableCharCount(text: string): number {
+  let count = 0;
+  for (const char of text) {
+    if (/[\p{L}\p{N}]/u.test(char)) count += 1;
+  }
+  return count;
+}
+
+function pickBestPdfText(...candidates: string[]): string {
+  let best = "";
+  let bestCount = 0;
+  for (const candidate of candidates) {
+    if (!isReadablePdfText(candidate)) continue;
+    const count = readableCharCount(candidate);
+    if (count > bestCount) {
+      best = candidate;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+function tidyPdfText(text: string): string {
+  return text
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+    .slice(0, TEXT_MAX);
+}
+
 /**
  * Full async PDF text extractor powered by pdfjs-dist with Adobe-Japan1/CID CMaps.
  * Handles Japanese railway tickets (Haruka Express, JR-West, Smart EX), compressed
  * object streams (/ObjStm), Type0 CID fonts, and multi-page booking confirmations.
- * Falls back to the sync `extractPdfText` scanner if pdfjs throws or returns empty.
+ * Falls back to ToUnicode CID decoding, then the sync scanner, and never returns
+ * binary stream garbage as document text.
  */
 export async function extractPdfTextAsync(bytes: Buffer, tables?: string[][], coverage?: { truncated: boolean }): Promise<string> {
   if (bytes.length < 5 || bytes.toString("ascii", 0, 5) !== "%PDF-") return "";
   let destroyTask: (() => Promise<void>) | null = null;
+  let pdfjsText = "";
   try {
     const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
     const cMapUrl = resolveCMapUrl();
@@ -100,27 +149,23 @@ export async function extractPdfTextAsync(bytes: Buffer, tables?: string[][], co
       }
     }
 
-    const result = pageTexts
-      .join("\n\n")
-      .replace(/[ \t]+\n/g, "\n")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim()
-      .slice(0, TEXT_MAX);
+    const result = tidyPdfText(pageTexts.join("\n\n"));
 
     // A blank separator page is still a page we read. Only the page or
     // text limits indicate that the reader stopped early.
     if (coverage) coverage.truncated = pagesRead < doc.numPages || result.length >= TEXT_MAX;
     if (tables && tables.length !== doc.numPages) tables.length = 0;
-    if (result) return result;
+    if (isReadablePdfText(result)) pdfjsText = result;
   } catch {
-    // Fall back to synchronous regex extraction below.
+    // Fall back to CID / sync extraction below.
   } finally {
     if (destroyTask) {
       await destroyTask().catch(() => undefined);
     }
   }
-  if (tables) tables.length = 0;
-  return extractPdfText(bytes);
+  const best = pickBestPdfText(pdfjsText, extractCidPdfText(bytes), extractPdfText(bytes));
+  if (!best && tables) tables.length = 0;
+  return best;
 }
 
 // Keep the original text for native bookings and scans. Table recognition
@@ -154,12 +199,125 @@ export function extractPdfText(bytes: Buffer): string {
     collectStrings((inflated ?? payload).toString("latin1"), chunks);
     if (chunks.join(" ").length >= TEXT_MAX) break;
   }
-  return chunks
+  const text = chunks
     .join(" ")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, TEXT_MAX);
+  return isReadablePdfText(text) ? text : "";
+}
+
+type CMap = Map<number, string>;
+
+function hexToUnicode(hex: string): string {
+  const clean = hex.replace(/\s+/g, "");
+  if (clean.length < 2 || clean.length % 2 !== 0) return "";
+  let out = "";
+  const width = clean.length % 4 === 0 ? 4 : 2;
+  for (let i = 0; i + width - 1 < clean.length; i += width) {
+    const code = Number.parseInt(clean.slice(i, i + width), 16);
+    if (!Number.isNaN(code) && code >= 0x20) out += String.fromCharCode(code);
+  }
+  return out;
+}
+
+function parseToUnicodeCMap(source: string): CMap {
+  const map: CMap = new Map();
+  for (const block of source.matchAll(/beginbfchar\s*([\s\S]*?)endbfchar/g)) {
+    for (const match of (block[1] ?? "").matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) {
+      const cid = Number.parseInt(match[1] ?? "", 16);
+      const value = hexToUnicode(match[2] ?? "");
+      if (!Number.isNaN(cid) && value) map.set(cid, value);
+    }
+  }
+  for (const block of source.matchAll(/beginbfrange\s*([\s\S]*?)endbfrange/g)) {
+    const body = block[1] ?? "";
+    for (const match of body.matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) {
+      const start = Number.parseInt(match[1] ?? "", 16);
+      const end = Number.parseInt(match[2] ?? "", 16);
+      const dest = Number.parseInt(match[3] ?? "", 16);
+      if ([start, end, dest].some((n) => Number.isNaN(n)) || end < start || end - start > 512) continue;
+      for (let cid = start; cid <= end; cid += 1) {
+        map.set(cid, String.fromCharCode(dest + (cid - start)));
+      }
+    }
+  }
+  return map;
+}
+
+function decodeCidHex(hex: string, maps: CMap[]): string {
+  const clean = hex.replace(/\s+/g, "");
+  if (clean.length < 2 || clean.length % 2 !== 0) return "";
+  const width = clean.length % 4 === 0 ? 4 : 2;
+  const cids: number[] = [];
+  for (let i = 0; i + width - 1 < clean.length; i += width) {
+    cids.push(Number.parseInt(clean.slice(i, i + width), 16));
+  }
+  let best = "";
+  let bestHits = 0;
+  for (const map of maps) {
+    let hits = 0;
+    let out = "";
+    for (const cid of cids) {
+      const value = map.get(cid);
+      if (value) {
+        hits += 1;
+        out += value;
+      }
+    }
+    if (hits > bestHits) {
+      bestHits = hits;
+      best = out;
+    }
+  }
+  return bestHits > 0 && bestHits / cids.length >= 0.6 ? best : "";
+}
+
+function collectPdfStreams(bytes: Buffer): string[] {
+  const raw = bytes.toString("latin1");
+  const streams: string[] = [];
+  const streamRe = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+  let match: RegExpExecArray | null;
+  let count = 0;
+  while ((match = streamRe.exec(raw))) {
+    count += 1;
+    if (count > STREAM_MAX) break;
+    const payload = Buffer.from(match[1] ?? "", "latin1");
+    const inflated = inflateMaybe(payload);
+    streams.push((inflated ?? payload).toString("latin1"));
+  }
+  return streams;
+}
+
+/**
+ * Decode Type0 / Identity-H text with embedded ToUnicode CMaps.
+ * Used when pdfjs cannot read a ticket PDF, including UniDoc Haruka e-tickets.
+ */
+export function extractCidPdfText(bytes: Buffer): string {
+  if (bytes.length < 5 || bytes.toString("ascii", 0, 5) !== "%PDF-") return "";
+  const streams = collectPdfStreams(bytes);
+  const maps = streams
+    .filter((stream) => /beginbfchar|beginbfrange/.test(stream))
+    .map(parseToUnicodeCMap)
+    .filter((map) => map.size > 0);
+  if (maps.length === 0) return "";
+
+  const lines: string[] = [];
+  for (const stream of streams) {
+    if (!/(?:Tj|TJ|BT)\b/.test(stream) || /beginbfchar|beginbfrange/.test(stream)) continue;
+    const parts: string[] = [];
+    for (const match of stream.matchAll(/<([0-9A-Fa-f\s]+)>/g)) {
+      const decoded = decodeCidHex(match[1] ?? "", maps).trim();
+      if (decoded) parts.push(decoded);
+    }
+    for (const match of stream.matchAll(/\((?:\\.|[^\\)])*\)/g)) {
+      const literal = unescapePdf(match[0].slice(1, -1)).trim();
+      if (literal && isReadablePdfText(literal)) parts.push(literal);
+    }
+    if (parts.length > 0) lines.push(parts.join(" "));
+  }
+  return tidyPdfText(lines.join("\n"));
 }
 
 function inflateMaybe(payload: Buffer): Buffer | null {
@@ -201,12 +359,12 @@ function collectStrings(source: string, chunks: string[]): void {
   let match: RegExpExecArray | null;
   while ((match = literal.exec(source))) {
     const text = unescapePdf(match[0].slice(1, -1)).trim();
-    if (text && hasReadableChar(text)) chunks.push(text);
+    if (text && hasReadableChar(text) && isReadablePdfText(text)) chunks.push(text);
   }
   const hexRe = /<([0-9A-Fa-f\s]{4,})>/g;
   while ((match = hexRe.exec(source))) {
     const decoded = decodeHexPdfString(match[1] ?? "").trim();
-    if (decoded && hasReadableChar(decoded)) chunks.push(decoded);
+    if (decoded && hasReadableChar(decoded) && isReadablePdfText(decoded)) chunks.push(decoded);
   }
 }
 
@@ -246,5 +404,59 @@ export function pdfWithText(line: string): Buffer {
     xref += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
   }
   body += `${xref}trailer << /Size 6 /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
+  return Buffer.from(body, "latin1");
+}
+
+/** One-page Type0 / Identity-H PDF with a ToUnicode CMap. Used by tests. */
+export function pdfWithCidText(line: string): Buffer {
+  const chars: string[] = [];
+  for (const char of line) {
+    if (!chars.includes(char)) chars.push(char);
+  }
+  const cidOf = new Map(chars.map((char, index) => [char, index + 1]));
+  const bfchars = chars
+    .map((char) => `<${cidOf.get(char)!.toString(16).toUpperCase().padStart(4, "0")}><${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}>`)
+    .join("\n");
+  const tounicode = `/CIDInit /ProcSet findresource begin
+12 dict begin
+begincmap
+/CMapType 2 def.
+1 begincodespacerange
+<0000> <FFFF>
+endcodespacerange
+${chars.length} beginbfchar
+${bfchars}
+endbfchar
+endcmap
+CMapName currentdict /CMap defineresource pop
+end
+end
+`;
+  const hex = [...line].map((char) => cidOf.get(char)!.toString(16).toUpperCase().padStart(4, "0")).join("");
+  const content = `BT /F1 12 Tf 40 700 Td <${hex}> Tj ET`;
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1200 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    "<< /Type /Font /Subtype /Type0 /BaseFont /Calibri /Encoding /Identity-H /DescendantFonts [6 0 R] /ToUnicode 7 0 R >>",
+    "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Calibri /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 >>",
+    `<< /Length ${tounicode.length} >>\nstream\n${tounicode}\nendstream`,
+  ];
+  let offset = 9;
+  const offsets = [0];
+  let body = "%PDF-1.4\n";
+  objects.forEach((object, index) => {
+    offsets.push(offset);
+    const chunk = `${index + 1} 0 obj\n${object}\nendobj\n`;
+    body += chunk;
+    offset += chunk.length;
+  });
+  const xrefStart = body.length;
+  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i += 1) {
+    xref += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+  }
+  body += `${xref}trailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
   return Buffer.from(body, "latin1");
 }
