@@ -12,12 +12,14 @@ import {
 } from "react";
 import type { Bootstrap, City, Expense, Idea, ManualEstimate, Stay, Trip } from "@/lib/contract";
 import { useParams } from "next/navigation";
+import { createTripSync } from "./trip-sync";
+import { pruneQrCache } from "./visit-japan-cache";
 import { ApiClientError, apiJson } from "./api";
 import { applyOrder, createOrderQueue, type Order } from "./journey-reorder";
 
 export type ToastAction = {
   label: string;
-  onAction: () => void | Promise<void>;
+  onAction: () => void | Promise<void | boolean>;
 };
 
 export type ToastItem = {
@@ -34,6 +36,7 @@ type TripContextValue = {
   error: string | null;
   expensesError: string | null;
   refresh: () => Promise<void>;
+  poll: () => Promise<void>;
   reorder: ReturnType<typeof createOrderQueue>;
   savingOrder: boolean;
   refreshExpenses: () => Promise<void>;
@@ -57,14 +60,14 @@ type TripContextValue = {
   upsertExpenseLocal: (expense: Expense) => void;
   showToast: (message: string, options?: { tone?: "default" | "error"; action?: ToastAction }) => void;
   toastUndo: (message: string, changeId: number | null) => void;
-  undoChange: (changeId: number, force?: boolean) => Promise<void>;
+  undoChange: (changeId: number, force?: boolean) => Promise<boolean>;
   toast: ToastItem | null;
   dismissToast: () => void;
 };
 
 const TripContext = createContext<TripContextValue | null>(null);
 
-const POLL_MS = 5000;
+export const POLL_MS = 12_000;
 
 function sortCities(cities: City[]): City[] {
   return [...cities].sort((a, b) => {
@@ -127,7 +130,9 @@ export function TripProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<ToastItem | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastIdRef = useRef(0);
-  const promptedOnceRef = useRef(false);
+  useEffect(() => {
+    if (bootstrap?.me?.id) pruneQrCache(bootstrap.me.id);
+  }, [bootstrap?.me?.id]);
 
   const dismissToast = useCallback(() => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -146,35 +151,43 @@ export function TripProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const refreshExpenses = useCallback(async () => {
-    try {
-      const data = await apiJson<{ expenses: Expense[] }>("/api/expenses");
-      setExpenses((prev) => (sameJson(prev, data.expenses) ? prev : data.expenses));
-      setExpensesError(null);
-    } catch (err) {
-      setExpensesError(err instanceof Error ? err.message : "Could not load expenses.");
-    }
-  }, []);
-
-  const refresh = useCallback(async () => {
-    const version = ++refreshVersion.current;
-    try {
-      const data = await apiJson<Bootstrap>("/api/bootstrap", { headers: { "x-nippon-trip": tripId } });
-      // Slow connections can overlap polls. Accept monotonically newer reads
-      // without starving the initial load when a request exceeds POLL_MS.
-      if (version < refreshFloor.current) return;
-      refreshFloor.current = version;
-      setBootstrap((prev) => (prev && sameJson(prev, data) ? prev : data));
-      setError(null);
-      if (!data.me && !promptedOnceRef.current) {
-        promptedOnceRef.current = true;
+  const { refresh, poll } = useMemo(() => {
+    let revision = "";
+    let lastFull = 0;
+    return createTripSync(async force => {
+      const version = ++refreshVersion.current;
+      try {
+        // Force a periodic full read even when version hints agree.
+        const since = !force && Date.now() - lastFull < 120_000 ? revision : "";
+        const response = await apiJson<(Bootstrap & { revision?: string; expenses?: Expense[] | null }) | { unchanged: true }>(
+          "/api/bootstrap", { headers: { "x-nippon-trip": tripId, "x-nippon-sync": since || "full" } },
+        );
+        if (version < refreshFloor.current) return;
+        refreshFloor.current = version;
+        setError(null);
+        if ("unchanged" in response) return;
+        const { revision: next, expenses: bills, ...data } = response;
+        revision = bills && next ? next : "";
+        lastFull = Date.now();
+        setBootstrap(prev => prev && sameJson(prev, data) ? prev : data);
+        if (bills) {
+          setExpenses(prev => sameJson(prev, bills) ? prev : bills);
+          setExpensesError(null);
+        } else if (bills === null) setExpensesError("Could not load expenses.");
+      } catch (err) {
+        if (version < refreshFloor.current) return;
+        if (err instanceof ApiClientError && [401, 403, 404].includes(err.status)) {
+          revision = "";
+          setBootstrap(null);
+          setExpenses([]);
+        }
+        setError(err instanceof Error ? err.message : "Could not load trip data.");
+      } finally {
+        if (version >= refreshFloor.current) setLoading(false);
       }
-    } catch (err) {
-      if (version >= refreshFloor.current) setError(err instanceof Error ? err.message : "Could not load trip data.");
-    } finally {
-      if (version >= refreshFloor.current) setLoading(false);
-    }
+    });
   }, [tripId]);
+  const refreshExpenses = refresh;
 
   const undoChange = useCallback(
     async (changeId: number, force = false) => {
@@ -185,6 +198,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
         });
         await refresh();
         showToast("Undone");
+        return true;
       } catch (err) {
         if (err instanceof ApiClientError && err.status === 409 && err.data?.conflict) {
           const names = err.data.names?.filter(Boolean) ?? [];
@@ -196,9 +210,10 @@ export function TripProvider({ children }: { children: ReactNode }) {
               onAction: () => undoChange(changeId, true),
             },
           });
-          return;
+          return false;
         }
         showToast(err instanceof Error ? err.message : "Could not undo.", { tone: "error" });
+        return false;
       }
     },
     [refresh, showToast],
@@ -244,44 +259,29 @@ export function TripProvider({ children }: { children: ReactNode }) {
   }), [refresh, showToast, toastUndo, tripId, undoChange]);
 
   useEffect(() => {
-    void refresh();
-    void refreshExpenses();
-
-    let interval: ReturnType<typeof setInterval> | null = null;
-
-    const startPolling = () => {
-      if (interval) return;
-      interval = setInterval(() => {
-        if (document.visibilityState === "visible") {
-          void refresh();
-          void refreshExpenses();
-        }
-      }, POLL_MS);
-    };
-
-    const stopPolling = () => {
-      if (!interval) return;
-      clearInterval(interval);
-      interval = null;
-    };
-
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") {
-        void refresh();
-        void refreshExpenses();
-        startPolling();
-      } else {
-        stopPolling();
+    let timer: ReturnType<typeof setInterval> | undefined;
+    function resume() {
+      clearInterval(timer);
+      if (document.visibilityState !== "visible") return;
+      if (navigator.onLine === false) {
+        setLoading(false);
+        setError("You’re offline. Reconnect to update this trip.");
+        return;
       }
-    };
-
-    startPolling();
-    document.addEventListener("visibilitychange", onVisibility);
+      void poll();
+      timer = setInterval(() => { void poll(); }, POLL_MS);
+    }
+    resume();
+    window.addEventListener("online", resume);
+    window.addEventListener("offline", resume);
+    document.addEventListener("visibilitychange", resume);
     return () => {
-      stopPolling();
-      document.removeEventListener("visibilitychange", onVisibility);
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("online", resume);
+      window.removeEventListener("offline", resume);
     };
-  }, [refresh, refreshExpenses]);
+  }, [poll]);
 
   const requireMember = useCallback(() => Boolean(bootstrap?.me), [bootstrap?.me]);
 
@@ -370,6 +370,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
       error,
       expensesError,
       refresh,
+      poll,
       refreshExpenses,
       namePickerOpen,
       setNamePickerOpen,
@@ -404,6 +405,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
       error,
       expensesError,
       refresh,
+      poll,
       refreshExpenses,
       namePickerOpen,
       tripEditorOpen,

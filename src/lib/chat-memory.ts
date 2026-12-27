@@ -1,7 +1,7 @@
-import { sql } from "./db";
+import { sql, transaction } from "./db";
 import { newId } from "./ids";
 import { reserveLlmCall } from "./llm-budget";
-import { currentTripId, currentUser } from "./trip-context";
+import { currentTrip, currentTripId, currentUser } from "./trip-context";
 import { llmConfigured } from "./store";
 import { xaiRespond } from "./xai";
 
@@ -17,12 +17,13 @@ export type TripMemoryFact = {
   id: string;
   fact: string;
   saidBy: string;
+  canRemove: boolean;
   createdAt: string;
 };
 
 export async function listTripMemory(): Promise<TripMemoryFact[]> {
-  const rows = await sql<{ id: string; fact: string; said_by: string; created_at: string }>(
-    `select id, fact, said_by, created_at::text
+  const rows = await sql<{ id: string; fact: string; said_by: string; said_by_id: string | null; created_at: string }>(
+    `select id, fact, said_by, said_by_id, created_at::text
      from trip_memory
      where trip_id = $1
      order by created_at, id`,
@@ -32,6 +33,7 @@ export async function listTripMemory(): Promise<TripMemoryFact[]> {
     id: row.id,
     fact: row.fact,
     saidBy: row.said_by,
+    canRemove: currentTrip().role === "owner" || row.said_by_id === currentUser().id,
     createdAt: new Date(row.created_at).toISOString(),
   }));
 }
@@ -41,55 +43,49 @@ export function tripMemoryBrief(facts: TripMemoryFact[]): string {
   return `Trip memory: ${facts.map((row) => `${row.fact} (${row.saidBy})`).join("; ")}.`;
 }
 
-export async function rememberGroupFact(raw: string): Promise<TripMemoryFact | { error: string }> {
-  const fact = raw.replace(/\s+/g, " ").trim().slice(0, TRIP_FACT_MAX);
-  if (!fact) return { error: "A group fact needs some text." };
+/** Only the explicit share button writes this table. Private messages and
+ * assistant tools never publish facts. Do not evict a friend's fact at capacity. */
+export async function shareTripFact(raw: string) {
+  const fact = raw.replace(/\s+/g, " ").trim();
+  if (!fact || fact.length > TRIP_FACT_MAX || /vpt_[^\s]{8,}/i.test(fact)) {
+    throw Object.assign(new Error("Use 1–200 characters without tracker tokens."), { status: 400 });
+  }
   const tripId = currentTripId();
   const me = currentUser();
-  const existing = await sql<{ id: string }>(
-    "select id from trip_memory where trip_id = $1 and lower(fact) = lower($2) limit 1",
-    [tripId, fact],
-  );
-  if (existing[0]) {
-    const rows = await listTripMemory();
-    return rows.find((row) => row.id === existing[0].id) ?? { error: "Could not save that fact." };
-  }
-  const id = newId();
-  await sql(
-    "insert into trip_memory (id, trip_id, fact, said_by, said_by_id) values ($1, $2, $3, $4, $5)",
-    [id, tripId, fact, me.name, me.id],
-  );
-  const extras = await sql<{ id: string }>(
-    `select id from trip_memory where trip_id = $1 order by created_at desc, id desc offset $2`,
-    [tripId, TRIP_MEMORY_MAX],
-  );
-  for (const row of extras) {
-    await sql("delete from trip_memory where id = $1 and trip_id = $2", [row.id, tripId]);
-  }
-  return { id, fact, saidBy: me.name, createdAt: new Date().toISOString() };
+  return transaction(async (q) => {
+    await q("select pg_advisory_xact_lock(25, hashtext($1))", [tripId]);
+    const existing = await listTripMemory();
+    if (existing.some(row => row.fact.toLowerCase() === fact.toLowerCase())) return existing;
+    if (existing.length >= TRIP_MEMORY_MAX) {
+      throw Object.assign(new Error("Trip memory is full. Remove a shared note first."), { status: 409 });
+    }
+    await q(
+      "insert into trip_memory (id, trip_id, fact, said_by, said_by_id) values ($1, $2, $3, $4, $5)",
+      [newId(), tripId, fact, me.name, me.id],
+    );
+    return listTripMemory();
+  });
 }
 
-/** Pull a group fact from a plain "remember that …" line. */
-export async function rememberFactsFromText(text: string): Promise<void> {
-  const match = text.trim().match(/^(?:please\s+)?remember(?:\s+that)?[:\s]+(.+)$/i);
-  if (!match?.[1]) return;
-  await rememberGroupFact(match[1]);
+export async function removeTripFact(id: string) {
+  const rows = await sql(
+    "delete from trip_memory where trip_id = $1 and id = $2 and (said_by_id = $3 or $4) returning id",
+    [currentTripId(), id, currentUser().id, currentTrip().role === "owner"],
+  );
+  if (!rows.length) throw Object.assign(new Error("Note unavailable."), { status: 404 });
+  return listTripMemory();
 }
 
-export async function getPrivateSummary(): Promise<string> {
-  const rows = await sql<{ summary: string }>(
-    "select summary from chat_summaries where trip_id = $1 and user_id = $2",
+export async function privateContext() {
+  const [row] = await sql<{ summary: string; compacted_through: string | null }>(
+    "select summary, compacted_through from chat_summaries where trip_id = $1 and user_id = $2",
     [currentTripId(), currentUser().id],
   );
-  return rows[0]?.summary?.trim() ?? "";
+  return { summary: row?.summary?.trim() ?? "", through: row?.compacted_through ?? null };
 }
 
-/** Delete only the current user's private chat summary for the active trip. */
-export async function clearPrivateSummary(): Promise<void> {
-  await sql(
-    "delete from chat_summaries where trip_id = $1 and user_id = $2",
-    [currentTripId(), currentUser().id],
-  );
+export async function getPrivateSummary() {
+  return (await privateContext()).summary;
 }
 
 function clipSummary(text: string): string {
@@ -136,25 +132,30 @@ export async function compactPrivateChat(
   if (older.length === 0) return;
   const tripId = currentTripId();
   const userId = currentUser().id;
-  const rows = await sql<{ summary: string; compacted_through: string | null }>(
-    "select summary, compacted_through from chat_summaries where trip_id = $1 and user_id = $2",
-    [tripId, userId],
-  );
-  const previous = rows[0]?.summary?.trim() ?? "";
-  const through = rows[0]?.compacted_through ?? null;
+  const { summary: previous, through } = await privateContext();
   const start = through ? older.findIndex((message) => message.id === through) + 1 : 0;
   const fresh = older.slice(Math.max(0, start));
-  if (fresh.length === 0 && previous) return;
+  if (fresh.length < CHAT_COMPACT_AFTER - CHAT_RECENT_WINDOW) return;
   const lines = fresh.map((message) => `${message.role === "user" ? "Person" : "Assistant"}: ${message.text || "(photo)"}`);
   const summary = await summarizeOlderTurns(previous, lines, sessionHash);
-  const lastId = older[older.length - 1]?.id ?? through;
-  await sql(
-    `insert into chat_summaries (trip_id, user_id, summary, compacted_through, updated_at)
-     values ($1, $2, $3, $4, now())
-     on conflict (trip_id, user_id) do update
-       set summary = excluded.summary,
-           compacted_through = excluded.compacted_through,
-           updated_at = now()`,
-    [tripId, userId, summary, lastId],
-  );
+  const lastId = fresh[fresh.length - 1].id;
+  // A clear may have finished during the model request. Lock an original
+  // message through commit so clear either runs after us or wins outright.
+  await transaction(async (q) => {
+    const live = await q(
+      "select id from chat_messages where trip_id = $1 and thread_user_id = $2 and id = $3 for update",
+      [tripId, userId, lastId],
+    );
+    if (!live.length) return;
+    await q(
+      `insert into chat_summaries (trip_id, user_id, summary, compacted_through, updated_at)
+       values ($1, $2, $3, $4, now())
+       on conflict (trip_id, user_id) do update
+         set summary = excluded.summary,
+             compacted_through = excluded.compacted_through,
+             updated_at = now()
+       where chat_summaries.compacted_through is not distinct from $5`,
+      [tripId, userId, summary, lastId, through],
+    );
+  });
 }

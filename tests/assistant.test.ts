@@ -89,7 +89,9 @@ describe("live assistant", () => {
 
     const assistant = (await posted.json()).messages[1];
     expect(assistant.expenseId).toBeNull();
-    expect(assistant.actions.some((a: { kind: string }) => a.kind === "undo-change")).toBe(true);
+    expect(assistant.actions).toEqual([]);
+    expect(assistant.text).toContain("No trip change");
+    expect((await listIdeas(null)).some(idea => idea.title === "Ramen Alley")).toBe(false);
     await closeServer(stub.server);
     delete process.env.XAI_API_KEY;
     delete process.env.XAI_BASE_URL;

@@ -96,6 +96,7 @@ export function isStandalonePwa(): boolean {
 }
 
 export function downloadUrlFor(url: string): string {
+  if (url.startsWith("blob:")) return url;
   return `${url}${url.includes("?") ? "&" : "?"}download=1`;
 }
 

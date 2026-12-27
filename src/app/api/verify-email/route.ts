@@ -6,7 +6,7 @@ export async function POST(request: Request) {
   try {
     assertSameSite(request);
     const person = await requirePerson(request);
-    const profile = await getProfileBySub(person.sub);
+    const profile = await getProfileBySub(person.sub, person.email);
     if (!profile) return error("Finish your profile first", 401);
     const body = (await readJson(request, 2048)) as { token?: unknown };
     const token = typeof body.token === "string" ? body.token : "";

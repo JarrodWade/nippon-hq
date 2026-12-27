@@ -26,6 +26,7 @@ import {
   normalizeSeat,
   normalizeTrainNameAndNumber,
   parseTrainTicket,
+  parseTrainTickets,
   trainDateFromWhen,
   trainTimeFromWhen,
 } from "./train-import";
@@ -110,9 +111,10 @@ function parseFlightsFallback(text: string, dates: ImportDateContext): ImportIte
   ];
 }
 
-function demoImport(text: string, cities: City[], dates: ImportDateContext): ImportItem[] {
+function demoImport(text: string, cities: City[], dates: ImportDateContext, whatsapp = false): ImportItem[] {
   const items: ImportItem[] = [];
-  const train = parseTrainTicket(text, dates);
+  const trains = parseTrainTickets(text, dates);
+  const train = trains[0];
   const flights = parseFlightsFallback(text, dates);
   const labeledStay = stayDatesFromEvidence(text, dates);
   const hotelWord = train || flights.length > 0 ? /\b(?:hotel|inn|ryokan)\b/i.test(text) : /\b(?:hotel|stay|inn|ryokan)\b/i.test(text);
@@ -139,9 +141,9 @@ function demoImport(text: string, cities: City[], dates: ImportDateContext): Imp
       }),
     );
   }
-  if (items.length === 0 && train) items.push(train);
+  if (items.length === 0 && train) items.push(...trains);
   items.push(...flights);
-  if (items.length === 0 && text.trim()) {
+  if (items.length === 0 && text.trim() && !whatsapp) {
     items.push(
       blankImportItem({
         kind: "idea",
@@ -211,8 +213,8 @@ export async function previewImport(input: {
         status: 400,
       });
     }
-    const original = sources.flatMap(({ text }, sourceIndex) => text
-      ? demoImport(text, cities, dates).map(item => indexed ? { ...item, sourceIndex } : item)
+    const original = sources.flatMap(({ text, whatsapp }, sourceIndex) => text
+      ? demoImport(text, cities, dates, whatsapp).map(item => indexed ? { ...item, sourceIndex } : item)
       : []);
     return {
       items: normalize(original),
@@ -255,7 +257,7 @@ export async function previewImport(input: {
         "Return checkIn and checkOut as YYYY-MM-DD. If a stay date has no year, use the trip dates.",
         "Booking emails and screenshots may be in English, Japanese, or Traditional/Simplified Chinese (Mandarin), or bilingual (such as Tigerair Taiwan / 台灣虎航, EVA Air / 長榮航空, China Airlines / 中華航空, STARLUX / 星宇航空, Peach / 樂桃, ANA, or JAL). Read Mandarin and Japanese labels cleanly (for example 航班/班機 = flight, 出發/起飛 = depart, 抵達/降落 = arrive, 訂位代號/預訂編號 = confirmation, 航廈 = terminal, 機場 = airport, 旅客/乘客 = travelers, 桃園/台北 = TPE, 關西/大阪 = KIX).",
         "An airline booking is always kind flight (never kind train), even when the email is in Mandarin/Chinese or mentions Japanese cities like Osaka, Kyoto, or Tokyo. Extract every booked flight leg in a round-trip or connecting confirmation as its own flight item, ignore Issue Date, and ignore boilerplate airport notices in footers (such as Macau/MFM check-in rules). For flights, include the 3-letter IATA airport code in fromPlace and toPlace (such as TPE Taipei and KIX Osaka), put the airline in airline, and put the flight number (such as IT212) in flightNumber.",
-        "A booked train or Shinkansen is kind train, not a flight and not a travel idea. Smart EX, EX App, and JR East Eki-net confirmations are trains. Never invent a train that was not booked.",
+        "A booked train or Shinkansen is kind train, not a flight and not a travel idea. Smart EX, EX App, and JR East Eki-net confirmations are trains. Return each distinct rail reservation or leg separately with its own dates and seats. Never invent a train that was not booked.",
         "Ignore forwarded email headers (From, To, Date, Sent, Subject) and email sent or 'as of' timestamps.",
         "For a train, put the origin station in fromPlace and the destination station in toPlace (never email addresses). Keep station names such as Hakata, Shin-Osaka, Odawara, Kyoto, or Tokyo. Do not convert them to airport codes.",
         "Train departAt and arriveAt use YYYY-MM-DDTHH:MM:00 in Japan time from the train schedule (for example Kyoto(10:01)-->NOZOMI 6-->Tokyo(12:15) departs at 10:01 and arrives at 12:15). Put the train service name in trainName (Nozomi), the number in trainNumber (6), only the car number in car (Car.9 -> 9), and only the seat code in seat (Seat.1-D -> 1D).",

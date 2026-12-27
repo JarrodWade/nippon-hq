@@ -3,6 +3,7 @@ import { error, handleError, json, readJson } from "@/lib/http";
 import { assertSameSite } from "@/lib/auth";
 import {
   bindProfileToSub,
+  canSetUpFifthProfile,
   createProfileForSub,
   finishProfile,
   getProfileBySub,
@@ -16,12 +17,13 @@ import { listTripsForUser } from "@/lib/trips";
 export async function GET(request: Request) {
   try {
     const person = await requirePerson(request);
-    const profile = await getProfileBySub(person.sub);
+    const profile = await getProfileBySub(person.sub, person.email);
     if (profile?.ready) await pullReceivedMailQuietly();
     return json({
       grokName: person.name,
       grokEmail: person.email,
       profile,
+      canCreate: !profile && await canSetUpFifthProfile(person.email),
       unbound: profile ? [] : await listUnboundProfiles(person.email),
       emails: profile ? await listProfileEmails(profile.id) : [],
       pendingMail: profile?.ready ? await listPendingMailFor(profile.id) : [],
@@ -57,13 +59,13 @@ export async function POST(request: Request) {
       return json({ profile });
     }
     if (action === "finish") {
-      const profile = await getProfileBySub(person.sub);
+      const profile = await getProfileBySub(person.sub, person.email);
       if (!profile) return error("Create or bind a profile first", 400);
       const name = typeof body.name === "string" ? body.name : profile.name;
       return json({ profile: await finishProfile(profile.id, name) });
     }
     if (action === "temperature") {
-      const profile = await getProfileBySub(person.sub);
+      const profile = await getProfileBySub(person.sub, person.email);
       if (!profile) return error("Create or bind a profile first", 400);
       return json({ profile: await saveTemperatureUnit(profile.id, body.temperatureUnit) });
     }

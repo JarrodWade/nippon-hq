@@ -6,17 +6,22 @@ import { json, withTrip } from "@/lib/http";
 import { listFlights } from "@/lib/flights";
 import { listTrains } from "@/lib/trains";
 import { getTrip, listCities, listIdeas, listStays } from "@/lib/plan";
-import { ensureWelcome, googleConfigured, listMembers, llmConfigured, trackerConfigured } from "@/lib/store";
+import { listExpenses } from "@/lib/expenses";
+import { tripRevision } from "@/lib/trip-revision";
+import { googleConfigured, listMembers, llmConfigured, trackerConfigured } from "@/lib/store";
 import { getForwardingAddress } from "@/lib/forward-address";
-import { listPendingMailFor, listUnmatchedMailFor, pullReceivedMailQuietly } from "@/lib/inbound-mail";
+import { listPendingMailFor, listUnmatchedMailFor } from "@/lib/inbound-mail";
 import { currentTripId } from "@/lib/trip-context";
 import { listTripDocuments } from "@/lib/trip-documents";
 import { getUserEmailState } from "@/lib/users";
 
 export async function GET(request: Request) {
   return withTrip(request, {}, async (session) => {
-    await pullReceivedMailQuietly();
-    await ensureWelcome();
+    // Webhooks and the inbox own mail retrieval. An idle trip does no provider work.
+    const sync = request.headers.get("x-nippon-sync");
+    const revision = sync ? await tripRevision() : undefined;
+    if (revision && sync === revision) return json({ unchanged: true });
+    const email = session.member && await getUserEmailState(session.member.id);
     const body: Bootstrap = {
       trip: await getTrip(),
       members: await listMembers(),
@@ -28,8 +33,8 @@ export async function GET(request: Request) {
       trains: await listTrains(),
       documents: await listTripDocuments(),
       forwardingAddress: await getForwardingAddress(),
-      memberEmail: session.member ? (await getUserEmailState(session.member.id)).email : null,
-      memberEmailVerified: session.member ? (await getUserEmailState(session.member.id)).verified : false,
+      memberEmail: email?.email ?? null,
+      memberEmailVerified: email?.verified ?? false,
       unmatchedMail: session.member ? await listUnmatchedMailFor(currentTripId(), session.member.id) : [],
       pendingMail: session.member ? await listPendingMailFor(session.member.id) : [],
       status: {
@@ -40,6 +45,8 @@ export async function GET(request: Request) {
       },
     };
     body.transit = { enabled: timetableBudget() > 0, estimates: await personalEstimates(body) };
-    return json(body);
+    if (!sync) return json(body);
+    const expenses = await listExpenses().catch(() => null);
+    return json({ ...body, revision, expenses });
   });
 }

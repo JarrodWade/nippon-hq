@@ -113,3 +113,16 @@ describe("document match", () => {
     ).toBeNull();
   });
 });
+
+it("matches a Journey date without a city and disambiguates repeat visits and rail tickets", () => {
+  const trains = ["2027-05-12", "2027-05-17"].map(date => ({
+    id: date, date, trainName: "Nozomi", trainNumber: "7", origin: "Tokyo", destination: "Kyoto",
+    confirmation: "RAIL17", departTime: null, arriveTime: null, arriveDate: null,
+    seat: "", car: "", confirmationUrl: null, documents: [], notes: "", travelers: "", updatedBy: null,
+  }));
+  const data = { ...trip, cities: [], trains, ideas: trains.map(t => ({ ...idea, id: t.id, scheduledDate: t.date })) };
+  expect(matchTripDocument("Park pass 2027-05-17", data)).toMatchObject({ kind: "day", id: "2027-05-17" });
+  expect(matchTripDocument("teamLab Planets 2027-05-17", data)).toMatchObject({ kind: "idea", id: "2027-05-17" });
+  expect(matchTripDocument("RAIL17", data)).toBeNull();
+  expect(matchTripDocument("RAIL17 Tokyo 2027-05-17", data)).toMatchObject({ kind: "train", id: "2027-05-17" });
+});

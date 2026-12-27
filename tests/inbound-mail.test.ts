@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as bootstrap } from "../src/app/api/bootstrap/route";
 import { GET as readImage } from "../src/app/api/images/[id]/route";
 import { GET as inboundList, POST as inboundAction } from "../src/app/api/inbound/route";
@@ -8,6 +8,7 @@ import { POST as createTrip } from "../src/app/api/trips/route";
 import { POST as saveProfileEmail } from "../src/app/api/profile/emails/route";
 import { POST as verifyEmail } from "../src/app/api/verify-email/route";
 import * as db from "../src/lib/db";
+import { getForwardingAddress } from "../src/lib/forward-address";
 import { listPendingMailFor } from "../src/lib/inbound-mail";
 import * as trips from "../src/lib/trips";
 import { pdfWithText } from "../src/lib/pdf-text";
@@ -70,6 +71,7 @@ function receivedEmail(id: string, from: string, subject: string, text: string, 
   return Response.json({
     id,
     from,
+    to: [process.env.BOOKING_FORWARD_ADDRESS],
     subject,
     text,
     html,
@@ -81,7 +83,7 @@ function receivedEvent(emailId: string, from: string, subject: string): string {
   return JSON.stringify({
     type: "email.received",
     created_at: new Date().toISOString(),
-    data: { email_id: emailId, from, subject, to: ["bookings@example.resend.app"] },
+    data: { email_id: emailId, from, subject, to: [process.env.BOOKING_FORWARD_ADDRESS] },
   });
 }
 
@@ -91,6 +93,8 @@ describe("inbound booking mail", () => {
     process.env.VITEST = "true";
     process.env.PGLITE_MEMORY = "1";
   });
+
+  beforeEach(() => { process.env.BOOKING_FORWARD_ADDRESS = "bookings@abcd.resend.app"; });
 
   afterEach(() => {
     vi.restoreAllMocks();
@@ -139,6 +143,40 @@ describe("inbound booking mail", () => {
 
     const badSig = await resendWebhook(signedRequest(payload, WEBHOOK_SECRET, "v1,not-a-real-signature"));
     expect(badSig.status).toBe(401);
+  });
+
+  it("uses a single known receiving domain, failing closed on malformed overrides and ambiguous domains", async () => {
+    process.env.RESEND_API_KEY = "re_test_local";
+    const domains = ["other.example"];
+    const fetch = vi.fn(async () => Response.json({
+      data: domains.map(name => ({ name, capabilities: { receiving: "enabled" } })),
+    }));
+    vi.stubGlobal("fetch", fetch);
+    process.env.BOOKING_FORWARD_ADDRESS = "invalid";
+    expect(await getForwardingAddress()).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+    delete process.env.BOOKING_FORWARD_ADDRESS;
+    expect(await getForwardingAddress()).toBeNull();
+    domains.push("solo.resend.app");
+    expect(await getForwardingAddress()).toBe("bookings@solo.resend.app");
+    domains.push("more.resend.app");
+    expect(await getForwardingAddress()).toBeNull();
+    domains.push("nipponhq.app");
+    expect(await getForwardingAddress()).toBe("bookings@nipponhq.app");
+  });
+
+  it("requires the intended mailbox in both the webhook and received envelope before fetching files", async () => {
+    process.env.RESEND_WEBHOOK_SECRET = WEBHOOK_SECRET;
+    process.env.RESEND_API_KEY = "re_test_local";
+    const fetch = vi.fn(async () => Response.json({ id: "mail-wrong", to: ["other@example.org"] }));
+    vi.stubGlobal("fetch", fetch);
+    const event = receivedEvent("mail-wrong", "sender@example.org", "Unknown address");
+    const wrong = event.replace("bookings@abcd.resend.app", "other@example.org");
+    expect(await (await resendWebhook(signedRequest(wrong))).json()).toMatchObject({ status: "ignored" });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await (await resendWebhook(signedRequest(event))).json()).toMatchObject({ status: "ignored" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(await db.sql("select id from inbound_mail where resend_email_id='mail-wrong'")).toHaveLength(0);
   });
 
   it("saves a signed received email as waiting unmatched mail", async () => {
@@ -204,11 +242,28 @@ describe("inbound booking mail", () => {
       forwardingAddress: string | null;
       stays: unknown[];
     };
-    expect(body.forwardingAddress).toBeNull();
+    expect(body.forwardingAddress).toBe(process.env.BOOKING_FORWARD_ADDRESS);
     expect(body.unmatchedMail.some((mail) => mail.subject === "Park Hyatt Tokyo" && mail.fromEmail === "stranger@example.com")).toBe(
       true,
     );
     expect(body.documents.some((doc) => doc.kind === "email" && doc.status === "waiting")).toBe(false);
+
+    const friend = await openTestSession("Joel");
+    const friendView = await bootstrap(new Request("http://local/api/bootstrap", { headers: readHeaders(friend) }));
+    expect((await friendView.json()).unmatchedMail).toEqual([]);
+    const waiting = await inboundList(new Request("http://local/api/inbound", { headers: readHeaders(cookie) }));
+    const id = (await waiting.json()).unmatched[0].id;
+    const action = (as: string, data: object) => inboundAction(new Request("http://local/api/inbound", {
+      method: "POST", headers: mutateHeaders(as), body: JSON.stringify(data),
+    }));
+    expect((await action(friend, { discardId: id })).status).toBe(404);
+    expect((await action(friend, { assignId: id, tripId: "trip-nippon-v3" })).status).toBe(404);
+    const other = await createTrip(new Request("http://local/api/trips", {
+      method: "POST", headers: mutateHeaders(friend), body: JSON.stringify({ name: "Other trip" }),
+    }));
+    const tripId = (await other.json()).trip.id;
+    await db.sql("insert into trip_members(trip_id,user_id,role) values ($1,'m-jarrod','member')", [tripId]);
+    expect((await action(cookie, { assignId: id, tripId })).status).toBe(404);
 
     const assigned = await inboundAction(
       new Request("http://local/api/inbound", {
@@ -333,6 +388,7 @@ describe("inbound booking mail", () => {
       if (url.includes("/emails/receiving/email-nopath")) {
         return Response.json({
           id: "email-nopath",
+          to: [process.env.BOOKING_FORWARD_ADDRESS],
           from: "jarrod-envelope@example.com",
           subject: "No return path",
           text: "Hotel stay",

@@ -4,9 +4,9 @@ import { RenderObservation } from "./RenderObservation";
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import { CITY_DAYS_MAX, type City, type ImportItem, type TripFolderDocument } from "@/lib/contract";
 import { cityLabel } from "@/lib/city-match";
-import { reviewAttachment, reviewConnections, reviewWarnings, type ReviewEntry } from "@/lib/import-review";
+import { reviewBatch, reviewAttachment, reviewConnections, reviewWarnings, type ReviewEntry } from "@/lib/import-review";
 import { ImportConnections, ImportEditFields } from "./ImportReview";
-import { DocumentViewer, folderDocToViewable } from "./DocumentViewer";
+import { DocumentViewer } from "./DocumentViewer";
 import { daysBetween } from "@/lib/dates";
 import { categoryForImportItems } from "@/lib/document-category";
 import {
@@ -76,7 +76,7 @@ export function ImportSheet({
   waitingDocuments?: TripFolderDocument[];
   onClose: () => void;
 }) {
-  const { bootstrap, requireMember, toastUndo, showToast, refresh } = useTrip();
+  const { bootstrap, requireMember, toastUndo, showToast, refresh, poll } = useTrip();
   const exportRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
   const [files, setFiles] = useState<File[]>([]);
@@ -84,6 +84,9 @@ export function ImportSheet({
   const [previewUrls, setPreviewUrls] = useState<string[]>([]);
   const [manualItems, setManualItems] = useState<ImportItem[] | null>(null);
   const [manualSourceDocs, setManualSourceDocs] = useState<TripFolderDocument[]>([]);
+  const [share, setShare] = useState<Record<string, boolean>>({});
+  const previewRequest = useRef<AbortController | null>(null);
+  const draftVersion = useRef(0);
   const [edits, setEdits] = useState<Record<string, ImportItem>>({});
   const [original, setOriginal] = useState<{ doc: TripFolderDocument; opener: HTMLElement } | null>(null);
   const [pickedByKey, setPickedByKey] = useState<Record<string, boolean>>({});
@@ -93,13 +96,14 @@ export function ImportSheet({
   const [retryingDocId, setRetryingDocId] = useState<string | null>(null);
   const [leavingDocId, setLeavingDocId] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
+  const [reviewTime, setReviewTime] = useState(() => Date.now());
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const recoveryTriggeredRef = useRef<string>("");
   const blobUrlsRef = useRef<Set<string>>(new Set());
 
   const reviewingFolder = manualItems === null && waitingDocuments.length > 0;
-  const folderBatch = useMemo(() => waitingDocuments.slice(0, IMPORT_FILE_MAX), [waitingDocuments]);
+  const folderBatch = useMemo(() => reviewBatch(waitingDocuments), [waitingDocuments]);
 
   // Flatten pre-extracted items from the waiting batch (preserving doc grouping).
   const folderEntries = useMemo<ReviewEntry[]>(() => {
@@ -146,6 +150,9 @@ export function ImportSheet({
   };
 
   const reset = () => {
+    draftVersion.current++;
+    previewRequest.current?.abort();
+    setShare({});
     setText("");
     setFiles([]);
     setExportFile(null);
@@ -169,19 +176,21 @@ export function ImportSheet({
   };
 
   useEffect(() => {
-    if (open) reset();
-    // Reset only when the sheet opens.
+    reset();
+    // Release private originals on dismissal too.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, bootstrap?.me?.id]);
 
   useEffect(() => {
     return () => {
+      draftVersion.current++;
+      previewRequest.current?.abort();
       for (const url of blobUrlsRef.current) URL.revokeObjectURL(url);
       blobUrlsRef.current.clear();
     };
   }, []);
 
-  // Trigger background recovery extraction for any queued/idle/stale waiting documents when opening Review.
+  // Recover queued documents automatically. Stalled reads expose an explicit retry.
   useEffect(() => {
     if (!open || !reviewingFolder) return;
     const needIds = folderBatch
@@ -216,11 +225,14 @@ export function ImportSheet({
 
   useEffect(() => {
     if (!open || !reviewingFolder || readingDocs.length === 0) return;
+    setReviewTime(Date.now());
     const timer = window.setInterval(() => {
-      void refresh();
+      if (document.visibilityState !== "visible") return;
+      setReviewTime(Date.now());
+      void poll();
     }, 2500);
     return () => window.clearInterval(timer);
-  }, [open, reviewingFolder, readingDocs.length, refresh]);
+  }, [open, reviewingFolder, readingDocs.length, poll]);
 
   if (!open) return null;
 
@@ -248,6 +260,7 @@ export function ImportSheet({
   });
 
   const effectiveSelectedEntries = activeEntries.filter((_, idx) => pickedArray[idx]);
+  const shared = reviewingFolder ? [] : manualSourceDocs.filter(doc => share[doc.id]);
   const connections = bootstrap ? reviewConnections(bootstrap, effectiveSelectedEntries, activeEntries) : [];
   const tripDates = expandedDates(
     bootstrap?.trip,
@@ -265,6 +278,7 @@ export function ImportSheet({
       setErr(`Review up to ${IMPORT_FILE_MAX} files at a time.`);
       return;
     }
+    const version = draftVersion.current;
     setPreparing(true);
     setErr(null);
     try {
@@ -272,25 +286,25 @@ export function ImportSheet({
       for (const file of incoming) {
         prepared.push(isPdfFile(file) ? file : await prepareReceiptPhoto(file));
       }
+      if (version !== draftVersion.current) return;
       setManualSourceDocs([]);
       setFiles((current) => [...current, ...prepared]);
       const createdUrls = prepared.map((file) => {
-        if (isPdfFile(file)) return "";
-        const url = URL.createObjectURL(file);
+        const url = URL.createObjectURL(isPdfFile(file) ? file.slice(0, file.size, "application/pdf") : file);
         blobUrlsRef.current.add(url);
         return url;
       });
       setPreviewUrls((current) => [...current, ...createdUrls]);
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Could not read that file.");
+      if (version === draftVersion.current) setErr(error instanceof Error ? error.message : "Could not read that file.");
     } finally {
-      setPreparing(false);
+      if (version === draftVersion.current) setPreparing(false);
     }
   };
 
   const onPaste = (event: ClipboardEvent) => {
     const images = Array.from(event.clipboardData.files).filter((entry) => entry.type.startsWith("image/"));
-    if (images.length === 0) return;
+    if (!images.length || busy || preparing) return;
     event.preventDefault();
     void attach(images);
   };
@@ -307,13 +321,15 @@ export function ImportSheet({
       setNote("iPhone WhatsApp exports are zip files. Review will read the chat text inside.");
       return;
     }
+    const version = draftVersion.current;
     try {
       const contents = await next.text();
+      if (version !== draftVersion.current) return;
       setExportFile(null);
       setText(contents);
-      setNote("Loaded the WhatsApp export. Review strips names and timestamps, then you pick what to save.");
+      setNote("Review removes recognized sender labels and timestamps before analysis. Check for personal details before sending.");
     } catch {
-      setErr("Could not read that WhatsApp export.");
+      if (version === draftVersion.current) setErr("Could not read that WhatsApp export.");
     }
   };
 
@@ -330,6 +346,8 @@ export function ImportSheet({
     }
     setBusy(true);
     setErr(null);
+    const request = new AbortController();
+    previewRequest.current = request;
     try {
       const form = new FormData();
       form.set("text", text);
@@ -340,25 +358,29 @@ export function ImportSheet({
         documents?: TripFolderDocument[];
         whatsapp?: boolean;
         truncated?: boolean;
-      }>("/api/import", { method: "POST", body: form });
+        incomplete?: boolean;
+      }>("/api/import", { method: "POST", body: form, signal: request.signal });
+      if (request.signal.aborted) return;
+      setShare({});
       setEdits({});
       setOriginal(null);
       setApproved({});
       setManualItems(res.items);
-      setPickedByKey({});
+      setPickedByKey(res.whatsapp || res.incomplete ? Object.fromEntries(res.items.map((_, i) => [`manual:${i}`, false])) : {});
       setManualSourceDocs(res.documents ?? []);
-      void refresh();
-      if (res.whatsapp && res.truncated) {
+      if (res.incomplete) {
+        setNote("Some booking details or sources could not be verified. Compare each item with the originals and select only the plans you want to share.");
+      } else if (res.whatsapp && res.truncated) {
         setNote("This chat was long, so import read the latest messages.");
       } else if (res.whatsapp) {
-        setNote("Read as a WhatsApp chat. Uncheck anything that is not a trip detail.");
+        setNote("Choose just the plans you want to share. Check each item for personal details.");
       } else if (res.truncated) {
         setNote("Document was long; double-check all items against the original.");
       }
     } catch (error) {
-      setErr(error instanceof Error ? error.message : "Could not read that.");
+      if (!request.signal.aborted) setErr(error instanceof Error ? error.message : "Could not read that.");
     } finally {
-      setBusy(false);
+      if (!request.signal.aborted) setBusy(false);
     }
   };
 
@@ -371,8 +393,13 @@ export function ImportSheet({
         method: "POST",
         body: JSON.stringify({}),
       });
-      setEdits(current => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(docId + ":"))));
-      setPickedByKey(current => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(docId + ":"))));
+      // Retrying any attachment can regenerate its parent email's item list.
+      const inbound = waitingDocuments.find(d => d.id === docId)?.sourceInboundId;
+      const resetIds = new Set(waitingDocuments.filter(d => d.id === docId ||
+        (inbound && inbound === d.sourceInboundId)).map(d => d.id));
+      const other = ([key]: [string, unknown]) => !resetIds.has(key.split(":")[0]);
+      setEdits(current => Object.fromEntries(Object.entries(current).filter(other)));
+      setPickedByKey(current => Object.fromEntries(Object.entries(current).filter(other)));
       setApproved({});
       await refresh();
     } catch (error) {
@@ -409,7 +436,7 @@ export function ImportSheet({
 
   const save = async (leaveAll = false) => {
     if (!requireMember()) return;
-    if (!leaveAll && effectiveSelectedEntries.length === 0) return;
+    if (!leaveAll && !effectiveSelectedEntries.length && !shared.length) return;
     setBusy(true);
     setErr(null);
     try {
@@ -441,14 +468,23 @@ export function ImportSheet({
         sourceDocumentId: entry.docId,
       }));
       const savedDocIds = [...new Set(selectedItems.map((item) => item.sourceDocumentId).filter(Boolean))] as string[];
+      const review = JSON.stringify({
+        documentIds: reviewingFolder ? savedDocIds : manualSourceDocs.map(doc => doc.id),
+        waiting: reviewingFolder,
+        items: selectedItems,
+        approved: Object.keys(approved).filter(key => approved[key]),
+        shareOriginals: reviewingFolder ? undefined : shared.map(doc => doc.id),
+      });
+      const form = new FormData();
+      form.set("review", review);
+      for (const doc of shared) {
+        const source = doc.kind === "email" ? doc.body : files[manualSourceDocs.indexOf(doc)];
+        if (!source) throw new Error("Choose the original file again.");
+        form.set("source:" + doc.id, source);
+        if (doc.kind === "email") form.set("name:" + doc.id, doc.name);
+      }
       const { changeId } = await apiJson<{ changeId: number | null }>("/api/import/save", {
-        method: "POST",
-        body: JSON.stringify({
-          documentIds: savedDocIds,
-          waiting: reviewingFolder,
-          items: selectedItems,
-          approved: Object.keys(approved).filter((key) => approved[key]),
-        }),
+        method: "POST", body: shared.length ? form : review,
       });
 
       const remainingWaiting = reviewingFolder
@@ -457,7 +493,7 @@ export function ImportSheet({
       toastUndo(
         remainingWaiting > 0
           ? `Saved · ${remainingWaiting} ${remainingWaiting === 1 ? "document" : "documents"} still waiting`
-          : "Imported",
+          : shared.length ? "Originals shared in Documents" : "Imported",
         changeId,
       );
       if (remainingWaiting === 0) {
@@ -625,7 +661,31 @@ export function ImportSheet({
       {note ? <p className="text-xs text-[var(--ink-muted)]">{note}</p> : null}
       {err ? <p className="text-sm text-[var(--danger)]">{err}</p> : null}
 
-      {effectiveSelectedEntries.length > 0 ? (
+      {!reviewingFolder && (
+        <fieldset className="space-y-1 rounded-xl border border-[var(--border)] px-3 py-2">
+          <legend className="px-1 text-sm font-bold">Share originals · optional</legend>
+          <p className="text-xs leading-relaxed text-[var(--ink-secondary)]">
+            Everyone on this trip can see selected plans, including notes and links. Checked originals stay in Documents even if you undo the plans.
+          </p>
+          {manualSourceDocs.map(doc => (
+            <div className="flex items-center gap-2" key={doc.id}>
+              <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-sm font-semibold">
+                <input type="checkbox" checked={!!share[doc.id]} disabled={busy}
+                  onChange={e => setShare(current => ({ ...current, [doc.id]: e.target.checked }))} />
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {doc.name}{doc.isDuplicate && " · Duplicate"}
+                  {doc.kind === "email" && <span className="block text-xs font-normal text-[var(--amber-ink)]">
+                    Shares the full text, including any names, messages and timestamps.
+                  </span>}
+                </span>
+              </label>
+              <button type="button" className="journey-action shrink-0" aria-label={`View original ${doc.name}`}
+                onClick={e => setOriginal({ doc, opener: e.currentTarget })}>View</button>
+            </div>
+          ))}
+        </fieldset>
+      )}
+      {effectiveSelectedEntries.length > 0 || shared.length > 0 ? (
         <button
           type="button"
           disabled={busy || !!retryingDocId || !!leavingDocId}
@@ -634,7 +694,7 @@ export function ImportSheet({
         >
           {busy
             ? "Saving…"
-            : `Save selected (${effectiveSelectedEntries.length})`}
+            : shared.length ? `Save · Share ${shared.length} original${shared.length === 1 ? "" : "s"}` : `Save selected (${effectiveSelectedEntries.length})`}
         </button>
       ) : null}
 
@@ -654,6 +714,8 @@ export function ImportSheet({
           type="button"
           disabled={busy}
           onClick={() => {
+            setShare({});
+            setManualSourceDocs([]);
             setManualItems(null);
             setPickedByKey({});
             setErr(null);
@@ -674,9 +736,10 @@ export function ImportSheet({
       subtitle={
         reviewingFolder
           ? "Check each original. Only selected items are added. Unselected documents stay waiting."
-          : "Paste a confirmation or WhatsApp chat, or add an export, photos, or PDFs, then review before saving. Files stay in Documents."
+          : "Review sends files and text to the trip assistant. Remove private details first. Trip members only see what you save or share."
       }
       onClose={onClose}
+      dismissible={!busy || (!reviewingFolder && manualItems === null)}
     >
       {reviewingFolder ? (
         <div className="space-y-3">
@@ -716,6 +779,8 @@ export function ImportSheet({
                 .filter(({ entry }) => entry.docId === doc.id);
               const status = doc.extractionStatus ?? "idle";
               const isReading = status === "idle" || status === "queued" || status === "reading";
+              const stale = status === "reading" && (!doc.extractionStartedAt ||
+                reviewTime - Date.parse(doc.extractionStartedAt) >= 5 * 60_000);
               const showOrig = Boolean(expandedOriginal[doc.id]);
               return (
                 <div
@@ -727,7 +792,7 @@ export function ImportSheet({
                       <p className="truncate text-sm font-bold text-[var(--ink)]">{doc.name}</p>
                       <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
                         {isReading
-                          ? "Reading full document…"
+                          ? stale ? "Reading interrupted. Retry this document." : "Reading full document…"
                           : summarizeDocItems(docEntries.map(row => row.entry.item))}
                       </p>
                     </div>
@@ -777,10 +842,10 @@ export function ImportSheet({
                     >
                       {showOrig ? "Hide original" : "View original"}
                     </button>
-                    {status === "failed" || status === "needs_attention" ? (
+                    {status === "failed" || status === "needs_attention" || stale ? (
                       <button
                         type="button"
-                        disabled={retryingDocId === doc.id || busy}
+                        disabled={!!retryingDocId || busy}
                         onClick={() => void retryDoc(doc.id)}
                         className="inline-flex min-h-[34px] items-center rounded-lg border border-[var(--border)] px-2.5 text-xs font-semibold text-[var(--osaka)] disabled:opacity-50"
                       >
@@ -825,6 +890,7 @@ export function ImportSheet({
       ) : manualItems === null ? (
         <form onSubmit={(e) => void previewManual(e)} onPaste={onPaste} className="space-y-3">
           <textarea
+            disabled={busy}
             value={text}
             onChange={(e) => {
               setText(e.target.value);
@@ -902,7 +968,7 @@ export function ImportSheet({
                     key={`${file.name}-${file.size}-${index}`}
                     className="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2"
                   >
-                    {previewUrl ? (
+                    {previewUrl && !isPdfFile(file) ? (
                       <div className="overflow-hidden rounded-lg bg-[var(--surface-elevated)]">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
@@ -932,6 +998,7 @@ export function ImportSheet({
                       </span>
                       <button
                         type="button"
+                        disabled={busy || preparing}
                         aria-label={`Remove ${file.name}`}
                         onClick={() => {
                           const url = previewUrls[index];
@@ -972,7 +1039,9 @@ export function ImportSheet({
       ) : (
         <div className="space-y-3">
           <ImportConnections groups={connections} docs={docs} />
-          {original && <DocumentViewer documents={[folderDocToViewable(original.doc)]} initialIndex={0} opener={original.opener} onClose={() => setOriginal(null)} />}
+          {original && <DocumentViewer documents={[{
+            ...original.doc, url: previewUrls[manualSourceDocs.indexOf(original.doc)] ?? null,
+          }]} initialIndex={0} opener={original.opener} onClose={() => setOriginal(null)} />}
           {activeEntries.length === 0 ? (
             <p className="text-sm text-[var(--ink-muted)]">Nothing clear enough to import.</p>
           ) : (

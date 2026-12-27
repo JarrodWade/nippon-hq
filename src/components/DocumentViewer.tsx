@@ -17,9 +17,27 @@ import {
   shouldFetchEmailBody,
   type ViewableDocument,
 } from "./document-viewer-helpers";
+import { enterModal } from "./modal-stack";
 import { ModalSheet, SafeLinkedText } from "./StationBadge";
 
 export { folderDocToViewable, tripDocToViewable, type ViewableDocument } from "./document-viewer-helpers";
+
+function useViewerDialog(opener?: HTMLElement | null) {
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const layer = enterModal(dialog, opener);
+    if (!dialog.open) dialog.showModal();
+    closeRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (dialog.open) dialog.close();
+      layer.leave();
+    };
+  }, [opener]);
+  return { dialogRef, closeRef };
+}
 
 async function copyPlainText(text: string): Promise<boolean> {
   try {
@@ -92,8 +110,7 @@ function PdfLightbox({
   opener?: HTMLElement | null;
   onClose: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const closeRef = useRef<HTMLButtonElement | null>(null);
+  const { dialogRef, closeRef } = useViewerDialog(opener);
   const pagesContainerRef = useRef<HTMLDivElement | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -102,20 +119,6 @@ function PdfLightbox({
   const [zoomed, setZoomed] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
   const [saving, setSaving] = useState(false);
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    if (!dialog.open && typeof dialog.showModal === "function") dialog.showModal();
-    closeRef.current?.focus({ preventScroll: true });
-    return () => {
-      if (dialog.open) dialog.close();
-      document.body.style.overflow = previousOverflow;
-      if (opener && opener.isConnected) opener.focus({ preventScroll: true });
-    };
-  }, [opener]);
 
   useEffect(() => {
     const container = pagesContainerRef.current;
@@ -224,7 +227,6 @@ function PdfLightbox({
   return (
     <dialog
       ref={dialogRef}
-      open
       aria-label={doc.name || "PDF viewer"}
       className="fixed inset-0 z-50 m-0 flex h-dvh max-h-none w-screen max-w-none flex-col overflow-hidden bg-black/95 p-0 text-white backdrop:bg-black"
       onCancel={(event) => {
@@ -378,8 +380,7 @@ function ImageLightbox({
   opener?: HTMLElement | null;
   onClose: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const closeRef = useRef<HTMLButtonElement | null>(null);
+  const { dialogRef, closeRef } = useViewerDialog(opener);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [zoomed, setZoomed] = useState(false);
@@ -391,20 +392,6 @@ function ImageLightbox({
     setFailed(false);
     setZoomed(false);
   }, [doc.id, doc.url, retryTick]);
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    if (!dialog.open) dialog.showModal();
-    closeRef.current?.focus({ preventScroll: true });
-    return () => {
-      if (dialog.open) dialog.close();
-      document.body.style.overflow = previousOverflow;
-      if (opener && opener.isConnected) opener.focus({ preventScroll: true });
-    };
-  }, [opener]);
 
   useEffect(() => {
     if (total <= 1) return;
@@ -422,7 +409,7 @@ function ImageLightbox({
   }, [total, onPrev, onNext]);
 
   const imgSrc = doc.url
-    ? retryTick > 0
+    ? retryTick > 0 && !doc.url.startsWith("blob:")
       ? `${doc.url}${doc.url.includes("?") ? "&" : "?"}retry=${retryTick}`
       : doc.url
     : null;

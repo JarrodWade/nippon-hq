@@ -46,7 +46,7 @@ export function assertSameSite(request: Request): void {
     throw Object.assign(new Error("Forbidden"), { status: 403 });
   }
   const origin = request.headers.get("origin");
-  if (!origin || origin === "null") {
+  if (!origin || origin === "null" || origin !== new URL(request.url).origin) {
     throw Object.assign(new Error("Forbidden"), { status: 403 });
   }
 }
@@ -149,7 +149,7 @@ function memberFromProfile(profile: { id: string; name: string; hasPhoto: boolea
 export async function getSession(request: Request): Promise<Session | null> {
   try {
     const person = await requirePerson(request);
-    const profile = await getProfileBySub(person.sub);
+    const profile = await getProfileBySub(person.sub, person.email);
     return {
       tokenHash: person.sub,
       member: profile?.ready ? memberFromProfile(profile) : null,
@@ -187,7 +187,7 @@ export async function getPagePerson(): Promise<Person | null> {
 export async function getPageSession(): Promise<Session | null> {
   const person = await getPagePerson();
   if (!person) return null;
-  const profile = await getProfileBySub(person.sub);
+  const profile = await getProfileBySub(person.sub, person.email);
   return {
     tokenHash: person.sub,
     member: profile?.ready ? memberFromProfile(profile) : null,
@@ -196,7 +196,7 @@ export async function getPageSession(): Promise<Session | null> {
 
 export async function requireSession(request: Request): Promise<Session> {
   const person = await requirePerson(request);
-  const profile = await getProfileBySub(person.sub);
+  const profile = await getProfileBySub(person.sub, person.email);
   if (!profile?.ready) {
     throw Object.assign(new Error("Finish your profile first"), { status: 401 });
   }

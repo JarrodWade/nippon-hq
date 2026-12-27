@@ -76,6 +76,29 @@ describe("Clerk request boundary", () => {
     await expect(setupRedirectIfNeeded(next)).resolves.toBeUndefined();
   });
 
+  it("requires a verified primary identity for the optional named slot and does not inherit trips", async () => {
+    const fifth = "visitor@example.test";
+    vi.stubEnv("ALLOWED_EMAILS", JSON.stringify({
+      "m-jarrod": "jarrod@example.test", "m-joel": memberEmail, "m-robby": "robby@example.test",
+      "m-sam": "sam@example.test", "m-fifth": fifth,
+    }));
+    const register = () => updateProfile(profileRequest({ action: "create", name: "Test traveler" }));
+    const login = (verified: boolean) => {
+      auth.mockResolvedValue({ userId: "user_new", sessionId: "sess_new" });
+      currentUser.mockResolvedValue({
+        id: "user_new",
+        primaryEmailAddress: { emailAddress: fifth, verification: { status: verified ? "verified" : "unverified" } },
+      });
+    };
+    login(false);
+    expect((await register()).status).toBe(403);
+    login(true);
+    expect((await register()).status).toBe(200);
+    expect(await (await session(request())).json()).toMatchObject({ me: { id: "m-fifth" } });
+    expect(await sql("select trip_id from trip_members where user_id = 'm-fifth'")).toEqual([]);
+    expect((await register()).status).toBe(403);
+  });
+
   it("uses an invited email and the existing PIN to complete setup on the original profile", async () => {
     signIn(memberEmail);
     await sql("update users set pin_hash = $1 where id = 'm-joel'", [hashPin("13572468")]);

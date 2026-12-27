@@ -9,6 +9,13 @@ import { PinIcon } from "./TripIcons";
 export function jumpTo(id: string) {
   const target = document.getElementById(id);
   if (!target) return;
+  // Match day jumps for keyboard and screen reader users without allowing
+  // automatic focus scrolling to bury the destination under the sticky dates.
+  if (id === "journey" || id === "backlog") {
+    target.querySelector<HTMLElement>(id === "journey" ? "h1" : "h2")?.focus({ preventScroll: true });
+  } else if (id === "days-section") {
+    target.querySelector<HTMLElement>("[data-trip-day]")?.focus({ preventScroll: true });
+  }
   const strip = document.getElementById("date-strip");
   const offset = strip ? parseFloat(getComputedStyle(strip).top) + strip.offsetHeight : 70;
   const top = target.getBoundingClientRect().top + window.scrollY - offset;

@@ -36,6 +36,8 @@ import {
   looksLikeEventTicket,
   looksLikeTrainTicket,
   parseTrainTicket,
+  parseTrainTickets,
+  railLegCount,
   trainDateFromWhen,
   trainTimeFromWhen,
 } from "./train-import";
@@ -341,6 +343,13 @@ export function verifyDocumentExtraction(
     }
   }
 
+  if (signals.hasTrainSignal && (!signals.hasEventSignal || hasExplicitRailSignal(sourceText))) {
+    const legs = railLegCount(sourceText);
+    if (legs > 1 && items.filter(item => item.kind === "train").length < legs) {
+      issues.push(`Check all ${legs} rail reservations. A connection or return may be missing.`);
+    }
+  }
+
   // 2. Hotel completeness
   if (signals.hasHotelSignal) {
     const hotels = items.filter((item) => item.kind === "hotel");
@@ -612,8 +621,7 @@ export function demoExtractDocument(
   }
 
   if (signals.hasTrainSignal && items.length === 0) {
-    const train = parseTrainTicket(text, dates);
-    if (train) items.push(train);
+    items.push(...parseTrainTickets(text, dates));
   }
 
   if (signals.hasHotelSignal || (items.length === 0 && /^\s*(?:hotel|stay|inn|property)\s*[:：]/im.test(text))) {
@@ -758,7 +766,7 @@ async function callGrokForSingleDocument(input: {
   sessionHash: string;
   userId?: string | null;
   retryFeedback?: string[];
-}): Promise<{ original: ImportItem[]; items: ImportItem[] }> {
+}): Promise<{ original: ImportItem[]; items: ImportItem[]; failedUploads: Set<number> }> {
   if (!(await reserveLlmCall(input.sessionHash, input.userId))) {
     throw Object.assign(new Error(LLM_LIMIT_MESSAGE), { status: 429, code: "LLM_LIMIT" });
   }
@@ -790,9 +798,18 @@ async function callGrokForSingleDocument(input: {
 
   const uploadedFileIds: string[] = [];
   try {
-    for (const pdf of (input.pdfFiles ?? []).slice(0, 4)) {
-      const fileId = await uploadXaiFile(pdf.bytes, `booking-${uploadedFileIds.length + 1}.pdf`, "application/pdf");
-      if (fileId) {
+    const failedUploads = new Set<number>();
+    // Keep a single extraction request for the entire email, including scans.
+    const scans = input.pdfFiles ?? [];
+    for (let start = 0; start < scans.length; start += 2) {
+      const batch = scans.slice(start, start + 2);
+      const ids = await Promise.all(batch.map(pdf => uploadXaiFile(pdf.bytes, `booking-${pdf.index}.pdf`, "application/pdf")));
+      for (const [i, pdf] of batch.entries()) {
+        const fileId = ids[i];
+        if (!fileId) {
+          failedUploads.add(pdf.index);
+          continue;
+        }
         uploadedFileIds.push(fileId);
         if (pdf.index) content.push({ type: "input_text", text: "Attachment " + pdf.index });
         content.push({ type: "input_file", file_id: fileId });
@@ -807,10 +824,11 @@ async function callGrokForSingleDocument(input: {
     });
     const parsed = llmResultSchema.safeParse(JSON.parse(result.text || '{"items":[]}'));
     if (!parsed.success) throw Object.assign(new Error("Could not read that document"), { status: 502 });
-    const visuals = new Set([...input.imageIndexes, ...(input.pdfFiles ?? []).map(file => file.index)]);
+    const visuals = new Set([...input.imageIndexes, ...scans.filter(file => !failedUploads.has(file.index)).map(file => file.index)]);
     return {
+      failedUploads,
       original: parsed.data.items,
-      items: parsed.data.items.map(({ bookingEvidence, attachmentIndex, ...fields }) => {
+      items: parsed.data.items.filter(item => !failedUploads.has(item.attachmentIndex ?? 0)).map(({ bookingEvidence, attachmentIndex, ...fields }) => {
         const index = attachmentIndex ?? 0;
         const item = { ...fields, sourceIndex: index };
         const visual = visuals.has(index);
@@ -918,7 +936,7 @@ export async function extractDocumentUnit(
   const runId = newId();
   const primaryId = claimedPrimary.id;
   await observeExtraction(primaryId, "extract_started", { runId });
-  const claimedSiblings: TripFolderDocument[] = [];
+  const claimedSiblings: (TripFolderDocument & { attempt: number })[] = [];
   for (const sibling of unit.siblings) {
     const claimed = await claimDocumentForExtraction(sibling.id, { force: options.force });
     if (claimed) {
@@ -942,7 +960,7 @@ export async function extractDocumentUnit(
 
     if (!rawText.trim() && imageDataUrls.length === 0 && !(lowTextPdfs.length > 0 && llmConfigured())) {
       const saved = await saveDocumentExtraction(claimedPrimary.id, {
-        runId, primaryId,
+        attempt: claimedPrimary.attempt, runId, primaryId,
         extractionStatus: "needs_attention",
         extractedItems: [],
         extractionMeta: {
@@ -954,10 +972,10 @@ export async function extractDocumentUnit(
       });
       for (const sib of claimedSiblings) {
         await saveDocumentExtraction(sib.id, {
-          runId, primaryId,
-          extractionStatus: "ready",
+          attempt: sib.attempt, runId, primaryId,
+          extractionStatus: "needs_attention",
           extractedItems: [],
-          extractionMeta: { mergedDocumentIds: [claimedPrimary.id] },
+          extractionMeta: { mergedDocumentIds: [claimedPrimary.id], warnings: ["Could not read this attachment. Check the original."] },
         });
       }
       return saved;
@@ -981,6 +999,7 @@ export async function extractDocumentUnit(
     let retried = false;
     let source: ExtractionMeta["source"] = "llm";
     let verification: VerificationResult;
+    let failedUploads = new Set<number>();
 
     // Fast-path deterministic train parser for single Smart EX / JR tickets when no images or extra PDFs are attached.
     const fastTrain =
@@ -1002,7 +1021,7 @@ export async function extractDocumentUnit(
       source = "demo";
       if (!prepared.text && imageDataUrls.length > 0) {
         const saved = await saveDocumentExtraction(claimedPrimary.id, {
-          runId, primaryId,
+          attempt: claimedPrimary.attempt, runId, primaryId,
           extractionStatus: "needs_attention",
           extractedItems: [],
           extractionMeta: {
@@ -1014,10 +1033,10 @@ export async function extractDocumentUnit(
         });
         for (const sib of claimedSiblings) {
           await saveDocumentExtraction(sib.id, {
-            runId, primaryId,
-            extractionStatus: "ready",
+            attempt: sib.attempt, runId, primaryId,
+            extractionStatus: "needs_attention",
             extractedItems: [],
-            extractionMeta: { mergedDocumentIds: [claimedPrimary.id] },
+            extractionMeta: { mergedDocumentIds: [claimedPrimary.id], warnings: ["Could not read this attachment. Check the original."] },
           });
         }
         return saved;
@@ -1049,6 +1068,7 @@ export async function extractDocumentUnit(
         userId: options.userId,
       });
       items = first.items;
+      failedUploads = first.failedUploads;
       verification = verifyDocumentExtraction(prepared.text, signals, items, prepared);
       await classification(primaryId, {
         runId, source, attempt: "first", original: first.original, items, issues: verification.issues, evidence,
@@ -1058,7 +1078,7 @@ export async function extractDocumentUnit(
         retried = true;
         await observeExtraction(primaryId, "retry_started", { runId });
         try {
-          const { items: retryItems, original } = await callGrokForSingleDocument({
+          const { items: retryItems, original, failedUploads: retryFailures } = await callGrokForSingleDocument({
             text: prepared.text, sourceTexts,
             imageDataUrls, imageIndexes,
             pdfFiles: lowTextPdfs,
@@ -1077,6 +1097,7 @@ export async function extractDocumentUnit(
           if (retryCheck.ok || retryItems.length >= items.length) {
             winner = "retry";
             items = retryItems;
+            failedUploads = retryFailures;
             verification = retryCheck;
           }
         } catch {
@@ -1111,10 +1132,22 @@ export async function extractDocumentUnit(
     const missingSource = items.some(item => item.sourceIndex && !claimedSiblings[item.sourceIndex - 1]);
     if (missingSource) warnings.push("Could not match a source attachment. Check the original before saving.");
     if (items.length === 0 && verification.ok) warnings.push("No booking details found. Check the original.");
-    const extractionStatus = verification.ok && items.length > 0 && !missingSource ? "ready" : "needs_attention";
+    const uncovered = new Map<string, string>();
+    for (const [i, sibling] of claimedSiblings.entries()) {
+      const index = i + 1;
+      if (!items.some(item => item.sourceIndex === index) || failedUploads.has(index)) {
+        const reason = failedUploads.has(index) ? "Scan upload failed" : "No booking linked";
+        const warning = `${reason} for ${sibling.name}. Review the original.`;
+        warnings.push(warning);
+        uncovered.set(sibling.id, warning);
+      }
+    }
+    if (failedUploads.has(0)) warnings.push("Could not upload this scan. Review the original.");
+    const extractionStatus = verification.ok && items.length > 0 && !missingSource && !uncovered.size && !failedUploads.size
+      ? "ready" : "needs_attention";
 
     const saved = await saveDocumentExtraction(claimedPrimary.id, {
-      runId, primaryId,
+      attempt: claimedPrimary.attempt, runId, primaryId,
       extractionStatus,
       extractedItems: taggedItems,
       extractionMeta: {
@@ -1131,10 +1164,10 @@ export async function extractDocumentUnit(
 
     for (const sib of claimedSiblings) {
       await saveDocumentExtraction(sib.id, {
-        runId, primaryId,
-        extractionStatus: "ready",
+        attempt: sib.attempt, runId, primaryId,
+        extractionStatus: uncovered.has(sib.id) ? "needs_attention" : "ready",
         extractedItems: [],
-        extractionMeta: { mergedDocumentIds: [claimedPrimary.id] },
+        extractionMeta: { mergedDocumentIds: [claimedPrimary.id], warnings: uncovered.has(sib.id) ? [uncovered.get(sib.id)!] : [] },
         category,
       });
     }
@@ -1142,7 +1175,7 @@ export async function extractDocumentUnit(
   } catch (err) {
     const message = err instanceof Error ? err.message : "Could not read this document.";
     const failed = await saveDocumentExtraction(claimedPrimary.id, {
-      runId, primaryId,
+      attempt: claimedPrimary.attempt, runId, primaryId,
       extractionStatus: "failed",
       extractedItems: [],
       extractionMeta: { warnings: [message] },
@@ -1150,7 +1183,7 @@ export async function extractDocumentUnit(
     });
     for (const sib of claimedSiblings) {
       await saveDocumentExtraction(sib.id, {
-        runId, primaryId,
+        attempt: sib.attempt, runId, primaryId,
         extractionStatus: "failed",
         extractedItems: [],
         extractionError: message,

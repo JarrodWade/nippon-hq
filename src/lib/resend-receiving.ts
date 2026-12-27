@@ -5,6 +5,7 @@ const ATTACHMENT_MAX = 8;
 
 export type ReceivedEmail = {
   id: string;
+  to: string[];
   from: string;
   subject: string;
   text: string;
@@ -65,6 +66,7 @@ export async function fetchReceivedEmail(emailId: string): Promise<ReceivedEmail
   return {
     id: stringField(record.id) || emailId,
     from: stringField(record.from),
+    to: Array.isArray(record.to) ? record.to.filter((value): value is string => typeof value === "string") : [],
     subject: stringField(record.subject),
     text: stringField(record.text),
     html: stringField(record.html),

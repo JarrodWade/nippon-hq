@@ -1,9 +1,9 @@
-import type { City, Flight, Idea, Stay } from "./contract";
-import { citySeparatedByAnotherStop, mentionedCity } from "./city-match";
+import type { City, Flight, Idea, Stay, Train, Trip } from "./contract";
+import { mentionedCity } from "./city-match";
 import { extractImportDates, tripDateContext } from "./dates";
-import { cityForDate, dayDate } from "./trip-day";
+import { dayDate } from "./trip-day";
 
-export type DocumentMatchKind = "stay" | "flight" | "idea" | "city" | "day";
+export type DocumentMatchKind = "stay" | "flight" | "train" | "idea" | "city" | "day";
 
 export type DocumentMatch = {
   kind: DocumentMatchKind;
@@ -16,25 +16,9 @@ export type DocumentMatchTrip = {
   stays: Stay[];
   flights: Flight[];
   ideas: Idea[];
+  trains?: Train[];
+  trip?: Trip;
 };
-
-const KNOWN_JAPAN_CITIES = [
-  "tokyo",
-  "sapporo",
-  "kyoto",
-  "osaka",
-  "fukuoka",
-  "hakone",
-  "hiroshima",
-  "kanazawa",
-  "nagoya",
-  "nara",
-  "sendai",
-  "okinawa",
-  "naha",
-  "yokohama",
-  "kobe",
-];
 
 function key(value: string): string {
   return value.normalize("NFKD").replace(/\p{M}/gu, "").trim().replace(/\s+/g, " ").toLowerCase();
@@ -104,75 +88,16 @@ function matchIdeas(text: string, ideas: Idea[]): Idea | null {
   return uniqueById(ideas.filter((idea) => mentionsName(text, idea.title)));
 }
 
-function datesIn(text: string, cities: City[]): string[] {
-  return extractImportDates(text, tripDateContext({ cities, tripMonth: null })).sort();
-}
-
-function explicitNamedCities(text: string, cities: City[]): string[] {
+function matchTrain(text: string, trains: Train[]): Train | null {
   const words = wordsOf(text);
-  const found = new Set<string>();
-  for (const city of cities) {
-    const nameKey = key(city.name).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-    if (nameKey && words.includes(` ${nameKey} `)) found.add(nameKey);
-  }
-  for (const known of KNOWN_JAPAN_CITIES) {
-    if (words.includes(` ${known} `)) found.add(known);
-  }
-  return [...found];
-}
-
-function matchDay(text: string, cities: City[]): DocumentMatch | null {
-  const extractedDates = datesIn(text, cities);
-  const hits: { city: City; day: number }[] = [];
-  for (const date of extractedDates) {
-    const city = cityForDate(cities, date);
-    if (!city?.startDate) continue;
-    const day = citiesDayNumber(city, date);
-    if (day) hits.push({ city, day });
-  }
-  const dayLabel = text.match(/\bday\s+(\d{1,2})\b/i);
-  if (dayLabel) {
-    const day = Number(dayLabel[1]);
-    const city = mentionedCity(cities, text);
-    if (city && day >= 1 && day <= city.dayCount) hits.push({ city, day });
-  }
-  if (hits.length === 0) return null;
-  const first = hits[0]!;
-  if (hits.some((hit) => hit.city.id !== first.city.id || hit.day !== first.day)) return null;
-
-  // Guard 1: If the document has multiple dates and any fall outside this city's span
-  // (e.g. Andaz Tokyo Feb 21–23 vs Sapporo ending Feb 21), do not attach to Sapporo Day 4.
-  const firstEnd = first.city.endDate ?? first.city.startDate;
-  if (
-    extractedDates.length > 1 &&
-    first.city.startDate &&
-    firstEnd &&
-    extractedDates.some((d) => d < first.city.startDate! || d > firstEnd)
-  ) {
-    return null;
-  }
-
-  // Guard 2: If the document explicitly names a city (e.g. "Tokyo") that conflicts with
-  // the date-matched city ("Sapporo"), do not attach it to the conflicting city's day.
-  const namedCities = explicitNamedCities(text, cities);
-  const matchedCityKey = key(first.city.name).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  if (namedCities.length > 0 && !namedCities.includes(matchedCityKey)) {
-    return null;
-  }
-
-  return {
-    kind: "day",
-    id: `${first.city.id}:${first.day}`,
-    label: `${first.city.name} Day ${first.day}`,
-  };
-}
-
-function citiesDayNumber(city: City, date: string): number | null {
-  if (!city.startDate) return null;
-  for (let day = 1; day <= city.dayCount; day += 1) {
-    if (dayDate(city.startDate, day) === date) return day;
-  }
-  return null;
+  return uniqueById(trains.filter(train => {
+    const code = compact(train.confirmation);
+    if (code.length >= 4 && words.includes(` ${code} `)) return true;
+    const service = key(train.trainName) + " " + key(train.trainNumber);
+    return Boolean(train.trainNumber && train.trainName &&
+      (words.includes(` ${service} `) || words.includes(` ${compact(service)} `))
+      && (mentionsName(text, train.origin) || mentionsName(text, train.destination)));
+  }));
 }
 
 /** Attach only when exactly one existing trip item is a clear match. */
@@ -180,26 +105,36 @@ export function matchTripDocument(text: string, trip: DocumentMatchTrip): Docume
   const haystack = text.trim();
   if (!haystack) return null;
 
-  const flight = matchFlights(haystack, trip.flights);
-  const stay = matchStays(haystack, trip.stays);
-  const idea = matchIdeas(haystack, trip.ideas);
+  const dates = extractImportDates(haystack, tripDateContext({
+    cities: trip.cities, tripMonth: trip.trip?.month ?? null,
+    tripStartDate: trip.trip?.startDate, tripEndDate: trip.trip?.endDate,
+  })).sort();
+  const compatible = (...values: (string | null | undefined)[]) =>
+    !dates.length || !values.some(Boolean) || values.some(v => v && dates.includes(v.slice(0, 10)));
+  const flight = matchFlights(haystack, trip.flights.filter(f => compatible(f.departAt, f.arriveAt)));
+  const stay = matchStays(haystack, trip.stays.filter(s => compatible(s.checkIn, s.checkOut)));
+  const idea = matchIdeas(haystack, trip.ideas.filter(i => compatible(i.scheduledDate)));
+  const train = matchTrain(haystack, (trip.trains ?? []).filter(t => compatible(t.date, t.arriveDate)));
   const specific: DocumentMatch[] = [];
+  if (train) specific.push({ kind: "train", id: train.id, label: `${train.origin} → ${train.destination}` });
   if (flight) specific.push({ kind: "flight", id: flight.id, label: flightLabel(flight) });
   if (stay) specific.push({ kind: "stay", id: stay.id, label: stay.name });
   if (idea) specific.push({ kind: "idea", id: idea.id, label: idea.title });
   if (specific.length === 1) return specific[0]!;
   if (specific.length > 1) return null;
 
-  const day = matchDay(haystack, trip.cities);
-  if (day) return day;
-
-  const dates = datesIn(haystack, trip.cities);
-  const when = dates.length > 0 ? { start: dates[0], end: dates[dates.length - 1] } : undefined;
-  const city = mentionedCity(trip.cities, haystack, when);
+  // Calendar dates identify days across all cities and repeated stops.
+  if (dates.length === 1) return { kind: "day", id: dates[0], label: dates[0] };
+  if (dates.length > 1) return null;
+  const city = mentionedCity(trip.cities, haystack);
   if (!city) return null;
-  if (when && citySeparatedByAnotherStop(trip.cities, city, when)) return null;
   const sameName = trip.cities.filter((entry) => key(entry.name) === key(city.name));
   if (sameName.length !== 1) return null;
+  const legacyDay = Number(haystack.match(/\bday\s+(\d{1,2})\b/i)?.[1]);
+  if (city.startDate && legacyDay >= 1 && legacyDay <= city.dayCount) {
+    const date = dayDate(city.startDate, legacyDay);
+    if (date) return { kind: "day", id: date, label: date };
+  }
   return { kind: "city", id: city.id, label: city.name };
 }
 
@@ -209,6 +144,6 @@ function flightLabel(flight: Flight): string {
   return [code, route].filter(Boolean).join(" · ") || "Flight";
 }
 
-export function isItemMatch(match: DocumentMatch | null): match is DocumentMatch & { kind: "stay" | "flight" | "idea" } {
-  return match?.kind === "stay" || match?.kind === "flight" || match?.kind === "idea";
+export function isItemMatch(match: DocumentMatch | null): match is DocumentMatch & { kind: "stay" | "flight" | "train" | "idea" } {
+  return match?.kind === "train" || match?.kind === "stay" || match?.kind === "flight" || match?.kind === "idea";
 }

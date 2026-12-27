@@ -24,7 +24,7 @@ export default async function TripLayout({
     redirect("/");
   }
   return (
-    <TripProvider>
+    <TripProvider key={tripId}>
       <TripShell>{children}</TripShell>
     </TripProvider>
   );

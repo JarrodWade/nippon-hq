@@ -17,7 +17,7 @@ export async function POST(request: Request) {
     }
     if (!resendApiKey()) return error("Mail receiving is not configured", 503);
 
-    let event: { type?: unknown; data?: { email_id?: unknown; from?: unknown; subject?: unknown } };
+    let event: { type?: unknown; data?: { email_id?: unknown; to?: unknown; from?: unknown; subject?: unknown } };
     try {
       event = JSON.parse(payload) as typeof event;
     } catch {
@@ -28,7 +28,7 @@ export async function POST(request: Request) {
     if (!emailId) return error("Missing email", 400);
     const from = typeof event.data?.from === "string" ? event.data.from : "";
     const subject = typeof event.data?.subject === "string" ? event.data.subject : "";
-    const result = await receiveResendEmail(emailId, from, subject);
+    const result = await receiveResendEmail(emailId, from, subject, event.data?.to);
     return json({ ok: true, status: result.status });
   } catch (err) {
     return handleError(err);

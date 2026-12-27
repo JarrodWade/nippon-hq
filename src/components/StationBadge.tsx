@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { enterModal } from "./modal-stack";
+import { useLayoutEffect, useId, useRef, type ReactNode } from "react";
 import { formatStationNumber, getCityTheme } from "./city-theme";
 import { tokenizeTextWithUrls } from "./safe-url";
 
@@ -176,23 +177,20 @@ export function ModalSheet({
   children: ReactNode;
 }) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const dismissibleRef = useRef(dismissible);
+  dismissibleRef.current = dismissible;
   const titleId = useId();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  useEffect(() => {
-    if (!open) return;
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+  useLayoutEffect(() => {
+    if (!open || !dialogRef.current) return;
+    const layer = enterModal(dialogRef.current);
 
     // Move initial focus inside the sheet without stealing focus from an already-focused child.
     const focusTimer = window.setTimeout(() => {
       const container = dialogRef.current;
-      if (!container) return;
+      if (!container || !layer.isTop()) return;
       if (container.contains(document.activeElement)) return;
       const focusables = container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
       const firstInput = Array.from(focusables).find(
@@ -203,9 +201,10 @@ export function ModalSheet({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const container = dialogRef.current;
-      if (!container) return;
+      if (!container || !layer.isTop()) return;
 
-      if (e.key === "Escape" && dismissible && onCloseRef.current) {
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape" && dismissibleRef.current && onCloseRef.current) {
         e.preventDefault();
         e.stopPropagation();
         onCloseRef.current();
@@ -241,13 +240,9 @@ export function ModalSheet({
     return () => {
       window.clearTimeout(focusTimer);
       document.removeEventListener("keydown", handleKeyDown, true);
-      document.body.style.overflow = prevOverflow;
-      const target = previousFocusRef.current;
-      if (target && target.isConnected) {
-        target.focus();
-      }
+      layer.leave();
     };
-  }, [open, dismissible]);
+  }, [open]);
 
   if (!open) return null;
 

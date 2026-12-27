@@ -75,7 +75,7 @@ export function JourneyBacklog({ backlog, actions }: { backlog: Idea[]; actions:
   return (
     <section id="backlog" className="mt-6 min-h-[83dvh] border-t border-[var(--border)] pt-4">
       <div className="flex items-center justify-between">
-        <h2 className="flex items-center gap-2 text-xl font-bold"><SittingNekoIcon />Backlog · {backlog.length}</h2>
+        <h2 tabIndex={-1} className="flex items-center gap-2 text-xl font-bold"><SittingNekoIcon />Backlog · {backlog.length}</h2>
         <button className="journey-action" onClick={() => jumpTo("journey")}>Top ↑</button>
       </div>
       <details className="my-2 rounded-2xl border border-[var(--border)] px-3 py-1" open={!backlog.length}>

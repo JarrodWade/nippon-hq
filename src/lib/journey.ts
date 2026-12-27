@@ -161,7 +161,17 @@ export function planPlacement(day: JourneyDay, id: string, index: number) {
   const patch = {
     scheduledDate: day.date, afterKey: rows[first - 1]?.key ?? "start",
     slotOrder: rows.slice(first, last + 1).filter(flexible).map(i => i.idea.id),
+    expectedOrder: day.items.filter(flexible).map(({ idea }) => ({
+      id: idea.id, sortOrder: idea.sortOrder, afterKey: idea.afterKey ?? null,
+    })),
   };
+  // Queue the next move against the same ranks the server will commit.
+  for (let i = first; i <= last; i++) {
+    const row = rows[i];
+    if (!flexible(row)) continue;
+    const afterKey = row.idea.id === id ? patch.afterKey : row.idea.afterKey;
+    rows[i] = { ...row, idea: { ...row.idea, sortOrder: i - first + 1, afterKey } };
+  }
   return { patch, rows };
 }
 

@@ -1,10 +1,11 @@
 import type { ChatMessage } from "@/lib/contract";
-import { ApiClientError, apiJson } from "./api";
+import { ApiClientError, apiJson, tripIdFromPath } from "./api";
 
 export type TripMemoryFact = {
   id: string;
   fact: string;
   saidBy: string;
+  canRemove: boolean;
   createdAt: string;
 };
 
@@ -19,6 +20,7 @@ export type ChatProgress = {
 export type ChatApiResult = {
   messages: ChatMessage[];
   pending?: boolean;
+  reset?: boolean;
   progress?: ChatProgress | null;
   memory?: TripMemoryFact[];
   hasArchive?: boolean;
@@ -81,7 +83,9 @@ export async function sendChatTurn(
   requestId: string,
   onAccepted?: (messages: ChatMessage[]) => void,
   onProgress?: (progress: ChatProgress | null, startedAt?: number) => void,
+  tripId = tripIdFromPath(),
 ): Promise<ChatApiResult> {
+  const headers = tripId ? { "x-nippon-trip": tripId } : undefined;
   form.set("requestId", requestId);
   const matching = (result: ChatApiResult) => {
     const messages = result.messages.filter((message) => message.requestId === requestId);
@@ -91,7 +95,7 @@ export async function sendChatTurn(
   let acceptedStartedAt = Date.now();
   try {
     accepted = matching(await apiJson<ChatApiResult>("/api/messages", {
-      method: "POST", body: form, signal: AbortSignal.timeout(30_000),
+      method: "POST", headers, body: form, signal: AbortSignal.timeout(30_000),
     }));
   } catch (err) {
     if (err instanceof ApiClientError && !isTransientChatFailure(err)) throw err;
@@ -102,7 +106,7 @@ export async function sendChatTurn(
   if (!accepted) {
     acceptedStartedAt = Date.now();
     try {
-      accepted = matching(await apiJson<ChatApiResult>(url, { signal: AbortSignal.timeout(10_000) }));
+      accepted = matching(await apiJson<ChatApiResult>(url, { headers, signal: AbortSignal.timeout(10_000) }));
     } catch {
       // Preserve the draft and its ID for an idempotent retry.
     }
@@ -116,7 +120,9 @@ export async function sendChatTurn(
     await sleep(REPLY_POLL_MS);
     const pollStartedAt = Date.now();
     try {
-      const result = await apiJson<ChatApiResult>(url, { signal: AbortSignal.timeout(10_000) });
+      const result = await apiJson<ChatApiResult>(url, { headers, signal: AbortSignal.timeout(10_000) });
+      // A different tab may have cleared this private turn after acceptance.
+      if (!result.pending && result.messages.length === 0) return result;
       const matched = matching(result);
       if (matched) {
         accepted = matched;

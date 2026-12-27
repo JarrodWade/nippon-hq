@@ -2,8 +2,7 @@ import { audit, classification } from "@/lib/document-audit";
 import { newId } from "@/lib/ids";
 import { hasExplicitRailSignal } from "@/lib/train-import";
 import type { ImportItem, TripFolderDocument } from "@/lib/contract";
-import { transaction } from "@/lib/db";
-import { categoryForImportItems } from "@/lib/document-category";
+import { previewSources } from "@/lib/import-sources";
 import { extractTripDocuments, scanDocumentSignals, verifyDocumentExtraction } from "@/lib/document-extract";
 import { error, json, withTrip } from "@/lib/http";
 import { IMPORT_FILE_MAX } from "@/lib/import-itinerary";
@@ -12,7 +11,7 @@ import { extractPdfTextAsync } from "@/lib/pdf-text";
 import { assertDocument, assertImage } from "@/lib/photos";
 import { llmConfigured } from "@/lib/store";
 import { currentTrip } from "@/lib/trip-context";
-import { addTripEmail, addTripFile, getTripDocument } from "@/lib/trip-documents";
+import { getTripDocument } from "@/lib/trip-documents";
 import { IMPORT_RAW_TEXT_MAX, readWhatsAppExportFile } from "@/lib/whatsapp-export";
 
 export const maxDuration = 300;
@@ -62,7 +61,6 @@ export async function POST(request: Request) {
       filename = extracted.filename;
     }
     const imageDataUrls: string[] = [];
-    const folderDocuments: TripFolderDocument[] = [];
     const pendingFiles: PendingFile[] = [];
     const sources: { text: string; imageDataUrl?: string; scannedPdf?: Buffer }[] = [];
     const existingIds = documentIds(form);
@@ -170,33 +168,14 @@ export async function POST(request: Request) {
     await audit(null, "selected", { traceId, attempt: "first", items: preview.items });
     // Never accept document IDs from a model. Only map indexes into this request.
     const sourceOf = (item: ImportItem) => sources.length === 1 ? 0 : item.sourceIndex;
-    const categoryAt = (i: number) => categoryForImportItems(preview.items.filter(item => sourceOf(item) === i));
-    await transaction(async () => {
-      for (const [index, file] of pendingFiles.entries()) {
-        folderDocuments.push(await addTripFile({ ...file, traceId, status: "kept", category: categoryAt(index) }));
-      }
-      if (text) {
-        folderDocuments.push(
-          await addTripEmail({
-            traceId, text,
-            filename: filename || undefined,
-            name: exporting ? filename || "WhatsApp export" : undefined,
-            status: "kept",
-            category: categoryAt(pendingFiles.length),
-          }),
-        );
-      }
-      for (const [index, doc] of folderDocuments.entries()) {
-        await audit(doc.id, "review_offered", { primaryId: doc.id, items: preview.items.filter(item => sourceOf(item) === index) });
-      }
-    });
-    // The insert response lacks duplicate information. Read it back under the same trip scope.
-    const documents = await Promise.all(folderDocuments.map(async doc => await getTripDocument(doc.id) ?? doc));
+    const documents = await previewSources(traceId, pendingFiles, text, preview.whatsapp ? "WhatsApp export" : filename);
+    await audit(null, "review_offered", { traceId, items: preview.items });
     return json({
       ...preview,
+      incomplete: !check.ok || documents.some((_, i) => !preview.items.some(item => sourceOf(item) === i)),
       items: preview.items.map(item => {
         const index = sourceOf(item);
-        return { ...item, sourceDocumentId: index == null ? null : documents[index]?.id ?? null };
+        return { ...item, attachmentDocumentId: null, sourceDocumentId: index == null ? null : documents[index]?.id ?? null };
       }),
       documents,
     });

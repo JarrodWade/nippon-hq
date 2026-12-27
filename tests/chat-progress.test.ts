@@ -55,7 +55,7 @@ it("reports only verified tool stages across reconnects and stores one final rep
       return { ...result, text: "Done" };
     });
   const form = new FormData();
-  form.set("text", "Add an idea");
+  form.set("text", "Add Private title to Sapporo");
   form.set("requestId", requestId);
   const send = () => POST(new Request("http://local/api/messages", {
     method: "POST", headers: { ...readHeaders(cookie), "sec-fetch-site": "same-origin" }, body: form,

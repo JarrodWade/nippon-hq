@@ -201,7 +201,7 @@ export function TripView() {
       ) : (
         <>
           <div className="flex items-center gap-2">
-            <h1 className="flex flex-1 items-center gap-1.5 text-2xl font-extrabold tracking-tight"><DarumaIcon size={34} />Journey</h1>
+            <h1 tabIndex={-1} className="flex flex-1 items-center gap-1.5 text-2xl font-extrabold tracking-tight"><DarumaIcon size={34} />Journey</h1>
             <button className="flex min-h-11 items-center -space-x-1" aria-label="Trip members" onClick={() => setNamePickerOpen(true)}>
               {members.slice(0,3).map(m => <MemberAvatar key={m.id} id={m.id} name={m.name} photoUrl={m.photoUrl} size={26} />)}
               {members.length > 3 && <span className="text-xs">+{members.length-3}</span>}

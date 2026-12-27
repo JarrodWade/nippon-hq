@@ -1,6 +1,8 @@
-export const ALLOWED_PROFILE_IDS = ["m-jarrod", "m-joel", "m-robby", "m-sam"] as const;
+const LEGACY_PROFILE_IDS = ["m-jarrod", "m-joel", "m-robby", "m-sam"] as const;
+export const OPTIONAL_PROFILE = "m-fifth";
+export const ALLOWED_PROFILE_IDS = [...LEGACY_PROFILE_IDS, OPTIONAL_PROFILE] as const;
 type ProfileId = (typeof ALLOWED_PROFILE_IDS)[number];
-type ProfileEmails = Record<ProfileId, string>;
+type ProfileEmails = Record<(typeof LEGACY_PROFILE_IDS)[number], string> & { [OPTIONAL_PROFILE]?: string };
 
 export function normalizeAllowlistEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -10,22 +12,24 @@ export function normalizeAllowlistEmail(email: string): string {
 // from four CSV fields without shifting anyone into an empty profile slot.
 export function parseProfileEmails(raw: string | undefined): ProfileEmails | null {
   if (!raw?.trim()) return null;
+  let ids: readonly ProfileId[] = LEGACY_PROFILE_IDS;
   let values: unknown[];
   if (raw.trimStart().startsWith("{")) {
     try {
       const parsed = JSON.parse(raw);
-      if (Object.keys(parsed).length !== ALLOWED_PROFILE_IDS.length) return null;
-      values = ALLOWED_PROFILE_IDS.map(id => parsed[id]);
+      if (Object.hasOwn(parsed, OPTIONAL_PROFILE)) ids = ALLOWED_PROFILE_IDS;
+      if (Object.keys(parsed).length !== ids.length) return null;
+      values = ids.map(id => parsed[id]);
     } catch {
       return null;
     }
   } else {
     values = raw.split(",");
   }
-  if (values.length !== ALLOWED_PROFILE_IDS.length) return null;
+  if (values.length !== ids.length) return null;
   const result = {} as ProfileEmails;
   const seen = new Set<string>();
-  for (const [index, id] of ALLOWED_PROFILE_IDS.entries()) {
+  for (const [index, id] of ids.entries()) {
     const value = values[index];
     if (typeof value !== "string") return null;
     const email = normalizeAllowlistEmail(value);

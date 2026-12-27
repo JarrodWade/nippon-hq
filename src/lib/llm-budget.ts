@@ -1,4 +1,4 @@
-import { transaction } from "./db";
+import { sql, transaction } from "./db";
 
 const SESSION_HOURLY_CAP = 30;
 const USER_DAILY_CAP = 80;
@@ -85,4 +85,13 @@ export async function reserveGoogleSuggestCall(userId?: string | null): Promise<
     await q("insert into llm_usage (session_hash, user_id) values ($1, $2)", [GOOGLE_SUGGEST_ROWS, userId ?? null]);
     return true;
   });
+}
+
+/** Per-person reservations across assistant and import activity. */
+export async function personalLlmUsage(userId: string) {
+  const [row] = await sql<{ used: number }>(
+    "select count(*)::int as used from llm_usage where user_id = $1 and session_hash not in ($2, $3) and used_at > $4",
+    [userId, GOOGLE_ROWS, GOOGLE_SUGGEST_ROWS, ago(24)],
+  );
+  return { used: row.used, limit: USER_DAILY_CAP };
 }

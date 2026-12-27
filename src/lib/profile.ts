@@ -6,7 +6,7 @@ import { isPin, pinMatches } from "./pins";
 import { assertImage } from "./photos";
 import { isTemperatureUnit, parseTemperatureUnit, type TemperatureUnit } from "./temperature";
 import { findUserByName } from "./users";
-import { profileIdForAllowlistedEmail } from "./allowlist";
+import { OPTIONAL_PROFILE, profileIdForAllowlistedEmail } from "./allowlist";
 
 const EMAIL_CAP = 8;
 const VERIFY_MS = 24 * 60 * 60 * 1000;
@@ -75,11 +75,14 @@ type ProfileRow = {
   temperature_unit: string | null;
 };
 
-export async function getProfileBySub(sub: string): Promise<Profile | null> {
+export async function getProfileBySub(sub: string, verifiedEmail?: string): Promise<Profile | null> {
   const rows = await sql<ProfileRow>(
     `select ${PROFILE_SELECT} from users where auth_sub = $1 or grok_sub = $1`,
     [sub],
   );
+  if (rows.length > 1 || (rows[0] && verifiedEmail && profileIdForAllowlistedEmail(verifiedEmail) !== rows[0].id)) {
+    throw Object.assign(new Error("Closed"), { status: 403 });
+  }
   return rows[0] ? asProfile(rows[0]) : null;
 }
 
@@ -105,13 +108,30 @@ function cleanName(name: string): string {
   return trimmed;
 }
 
+export async function canSetUpFifthProfile(email: string): Promise<boolean> {
+  return profileIdForAllowlistedEmail(email) === OPTIONAL_PROFILE && !(await getProfile(OPTIONAL_PROFILE));
+}
+
 export async function createProfileForSub(input: {
   sub: string;
   grokEmail: string;
   name: string;
 }): Promise<Profile> {
-  void input;
-  throw Object.assign(new Error("This app does not take new accounts"), { status: 403 });
+  // Only the explicitly configured fifth slot can be created, once, by its
+  // verified Clerk identity. No seeded trip or existing identity is inherited.
+  if (!input.sub || !(await canSetUpFifthProfile(input.grokEmail)) || await getProfileBySub(input.sub)) {
+    throw Object.assign(new Error("This app does not take new accounts"), { status: 403 });
+  }
+  const name = cleanName(input.name);
+  const [created] = await sql<ProfileRow>(
+    `insert into users (id, name, auth_sub, auth_email, grok_sub, grok_email, profile_ready_at)
+       select $1, $2, $3, $4, $3, $4, now()
+       where not exists (select 1 from users where lower(name) = lower($2))
+       on conflict do nothing returning ${PROFILE_SELECT}`,
+    [OPTIONAL_PROFILE, name, input.sub, input.grokEmail],
+  );
+  if (!created) throw Object.assign(new Error("That name or profile is already in use"), { status: 409 });
+  return asProfile(created);
 }
 
 export async function bindProfileToSub(input: {

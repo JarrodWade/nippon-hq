@@ -1,4 +1,4 @@
-import { sql } from "./db";
+import { sql, transaction } from "./db";
 import { newId, newToken } from "./ids";
 import { sha256 } from "./auth";
 import { addTripMember, getTripMembership } from "./trips";
@@ -24,10 +24,14 @@ export async function createInvite(tripId: string, owner: Member): Promise<{ tok
   const token = newToken();
   const id = newId();
   const expires = new Date(Date.now() + INVITE_DAYS * 24 * 60 * 60 * 1000).toISOString();
-  await sql(
-    "insert into invites (id, trip_id, token_hash, created_by, expires_at) values ($1, $2, $3, $4, $5)",
-    [id, tripId, sha256(token), owner.id, expires],
-  );
+  await transaction(async (q) => {
+    const [trip] = await q("select id from trips where id = $1 and owner_id = $2 and deleted_at is null for update", [tripId, owner.id]);
+    if (!trip) throw badRequest("Trip unavailable");
+    await q(
+      "insert into invites (id, trip_id, token_hash, created_by, expires_at) values ($1, $2, $3, $4, $5)",
+      [id, tripId, sha256(token), owner.id, expires],
+    );
+  });
   return { token, expiresAt: expires, id };
 }
 
@@ -80,8 +84,18 @@ export async function readInvite(token: string): Promise<InviteInfo | null> {
 export async function acceptInvite(token: string, user: Member): Promise<{ tripId: string }> {
   const row = await liveInvite(token);
   if (!row) throw badRequest("This invite is no longer valid");
-  await addTripMember(row.trip_id, user.id, "member");
-  return { tripId: row.trip_id };
+  return transaction(async (q) => {
+    await q("select id from trips where id = $1 for update", [row.trip_id]);
+    const [valid] = await q(
+      `select i.id from invites i join trips t on t.id = i.trip_id
+       where i.id = $1 and i.trip_id = $2 and t.deleted_at is null
+         and i.revoked_at is null and i.expires_at > clock_timestamp() for update of i`,
+      [row.id, row.trip_id],
+    );
+    if (!valid) throw badRequest("This invite is no longer valid");
+    await addTripMember(row.trip_id, user.id, "member");
+    return { tripId: row.trip_id };
+  });
 }
 
 async function pinResetAllowed(tripId: string, ownerId: string, userId: string): Promise<boolean> {

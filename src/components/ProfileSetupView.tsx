@@ -12,6 +12,7 @@ type Profile = { id: string; name: string; ready: boolean };
 export function ProfileSetupView({ nextPath = "/" }: { nextPath?: string }) {
   const [grokName, setGrokName] = useState("");
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [canCreate, setCanCreate] = useState(false);
   const [unbound, setUnbound] = useState<Unbound[]>([]);
   const [name, setName] = useState("");
   const [pin, setPin] = useState("");
@@ -23,11 +24,13 @@ export function ProfileSetupView({ nextPath = "/" }: { nextPath?: string }) {
     const data = await apiJson<{
       grokName: string;
       profile: Profile | null;
+      canCreate: boolean;
       unbound: Unbound[];
     }>("/api/profile");
     setGrokName(data.grokName);
     setProfile(data.profile);
     setUnbound(data.unbound);
+    setCanCreate(data.canCreate);
     setName(data.profile?.name || data.grokName || "");
   };
 
@@ -59,7 +62,7 @@ export function ProfileSetupView({ nextPath = "/" }: { nextPath?: string }) {
     setBusy(true);
     setError(null);
     try {
-      await apiJson("/api/profile", { method: "POST", body: JSON.stringify({ action: "finish", name }) });
+      await apiJson("/api/profile", { method: "POST", body: JSON.stringify({ action: canCreate ? "create" : "finish", name }) });
       window.location.assign(safeNextPath(nextPath));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save that profile.");
@@ -125,7 +128,7 @@ export function ProfileSetupView({ nextPath = "/" }: { nextPath?: string }) {
         </form>
       ) : null}
 
-      {!profile && unbound.length === 0 ? (
+      {!profile && !canCreate && unbound.length === 0 ? (
         <div className="space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
           <h2 className="text-base font-bold">No profile to claim</h2>
           <p className="text-sm text-[var(--ink-muted)]">
@@ -134,9 +137,9 @@ export function ProfileSetupView({ nextPath = "/" }: { nextPath?: string }) {
         </div>
       ) : null}
 
-      {profile && !profile.ready ? (
+      {canCreate || (profile && !profile.ready) ? (
         <form onSubmit={(e) => void finish(e)} className="space-y-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
-          <h2 className="text-base font-bold">Preferred name and photo</h2>
+          <h2 className="text-base font-bold">{canCreate ? "Choose your name" : "Preferred name and photo"}</h2>
           <p className="text-sm text-[var(--ink-muted)]">Trip members see this name and picture. A photo is optional.</p>
           <input
             value={name}
@@ -144,7 +147,7 @@ export function ProfileSetupView({ nextPath = "/" }: { nextPath?: string }) {
             placeholder="Preferred name"
             className="min-h-[48px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base"
           />
-          <label className="relative flex min-h-[48px] w-full cursor-pointer items-center justify-center rounded-xl border border-[var(--border)] text-sm font-bold">
+          {!canCreate && <label className="relative flex min-h-[48px] w-full cursor-pointer items-center justify-center rounded-xl border border-[var(--border)] text-sm font-bold">
             Upload a profile picture
             <input
               type="file"
@@ -155,7 +158,7 @@ export function ProfileSetupView({ nextPath = "/" }: { nextPath?: string }) {
                 e.target.value = "";
               }}
             />
-          </label>
+          </label>}
           <button type="submit" disabled={busy || !name.trim()} className="min-h-[48px] w-full rounded-xl bg-[var(--tokyo)] font-bold text-white disabled:opacity-60">
             {busy ? "Saving..." : "Open trips"}
           </button>

@@ -17,6 +17,6 @@ export async function setupRedirectIfNeeded(nextPath = "/"): Promise<void> {
   const access = await readPageAccess();
   if (access.status === "signed-out") redirect(`/unlock?next=${encodeURIComponent(next)}`);
   if (access.status === "closed") redirect("/closed");
-  const profile = await getProfileBySub(access.person.sub);
+  const profile = await getProfileBySub(access.person.sub, access.person.email);
   if (profile?.ready) redirect(next);
 }

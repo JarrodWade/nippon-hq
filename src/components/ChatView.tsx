@@ -9,6 +9,7 @@ import type { ChatAction, ChatMessage, Expense } from "@/lib/contract";
 import { useJourneyClock } from "./useJourneyClock";
 import type { TripCardSummary } from "@/lib/trips";
 import { apiJson } from "./api";
+import { SharedNotes } from "./SharedNotes";
 import { ChatComposer } from "./ChatComposer";
 import { ChatMarkdown } from "./ChatMarkdown";
 import {
@@ -40,7 +41,7 @@ function BotAvatar({ size = 20, className = "" }: { size?: number; className?: s
   );
 }
 
-const CHAT_POLL_MS = 4000;
+const CHAT_POLL_MS = 15000;
 const CHAT_PENDING_POLL_MS = 1000;
 const LOCAL_MESSAGE_PREFIX = "local-";
 
@@ -158,6 +159,9 @@ export function ChatView({
   const [pastTripsOpen, setPastTripsOpen] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [clearingChat, setClearingChat] = useState(false);
+  const generation = useRef(0);
+  const loadingRef = useRef(false);
+  const waitLoop = useRef(false);
   const lastIdRef = useRef<string | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
   const switcherRef = useRef<HTMLDivElement | null>(null);
@@ -321,11 +325,15 @@ export function ChatView({
   );
 
   const loadMessages = useCallback(async (incremental: boolean) => {
+    if (incremental && (loadingRef.current || waitLoop.current)) return;
+    loadingRef.current = true;
+    const sequence = ++generation.current;
     const pollStartedAt = Date.now();
     try {
       const after = incremental && lastIdRef.current ? `?after=${encodeURIComponent(lastIdRef.current)}` : "";
       const res = await apiJson<ChatApiResult>(`/api/messages${after}`);
-      applyMessages(res.messages, incremental, res.pending, res.progress, pollStartedAt);
+      if (sequence !== generation.current) return;
+      applyMessages(res.messages, incremental && !res.reset, res.pending, res.progress, pollStartedAt);
       if (res.memory) setMemory(res.memory);
       if (typeof res.hasArchive === "boolean") setHasArchive(res.hasArchive);
       setError(null);
@@ -334,7 +342,10 @@ export function ChatView({
         setError(err instanceof Error ? err.message : "Could not load chat.");
       }
     } finally {
-      setLoading(false);
+      if (sequence === generation.current) {
+        loadingRef.current = false;
+        setLoading(false);
+      }
     }
   }, [applyMessages]);
 
@@ -381,16 +392,27 @@ export function ChatView({
     }
   }, [loading, messages.length, archiveMessages.length]);
 
-  const runAction = async (action: ChatAction) => {
+  const runAction = async (action: ChatAction, messageId: string) => {
     const key = `${action.kind}:${action.itemId}`;
     try {
-      if (action.kind === "undo-change") {
+      if (action.kind === "confirm-change") {
+        try {
+          await apiJson("/api/messages/confirm", {
+            method: "POST", body: JSON.stringify({ actionId: action.itemId, messageId }),
+          });
+          showToast("Trip updated");
+          setDoneActions(prev => ({ ...prev, [key]: "Confirmed" }));
+        } finally {
+          void loadMessages(false);
+        }
+      } else if (action.kind === "undo-change") {
         const changeId = Number(action.itemId);
         if (!Number.isSafeInteger(changeId) || changeId < 1) {
           throw new Error("That change is no longer available.");
         }
-        await undoChange(changeId);
+        if (!(await undoChange(changeId))) return;
         setDoneActions((prev) => ({ ...prev, [key]: "Undone" }));
+        return;
       } else if (action.kind === "restore") {
         await apiJson(`/api/ideas/${encodeURIComponent(action.itemId)}/restore`, {
           method: "POST",
@@ -460,6 +482,9 @@ export function ChatView({
     setClearingChat(true);
     try {
       await apiJson<ChatApiResult>("/api/messages", { method: "DELETE" });
+      generation.current++;
+      loadingRef.current = false;
+      setLoading(false);
       setMessages([]);
       setArchiveMessages([]);
       setArchiveVisible(false);
@@ -542,7 +567,7 @@ export function ChatView({
                 ) : null}
                 <button
                   type="button"
-                  disabled={clearingChat || !canClearChat}
+                  disabled={clearingChat || !canClearChat || awaitingReply}
                   aria-label="Clear my chat"
                   aria-expanded={clearConfirmOpen}
                   title="Clear my chat"
@@ -578,12 +603,12 @@ export function ChatView({
                 className="sheet-panel mt-2 rounded-2xl border border-[var(--danger)]/35 bg-[var(--surface)] p-3.5 shadow-lg"
               >
                 <p className="text-xs leading-relaxed text-[var(--ink)]">
-                  Clear your <strong>{currentTrip.name}</strong> chat? Only your messages are deleted — other trip members keep theirs, and your itinerary stays intact.
+                  Clear your <strong>{currentTrip.name}</strong> chat? Your messages, private chat photos and summary will be deleted. Shared notes, the trip plan and other members’ chats stay intact.
                 </p>
                 <div className="mt-3 flex items-center justify-end gap-2">
                   <button
                     type="button"
-                    disabled={clearingChat}
+                    disabled={clearingChat || awaitingReply}
                     onClick={() => setClearConfirmOpen(false)}
                     className="min-h-[38px] rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] px-3.5 text-xs font-semibold text-[var(--ink)] active:scale-95 disabled:opacity-50"
                   >
@@ -591,7 +616,7 @@ export function ChatView({
                   </button>
                   <button
                     type="button"
-                    disabled={clearingChat}
+                    disabled={clearingChat || awaitingReply}
                     onClick={() => void handleClearChat()}
                     className="min-h-[38px] rounded-xl bg-[var(--danger)] px-3.5 text-xs font-bold text-white active:scale-95 disabled:opacity-50"
                   >
@@ -752,19 +777,7 @@ export function ChatView({
           </p>
         ) : null}
 
-        {memory.length > 0 ? (
-          <section className="mb-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3">
-            <p className="text-xs font-bold text-[var(--ink)]">Trip memory</p>
-            <ul className="mt-1.5 space-y-1">
-              {memory.map((row) => (
-                <li key={row.id} className="text-sm text-[var(--ink)]">
-                  {row.fact}
-                  <span className="text-[var(--ink-muted)]"> · {row.saidBy}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
+        <SharedNotes key={tripId} memory={memory} onChange={setMemory} />
 
         {hasArchive ? (
           <div className="mb-3 flex justify-center">
@@ -890,12 +903,21 @@ export function ChatView({
                         {msg.actions.map((action) => {
                           const key = `${action.kind}:${action.itemId}`;
                           const done = doneActions[key];
+                          if (action.kind === "confirm-change") return (
+                            <div key={key} className="w-full min-w-0 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3">
+                              <p className="whitespace-pre-line break-words text-sm text-[var(--ink)]">{action.label}</p>
+                              <button type="button" disabled={Boolean(done)} onClick={() => void runAction(action, msg.id)}
+                                className="mt-2 min-h-11 rounded-xl bg-[var(--tokyo)] px-3 text-sm font-bold text-white disabled:opacity-50">
+                                {done ?? "Confirm trip change"}
+                              </button>
+                            </div>
+                          );
                           return (
                             <button
                               key={key}
                               type="button"
                               disabled={Boolean(done)}
-                              onClick={() => void runAction(action)}
+                              onClick={() => void runAction(action, msg.id)}
                               className="min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 text-xs font-bold text-[var(--ink)] disabled:opacity-50"
                             >
                               {done ?? action.label}
@@ -942,8 +964,14 @@ export function ChatView({
       >
         <ChatComposer
           placeholder={isCurrentTripPast ? "Ask about this archived trip" : "Ask or update the trip"}
-          waiting={awaitingReply}
+          key={tripId}
+          waiting={awaitingReply || clearingChat || clearConfirmOpen}
           onSendStart={(draft) => {
+            waitLoop.current = true;
+            if (!loading) {
+              generation.current++;
+              loadingRef.current = false;
+            }
             const local: ChatMessage = {
               id: `${LOCAL_MESSAGE_PREFIX}${draft.requestId}`,
               requestId: draft.requestId,
@@ -976,6 +1004,7 @@ export function ChatView({
             }
           }}
           onSent={(sent) => {
+            waitLoop.current = false;
             localSendRef.current = false;
             setMessages((prev) => prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX)));
             applyMessages(sent, true, false, null);
@@ -985,6 +1014,7 @@ export function ChatView({
             }, 60);
           }}
           onSendFailed={() => {
+            waitLoop.current = false;
             localSendRef.current = false;
             setMessages((prev) => prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX)));
             setWaiting(false);

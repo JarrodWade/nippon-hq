@@ -68,7 +68,7 @@ export function cleanWhatsAppExport(raw: string): string {
   const flush = () => {
     if (!current) return;
     if (current.sender && keepBody(current.body)) {
-      kept.push(`${current.sender}: ${current.body}`.trim());
+      kept.push(current.body.trim());
     } else if (!current.sender && keepBody(current.body) && !SYSTEM_BODY.test(current.body)) {
       // System lines have no "Name: " prefix; drop those and keep stray text.
       if (!/end-to-end encrypted|created group|changed the subject/i.test(current.body)) {

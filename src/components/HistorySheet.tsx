@@ -1,9 +1,9 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Change, ChangesResponse, RestorePreview } from "@/lib/contract";
-import { apiJson } from "./api";
+import { apiJson, ApiClientError } from "./api";
 import { formatHistoryDate, formatWhen } from "./city-theme";
 import { ModalSheet } from "./StationBadge";
 import { useTrip } from "./TripProvider";
@@ -20,6 +20,7 @@ export function HistorySheet() {
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [restoreFor, setRestoreFor] = useState<Change | null>(null);
+  const previewRequest = useRef(0);
   const [preview, setPreview] = useState<RestorePreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
@@ -82,6 +83,7 @@ export function HistorySheet() {
 
   const openRestore = async (row: Change) => {
     if (!requireMember()) return;
+    const request = ++previewRequest.current;
     setRestoreFor(row);
     setPreview(null);
     setPreviewError(null);
@@ -89,19 +91,20 @@ export function HistorySheet() {
       const data = await apiJson<{ preview: RestorePreview }>(
         `/api/changes/restore?to=${encodeURIComponent(String(row.id))}`,
       );
-      setPreview(data.preview);
+      if (request === previewRequest.current) setPreview(data.preview);
     } catch (err) {
+      if (request !== previewRequest.current) return;
       setPreviewError(err instanceof Error ? err.message : "Could not load the restore preview.");
     }
   };
 
   const confirmRestore = async () => {
-    if (!restoreFor || restoring) return;
+    if (!restoreFor || restoring || preview?.to !== restoreFor.id) return;
     setRestoring(true);
     try {
       const res = await apiJson<{ changeId: number | null }>("/api/changes/restore", {
         method: "POST",
-        body: JSON.stringify({ to: restoreFor.id }),
+        body: JSON.stringify({ to: preview.to, revision: preview.revision }),
       });
       setRestoreFor(null);
       setPreview(null);
@@ -109,6 +112,7 @@ export function HistorySheet() {
       await load();
       toastUndo("Restored to that point", res.changeId);
     } catch (err) {
+      if (err instanceof ApiClientError && err.status === 409) await openRestore(restoreFor);
       showToast(err instanceof Error ? err.message : "Could not restore.", { tone: "error" });
     } finally {
       setRestoring(false);
@@ -283,7 +287,7 @@ export function HistorySheet() {
               </button>
               <button
                 type="button"
-                disabled={restoring || preview.changeCount === 0}
+                disabled={restoring || preview.changeCount === 0 || preview.to !== restoreFor?.id}
                 onClick={() => void confirmRestore()}
                 className="min-h-[48px] flex-1 rounded-xl bg-[var(--tokyo)] text-sm font-semibold text-white disabled:opacity-50"
               >

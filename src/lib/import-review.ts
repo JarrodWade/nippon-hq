@@ -4,6 +4,24 @@ import { parseFlightPlace, parseFlightWhen } from "./flight-display";
 import { knownEndpoint } from "./journey";
 import { directions } from "./journey-places";
 import { isClockTime, stationCityName } from "./train-display";
+import { IMPORT_FILE_MAX } from "./import-itinerary";
+
+// A forwarded booking can contain eight files plus the envelope carrying
+// the actual suggestions. Never display just its attachments without it.
+export function reviewBatch(waiting: TripFolderDocument[]) {
+  const batch: TripFolderDocument[] = [];
+  const seen = new Set<string>();
+  for (const doc of waiting) {
+    if (seen.has(doc.id)) continue;
+    const unit = doc.sourceInboundId ? waiting.filter(d => d.sourceInboundId === doc.sourceInboundId) : [doc];
+    if (batch.length && batch.length + unit.length > IMPORT_FILE_MAX) break;
+    for (const row of unit) {
+      batch.push(row);
+      seen.add(row.id);
+    }
+  }
+  return batch;
+}
 
 export type ReviewEntry = { key: string; docId: string; item: ImportItem };
 

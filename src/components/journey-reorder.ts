@@ -5,10 +5,14 @@ export type Order = { id: string; patch: NonNullable<ReturnType<typeof placement
 
 // Mirror orderSlot: only the moving idea changes anchor, peers get 1-based ranks.
 export function applyOrder(data: Bootstrap, { id, patch }: Order): Bootstrap {
+  // A collaborative refresh may arrive before PATCH settles. Never bring a
+  // newly unscheduled item back from the backlog or move its former peers.
+  const moving = data.ideas.find(idea => idea.id === id);
+  if (!moving || moving.startTime || moving.scheduledDate !== patch.scheduledDate) return data;
   const ranks = new Map(patch.slotOrder.map((key, i) => [key, i + 1]));
   const ideas = data.ideas.map(idea => {
     const sortOrder = ranks.get(idea.id);
-    if (!sortOrder || idea.startTime || (idea.scheduledDate && idea.scheduledDate !== patch.scheduledDate)) return idea;
+    if (!sortOrder || idea.startTime || idea.scheduledDate !== patch.scheduledDate) return idea;
     return idea.id === id
       ? { ...idea, sortOrder, scheduledDate: patch.scheduledDate, afterKey: patch.afterKey }
       : { ...idea, sortOrder };

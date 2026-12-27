@@ -1,6 +1,6 @@
 import { logOnly } from "./changes";
 import type { ChatAction, ChatMessage, Member } from "./contract";
-import { sql } from "./db";
+import { sql, transaction } from "./db";
 import { newId } from "./ids";
 import { memberHasNotesToken } from "./notes-tokens";
 import { currentTripId, currentUser } from "./trip-context";
@@ -42,7 +42,7 @@ export async function addMember(name: string): Promise<Member> {
 const IMAGE_CAP = 1000;
 const APP_IMAGE_CAP = 4000;
 
-export async function saveImage(mime: string, bytes: Buffer, filename?: string | null): Promise<string> {
+export async function saveImage(mime: string, bytes: Buffer, filename?: string | null, scope: "trip" | "private-chat" = "trip"): Promise<string> {
   const tripId = currentTripId();
   const rows = await sql<{ n: string }>("select count(*)::text as n from images where trip_id = $1", [tripId]);
   if (Number(rows[0]?.n ?? 0) >= IMAGE_CAP) {
@@ -54,12 +54,14 @@ export async function saveImage(mime: string, bytes: Buffer, filename?: string |
   }
   const id = newId();
   const name = filename?.trim() ? filename.trim().slice(0, 160) : null;
-  await sql("insert into images (id, trip_id, mime, bytes, filename) values ($1, $2, $3, $4, $5)", [
+  await sql("insert into images (id, trip_id, mime, bytes, filename, private_chat, private_owner_id) values ($1, $2, $3, $4, $5, $6, $7)", [
     id,
     tripId,
     mime,
     bytes,
     name,
+    scope === "private-chat",
+    scope === "private-chat" ? currentUser().id : null,
   ]);
   return id;
 }
@@ -120,14 +122,14 @@ function mapMessage(row: MessageRow): ChatMessage {
     text: row.text,
     imageUrl: row.image_id ? `/api/images/${row.image_id}` : null,
     expenseId: failed ? row.tool_results.find((r) => r.expenseId)?.expenseId ?? null : row.expense_id,
-    actions: failed ? row.tool_results.flatMap((r) => r.actions) : actions ?? [],
+    actions: failed ? row.tool_results.flatMap((r) => r.actions) : (actions ?? []).map(({ kind, label, itemId }) => ({ kind, label, itemId })),
     isDemo: row.is_demo,
     createdAt: new Date(row.created_at).toISOString(),
   };
 }
 
 export async function listMessages(after?: string | null): Promise<ChatMessage[]> {
-  await ensureWelcome();
+  if (!after) await ensureWelcome();
   const tripId = currentTripId();
   const userId = currentUser().id;
   const rows = after
@@ -167,11 +169,22 @@ export async function hasArchiveMessages(): Promise<boolean> {
 
 /** Delete only the current user's private messages for the active trip. */
 export async function clearPrivateChat(): Promise<number> {
-  const rows = await sql<{ id: string }>(
-    "delete from chat_messages where trip_id = $1 and thread_user_id = $2 returning id",
-    [currentTripId(), currentUser().id],
-  );
-  return rows.length;
+  return transaction(async (q) => {
+    const scope = [currentTripId(), currentUser().id];
+    const rows = await q<{ image_id: string | null }>(
+      "delete from chat_messages where trip_id = $1 and thread_user_id = $2 returning image_id", scope,
+    );
+    await q("delete from chat_summaries where trip_id = $1 and user_id = $2", scope);
+    const images = rows.flatMap(row => row.image_id ? [row.image_id] : []);
+    if (images.length) {
+      await q(
+        `delete from images i where trip_id = $1 and private_owner_id = $2 and private_chat
+         and id = any($3::text[]) and not exists (select 1 from chat_messages where image_id = i.id)`,
+        [...scope, images],
+      );
+    }
+    return rows.length;
+  });
 }
 
 export async function latestMessage(): Promise<ChatMessage | null> {
@@ -188,32 +201,11 @@ export async function latestMessage(): Promise<ChatMessage | null> {
 
 /** Chat photos stay with the person who sent them, unless the file is on the trip or in the old group chat. */
 export async function imageVisibleTo(imageId: string, tripId: string, userId: string): Promise<boolean> {
-  const attached = await sql<{ n: string }>(
-    `select (
-        (select count(*) from stays s
-          where s.trip_id = $2 and (s.confirmation_image_id = $1
-            or exists (select 1 from jsonb_array_elements(s.documents) d where d->>'id' = $1)))
-        + (select count(*) from ideas i
-          where i.trip_id = $2 and (i.confirmation_image_id = $1
-            or exists (select 1 from jsonb_array_elements(i.documents) d where d->>'id' = $1)))
-        + (select count(*) from flights f
-          where f.trip_id = $2
-            and exists (select 1 from jsonb_array_elements(f.documents) d where d->>'id' = $1))
-        + (select count(*) from trains t
-          where t.trip_id = $2
-            and exists (select 1 from jsonb_array_elements(t.documents) d where d->>'id' = $1))
-        + (select count(*) from trip_documents d
-          where d.trip_id = $2 and d.image_id = $1 and d.deleted_at is null)
-      )::text as n`,
-    [imageId, tripId],
+  const allowed = await sql(
+    `select 1 from images where id = $1 and trip_id = $2 and (not private_chat or private_owner_id = $3)`,
+    [imageId, tripId, userId],
   );
-  if (Number(attached[0]?.n ?? 0) > 0) return true;
-  const chat = await sql<{ thread_user_id: string | null }>(
-    "select thread_user_id from chat_messages where image_id = $1 and trip_id = $2",
-    [imageId, tripId],
-  );
-  if (chat.length === 0) return true;
-  return chat.some((row) => row.thread_user_id === null || row.thread_user_id === userId);
+  return allowed.length > 0;
 }
 
 export async function failChatTurn(requestId?: string) {

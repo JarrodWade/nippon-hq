@@ -676,7 +676,39 @@ export function looksLikeTrainTicket(text: string): boolean {
   return false;
 }
 
+// Repeated reservation headers form strong boundaries. Never let the first
+// ticket supply dates or seat numbers to a later, different train.
+function railSections(text: string): string[] {
+  for (const marker of [
+    /(?=^[ \t-]*(?:(?:reservation|booking)\s*(?:number|no\.?)|予約番号|受付番号)\s*[:：#])/gim,
+    /(?=^[ \t-]*(?:departure date|乗車日|出発日)\s*[:：])/gim,
+    /(?=^[ \t-]*(?:outbound|return|往路|復路)\s*[:：])/gim,
+  ]) {
+    const starts = Array.from(text.matchAll(marker), hit => hit.index);
+    if (starts.length > 1) return starts.map((start, i) => text.slice(start, starts[i + 1]));
+  }
+  return [text];
+}
+
+export function railLegCount(text: string): number {
+  if (!looksLikeTrainTicket(text)) return 0;
+  const services = new Set(text.split(/\r?\n/).filter(line =>
+    /\d{1,2}[:：]\d{2}.+(?:→|->|⇒|＞).+\d{1,2}[:：]\d{2}/.test(line),
+  ).map(line => line.trim().toLowerCase()));
+  return Math.max(services.size, railSections(text).length);
+}
+
+export function parseTrainTickets(text: string, dates?: ImportDateContext): ImportItem[] {
+  if (!looksLikeTrainTicket(text)) return [];
+  const sections = railSections(text);
+  return sections.flatMap(section => {
+    const item = parseTrainTicket(section, dates);
+    return item ? [item] : [];
+  });
+}
+
 export function parseTrainTicket(text: string, dates?: ImportDateContext): ImportItem | null {
+  if (railLegCount(text) > 1) return null;
   if (!text.trim() || !looksLikeTrainTicket(text)) return null;
   const cleaned = stripForwardedEmailHeaders(text);
   if (!cleaned) return null;

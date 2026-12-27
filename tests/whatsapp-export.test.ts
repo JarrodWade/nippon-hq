@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { previewImport } from "../src/lib/import-plan";
 import { cleanWhatsAppExport, looksLikeWhatsAppExport } from "../src/lib/whatsapp-export";
+
+afterEach(() => vi.unstubAllEnvs());
 
 const androidExport = [
   "12/23/26, 1:04 AM - Messages and calls are end-to-end encrypted. No one outside of this chat, not even WhatsApp, can read or listen to them.",
@@ -15,10 +17,11 @@ const androidExport = [
 describe("WhatsApp export cleaning", () => {
   it("keeps trip lines and drops encryption, media, and group notices", () => {
     const cleaned = cleanWhatsAppExport(androidExport);
-    expect(cleaned).toContain("Jarrod: Hotel: Park Hyatt Tokyo");
+    expect(cleaned).toContain("Hotel: Park Hyatt Tokyo");
+    expect(cleaned).not.toMatch(/Jarrod|Joel|Sam|12\/23\/26/);
     expect(cleaned).toContain("2027-05-12 to 2027-05-15");
-    expect(cleaned).toContain("Joel: NH 61 HND CTS");
-    expect(cleaned).toContain("Sam: TeamLab Planets in Tokyo");
+    expect(cleaned).toContain("NH 61 HND CTS");
+    expect(cleaned).toContain("TeamLab Planets in Tokyo");
     expect(cleaned).not.toMatch(/end-to-end encrypted|created group|Media omitted/i);
     expect(looksLikeWhatsAppExport("Departure\nTPE\n2026-03-06 14:40 PM\nArrival\nKIX\n2026-03-06 17:55 PM")).toBe(false);
   });
@@ -44,4 +47,14 @@ describe("import preview from a WhatsApp export", () => {
       else process.env.XAI_API_KEY = previous;
     }
   });
+});
+
+it("does not turn unrecognized WhatsApp conversation into a shared backlog note", async () => {
+  vi.stubEnv("XAI_API_KEY", "");
+  const preview = await previewImport({
+    text: "12/23/26, 1:06 AM - PrivateSender: private-synthetic-message",
+    sessionHash: "test",
+  });
+  expect(preview.whatsapp).toBe(true);
+  expect(preview.items).toEqual([]);
 });
