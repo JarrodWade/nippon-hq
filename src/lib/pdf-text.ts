@@ -72,7 +72,7 @@ function tidyPdfText(text: string): string {
 
 /**
  * Full async PDF text extractor powered by pdfjs-dist with Adobe-Japan1/CID CMaps.
- * Handles Japanese railway tickets (Haruka Express, JR-West, Smart EX), compressed
+ * Handles Japanese railway tickets (JR, airport expresses, Smart EX), compressed
  * object streams (/ObjStm), Type0 CID fonts, and multi-page booking confirmations.
  * Falls back to ToUnicode CID decoding, then the sync scanner, and never returns
  * binary stream garbage as document text.
@@ -292,7 +292,7 @@ function collectPdfStreams(bytes: Buffer): string[] {
 
 /**
  * Decode Type0 / Identity-H text with embedded ToUnicode CMaps.
- * Used when pdfjs cannot read a ticket PDF, including UniDoc Haruka e-tickets.
+ * Used when pdfjs cannot read a Type0 / ToUnicode ticket PDF.
  */
 export function extractCidPdfText(bytes: Buffer): string {
   if (bytes.length < 5 || bytes.toString("ascii", 0, 5) !== "%PDF-") return "";

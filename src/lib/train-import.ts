@@ -88,7 +88,10 @@ const STATIONS = [
   "Kansai Airport",
   "KIX",
   "Narita Airport",
+  "NRT",
   "Haneda Airport",
+  "HND",
+  "CTS",
   "Kagoshima-Chuo",
   "Shin-Yamaguchi",
   "Shin-Shirakawa",
@@ -333,6 +336,15 @@ function canonicalStation(value: string): string {
     cleaned.toUpperCase() === "KIX"
   ) {
     return "Kansai Airport";
+  }
+  if (cleaned.toUpperCase() === "NRT" || cleaned.toLowerCase() === "narita airport") {
+    return "Narita Airport";
+  }
+  if (cleaned.toUpperCase() === "HND" || cleaned.toLowerCase() === "haneda airport") {
+    return "Haneda Airport";
+  }
+  if (cleaned.toUpperCase() === "CTS" || cleaned.toLowerCase() === "new chitose airport") {
+    return "New Chitose Airport";
   }
   const exact = STATIONS.find((name) => cleanStationName(name).toLowerCase() === cleaned.toLowerCase());
   return exact ? cleanStationName(exact) : cleaned;
@@ -715,14 +727,13 @@ export function looksLikeTrainTicket(text: string): boolean {
     const named = trainNameAndNumber(cleaned);
     if (named.trainName && named.trainNumber) return true;
     if (RAIL_BOOKING_OPERATOR.test(text)) return true;
-    // Airport express rail tickets mention Haruka / KIX without an airline flight.
     // "E-Ticket" alone is not enough to treat the file as a flight.
-    if (
-      hasExplicitRailSignal(text) &&
-      !EXPLICIT_AIRLINE_FLIGHT.test(cleaned) &&
-      findAirportCodes(cleaned).length < 2
-    ) {
-      return true;
+    // Rail tickets often use that wording, including airport expresses.
+    if (!EXPLICIT_AIRLINE_FLIGHT.test(cleaned) && findAirportCodes(cleaned).length < 2) {
+      if (hasExplicitRailSignal(text)) return true;
+      const named = trainNameAndNumber(cleaned);
+      const route = parseRouteLeg(cleaned);
+      if (route && (named.trainName || TRANSIT_CUE_RE.test(cleaned))) return true;
     }
     return false;
   }
