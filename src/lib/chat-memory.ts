@@ -123,18 +123,23 @@ async function summarizeOlderTurns(previous: string, lines: string[], sessionHas
 }
 
 /** Fold turns that fell out of the recent window into this person's private summary. */
-export async function compactPrivateChat(
-  messages: { id: string; role: "user" | "assistant"; text: string }[],
-  sessionHash: string,
-): Promise<void> {
-  if (messages.length <= CHAT_COMPACT_AFTER) return;
-  const older = messages.slice(0, -CHAT_RECENT_WINDOW);
-  if (older.length === 0) return;
+export async function compactPrivateChat(sessionHash: string): Promise<void> {
   const tripId = currentTripId();
   const userId = currentUser().id;
   const { summary: previous, through } = await privateContext();
-  const start = through ? older.findIndex((message) => message.id === through) + 1 : 0;
-  const fresh = older.slice(Math.max(0, start));
+  // Read the oldest unsummarized batch, never the newest slice. After a long
+  // interruption, the next compaction must advance without skipping a gap.
+  const messages = await sql<{ id: string; role: "user" | "assistant"; text: string }>(
+    `select m.id, m.role, m.text from chat_messages m
+     left join chat_messages cursor_row on cursor_row.id = $3
+       and cursor_row.trip_id = m.trip_id and cursor_row.thread_user_id = m.thread_user_id
+     where m.trip_id = $1 and m.thread_user_id = $2
+       and (cursor_row.id is null or (m.created_at, m.id) > (cursor_row.created_at, cursor_row.id))
+     order by m.created_at, m.id limit $4`,
+    [tripId, userId, through, CHAT_COMPACT_AFTER + CHAT_RECENT_WINDOW],
+  );
+  if (!through && messages.length <= CHAT_COMPACT_AFTER) return;
+  const fresh = messages.slice(0, -CHAT_RECENT_WINDOW);
   if (fresh.length < CHAT_COMPACT_AFTER - CHAT_RECENT_WINDOW) return;
   const lines = fresh.map((message) => `${message.role === "user" ? "Person" : "Assistant"}: ${message.text || "(photo)"}`);
   const summary = await summarizeOlderTurns(previous, lines, sessionHash);

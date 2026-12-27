@@ -50,14 +50,14 @@ async function cityWeather(
   };
 }
 
-/** Weather for every stop that has coordinates, in trip order. A city that fails comes back empty. */
-export async function getTripWeather(fetchImpl: Fetch = fetch): Promise<WeatherResponse> {
+/** Weather for the requested stop or every stop with coordinates, in trip order. A city that fails comes back empty. */
+export async function getTripWeather(fetchImpl: Fetch = fetch, cityId?: string): Promise<WeatherResponse> {
   const [cities, trip] = await Promise.all([listCities(), getTrip()]);
   const fallbackMonth = trip.month;
   return {
     cities: await Promise.all(
       cities.flatMap((city) =>
-        city.latitude === null || city.longitude === null
+        (cityId !== undefined && city.id !== cityId) || city.latitude === null || city.longitude === null
           ? []
           : [cityWeather(city, { latitude: city.latitude, longitude: city.longitude }, fallbackMonth, fetchImpl)],
       ),

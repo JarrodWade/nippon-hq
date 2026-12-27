@@ -102,6 +102,16 @@ afterEach(() => {
 });
 
 describe("trip weather", () => {
+  it("requests only the selected stop for a city-specific chat question", async () => {
+    const { value } = await createCity({ name: "Target", latitude: 35.03, longitude: 135.01, timeZone: "Asia/Tokyo" }, joel);
+    await createCity({ name: "Other", latitude: 34.04, longitude: 136.02, timeZone: "Asia/Tokyo" }, joel);
+    const fetcher = weatherFetch();
+    const data = await getTripWeather(fetcher, value.id);
+    expect(data.cities.map(city => city.cityId)).toEqual([value.id]);
+    expect(fetcher).toHaveBeenCalled();
+    for (const [url] of fetcher.mock.calls) expect(String(url)).toContain("latitude=35.03");
+  });
+
   it("keeps other cities when one forecast fails", async () => {
     await createCity({ name: "Weather A", latitude: 35.01, longitude: 135.01, timeZone: "Asia/Tokyo" }, joel);
     await createCity({ name: "Weather B", latitude: 34.02, longitude: 136.02, timeZone: "Asia/Tokyo" }, joel);
