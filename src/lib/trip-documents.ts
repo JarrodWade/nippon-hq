@@ -306,6 +306,7 @@ export async function updateTripDocument(
 
 /**
  * Atomic lease claim for per-document extraction.
+ * Even a forced retry needs a waiting document. Explicit re-reads requeue it first.
  * Prevents duplicate concurrent extraction while allowing stale 'reading' rows (>90s) to recover.
  */
 export async function claimDocumentForExtraction(
@@ -314,7 +315,7 @@ export async function claimDocumentForExtraction(
 ): Promise<TripFolderDocument | null> {
   const tripId = currentTripId();
   const predicate = options.force
-    ? `(extraction_status in ('idle', 'queued', 'failed', 'ready', 'needs_attention', 'applied', 'skipped')
+    ? `(extraction_status in ('idle', 'queued', 'failed', 'ready', 'needs_attention')
         or (extraction_status = 'reading' and (extraction_started_at is null or extraction_started_at < now() - interval '${EXTRACTION_STALE_SECONDS} seconds')))`
     : `(extraction_status in ('idle', 'queued', 'failed')
         or (extraction_status = 'reading' and (extraction_started_at is null or extraction_started_at < now() - interval '${EXTRACTION_STALE_SECONDS} seconds')))`;
@@ -327,6 +328,7 @@ export async function claimDocumentForExtraction(
          extraction_error = null
      where id = $1
        and trip_id = $2
+       and status = 'waiting'
        and deleted_at is null
        and ${predicate}
      returning ${DOCUMENT_RETURNING}`,

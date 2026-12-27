@@ -1,13 +1,8 @@
 import type { City, ImportItem, Trip } from "./contract";
-import { addDays, daysBetween, isCalendarDate } from "./dates";
-import { planImportStops, rangeCrossesAnotherCity, type PlannedImportStop } from "./import-legs";
+import { addDays, daysBetween } from "./dates";
+import { bookingDates, planImportStops, rangeCrossesAnotherCity, type PlannedImportStop } from "./import-legs";
 
-export { planImportStops, rangeCrossesAnotherCity, type PlannedImportStop };
-
-export function bookingDates(item: ImportItem) {
-  return [item.checkIn, item.checkOut, item.departAt?.slice(0, 10), item.arriveAt?.slice(0, 10)]
-    .filter((date): date is string => !!date && isCalendarDate(date)).sort();
-}
+export { bookingDates, planImportStops, rangeCrossesAnotherCity, type PlannedImportStop };
 
 type Window = Pick<Trip, "startDate" | "endDate">;
 
