@@ -59,7 +59,7 @@ export function tripIdFromPath(pathname = typeof window === "undefined" ? "" : w
   return match?.[1] ? decodeURIComponent(match[1]) : null;
 }
 
-export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
+export async function apiResponse(url: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers);
   if (init?.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -79,5 +79,10 @@ export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
     redirectToUnlockIfLocked(res.status, message);
     throw new ApiClientError(message, res.status, data);
   }
+  return res;
+}
+
+export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await apiResponse(url, init);
   return (await res.json()) as T;
 }

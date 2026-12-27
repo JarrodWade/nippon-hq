@@ -3,6 +3,7 @@ import { sql, transaction } from "@/lib/db";
 import { newId } from "@/lib/ids";
 import { after } from "next/server";
 import { listTripMemory } from "@/lib/chat-memory";
+import { ChatTiming } from "@/lib/chat-timing";
 import { finishAssistantReply } from "@/lib/chat-reply";
 import { coordinatesSchema, messageTextSchema } from "@/lib/contract";
 import { resolveTimeZone } from "@/lib/dates";
@@ -66,6 +67,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const start = performance.now();
+  const timing = new ChatTiming();
   return withTrip(request, { mutate: true }, async (session) => {
     if (!session.member) return error("Pick a display name first", 400);
     const form = await request.formData();
@@ -121,21 +124,41 @@ export async function POST(request: Request) {
       here,
     };
 
-    // Tests call this handler directly, so they still wait for the stored reply.
-    if (process.env.VITEST === "true") {
-      await finishAssistantReply(turn);
+    timing.record("accept", start);
+    const stream = request.headers.get("accept") === "application/x-ndjson";
+    let notify: (() => void) | undefined;
+    // The stream only acknowledges the stored user message. Closing it wakes
+    // a fresh authorized GET. A disconnect must never cancel or replay tools.
+    const body = stream ? new ReadableStream<Uint8Array>({
+      start(controller) {
+        const ack = JSON.stringify({ messages: [user], pending: true });
+        controller.enqueue(new TextEncoder().encode(ack + "\n"));
+        notify = () => controller.close();
+      },
+      cancel() { notify = undefined; },
+    }) : null;
+    const scope = currentTrip();
+    const work = runWithTrip(scope, () => finishAssistantReply(turn, timing, () => notify?.())).catch(() => {
+      // Reads enforce the deadline if recording completion also failed.
+      console.error("Chat background work interrupted");
+    });
+    if (process.env.VITEST === "true" && !stream) {
+      await work;
       return json(await chatPayload(null, requestId));
     }
-
-    const scope = currentTrip();
-    const work = runWithTrip(scope, () => finishAssistantReply(turn)).catch(() => {
-      // Database unavailable while recording failure. Reads enforce the deadline.
-      console.error("Chat turn could not record completion");
-    });
     try {
       after(() => work);
     } catch {
       void work;
+    }
+    if (body) {
+      return new Response(body, {
+        headers: {
+          "content-type": "application/x-ndjson",
+          "cache-control": "private, no-store, no-transform",
+          "x-accel-buffering": "no",
+        },
+      });
     }
     return json({
       messages: [user],

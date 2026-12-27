@@ -49,10 +49,11 @@ import {
   tripMemoryBrief,
   CHAT_COMPACT_AFTER,
 } from "./chat-memory";
-import { getImage, listMessages, llmConfigured } from "./store";
+import { getImage, promptHistory, llmConfigured } from "./store";
 import { locateCity } from "./weather/geocode";
 import { getTripWeather } from "./weather/get-weather";
 import { formatWeatherSummary } from "./weather/summary";
+import { ChatTiming } from "./chat-timing";
 import { webSearchTool, xaiRespond, type XaiInputItem, type XaiTool } from "./xai";
 import { z } from "zod";
 
@@ -495,7 +496,10 @@ async function runTool(
       if (!matched) return { result: { error: noSuchCity(cities, args.city) } };
       city = matched;
     }
-    return { result: tripSnapshot(cities, await listStays(), await listIdeas(null), await listFlights(), await listTrains(), city) };
+    const [stays, ideas, flights, trains] = await Promise.all([
+      listStays(), listIdeas(null), listFlights(), listTrains(),
+    ]);
+    return { result: tripSnapshot(cities, stays, ideas, flights, trains, city) };
   }
 
   if (name === "read_weather") {
@@ -508,11 +512,8 @@ async function runTool(
     }
     await setWeatherProgress(requestId, true).catch(() => undefined);
     try {
-      const weather = await getTripWeather();
-      const matchedCities = targetCity
-        ? weather.cities.filter((row) => row.cityId === targetCity.id)
-        : weather.cities;
-      const compactCities = matchedCities.map((row) => ({
+      const weather = await getTripWeather(fetch, targetCity?.id);
+      const compactCities = weather.cities.map((row) => ({
         cityId: row.cityId,
         city: row.city,
         current: row.current,
@@ -520,7 +521,7 @@ async function runTool(
         typical: row.typical,
         isStale: row.isStale,
       }));
-      const summary = formatWeatherSummary({ ...weather, cities: matchedCities }).trim();
+      const summary = formatWeatherSummary(weather).trim();
       return { result: { summary: summary || "Weather unavailable", cities: compactCities } };
     } catch {
       return { result: "Weather unavailable" };
@@ -790,10 +791,10 @@ async function runTool(
   return { result: { error: `Unknown tool ${name}` } };
 }
 
-async function tripBrief(): Promise<string> {
+async function tripBrief(cityList: Promise<City[]>): Promise<string> {
   const [trip, cities, hotels, ideas, flights, trains] = await Promise.all([
     getTrip(),
-    listCities(),
+    cityList,
     listStays(),
     listIdeas(null),
     listFlights(),
@@ -912,7 +913,7 @@ export async function assistantTurn(input: {
   imageMime: string | null;
   timeZone?: string;
   here?: { latitude: number; longitude: number } | null;
-}): Promise<{ text: string; expenseId: string | null; actions: ChatAction[]; isDemo: boolean }> {
+}, timing = new ChatTiming()): Promise<{ text: string; expenseId: string | null; actions: ChatAction[]; isDemo: boolean }> {
   if (!llmConfigured()) {
     const demo = await runTurnWrite(input.requestId, async () => {
       if (askedForChange(input.text)) await lockPlanChanges();
@@ -931,16 +932,17 @@ export async function assistantTurn(input: {
   const intents = writeIntents(input.text);
   let denied = false;
   try {
+    const contextStart = performance.now();
+    const cityList = listCities();
     const [cities, history, brief, memoryList, { summary, through }] = await Promise.all([
-      listCities(),
-      listMessages(),
-      tripBrief(),
+      cityList,
+      promptHistory(input.requestId, CHAT_COMPACT_AFTER),
+      tripBrief(cityList),
       listTripMemory(),
       privateContext(),
     ]);
-    const end = history.findIndex(m => m.requestId === input.requestId && m.role === "user");
     const start = history.findIndex(m => m.id === through) + 1;
-    const recentHistory = history.slice(start, end < 0 ? undefined : end).slice(-CHAT_COMPACT_AFTER);
+    const recentHistory = history.slice(start);
     const turnTools = buildTurnTools(cities).filter(t => t.type !== "function" || !WRITE_TOOLS.has(t.name) ||
       intents.some(i => t.name.startsWith(i.operation + "_")));
     const { rules, context } = systemPrompt(
@@ -957,8 +959,10 @@ export async function assistantTurn(input: {
       else items.push({ role: "assistant", content: msg.text });
     }
 
-    if (input.imageId && input.imageMime) {
-      const image = await getImage(input.imageId);
+    timing.record("context", contextStart);
+    const imageId = input.imageId;
+    if (imageId && input.imageMime) {
+      const image = await timing.measure("image", () => getImage(imageId));
       if (image) {
         const dataUrl = `data:${input.imageMime};base64,${image.bytes.toString("base64")}`;
         items.push({
@@ -981,11 +985,13 @@ export async function assistantTurn(input: {
     let searched = false;
     let readDocs = false;
     for (let step = 0; step < 6; step += 1) {
+      const checksStart = performance.now();
       if (!(await turnStillPending(input.requestId))) throw new Error("Chat turn expired");
       if (!(await reserveLlmCall(input.sessionHash, input.userId))) {
         return { text: LLM_LIMIT_MESSAGE, expenseId: null, actions, isDemo: false };
       }
-      const result = await xaiRespond({ input: items, tools: turnTools });
+      timing.record("checks", checksStart);
+      const result = await timing.measure("model", () => xaiRespond({ input: items, tools: turnTools }));
       if (result.searched) searched = true;
       if (result.toolCalls.length === 0) {
         return {
@@ -999,6 +1005,7 @@ export async function assistantTurn(input: {
       }
       items.push(...result.output);
       for (const call of result.toolCalls) {
+        const toolStart = performance.now();
         if (call.name === "read_documents") readDocs = true;
         let parsed: unknown = {};
         try {
@@ -1050,6 +1057,8 @@ export async function assistantTurn(input: {
           }
         } catch (err) {
           toolResult = { error: err instanceof Error ? err.message : "Invalid tool arguments" };
+        } finally {
+          timing.record("tools", toolStart);
         }
         items.push({ type: "function_call_output", call_id: call.callId, output: JSON.stringify(toolResult) });
       }

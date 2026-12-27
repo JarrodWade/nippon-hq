@@ -128,6 +128,22 @@ function mapMessage(row: MessageRow): ChatMessage {
   };
 }
 
+/** Only the text preceding this turn belongs in its prompt. Use the same
+ * total ordering as the chat UI, even when timestamps collide. */
+export async function promptHistory(requestId: string, limit: number) {
+  const rows = await sql<{ id: string; role: "user" | "assistant"; text: string }>(
+    `select id, role, text from chat_messages
+     where trip_id = $1 and thread_user_id = $2
+       and (created_at, id) < (
+         select created_at, id from chat_messages
+         where trip_id = $1 and thread_user_id = $2 and request_id = $3 and role = 'user'
+       )
+     order by created_at desc, id desc limit $4`,
+    [currentTripId(), currentUser().id, requestId, limit],
+  );
+  return rows.reverse();
+}
+
 export async function listMessages(after?: string | null): Promise<ChatMessage[]> {
   if (!after) await ensureWelcome();
   const tripId = currentTripId();

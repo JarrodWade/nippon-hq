@@ -1,8 +1,9 @@
 import { assistantTurn } from "./assistant";
 import { compactPrivateChat } from "./chat-memory";
+import { ChatTiming } from "./chat-timing";
 import { transaction } from "./db";
 import { currentTripId, currentUser } from "./trip-context";
-import { failChatTurn, insertMessage, listMessages } from "./store";
+import { failChatTurn, insertMessage } from "./store";
 
 export type AssistantTurnInput = {
   requestId: string;
@@ -17,9 +18,11 @@ export type AssistantTurnInput = {
   here?: { latitude: number; longitude: number } | null;
 };
 
-export async function finishAssistantReply(input: AssistantTurnInput) {
+export async function finishAssistantReply(input: AssistantTurnInput, timing: ChatTiming, settled: () => void) {
+  let committed = false;
   try {
-    const reply = await assistantTurn(input);
+    const reply = await assistantTurn(input, timing);
+    const commitStart = performance.now();
     await transaction(async (q) => {
       const claimed = await q(
         `update chat_messages set turn_status = 'completed', progress_stage = null
@@ -30,9 +33,14 @@ export async function finishAssistantReply(input: AssistantTurnInput) {
       if (!claimed.length) throw new Error("Chat turn expired");
       await insertMessage({ requestId: input.requestId, authorId: null, role: "assistant", ...reply });
     });
-    await compactPrivateChat(await listMessages(), input.sessionHash);
+    committed = true;
+    timing.record("commit", commitStart);
   } catch {
     // Independent of inserting another message, including when that insert failed.
     await failChatTurn(input.requestId);
+  } finally {
+    settled();
+    timing.report(committed);
   }
+  if (committed) await compactPrivateChat(input.sessionHash);
 }

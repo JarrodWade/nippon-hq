@@ -108,3 +108,68 @@ it("never advertises a no-op, rolled back change or expired stage", async () => 
   expect(await sql("select progress_stage, tool_results from chat_messages where id = $1", [user.id]))
     .toEqual([{ progress_stage: null, tool_results: [] }]);
 });
+
+it("streams only the sender acknowledgement, rechecks permission on read and logs durations only", async () => {
+  vi.stubEnv("XAI_API_KEY", "stub");
+  vi.stubEnv("CHAT_TIMINGS", "1");
+  const log = vi.spyOn(console, "info").mockImplementation(() => {});
+  const gate = Promise.withResolvers<void>();
+  const model = vi.spyOn(xai, "xaiRespond").mockImplementation(async () => {
+    await gate.promise;
+    return { text: "private-response", output: [], citations: [], searched: false, toolCalls: [] };
+  });
+  const form = new FormData();
+  form.set("text", "private-question");
+  form.set("requestId", "stream-canary");
+  const send = () => POST(new Request("http://local/api/messages", {
+    method: "POST", headers: { ...readHeaders(cookie), "sec-fetch-site": "same-origin", accept: "application/x-ndjson" },
+    body: form,
+  }));
+  const response = await send();
+  expect(response.headers.get("cache-control")).toContain("no-store");
+  const reader = response.body!.getReader();
+  const ack = JSON.parse(new TextDecoder().decode((await reader.read()).value));
+  expect(ack.messages).toHaveLength(1);
+  expect(ack.messages[0].role).toBe("user");
+  expect(ack.pending).toBe(true);
+  expect((await (await send()).json()).pending).toBe(true);
+  gate.resolve();
+  expect((await reader.read()).done).toBe(true);
+  expect((await poll("requestId=stream-canary")).messages[1].text).toBe("private-response");
+  expect((await poll("requestId=stream-canary", TEST_TRIP, await openTestSession("Joel"))).messages).toEqual([]);
+  expect(model).toHaveBeenCalledTimes(1);
+  expect(log).toHaveBeenCalledWith("chat.timing", {
+    calls: 1, committed: true, totalMs: expect.any(Number),
+    ms: { accept: expect.any(Number), checks: expect.any(Number), context: expect.any(Number),
+      model: expect.any(Number), commit: expect.any(Number) },
+  });
+  expect(JSON.stringify(log.mock.calls)).not.toMatch(/private-|stream-canary/);
+});
+
+it("finishes once after the mobile reader disconnects during a tool loop", async () => {
+  vi.stubEnv("XAI_API_KEY", "stub");
+  const gate = Promise.withResolvers<void>();
+  const result = { text: "Final answer", output: [], citations: [], searched: false, toolCalls: [] };
+  const model = vi.spyOn(xai, "xaiRespond").mockResolvedValue(result).mockImplementationOnce(async () => {
+    await gate.promise;
+    return { ...result, text: "Preliminary", toolCalls: [{ name: "read_trip", arguments: "{}", callId: "read" }] };
+  });
+  const form = new FormData();
+  form.set("text", "Check my trip");
+  form.set("requestId", "stream-disconnect");
+  const send = () => POST(new Request("http://local/api/messages", {
+    method: "POST", headers: { ...readHeaders(cookie), "sec-fetch-site": "same-origin", accept: "application/x-ndjson" },
+    body: form,
+  }));
+  const reader = (await send()).body!.getReader();
+  await reader.read();
+  await reader.cancel();
+  gate.resolve();
+  await vi.waitFor(async () => {
+    const turn = await poll("requestId=stream-disconnect");
+    expect(turn.pending).toBe(false);
+    expect(turn.messages.map((m: { text: string }) => m.text)).toEqual(["Check my trip", "Final answer"]);
+  });
+  expect((await (await send()).json()).messages).toHaveLength(2);
+  expect(model).toHaveBeenCalledTimes(2);
+});

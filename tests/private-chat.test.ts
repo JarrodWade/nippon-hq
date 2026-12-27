@@ -7,7 +7,7 @@ import { DELETE as messagesDelete, GET as messagesGet, POST as messagesPost } fr
 import { GET as imageGet } from "../src/app/api/images/[id]/route";
 import { compactPrivateChat, getPrivateSummary, listTripMemory } from "../src/lib/chat-memory";
 import { sql } from "../src/lib/db";
-import { clearPrivateChat, insertMessage, listMessages } from "../src/lib/store";
+import { clearPrivateChat, insertMessage, listMessages, promptHistory } from "../src/lib/store";
 import { MAY_TRIP_ID } from "../src/lib/trip-context";
 import { openTestSession, TEST_PASSWORD, mutateHeaders } from "./helpers";
 
@@ -169,22 +169,52 @@ describe("private chat", () => {
     await clearPrivateChat();
     const append = async (n: number) => {
       for (let i = 0; i < n; i++) await insertMessage({ authorId: "m-jarrod", role: "user", text: "Private " + i });
-      return listMessages();
     };
     vi.stubEnv("XAI_API_KEY", "stub");
     const summarize = vi.spyOn(xai, "xaiRespond").mockResolvedValue({ ...reply, text: "Old summary" });
-    await compactPrivateChat(await append(42), "batch");
+    await append(42);
+    await compactPrivateChat("batch");
     expect(await getPrivateSummary()).toBe("Old summary");
-    await compactPrivateChat(await append(8), "batch");
+    await append(8);
+    await compactPrivateChat("batch");
     expect(summarize).toHaveBeenCalledTimes(1);
     summarize.mockImplementationOnce(async () => {
       await clearPrivateChat();
       await append(2);
       return { ...reply, text: "Stale summary" };
     });
-    await compactPrivateChat(await append(2), "batch");
+    await append(2);
+    await compactPrivateChat("batch");
     expect(summarize).toHaveBeenCalledTimes(2);
     expect(await getPrivateSummary()).toBe("");
+  });
+
+  it("bounds prompt reads at the requesting turn and advances summaries without gaps", async () => {
+    await clearPrivateChat();
+    const append = (n: number, requestId?: string) =>
+      insertMessage({ authorId: "m-jarrod", role: "user", text: "line-" + n, requestId });
+    for (let i = 0; i < 85; i++) await append(i);
+    await append(85, "boundary");
+    await append(86);
+    // PGlite can assign the same created_at to adjacent inserts. Compare
+    // against the release's full-history ordering, including the ID tie break.
+    const all = await listMessages();
+    const end = all.findIndex(m => m.requestId === "boundary");
+    const history = await promptHistory("boundary", 40);
+    expect(history.map(m => m.id)).toEqual(all.slice(end - 40, end).map(m => m.id));
+    expect(await promptHistory("missing", 40)).toEqual([]);
+    vi.stubEnv("XAI_API_KEY", "stub");
+    const model = vi.spyOn(xai, "xaiRespond").mockResolvedValue({ ...reply, text: "Earlier facts" });
+    await compactPrivateChat("catch-up");
+    await compactPrivateChat("catch-up");
+    const batches = model.mock.calls.map(([request]) => JSON.stringify(request.input).match(/line-\d+/g));
+    expect(batches.flat()).toEqual(all.slice(0, -30).map(m => m.text));
+    const owner = await openTestSession();
+    await postChat(owner, "Current question");
+    const prompt = JSON.stringify(model.mock.calls[2][0].input);
+    expect(prompt).toContain("Earlier facts");
+    expect(prompt.match(/line-\d+/g)).toEqual(all.slice(-30).map(m => m.text));
+    await clearPrivateChat();
   });
 
   it("does not publish memory on failures or obey an unauthorized tool on a read-only turn", async () => {
