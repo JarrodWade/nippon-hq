@@ -2,7 +2,7 @@
 
 import { useClerk } from "@clerk/nextjs";
 import { useEffect } from "react";
-import { pruneQrCache } from "./visit-japan-cache";
+import { clearVault } from "../../public/vault.js";
 import { NipponLogoBadge } from "./StationBadge";
 
 export function SignOutView({ clerkReady }: { clerkReady: boolean }) {
@@ -13,8 +13,7 @@ export function SignOutView({ clerkReady }: { clerkReady: boolean }) {
 function SignOutShell({ clerkReady }: { clerkReady: boolean }) {
   useEffect(() => {
     if (!clerkReady) {
-      pruneQrCache();
-      window.location.replace("/unlock");
+      void clearVault().catch(() => {}).then(() => window.location.replace("/unlock"));
     }
   }, [clerkReady]);
 
@@ -33,8 +32,7 @@ function ClerkSignOut() {
   const clerk = useClerk();
 
   useEffect(() => {
-    pruneQrCache();
-    void clerk.signOut({ redirectUrl: "/unlock" });
+    void clearVault().catch(() => {}).then(() => clerk.signOut({ redirectUrl: "/unlock" }));
   }, [clerk]);
 
   return <SignOutShell clerkReady />;

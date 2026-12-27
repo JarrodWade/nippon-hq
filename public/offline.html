@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="theme-color" content="#101114" />
+  <meta name="referrer" content="no-referrer" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; worker-src 'self'; img-src data:; frame-src blob:; base-uri 'none'; form-action 'none'"
+  />
+  <title>Offline essentials · Nippon HQ</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #101114;
+      color: #faf9f6;
+      font:
+        16px/1.48 system-ui,
+        sans-serif;
+      margin: auto;
+      max-width: 36rem;
+      padding: max(28px, env(safe-area-inset-top)) 18px calc(48px + env(safe-area-inset-bottom));
+      overflow-wrap: anywhere;
+    }
+    header,
+    label {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    header {
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    b {
+      display: grid;
+      place-items: center;
+      border-radius: 50%;
+      width: 36px;
+      height: 36px;
+      background: #db3926;
+      font: 700 21px serif;
+    }
+    a {
+      margin-left: auto;
+      text-decoration: none;
+      color: #ffa68e;
+      padding: 12px 0;
+    }
+    h1 {
+      letter-spacing: -0.04em;
+      line-height: 1.1;
+      margin: 22px 0 10px;
+      font-size: 32px;
+    }
+    h2,
+    summary {
+      font-weight: 700;
+      font-size: 18px;
+    }
+    section,
+    details {
+      margin-top: 16px;
+      padding: 16px;
+      border: 1px solid #36373b;
+      border-radius: 20px;
+      background: #1d1e22;
+    }
+    summary,
+    label {
+      cursor: pointer;
+      min-height: 44px;
+      padding: 8px 0;
+    }
+    h2 {
+      margin: 0;
+    }
+    p,
+    output {
+      font-size: 14px;
+      color: #c6c6cb;
+      margin: 8px 0;
+      white-space: pre-line;
+    }
+    output {
+      display: block;
+      color: #ffc5ac;
+    }
+    button,
+    select,
+    input[type="password"] {
+      display: block;
+      font: inherit;
+      padding: 12px;
+      width: 100%;
+      min-height: 46px;
+      margin-top: 12px;
+      border-radius: 13px;
+      border: 1px solid #484951;
+      background: #292b30;
+      color: inherit;
+    }
+    button {
+      font-weight: 650;
+      cursor: pointer;
+    }
+    .primary {
+      background: #cb3724;
+      border-color: transparent;
+      color: white;
+    }
+    input[type="checkbox"] {
+      width: 21px;
+      height: 21px;
+      accent-color: #e4432d;
+      flex: none;
+    }
+    article {
+      white-space: pre-line;
+      padding: 13px 0;
+      border-top: 1px solid #424349;
+      font-size: 15px;
+    }
+    article:first-line {
+      font-weight: 700;
+      color: #ffbfac;
+    }
+    img,
+    iframe {
+      display: block;
+      width: 100%;
+      background: white;
+      border: 0;
+      margin-top: 8px;
+      border-radius: 10px;
+    }
+    iframe {
+      height: 75vh;
+    }
+  </style>
+  <header><b lang="ja">旅</b> Nippon HQ <a href="/">Back online ↗</a></header>
+  <h1>Offline essentials</h1>
+  <output aria-live="polite">Checking this device…</output>
+  <main></main>
+  <script type="module" src="/reader.js"></script>
+</html>

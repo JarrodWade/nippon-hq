@@ -1,6 +1,7 @@
 import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import { OfflineGuard } from "@/components/OfflineGuard";
 import { SafeAreaInsets } from "@/components/SafeAreaInsets";
 import { clerkConfigured, clerkPublishableKey } from "@/lib/clerk-keys";
 import "./globals.css";
@@ -50,6 +51,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       </head>
       <body>
         <SafeAreaInsets />
+        <OfflineGuard />
         {clerkConfigured() ? (
           <ClerkProvider publishableKey={clerkPublishableKey()} signInUrl="/unlock" signUpUrl="/unlock">
             {children}

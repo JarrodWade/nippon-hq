@@ -211,6 +211,9 @@ export function TripView() {
             </button>
           </div>
           <JourneyToday summary={summary} onJump={goTo} />
+          <a className="journey-action" href={`/offline.html?trip=${encodeURIComponent(tripId)}`}>
+            <span lang="ja" className="text-[var(--tokyo)]">旅</span> Offline essentials ↓
+          </a>
           <div className="relative flex min-h-11 flex-wrap items-center gap-x-1 pr-24 sm:gap-x-3">
             <button className="journey-action" aria-expanded={showTools} aria-controls="journey-tools" aria-label="Trip tools" onClick={() => setShowTools(!showTools)}>
               <span className="min-[361px]:hidden">Tools</span><span className="max-[361px]:hidden">Trip tools</span> {showTools ? "▴" : "▾"}

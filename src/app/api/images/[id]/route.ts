@@ -8,6 +8,10 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
     const { id } = await ctx.params;
     const image = await getImage(id);
     if (!image) return error("Image not found", 404);
+    const owner = request.headers.get("x-offline-owner");
+    if (owner && (owner !== session.member.id || image.tripId !== request.headers.get("x-nippon-trip"))) {
+      return error("Image not found", 404);
+    }
     const membership = await getTripMembership(image.tripId, session.member.id);
     if (!membership) return error("Image not found", 404);
     if (!(await imageVisibleTo(id, image.tripId, session.member.id))) return error("Image not found", 404);

@@ -1,3 +1,4 @@
+import { remove } from "../../public/vault.js";
 import { safeNextPath } from "@/lib/safe-next";
 
 export type ApiErrorBody = {
@@ -72,6 +73,9 @@ export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const { message, data } = await parseErrorBody(res);
+    if (tripId && res.status === 404 && message === "Trip not found") {
+      void remove(tripId).catch(() => {});
+    }
     redirectToUnlockIfLocked(res.status, message);
     throw new ApiClientError(message, res.status, data);
   }
