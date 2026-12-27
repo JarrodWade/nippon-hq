@@ -12,6 +12,8 @@ export async function GET(request: Request) {
     const cityId = url.searchParams.get("cityId")?.trim().slice(0, 80) || null;
 
     const result = await lookupVisitJapanHotel({ name, city, cityId }, session.member?.id);
-    return json(result, 200, { "cache-control": "private, max-age=86400" });
+    return json(result, 200, {
+      "cache-control": result.source ? "private, max-age=86400" : "private, no-store",
+    });
   });
 }

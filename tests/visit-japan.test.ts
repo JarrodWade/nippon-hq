@@ -1,4 +1,5 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { GET as hotelLookupGet } from "../src/app/api/visit-japan/hotel-lookup/route";
 import { POST as inviteAcceptPost } from "../src/app/api/invites/[token]/route";
 import { POST as inviteCreatePost } from "../src/app/api/trips/[id]/invites/route";
 import { GET as qrGet } from "../src/app/api/visit-japan/qr/route";
@@ -10,12 +11,17 @@ import {
 import type { City, Flight, Stay } from "../src/lib/contract";
 import { MAY_TRIP_ID } from "../src/lib/trip-context";
 import {
+  VISIT_JAPAN_LIVE_URL,
+  extractAddressFromNotes,
+  extractPostalCodeFromNotes,
   extractVisitJapanPrep,
   formatVjwDateDisplay,
   formatVjwFlightNumberDigits,
   formatVjwPhone,
   formatVjwPostalCode,
+  parseVjwFlightNumber,
   resolveEmbarkationPoint,
+  sanitizeVjwAscii,
 } from "../src/lib/visit-japan-prep";
 import {
   extractHotelDetailsFromGooglePlace,
@@ -138,11 +144,14 @@ describe("extractVisitJapanPrep", () => {
     const prep = extractVisitJapanPrep(flights, [], []);
     expect(prep.arrivalFlight).toEqual({
       airline: "ANA",
+      carrierCode: "NH",
       flightNumber: "NH 7",
       flightNumberDigits: "7",
       route: "SFO → HND",
       arrivalDate: "2026-05-03",
       arrivalDateDisplay: "May 3, 2026",
+      arrivalDateEstimated: false,
+      isCodeshare: false,
       arrivalAirport: "HND",
       embarkationPoint: "SAN FRANCISCO",
       embarkationCode: "SFO",
@@ -170,24 +179,107 @@ describe("extractVisitJapanPrep", () => {
     const prep = extractVisitJapanPrep(flights, [], []);
     expect(prep.arrivalFlight).toEqual({
       airline: "Delta",
+      carrierCode: "DL",
       flightNumber: "DL 12",
       flightNumberDigits: "12",
       route: "AUS → LAX",
       arrivalDate: "2026-05-01",
       arrivalDateDisplay: "May 1, 2026",
+      arrivalDateEstimated: true,
+      isCodeshare: false,
       arrivalAirport: "LAX",
       embarkationPoint: "AUSTIN",
       embarkationCode: "AUS",
     });
   });
 
-  it("picks earliest stay by checkIn, resolves cityName, extracts phone, and sums tripDays", () => {
+  it("ignores domestic Japan legs, supports regional JP airports, respects group travelers, and converts UTC to JST", () => {
+    const members = [
+      { id: "m-jarrod", name: "Jarrod", photoUrl: null },
+      { id: "m-alice", name: "Alice", photoUrl: null },
+    ];
+    const flights = [
+      makeFlight({
+        id: "f-dom",
+        airline: "JAL",
+        flightNumber: "JL 501",
+        fromPlace: "HND",
+        toPlace: "CTS",
+        departAt: null,
+        arriveAt: null,
+        travelers: "Jarrod",
+      }),
+      makeFlight({
+        id: "f-alice",
+        airline: "ANA",
+        flightNumber: "NH 7",
+        fromPlace: "San Francisco (SFO)",
+        toPlace: "Haneda (HND)",
+        departAt: "2027-02-10T12:00",
+        arriveAt: "2027-02-11T16:00",
+        travelers: "Alice",
+      }),
+      makeFlight({
+        id: "f-jarrod",
+        airline: "United Airlines",
+        flightNumber: "UA7945 / NH105",
+        fromPlace: "Los Angeles (LAX)",
+        toPlace: "Niigata (KIJ)",
+        departAt: "2027-02-11T04:00:00Z",
+        arriveAt: "2027-02-11T23:25:00Z",
+        travelers: "Jarrod",
+      }),
+    ];
+
+    const prep = extractVisitJapanPrep(flights, [], [], { me: members[0], members });
+    expect(prep.arrivalFlight).toMatchObject({
+      airline: "United Airlines",
+      carrierCode: "UA",
+      flightNumberDigits: "7945",
+      isCodeshare: true,
+      embarkationPoint: "LOS ANGELES",
+      embarkationCode: "LAX",
+      arrivalDate: "2027-02-12",
+      arrivalDateDisplay: "Feb 12, 2027",
+      arrivalDateEstimated: false,
+    });
+  });
+
+  it("falls back to departAt with arrivalDateEstimated when arriveAt is time-only", () => {
+    const prep = extractVisitJapanPrep(
+      [
+        makeFlight({
+          fromPlace: "Los Angeles (LAX)",
+          toPlace: "Tokyo (NRT)",
+          departAt: "2027-02-11T12:10",
+          arriveAt: "16:25",
+        }),
+      ],
+      [],
+      [],
+    );
+    expect(prep.arrivalFlight).toMatchObject({
+      arrivalDate: "2027-02-11",
+      arrivalDateDisplay: "Feb 11, 2027",
+      arrivalDateEstimated: true,
+    });
+  });
+
+  it("picks earliest stay by checkIn, skips pre-trip hotel, uses city startDate for undated stays, and sums tripDays", () => {
     const cities = [
-      makeCity({ id: "c-tokyo", name: "Tokyo", dayCount: 5 }),
-      makeCity({ id: "c-kyoto", name: "Kyoto", dayCount: 4 }),
-      makeCity({ id: "c-sapporo", name: "Sapporo", dayCount: 3 }),
+      makeCity({ id: "c-tokyo", name: "Tokyo", dayCount: 5, startDate: "2026-05-03", sortOrder: 0 }),
+      makeCity({ id: "c-kyoto", name: "Kyoto", dayCount: 4, startDate: "2026-05-08", sortOrder: 1 }),
+      makeCity({ id: "c-sapporo", name: "Sapporo", dayCount: 3, startDate: "2026-05-12", sortOrder: 2 }),
     ];
     const stays = [
+      makeStay({
+        id: "s-lax",
+        cityId: null,
+        name: "Hyatt Regency LAX",
+        checkIn: "2026-05-01",
+        checkOut: "2026-05-02",
+        notes: "Phone: +1-310-555-1234",
+      }),
       makeStay({
         id: "s-kyoto",
         cityId: "c-kyoto",
@@ -205,20 +297,31 @@ describe("extractVisitJapanPrep", () => {
       makeStay({
         id: "s-tokyo",
         cityId: "c-tokyo",
-        name: "Park Hotel Tokyo",
-        checkIn: "2026-05-03",
-        notes: "Shiodome Media Tower, conf #98765432, front desk +81 3-6252-1111",
+        name: "Hoshinoya Tōkyō",
+        checkIn: null,
+        notes: "Shiodome Media Tower, conf #98765432, Fax: +81 3-6252-1199\nfront desk +81 3-6252-1111",
       }),
     ];
 
-    const prep = extractVisitJapanPrep([], stays, cities);
+    const prep = extractVisitJapanPrep(
+      [
+        makeFlight({
+          fromPlace: "SFO",
+          toPlace: "HND",
+          departAt: "2026-05-02T12:00",
+          arriveAt: "2026-05-03T15:30",
+        }),
+      ],
+      stays,
+      cities,
+    );
     expect(prep.firstStay).toEqual({
       cityId: "c-tokyo",
-      name: "Park Hotel Tokyo",
-      nameUpper: "PARK HOTEL TOKYO",
+      name: "Hoshinoya Tōkyō",
+      nameUpper: "HOSHINOYA TOKYO",
       cityName: "Tokyo",
-      checkIn: "2026-05-03",
-      notes: "Shiodome Media Tower, conf #98765432, front desk +81 3-6252-1111",
+      checkIn: null,
+      notes: "Shiodome Media Tower, conf #98765432, Fax: +81 3-6252-1199\nfront desk +81 3-6252-1111",
       postalCode: null,
       address: null,
       phone: "81362521111",
@@ -226,7 +329,7 @@ describe("extractVisitJapanPrep", () => {
     expect(prep.tripDays).toBe(12);
   });
 
-  it("extracts domestic Japanese phone formats, postal codes, and addresses cleanly", () => {
+  it("extracts domestic Japanese phone formats, postal codes, and ASCII street addresses cleanly", () => {
     const prep = extractVisitJapanPrep(
       [],
       [
@@ -235,7 +338,8 @@ describe("extractVisitJapanPrep", () => {
           cityId: "missing-city",
           name: "Hotel Monterey Akasaka",
           checkIn: "2026-05-10",
-          notes: "Address: 〒107-0052 4-9-24 Akasaka, Minato-ku, Tokyo\nCall 03-3401-7111 for late arrival.",
+          notes:
+            "Phone: +813-3401-7111\nAddress: 〒107-0052 4-chōme−9−24 Akasaka, Minato-ku, Tokyo\nCall (03) 3401-7111 for late arrival.",
         }),
       ],
       [],
@@ -246,40 +350,104 @@ describe("extractVisitJapanPrep", () => {
       nameUpper: "HOTEL MONTEREY AKASAKA",
       cityName: null,
       checkIn: "2026-05-10",
-      notes: "Address: 〒107-0052 4-9-24 Akasaka, Minato-ku, Tokyo\nCall 03-3401-7111 for late arrival.",
+      notes:
+        "Phone: +813-3401-7111\nAddress: 〒107-0052 4-chōme−9−24 Akasaka, Minato-ku, Tokyo\nCall (03) 3401-7111 for late arrival.",
       postalCode: "1070052",
-      address: "〒107-0052 4-9-24 Akasaka, Minato-ku, Tokyo",
+      address: "4-chome-9-24 Akasaka, Minato-ku, Tokyo",
       phone: "81334017111",
     });
+
+    // Various phone formats and agency/fax skipping
+    expect(extractVisitJapanPrep([], [makeStay({ notes: "Fax: +81 3-3401-7112\nTel: 0334017111" })], []).firstStay?.phone).toBe("81334017111");
+    expect(extractVisitJapanPrep([], [makeStay({ notes: "Call +81 (03) 3401-7111" })], []).firstStay?.phone).toBe("81334017111");
+    expect(extractVisitJapanPrep([], [makeStay({ notes: "81-3-3401-7111" })], []).firstStay?.phone).toBe("81334017111");
+    expect(extractVisitJapanPrep([], [makeStay({ notes: "Booking 01-2345-6789\nExpedia: +1-800-397-3342" })], []).firstStay?.phone).toBeNull();
   });
 
-  it("formats Visit Japan Web fields and parses hotel lookup payloads accurately", () => {
+  it("uses live www VJW URL, resolves embarkation without Lagos/San Diego bugs, and sanitizes ASCII", () => {
+    expect(VISIT_JAPAN_LIVE_URL).toBe("https://www.vjw.digital.go.jp/");
+
+    expect(resolveEmbarkationPoint("Los Angeles (LAX)")).toEqual({ label: "LOS ANGELES", code: "LAX" });
+    expect(resolveEmbarkationPoint("San Francisco (SFO)")).toEqual({ label: "SAN FRANCISCO", code: "SFO" });
+    expect(resolveEmbarkationPoint("New York (JFK)")).toEqual({ label: "NEW YORK", code: "JFK" });
+    expect(resolveEmbarkationPoint("San Jose (SJC)")).toEqual({ label: "SAN JOSE", code: "SJC" });
+    expect(resolveEmbarkationPoint("Abu Dhabi (AUH)")).toEqual({ label: "ABU DHABI", code: "AUH" });
+    expect(resolveEmbarkationPoint("Tel Aviv (TLV)")).toEqual({ label: "TEL-AVIV", code: "TLV" });
+    expect(resolveEmbarkationPoint("Rio de Janeiro (GIG)")).toEqual({ label: "RIO DE JANEIRO", code: "GIG" });
+    expect(resolveEmbarkationPoint("Denver (DEN)")).toEqual({ label: "DENVER", code: "DEN" });
+    expect(resolveEmbarkationPoint("Las Vegas (LAS)")).toEqual({ label: "LAS VEGAS", code: "LAS" });
+    expect(resolveEmbarkationPoint("Seattle-Tacoma (SEA)")).toEqual({ label: "SEATTLE", code: "SEA" });
+    expect(resolveEmbarkationPoint("Los Angeles")).toEqual({ label: "LOS ANGELES", code: null });
+    expect(resolveEmbarkationPoint("LOS ANGELES")).toEqual({ label: "LOS ANGELES", code: null });
+    expect(resolveEmbarkationPoint("San Francisco")).toEqual({ label: "SAN FRANCISCO", code: null });
+    expect(resolveEmbarkationPoint("Seattle-Tacoma")).toEqual({ label: "SEATTLE-TACOMA", code: null });
+    expect(resolveEmbarkationPoint("LAX")).toEqual({ label: "LOS ANGELES", code: "LAX" });
+    expect(resolveEmbarkationPoint("lax")).toEqual({ label: "LOS ANGELES", code: "LAX" });
+    expect(resolveEmbarkationPoint("LAX Los Angeles")).toEqual({ label: "LOS ANGELES", code: "LAX" });
+    expect(resolveEmbarkationPoint("Los Angeles (LAX) Terminal B")).toEqual({ label: "LOS ANGELES", code: "LAX" });
+    expect(resolveEmbarkationPoint("SFO → NRT")).toEqual({ label: "SAN FRANCISCO", code: "SFO" });
+    expect(resolveEmbarkationPoint("ZRH")).toEqual({ label: "ZURICH", code: "ZRH" });
+    expect(resolveEmbarkationPoint("YUL")).toEqual({ label: "MONTREAL", code: "YUL" });
+    expect(resolveEmbarkationPoint("GRU")).toEqual({ label: "SAO PAULO", code: "GRU" });
+
+    expect(sanitizeVjwAscii("4-chōme−9−24 Akasaka")).toBe("4-chome-9-24 Akasaka");
+    expect(sanitizeVjwAscii("Hoshinoya Tōkyō", { uppercase: true })).toBe("HOSHINOYA TOKYO");
+    expect(extractAddressFromNotes("Address: 〒107-0052 4-chōme-9-24 Akasaka, Minato City")).toBe(
+      "4-chome-9-24 Akasaka, Minato City",
+    );
+  });
+
+  it("rejects phones and booking numbers in postal extraction and formats alphanumeric carriers", () => {
+    expect(extractPostalCodeFromNotes("Phone: +813-3401-7111")).toBeNull();
+    expect(extractPostalCodeFromNotes("813-3401-7111")).toBeNull();
+    expect(extractPostalCodeFromNotes("813 3401 7111")).toBeNull();
+    expect(extractPostalCodeFromNotes("090-1234-5678")).toBeNull();
+    expect(extractPostalCodeFromNotes("+1 (310) 555-1234")).toBeNull();
+    expect(extractPostalCodeFromNotes("Booking confirmation: 4829103")).toBeNull();
+    expect(extractPostalCodeFromNotes("Reservation ID: 123-4567-8901")).toBeNull();
+    expect(extractPostalCodeFromNotes("Total: 120 0000 JPY")).toBeNull();
+    expect(extractPostalCodeFromNotes("Phone: +813-3401-7111\n4-9-24 Akasaka, Tokyo 107-0052")).toBe(
+      "1070052",
+    );
+    expect(extractPostalCodeFromNotes("Postal code: 1070052")).toBe("1070052");
+    expect(extractPostalCodeFromNotes("〒107-0052")).toBe("1070052");
+
     expect(formatVjwPostalCode("〒107-0052")).toBe("1070052");
     expect(formatVjwPostalCode("107-0052")).toBe("1070052");
     expect(formatVjwPostalCode("1070052")).toBe("1070052");
+    expect(formatVjwPostalCode("000-0000")).toBeNull();
     expect(formatVjwPostalCode("no zip")).toBeNull();
 
     expect(formatVjwPhone("+81 3-3401-7111")).toBe("81334017111");
     expect(formatVjwPhone("03-3401-7111")).toBe("81334017111");
     expect(formatVjwPhone("+81 (0)3-3401-7111")).toBe("81334017111");
 
+    expect(parseVjwFlightNumber("UA 7945")).toEqual({ carrierCode: "UA", digits: "7945" });
+    expect(parseVjwFlightNumber("UA7945 / NH105")).toEqual({ carrierCode: "UA", digits: "7945" });
+    expect(parseVjwFlightNumber("D7 522")).toEqual({ carrierCode: "D7", digits: "522" });
+    expect(parseVjwFlightNumber("7C 1102")).toEqual({ carrierCode: "7C", digits: "1102" });
+    expect(parseVjwFlightNumber("5J 5054")).toEqual({ carrierCode: "5J", digits: "5054" });
     expect(formatVjwFlightNumberDigits("UA 7945")).toBe("7945");
     expect(formatVjwFlightNumberDigits("7945")).toBe("7945");
     expect(formatVjwDateDisplay("2027-02-12")).toBe("Feb 12, 2027");
-    expect(resolveEmbarkationPoint("LAX Los Angeles")).toEqual({
-      label: "LOS ANGELES",
-      code: "LAX",
-    });
+  });
 
+  it("parses Google Places and Nominatim hotel payloads into ASCII street-only address with separated prefecture/city", () => {
     expect(
       extractHotelDetailsFromGooglePlace({
-        formattedAddress: "Japan, 〒107-0052 Tokyo, Minato City, Akasaka, 4-chōme−9−24",
-        addressComponents: [{ types: ["postal_code"], longText: "107-0052" }],
+        formattedAddress: "4-chōme−9−24 Akasaka, Minato City, Tokyo 107-0052, Japan",
+        addressComponents: [
+          { types: ["postal_code"], longText: "107-0052" },
+          { types: ["administrative_area_level_1"], longText: "Tokyo" },
+          { types: ["locality"], longText: "Minato City" },
+        ],
         internationalPhoneNumber: "+81 3-3401-7111",
       }),
     ).toEqual({
       postalCode: "1070052",
-      address: "Tokyo, Minato City, Akasaka, 4-chōme−9−24",
+      address: "4-chome-9-24 Akasaka",
+      prefecture: "Tokyo",
+      city: "Minato City",
       phone: "81334017111",
     });
 
@@ -295,7 +463,22 @@ describe("extractVisitJapanPrep", () => {
       }),
     ).toEqual({
       postalCode: "1070052",
-      address: "4-9-24, Akasaka, Minato, Tokyo",
+      address: "4-9-24, Akasaka",
+      prefecture: "Tokyo",
+      city: "Minato",
+      phone: null,
+    });
+
+    expect(
+      extractHotelDetailsFromNominatim({
+        display_name: "東京都港区赤坂",
+        address: { postcode: "107-0052" },
+      }),
+    ).toEqual({
+      postalCode: "1070052",
+      address: null,
+      prefecture: null,
+      city: null,
       phone: null,
     });
   });
@@ -450,5 +633,56 @@ describe("visit japan API routes & privacy isolation", () => {
       hasTaxFreeQr: false,
       updatedAt: null,
     });
+  });
+
+  it("sets cache-control private, no-store on empty hotel lookups and max-age on hits", async () => {
+    const jarrod = await openTestSession("Jarrod");
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    try {
+      fetchSpy.mockResolvedValueOnce(new Response("[]", { status: 200 }));
+      const missRes = await hotelLookupGet(
+        new Request("http://local/api/visit-japan/hotel-lookup?name=Unknown+Ryokan&city=Tokyo", {
+          headers: { cookie: jarrod, "x-nippon-trip": MAY_TRIP_ID },
+        }),
+      );
+      expect(missRes.status).toBe(200);
+      expect(missRes.headers.get("cache-control")).toBe("private, no-store");
+      expect(await missRes.json()).toMatchObject({ source: null });
+
+      fetchSpy.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([
+            {
+              address: {
+                postcode: "107-0052",
+                house_number: "4-9-24",
+                road: "Akasaka",
+                city_district: "Minato",
+                city: "Tokyo",
+              },
+            },
+          ]),
+          { status: 200 },
+        ),
+      );
+      const hitRes = await hotelLookupGet(
+        new Request("http://local/api/visit-japan/hotel-lookup?name=Hotel+Monterey+Akasaka&city=Tokyo", {
+          headers: { cookie: jarrod, "x-nippon-trip": MAY_TRIP_ID },
+        }),
+      );
+      expect(hitRes.status).toBe(200);
+      expect(hitRes.headers.get("cache-control")).toBe("private, max-age=86400");
+      expect(await hitRes.json()).toEqual({
+        postalCode: "1070052",
+        address: "4-9-24, Akasaka",
+        prefecture: "Tokyo",
+        city: "Minato",
+        phone: null,
+        source: "osm",
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });
