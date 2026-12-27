@@ -44,7 +44,7 @@ const sampleBootstrap: Bootstrap = {
       confirmationUrl: null,
       confirmationImageId: null,
       documents: [],
-      notes: "Address: 〒107-0052 4-9-24 Akasaka, Minato-ku, Tokyo\nPhone: +81 3-3401-7111",
+      notes: "Phone: +813-3401-7111\nAddress: 〒107-0052 4-chōme-9-24 Akasaka, Minato-ku, Tokyo",
       updatedBy: null,
     },
   ],
@@ -52,10 +52,10 @@ const sampleBootstrap: Bootstrap = {
   flights: [
     {
       id: "flight-1",
-      airline: "UA",
+      airline: "United Airlines",
       flightNumber: "UA 7945",
-      fromPlace: "LAX",
-      toPlace: "HND",
+      fromPlace: "Los Angeles (LAX)",
+      toPlace: "Tokyo (NRT)",
       departAt: "2027-02-11T12:10",
       arriveAt: "2027-02-12T16:25",
       confirmation: "ABC123",
@@ -100,19 +100,27 @@ describe("VisitJapanView SSR", () => {
   it("renders official portal URL, web-only warning, cheat sheet with copy buttons, privacy note, and empty upload CTA", () => {
     const html = renderToStaticMarkup(React.createElement(VisitJapanView));
 
-    expect(html).toContain("https://vjw.digital.go.jp/");
+    expect(html).toContain("https://www.vjw.digital.go.jp/");
     expect(html).toContain("https://services.digital.go.jp/en/visit-japan-web/");
     expect(html).toContain("no official App Store app");
     expect(html).toContain("Planned arrival date");
     expect(html).toContain("Feb 12, 2027");
+    expect(html).toContain("UA · United Airlines");
     expect(html).toContain("Flight number (numbers only)");
     expect(html).toContain("7945");
     expect(html).toContain("Point of embarkation");
     expect(html).toContain("LOS ANGELES");
+    expect(html).not.toContain("LAGOS");
     expect(html).toContain("Postal code");
     expect(html).toContain("1070052");
+    expect(html).not.toContain("8133401<");
+    expect(html).toContain("4-chome-9-24 Akasaka");
+    expect(html).not.toContain("ō");
+    expect(html).not.toContain("〒");
     expect(html).toContain("HOTEL MONTEREY AKASAKA");
     expect(html).toContain("81334017111");
+    expect(html).toContain("Period of stay: 5 days");
+    expect(html).toContain(">Copy all<");
     expect(html).toContain("Copy all details");
     expect(html).toContain("Private to Jarrod");
     expect(html).toContain("Save QR screenshot");

@@ -18,6 +18,7 @@ import { useTrip } from "./TripProvider";
 
 const DIRECT_UPLOAD_MAX_BYTES = 2.5 * 1024 * 1024;
 const DIRECT_UPLOAD_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const HOTEL_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const EMPTY_PASS: VisitJapanPassSummary = {
   hasEntryQr: false,
@@ -28,9 +29,79 @@ const EMPTY_PASS: VisitJapanPassSummary = {
 type HotelLookupResult = {
   postalCode: string | null;
   address: string | null;
+  prefecture: string | null;
+  city: string | null;
   phone: string | null;
   source: "google" | "osm" | null;
 };
+
+type CachedHotelEntry = {
+  savedAt: number;
+  data: HotelLookupResult;
+};
+
+function hotelCacheKey(name: string, city: string, cityId: string): string {
+  return `nippon-hq:vjw-hotel:${name}|${city}|${cityId}`;
+}
+
+function readCachedHotel(name: string, city: string, cityId: string): HotelLookupResult | null {
+  if (typeof window === "undefined" || !name) return null;
+  try {
+    const raw = window.localStorage.getItem(hotelCacheKey(name, city, cityId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedHotelEntry;
+    if (!parsed?.data?.source || typeof parsed.savedAt !== "number") return null;
+    if (Date.now() - parsed.savedAt > HOTEL_CACHE_TTL_MS) {
+      window.localStorage.removeItem(hotelCacheKey(name, city, cityId));
+      return null;
+    }
+    return parsed.data;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedHotel(name: string, city: string, cityId: string, data: HotelLookupResult) {
+  if (typeof window === "undefined" || !name || !data.source) return;
+  try {
+    const entry: CachedHotelEntry = { savedAt: Date.now(), data };
+    window.localStorage.setItem(hotelCacheKey(name, city, cityId), JSON.stringify(entry));
+  } catch {
+    // Ignore storage quota or private browsing errors silently
+  }
+}
+
+function copyWithFallback(value: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    return navigator.clipboard
+      .writeText(value)
+      .then(() => true)
+      .catch(() => execCommandCopy(value));
+  }
+  return Promise.resolve(execCommandCopy(value));
+}
+
+function execCommandCopy(value: string): boolean {
+  if (typeof document === "undefined") return false;
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = value;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.top = "-9999px";
+    textarea.style.left = "-9999px";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, value.length);
+    const ok = document.execCommand("copy");
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 function cacheKey(tripId: string, userId: string, kind: VisitJapanQrKind): string {
   return `nippon-hq:vjw:${tripId}:${userId}:${kind}`;
@@ -105,11 +176,13 @@ function QrSvgIcon({ className = "h-4 w-4" }: { className?: string }) {
 function CopyButton({
   value,
   label,
+  text,
   copied,
   onCopy,
 }: {
   value: string;
   label: string;
+  text?: string;
   copied?: boolean;
   onCopy: (v: string) => void;
 }) {
@@ -120,11 +193,11 @@ function CopyButton({
       aria-label={`Copy ${label}`}
       className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-semibold transition-colors active:scale-95 ${
         copied
-          ? "border-[var(--rail-green)]/50 bg-[var(--success-bg)] text-[var(--rail-green)]"
+          ? "border-[var(--success)]/45 bg-[var(--success-bg)] text-[var(--success)]"
           : "border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--ink)] hover:border-[var(--border-strong)]"
       }`}
     >
-      {copied ? "Copied ✓" : "Copy"}
+      {copied ? "Copied ✓" : text ?? "Copy"}
     </button>
   );
 }
@@ -184,6 +257,7 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
 
   const [kind, setKind] = useState<VisitJapanQrKind>("entry");
   const [pass, setPass] = useState<VisitJapanPassSummary>(initialPass ?? EMPTY_PASS);
+  const [serverSynced, setServerSynced] = useState(false);
   const [cachedUrls, setCachedUrls] = useState<{ entry: string | null; taxfree: string | null }>({
     entry: null,
     taxfree: null,
@@ -207,11 +281,23 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
         bootstrap?.flights ?? [],
         bootstrap?.stays ?? [],
         bootstrap?.cities ?? [],
+        { me: bootstrap?.me ?? null, members: bootstrap?.members ?? [] },
       ),
-    [bootstrap?.flights, bootstrap?.stays, bootstrap?.cities],
+    [bootstrap?.flights, bootstrap?.stays, bootstrap?.cities, bootstrap?.me, bootstrap?.members],
   );
 
-  // Auto-look up missing hotel postal code / address / phone once per stay.
+  // Reset transient per-trip UI state when switching trips.
+  useEffect(() => {
+    setCopiedKeys({});
+    setConfirmRemove(false);
+    setFullScreen(false);
+    setImgFailed({ entry: false, taxfree: false });
+    setHotelLookup(null);
+    setServerSynced(false);
+    setPass(initialPass ?? EMPTY_PASS);
+  }, [tripId, initialPass]);
+
+  // Auto-look up missing hotel postal code / address / phone once per stay (cached 7 days offline).
   const stayName = prep.firstStay?.name ?? "";
   const stayCity = prep.firstStay?.cityName ?? "";
   const stayCityId = prep.firstStay?.cityId ?? "";
@@ -221,11 +307,19 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
   );
 
   useEffect(() => {
+    setHotelLookup(null);
     if (!stayName || !needsHotelLookup) {
-      setHotelLookup(null);
       setLookingUpHotel(false);
       return;
     }
+
+    const cached = readCachedHotel(stayName, stayCity, stayCityId);
+    if (cached) {
+      setHotelLookup(cached);
+      setLookingUpHotel(false);
+      return;
+    }
+
     const controller = new AbortController();
     setLookingUpHotel(true);
     const qs = new URLSearchParams({ name: stayName });
@@ -236,7 +330,11 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
       signal: controller.signal,
     })
       .then((res) => {
-        if (!controller.signal.aborted) setHotelLookup(res);
+        if (controller.signal.aborted) return;
+        setHotelLookup(res);
+        if (res.source) {
+          writeCachedHotel(stayName, stayCity, stayCityId, res);
+        }
       })
       .catch(() => {
         // Non-fatal: cheat sheet still shows known trip details.
@@ -264,6 +362,7 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
       .then((summary) => {
         if (!active) return;
         setPass(summary);
+        setServerSynced(true);
       })
       .catch(() => {
         // Offline or error: silently fall back to initialPass / local cache
@@ -273,14 +372,21 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
     };
   }, [tripId]);
 
-  // Cache server QR bytes locally when online and available
+  // Sync local offline QR cache with authoritative server state when online
   useEffect(() => {
     if (!meId) return;
     let cancelled = false;
     const kinds: VisitJapanQrKind[] = ["entry", "taxfree"];
     for (const k of kinds) {
       const hasOnServer = k === "entry" ? pass.hasEntryQr : pass.hasTaxFreeQr;
-      if (!hasOnServer) continue;
+      if (!hasOnServer) {
+        if (serverSynced) {
+          removeCachedQr(tripId, meId, k);
+          setCachedUrls((prev) => (prev[k] === null ? prev : { ...prev, [k]: null }));
+          setImgFailed((prev) => (prev[k] ? { ...prev, [k]: false } : prev));
+        }
+        continue;
+      }
       const url = qrApiUrl(tripId, k, pass.updatedAt);
       fetch(url, { credentials: "same-origin" })
         .then((res) => (res.ok ? res.blob() : null))
@@ -298,16 +404,21 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
     return () => {
       cancelled = true;
     };
-  }, [tripId, meId, pass.hasEntryQr, pass.hasTaxFreeQr, pass.updatedAt]);
+  }, [tripId, meId, serverSynced, pass.hasEntryQr, pass.hasTaxFreeQr, pass.updatedAt]);
 
-  // Close full-screen overlay on Escape
+  // Close full-screen overlay on Escape and lock body scroll while open
   useEffect(() => {
     if (!fullScreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setFullScreen(false);
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
   }, [fullScreen]);
 
   const serverHasActive = kind === "entry" ? pass.hasEntryQr : pass.hasTaxFreeQr;
@@ -322,16 +433,35 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
     ? `Private to ${me.name} · Only you can see your QR codes.`
     : "Private to you · Only you can see your QR codes.";
 
+  const airlineDisplay = (() => {
+    if (!prep.arrivalFlight) return "";
+    const code = prep.arrivalFlight.carrierCode?.trim() ?? "";
+    const name = prep.arrivalFlight.airline.trim();
+    if (code && name) {
+      if (name.toUpperCase() === code.toUpperCase() || name.toUpperCase().startsWith(`${code.toUpperCase()} `)) {
+        return name;
+      }
+      return `${code} · ${name}`;
+    }
+    return name || code;
+  })();
+
   const hotelPostalCode = prep.firstStay?.postalCode ?? hotelLookup?.postalCode ?? null;
   const hotelAddress = prep.firstStay?.address ?? hotelLookup?.address ?? null;
+  const hotelPrefectureCity = [hotelLookup?.prefecture, hotelLookup?.city]
+    .filter(Boolean)
+    .join(" · ");
   const hotelPhone = prep.firstStay?.phone ?? hotelLookup?.phone ?? null;
+  const showMissingStayDetailsCta = Boolean(
+    prep.firstStay && !lookingUpHotel && !hotelPostalCode && !hotelAddress && !hotelPhone,
+  );
 
   const copyField = async (key: string, value: string, toastMsg = "Copied") => {
-    try {
-      await navigator.clipboard?.writeText(value);
+    const ok = await copyWithFallback(value);
+    if (ok) {
       setCopiedKeys((prev) => ({ ...prev, [key]: true }));
       showToast(toastMsg);
-    } catch {
+    } else {
       showToast("Could not copy", { tone: "error" });
     }
   };
@@ -340,9 +470,11 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
     const lines: string[] = [];
     if (prep.arrivalFlight) {
       if (prep.arrivalFlight.arrivalDate) {
-        lines.push(`Arrival date: ${prep.arrivalFlight.arrivalDateDisplay ?? prep.arrivalFlight.arrivalDate} (${prep.arrivalFlight.arrivalDate})`);
+        lines.push(
+          `Arrival date: ${prep.arrivalFlight.arrivalDateDisplay ?? prep.arrivalFlight.arrivalDate} (${prep.arrivalFlight.arrivalDate})`,
+        );
       }
-      if (prep.arrivalFlight.airline) lines.push(`Airline: ${prep.arrivalFlight.airline}`);
+      if (airlineDisplay) lines.push(`Airline: ${airlineDisplay}`);
       if (prep.arrivalFlight.flightNumberDigits) {
         lines.push(`Flight number: ${prep.arrivalFlight.flightNumberDigits}`);
       }
@@ -350,8 +482,12 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
         lines.push(`Point of embarkation: ${prep.arrivalFlight.embarkationPoint}`);
       }
     }
+    if (prep.tripDays) {
+      lines.push(`Period of stay: ${prep.tripDays} days`);
+    }
     if (prep.firstStay) {
       if (hotelPostalCode) lines.push(`Postal code: ${hotelPostalCode}`);
+      if (hotelPrefectureCity) lines.push(`Prefecture / City: ${hotelPrefectureCity}`);
       if (hotelAddress) lines.push(`Address: ${hotelAddress}`);
       lines.push(`Hotel: ${prep.firstStay.nameUpper}`);
       if (hotelPhone) lines.push(`Phone: ${hotelPhone}`);
@@ -640,11 +776,20 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
                 <CopyButton
                   value="all"
                   label="all details"
+                  text="Copy all"
                   copied={Boolean(copiedKeys.all)}
                   onCopy={() => copyAllSummary()}
                 />
               ) : null}
             </div>
+
+            {prep.tripDays ? (
+              <div className="mt-2.5 flex items-center">
+                <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ink-muted)] tabular-nums">
+                  Period of stay: {prep.tripDays} {prep.tripDays === 1 ? "day" : "days"}
+                </span>
+              </div>
+            ) : null}
 
             <div className="mt-3 space-y-2.5">
               {/* Arrival Flight */}
@@ -658,18 +803,31 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
                       <CopyFieldRow
                         fieldKey="arrival-date"
                         label="Planned arrival date"
-                        value={prep.arrivalFlight.arrivalDate}
-                        sublabel={prep.arrivalFlight.arrivalDateDisplay}
+                        value={prep.arrivalFlight.arrivalDateDisplay ?? prep.arrivalFlight.arrivalDate}
+                        sublabel={
+                          prep.arrivalFlight.arrivalDateDisplay
+                            ? prep.arrivalFlight.arrivalDate
+                            : null
+                        }
+                        hint={
+                          prep.arrivalFlight.arrivalDateEstimated
+                            ? "Based on departure date — international flights to Japan usually arrive +1 day"
+                            : null
+                        }
                         copiedKeys={copiedKeys}
                         onCopy={(k, v) => void copyField(k, v)}
-                        mono
                       />
                     ) : null}
-                    {prep.arrivalFlight.airline ? (
+                    {airlineDisplay ? (
                       <CopyFieldRow
                         fieldKey="airline"
                         label="Airline"
-                        value={prep.arrivalFlight.airline}
+                        value={airlineDisplay}
+                        hint={
+                          prep.arrivalFlight.isCodeshare
+                            ? "Codeshare — VJW asks for the main operating airline & flight number"
+                            : null
+                        }
                         copiedKeys={copiedKeys}
                         onCopy={(k, v) => void copyField(k, v)}
                       />
@@ -745,6 +903,11 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
                         fieldKey="hotel-address"
                         label="Address"
                         value={hotelAddress}
+                        sublabel={
+                          hotelPrefectureCity
+                            ? `${hotelPrefectureCity} (auto-filled by postal code)`
+                            : null
+                        }
                         copiedKeys={copiedKeys}
                         onCopy={(k, v) => void copyField(k, v)}
                       />
@@ -768,6 +931,16 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
                         onCopy={(k, v) => void copyField(k, v)}
                         mono
                       />
+                    ) : null}
+                    {showMissingStayDetailsCta ? (
+                      <div className="pt-2.5">
+                        <Link
+                          href={`/trips/${tripId}/stays`}
+                          className="inline-flex min-h-[36px] items-center text-xs font-semibold text-[var(--tokyo)] hover:underline"
+                        >
+                          Couldn&apos;t auto-fill address — add it on Stays →
+                        </Link>
+                      </div>
                     ) : null}
                   </div>
                 ) : (
@@ -825,7 +998,7 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
           role="dialog"
           aria-modal="true"
           aria-label={kindLabel}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-white px-5 py-8 text-black"
+          className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-white px-5 pt-[max(2rem,var(--app-safe-top))] pb-[max(2rem,var(--app-safe-bottom))] text-black"
         >
           <div className="text-center">
             <p className="text-sm font-extrabold tracking-tight">
@@ -839,6 +1012,7 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
             <img
               src={activeQrSrc}
               alt={kindLabel}
+              onError={() => setImgFailed((prev) => ({ ...prev, [kind]: true }))}
               className="max-h-full max-w-full object-contain"
             />
           </div>
