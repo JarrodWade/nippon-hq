@@ -421,22 +421,29 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   position: absolute;
   display: flex;
   flex-direction: column;
-  left: -41px;
+  left: -46px;
   top: 0;
   border-radius: 16px;
   overflow: hidden;
   background: var(--bg);
 }
 .journey-order button {
-  height: 41px;
-  width: 39px;
+  height: 44px;
+  width: 44px;
   background: var(--surface);
   font-weight: bold;
 }
 .journey-order button:disabled { opacity: .35; }
 
-.journey-order button:nth-child(2) { color: color-mix(in srgb, var(--kyoto) 70%, var(--ink)); }
-.journey-stop:has(.journey-order) .journey-card { min-height: 123px; }
+/* Must override the unlayered button rule before a touch starts. Only the grip owns panning. */
+.journey-order .journey-handle {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  color: color-mix(in srgb, var(--kyoto) 70%, var(--ink));
+}
+.journey-stop:has(.journey-order) .journey-card { min-height: 132px; }
 .journey-order button:focus-visible { outline: 2px solid var(--ink); outline-offset: -3px; }
 #journey .journey-stop { scroll-margin-top: 84px; }
 #journey button:not(:disabled), #journey select { cursor: pointer; }

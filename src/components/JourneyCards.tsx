@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { City, Idea, IdeaPatch } from "@/lib/contract";
 import { airportTimeZone } from "@/lib/airports";
 import { formatDayClock } from "@/lib/day-items";
@@ -12,6 +12,7 @@ import { tonightAt } from "@/lib/journey-today";
 import { directions, ideaLocation, placeQuery, travelRoute } from "@/lib/journey-places";
 import { formatDateWithWeekday, categoryLabel } from "./city-theme";
 import { jumpTo } from "./DateStrip";
+import { beginJourneyDrag } from "./journey-drag";
 import { JourneyTransfer } from "./JourneyTransfer";
 import type { JourneyJump } from "./JourneyToday";
 import { DocumentThumbs } from "./DocumentAttach";
@@ -164,7 +165,8 @@ export function DaySection({ day, number, actions, add, nextMorning, jump }: {
   day: JourneyDay; number: number; actions: Actions; add: () => void;
 }) {
   const [collapsed, setCollapsed] = useState(false);
-  const [drag, setDrag] = useState<{ id: string; to: number } | null>(null);
+  const [drag, setDrag] = useState<number | null>(null);
+  const cancelDrag = useRef<(() => void) | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const lastJump = useRef<JourneyJump | null>(null);
   const dayId = "day-" + day.date;
@@ -187,10 +189,11 @@ export function DaySection({ day, number, actions, add, nextMorning, jump }: {
     const patch = placement(day, idea.id, index);
     if (patch) actions.move(idea, patch);
   }
-  function destination(e: PointerEvent) {
-    const targets = Array.from(list.current!.querySelectorAll<HTMLElement>("[data-position]"));
-    return targets.reduce((best, node, i) => node.getBoundingClientRect().top <= e.clientY ? i : best, 0);
-  }
+  const order = JSON.stringify(rows.map(row => [row.key, flexible(row)]));
+  useLayoutEffect(() => () => {
+    cancelDrag.current?.();
+    cancelDrag.current = null;
+  }, [order, day.date, collapsed, actions.busy]);
   return (
     <section id={dayId} tabIndex={-1} data-trip-day={day.date} className="pt-2">
       <div className="mb-2 flex items-center gap-2">
@@ -217,14 +220,14 @@ export function DaySection({ day, number, actions, add, nextMorning, jump }: {
               <div key={item.key} id={dayId + "-" + item.key} tabIndex={-1} data-position={pos >= 0 ? pos : undefined} className="journey-stop"
                 style={{ "--line-color": color } as React.CSSProperties}
                 data-plan={flexible(item) ? "flexible" : item.kind === "idea" ? "timed" : "booking"}
-                data-drop={drag?.to === pos || undefined}>
+                data-drop={drag === pos || undefined}>
                 {item.kind === "hotel" ? <Hotel actions={actions} item={item} /> : item.kind === "idea"
                   ? <Activity idea={item.idea} actions={actions} /> : <Leg actions={actions} item={item} />}
                 {flexible(item) && rows.length > 1 && (
                   <div className="journey-order" role="group" aria-label={"Order " + item.label}>
                     <button aria-label={"Move " + item.label + " up"} disabled={actions.busy || pos === 0}
                       onClick={() => reorder(item.idea, pos-1)}>↑</button>
-                    <button className="touch-none cursor-grab select-none active:cursor-grabbing" disabled={actions.busy}
+                    <button className="journey-handle" disabled={actions.busy}
                       aria-label={"Drag " + item.label + " or use arrow keys"}
                       onKeyDown={e => {
                         if (["ArrowUp", "ArrowDown"].includes(e.key)) {
@@ -233,21 +236,11 @@ export function DaySection({ day, number, actions, add, nextMorning, jump }: {
                         }
                       }}
                       onPointerDown={e => {
-                        if (!e.isPrimary || e.button !== 0) return;
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                        setDrag({ id: item.idea.id, to: pos });
-                      }}
-                      onPointerMove={e => {
-                        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-                        if (e.clientY < 165) window.scrollBy(0, -14);
-                        if (e.clientY > window.innerHeight - 100) window.scrollBy(0, 14);
-                        setDrag({ id: item.idea.id, to: destination(e) });
-                      }}
-                      onPointerUp={e => {
-                        if (drag?.id === item.idea.id) reorder(item.idea, destination(e));
-                        setDrag(null);
-                      }}
-                      onLostPointerCapture={() => setDrag(null)}>⠿</button>
+                        if (!e.isPrimary || e.button !== 0 || !list.current) return;
+                        cancelDrag.current?.();
+                        cancelDrag.current = beginJourneyDrag(e.nativeEvent, e.currentTarget, list.current, pos, setDrag,
+                          index => reorder(item.idea, index));
+                      }}>⠿</button>
                     <button aria-label={"Move " + item.label + " down"} disabled={actions.busy || pos === rows.length - 1}
                       onClick={() => reorder(item.idea, pos+1)}>↓</button>
                   </div>
