@@ -8,7 +8,7 @@ import Link from "next/link";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Member, Trip } from "@/lib/contract";
-import { calendarDateInZone } from "@/lib/dates";
+import { useJourneyClock } from "./useJourneyClock";
 import type { TripCardSummary } from "@/lib/trips";
 import { apiJson } from "./api";
 import { partitionTripsForChatSwitcher, switchTripHref } from "./chat-switcher";
@@ -297,7 +297,7 @@ function TripDropdownMenu() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  const today = useMemo(() => calendarDateInZone("Asia/Tokyo"), []);
+  const { today } = useJourneyClock();
 
   useEffect(() => {
     if (!tripMenuOpen) {

@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { ChatAction, ChatMessage, Expense } from "@/lib/contract";
-import { calendarDateInZone } from "@/lib/dates";
+import { useJourneyClock } from "./useJourneyClock";
 import type { TripCardSummary } from "@/lib/trips";
 import { apiJson } from "./api";
 import { ChatComposer } from "./ChatComposer";
@@ -168,7 +168,7 @@ export function ChatView({
   const activeRequestIdRef = useRef<string | null>(null);
   const lastProgressPollAtRef = useRef(0);
 
-  const today = useMemo(() => calendarDateInZone("Asia/Tokyo"), []);
+  const { today } = useJourneyClock();
 
   useEffect(() => {
     let cancelled = false;

@@ -97,7 +97,7 @@ function SignInTrainWindowHero() {
       style={{ paddingTop: "max(14px, var(--app-safe-top, env(safe-area-inset-top, 0px)))" }}
     >
       {/* Inside-the-Shinkansen multi-window viewport */}
-      <div className="relative h-[176px] w-full overflow-hidden bg-[#0a0a0c]" aria-hidden="true">
+      <div className="relative h-[clamp(110px,50svh_-_176px,176px)] w-full overflow-hidden bg-[#0a0a0c]" aria-hidden="true">
         {/* Back layer: single seamlessly cross-faded 3-panel Japanese horizon panorama */}
         <div className="window-scenery-scroll absolute inset-y-0 left-0 flex h-full w-[2280px]">
           {[0, 1].map((idx) => (
@@ -216,6 +216,9 @@ function SignInTrainWindowHero() {
   );
 }
 
+const gateButtonClass =
+  "flex min-h-[52px] w-full items-center justify-center gap-2 rounded-[16px] bg-[#c63728] px-4 text-[16px] font-bold text-white shadow-[0_8px_24px_rgba(240,90,70,0.28)] motion-safe:transition-transform motion-safe:active:scale-[0.99] disabled:opacity-60";
+
 function UnlockShell({
   clerkReady,
   invitation,
@@ -238,7 +241,7 @@ function UnlockShell({
   const [showPassword, setShowPassword] = useState(false);
 
   return (
-    <div className="flex min-h-dvh w-full flex-col bg-[#000000] text-[var(--ink)]">
+    <div className="flex min-h-dvh w-full flex-col bg-[#000000] text-white">
       {/* Inside-the-Shinkansen multi-window horizon hero */}
       <SignInTrainWindowHero />
 
@@ -259,11 +262,10 @@ function UnlockShell({
             <p className="mt-1 text-[15px] font-medium text-[#d4d4d8]">
               Station gate
             </p>
-            <p className="mt-2.5 text-[11px] leading-relaxed tracking-[0.01em] text-[#8e8e93]">
-              <span className="whitespace-nowrap">Please stand behind the yellow line</span>
-              <span className="mx-1.5 hidden sm:inline">•</span>
-              <br className="sm:hidden" />
-              <span className="whitespace-nowrap">黄色い線の内側にお下がりください</span>
+            <p className="mt-2.5 text-[12px] leading-snug tracking-[0.01em] text-[#b6b6be]">
+              <span>Please stand behind the yellow line</span>
+              <br />
+              <span lang="ja">黄色い線の内側にお下がりください</span>
             </p>
           </div>
 
@@ -272,10 +274,10 @@ function UnlockShell({
             {verifyEmail ? (
               <form onSubmit={onSubmit} className="space-y-4" method="post" action="/unlock">
                 <div className="overflow-hidden rounded-[18px] border border-white/[0.08] bg-[#181818]">
-                  <label htmlFor="code" className="flex min-h-[64px] items-center gap-3.5 px-4 py-2.5">
+                  <label htmlFor="code" className="flex min-h-[64px] items-center gap-3.5 px-4 py-2.5 focus-within:inset-ring-2 focus-within:inset-ring-[var(--tokyo)]">
                     <MailIcon className="h-5 w-5 shrink-0 text-[#a1a1aa]" />
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[12px] font-medium text-[#a1a1aa]">Verification code</span>
+                      <span className="block text-[13px] font-medium text-[#d4d4d8]">Verification code</span>
                       <input
                         id="code"
                         name="code"
@@ -285,7 +287,7 @@ function UnlockShell({
                         placeholder="Enter 6-digit code"
                         aria-label="Verification code"
                         required
-                        className="apple-form-control mt-0.5 w-full bg-transparent text-[16px] text-white placeholder:text-[#6e6e73] focus:outline-none"
+                        className="apple-form-control mt-0.5 w-full bg-transparent text-[16px] text-white placeholder:text-[#96969e] focus:outline-none"
                       />
                     </span>
                   </label>
@@ -293,17 +295,17 @@ function UnlockShell({
                 <button
                   type="submit"
                   disabled={busy}
-                  className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-[16px] bg-[var(--tokyo)] px-4 text-[16px] font-bold text-white shadow-[0_8px_24px_rgba(240,90,70,0.28)] active:scale-[0.99] disabled:opacity-60"
+                  className={gateButtonClass}
                 >
                   <TicketIcon className="h-5 w-5" />
                   <span>{busy ? "Please wait…" : "Verify and sign in"}</span>
                 </button>
                 <div className="flex items-center justify-center gap-5 pt-1 text-[13.5px] text-[#a1a1aa]">
-                  <button type="button" onClick={onResendCode} disabled={busy} className="min-h-[40px] underline-offset-4 hover:text-white hover:underline disabled:opacity-60">
+                  <button type="button" onClick={onResendCode} disabled={busy} className="min-h-[44px] underline-offset-4 hover:text-white hover:underline disabled:opacity-60">
                     Send a new code
                   </button>
                   {onRestart ? (
-                    <button type="button" onClick={onRestart} disabled={busy} className="min-h-[40px] underline-offset-4 hover:text-white hover:underline disabled:opacity-60">
+                    <button type="button" onClick={onRestart} disabled={busy} className="min-h-[44px] underline-offset-4 hover:text-white hover:underline disabled:opacity-60">
                       Start over
                     </button>
                   ) : null}
@@ -314,11 +316,11 @@ function UnlockShell({
                 <div className="divide-y divide-white/[0.08] overflow-hidden rounded-[18px] border border-white/[0.08] bg-[#181818]">
                   <label
                     htmlFor="username"
-                    className="flex min-h-[66px] cursor-text items-center gap-3.5 px-4 py-2.5 focus-within:bg-white/[0.02]"
+                    className="flex min-h-[66px] cursor-text items-center gap-3.5 px-4 py-2.5 focus-within:inset-ring-2 focus-within:inset-ring-[var(--tokyo)]"
                   >
                     <MailIcon className="h-5 w-5 shrink-0 text-[#a1a1aa]" />
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[12px] font-medium leading-tight text-[#a1a1aa]">
+                      <span className="block text-[13px] font-medium leading-tight text-[#d4d4d8]">
                         Email
                       </span>
                       <input
@@ -332,15 +334,15 @@ function UnlockShell({
                         spellCheck={false}
                         placeholder="crew@nipponhq.jp"
                         aria-label="Email"
-                        className="apple-form-control mt-0.5 w-full bg-transparent text-[16px] leading-snug text-white placeholder:text-[#6e6e73] focus:outline-none"
+                        className="apple-form-control mt-0.5 w-full bg-transparent text-[16px] leading-snug text-white placeholder:text-[#96969e] focus:outline-none"
                       />
                     </span>
                   </label>
 
-                  <div className="flex min-h-[66px] items-center gap-3.5 px-4 py-2.5 focus-within:bg-white/[0.02]">
+                  <div className="flex min-h-[66px] items-center gap-3.5 px-4 py-2.5 focus-within:inset-ring-2 focus-within:inset-ring-[var(--tokyo)]">
                     <KeyIcon className="h-5 w-5 shrink-0 text-[#a1a1aa]" />
                     <label htmlFor="password" className="min-w-0 flex-1 cursor-text">
-                      <span className="block text-[12px] font-medium leading-tight text-[#a1a1aa]">
+                      <span className="block text-[13px] font-medium leading-tight text-[#d4d4d8]">
                         Password
                       </span>
                       <input
@@ -350,7 +352,7 @@ function UnlockShell({
                         autoComplete="current-password"
                         placeholder="••••••••••"
                         aria-label="Password"
-                        className="apple-form-control mt-0.5 w-full bg-transparent text-[16px] leading-snug text-white placeholder:text-[#6e6e73] focus:outline-none"
+                        className="apple-form-control mt-0.5 w-full bg-transparent text-[16px] leading-snug text-white placeholder:text-[#96969e] focus:outline-none"
                       />
                     </label>
                     <button
@@ -358,7 +360,7 @@ function UnlockShell({
                       onClick={() => setShowPassword((prev) => !prev)}
                       aria-label={showPassword ? "Hide password" : "Show password"}
                       aria-pressed={showPassword}
-                      className="inline-flex min-h-[32px] shrink-0 items-center justify-center rounded-lg bg-white/[0.08] px-3 text-[12.5px] font-medium text-[#e4e4e7] active:scale-95"
+                      className="inline-flex min-h-[44px] min-w-[60px] shrink-0 items-center justify-center rounded-xl bg-white/[0.08] px-3 text-[13px] font-semibold text-[#e4e4e7] active:bg-white/[0.16]"
                     >
                       {showPassword ? "Hide" : "Show"}
                     </button>
@@ -368,10 +370,11 @@ function UnlockShell({
                 <button
                   type="submit"
                   disabled={busy || !clerkReady}
-                  className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-[16px] bg-[var(--tokyo)] px-4 text-[16px] font-bold text-white shadow-[0_8px_24px_rgba(240,90,70,0.28)] transition-transform active:scale-[0.99] disabled:opacity-60"
+                  className={gateButtonClass}
                 >
                   <TicketIcon className="h-5 w-5" />
-                  <span>{busy ? "Signing in…" : "Tap to Enter / Sign in"}</span>
+                  <span>{busy ? "Signing in…" : "Tap to Enter"}</span>
+                  {!busy && <span className="sr-only">— Sign in</span>}
                 </button>
               </form>
             )}
@@ -386,7 +389,7 @@ function UnlockShell({
             ) : null}
 
             {!clerkReady ? (
-              <p className="mt-3 text-center text-[12px] text-[#71717a]">
+              <p className="mt-3 text-center text-[12px] text-[#a1a1aa]">
                 Email sign-in is not configured on this host yet.
               </p>
             ) : null}
@@ -440,9 +443,9 @@ const inviteFields = [
 ] as const;
 
 const inviteInputClass =
-  "apple-form-control min-h-[48px] w-full rounded-xl border border-white/[0.08] bg-[#0d0d0d] px-3.5 text-[16px] text-white placeholder:text-[#6e6e73] focus:outline-none";
+  "apple-form-control min-h-[48px] w-full rounded-xl border border-white/[0.08] bg-[#0d0d0d] px-3.5 text-[16px] text-white placeholder:text-[#96969e] focus:ring-2 focus:ring-[var(--tokyo)]";
 const inviteButtonClass =
-  "min-h-[50px] w-full rounded-[16px] bg-[var(--tokyo)] px-4 text-[16px] font-bold text-white disabled:opacity-60";
+  "min-h-[50px] w-full rounded-[16px] bg-[#c63728] px-4 text-[16px] font-bold text-white disabled:opacity-60";
 
 function ClerkUnlock({ nextPath, ticket }: { nextPath: string; ticket: string }) {
   const { isLoaded } = useAuth();

@@ -278,8 +278,10 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   100% { transform: translate3d(-1140px, 0, 0); }
 }
 
-.window-scenery-scroll {
-  animation: window-scenery-scroll 34s linear infinite;
+@media (prefers-reduced-motion: no-preference) {
+  .window-scenery-scroll {
+    animation: window-scenery-scroll 34s linear infinite;
+  }
 }
 
 @keyframes neko-wave {
@@ -332,7 +334,7 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *:not(.window-scenery-scroll),
+  *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
