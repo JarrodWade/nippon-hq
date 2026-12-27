@@ -3,7 +3,7 @@ import type { Actor } from "./changes";
 import type { TripDocument, TripFolderDocument } from "./contract";
 import { DOCUMENT_MAX } from "./documents";
 import { matchTripDocument, isItemMatch, type DocumentMatch } from "./document-match";
-import { extractPdfText } from "./pdf-text";
+import { extractPdfTextAsync } from "./pdf-text";
 import { listFlights, updateFlight } from "./flights";
 import { listCities, listIdeas, listStays, updateIdea, updateStay } from "./plan";
 import { getImage } from "./store";
@@ -22,7 +22,7 @@ async function documentText(doc: TripFolderDocument): Promise<string> {
   if (doc.kind === "file" && doc.mime === "application/pdf" && doc.imageId) {
     const image = await getImage(doc.imageId);
     if (image && image.tripId === currentTripId()) {
-      const extracted = extractPdfText(image.bytes);
+      const extracted = await extractPdfTextAsync(image.bytes);
       if (extracted) parts.push(extracted);
     }
   }

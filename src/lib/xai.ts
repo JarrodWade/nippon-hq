@@ -34,7 +34,8 @@ export type XaiTool = XaiFunctionTool | XaiWebSearchTool;
 
 export type XaiContentPart =
   | { type: "input_text"; text: string }
-  | { type: "input_image"; image_url: string; detail: "high" };
+  | { type: "input_image"; image_url: string; detail: "high" }
+  | { type: "input_file"; file_id: string };
 
 /** Items Grok returned go back exactly as they came: altered encrypted reasoning is rejected. */
 export type XaiOutputItem = { type: string } & Record<string, unknown>;
@@ -183,4 +184,46 @@ export async function xaiRespond(input: {
   if (!body || body.error) throw new Error("xAI reported an error");
   if (body.status !== "completed") throw new Error("xAI did not finish the response");
   return readOutput(body);
+}
+
+/** Upload a PDF or document to xAI's Files API for `input_file` Responses calls. Returns null on error. */
+export async function uploadXaiFile(
+  bytes: Buffer,
+  filename: string,
+  mime = "application/pdf",
+  fetchImpl?: typeof fetch,
+): Promise<string | null> {
+  const key = process.env.XAI_API_KEY?.trim() ?? "";
+  if (!key) return null;
+  try {
+    const form = new FormData();
+    form.append("purpose", "user_data");
+    form.append("file", new File([new Uint8Array(bytes)], filename || "document.pdf", { type: mime }));
+    const response = await (fetchImpl ?? fetch)(`${xaiBaseUrl()}/files`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}` },
+      body: form,
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!response.ok) return null;
+    const data = (await response.json()) as { id?: unknown } | null;
+    return typeof data?.id === "string" && data.id.trim() ? data.id.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Best-effort deletion of a temporary file uploaded to xAI's Files API. */
+export async function deleteXaiFile(fileId: string, fetchImpl?: typeof fetch): Promise<void> {
+  const key = process.env.XAI_API_KEY?.trim() ?? "";
+  if (!key || !fileId) return;
+  try {
+    await (fetchImpl ?? fetch)(`${xaiBaseUrl()}/files/${encodeURIComponent(fileId)}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    // Best effort cleanup only.
+  }
 }

@@ -23,7 +23,7 @@ import { BOOKING_TEXT_MAX, prepareBookingDocumentText, type PreparedBookingText 
 import { parseFlightPlace } from "./flight-display";
 import { assignedNames, formatTravelers } from "./flight-people";
 import { LLM_LIMIT_MESSAGE, reserveLlmCall } from "./llm-budget";
-import { extractPdfText } from "./pdf-text";
+import { extractPdfTextAsync } from "./pdf-text";
 import { getTrip, listCities } from "./plan";
 import { getImage, listMembers, llmConfigured } from "./store";
 import { overnightArriveDate } from "./train-display";
@@ -45,7 +45,7 @@ import {
   saveDocumentExtraction,
   type ExtractionMeta,
 } from "./trip-documents";
-import { xaiRespond } from "./xai";
+import { deleteXaiFile, uploadXaiFile, xaiRespond, type XaiContentPart } from "./xai";
 
 const EXTRACTION_CONCURRENCY = 2;
 
@@ -800,6 +800,7 @@ async function callGrokForSingleDocument(input: {
   documentName: string;
   text: string;
   imageDataUrls: string[];
+  pdfFiles?: { name: string; bytes: Buffer }[];
   cities: City[];
   members: Member[];
   trip: { startDate?: string | null; endDate?: string | null; month: number | null };
@@ -839,36 +840,47 @@ async function callGrokForSingleDocument(input: {
     "For flights, put airport codes in fromPlace/toPlace (e.g., PHX, LAX, NRT, HND, CTS, SFO) and local departure/arrival timestamps as YYYY-MM-DDTHH:MM:00 in departAt and arriveAt.",
     "For hotels, always return checkIn and checkOut as YYYY-MM-DD, city, checkInTime/checkOutTime (HH:MM 24-hour) if stated, and confirmation number in notes.",
     "For concerts, shows, museum tickets, or Japanese ticket notices (e.g., Lawson Ticket / ローチケ / ローソンチケット, イープラス, チケットぴあ, 公演, 会場, 開場/開演, 座席), ALWAYS emit kind idea with category events — NEVER kind train, even when the email mentions seat numbers, times, or Japanese city names like Tokyo/Sapporo/Shinagawa in venue or company addresses. Put the event date in checkIn (YYYY-MM-DD), startTime (HH:MM 24-hour) if stated, venue in area, city inferred from the venue/trip context, and reservation/pickup/price details in notes.",
-    "A booked train or Shinkansen is kind train (not flight/idea). Only emit kind train when the document is an actual rail ticket (Smart EX, Eki-net, JR, Shinkansen). Never invent a train leg that was not booked. Put origin station in fromPlace, destination station in toPlace, seat in seat, car in car, and YYYY-MM-DDTHH:MM:00 in Japan time.",
+    "A booked train or Shinkansen is kind train (not flight/idea). Emit EVERY booked train ticket or leg as its own separate train item (for example, two Haruka Express PDFs or outbound and return tickets must remain two separate train items). Airport express trains (Haruka, Narita Express / N'EX, Keisei Skyliner, Rapid Airport) between an airport station and a city station are ALWAYS kind train, NEVER flight. Only emit kind train when the document is an actual rail ticket (Smart EX, Eki-net, JR, Shinkansen, Haruka, etc.). Never invent a train leg that was not booked. Put origin station in fromPlace, destination station in toPlace, seat in seat, car in car, and YYYY-MM-DDTHH:MM:00 in Japan time.",
     "Use null for unknown fields. Do not invent confirmation numbers or prices.",
     input.retryFeedback && input.retryFeedback.length > 0
       ? `IMPORTANT — A previous extraction pass missed required details:\n- ${input.retryFeedback.join("\n- ")}\nPlease re-read the document carefully and fix every item listed above.`
       : "",
-    input.text ? `Document text:\n${input.text}` : "No text body; read the attached image(s).",
+    input.text ? `Document text:\n${input.text}` : "No text body; read the attached image(s) or PDF file(s).",
   ]
     .filter(Boolean)
     .join("\n");
 
-  const content: ({ type: "input_text"; text: string } | { type: "input_image"; image_url: string; detail: "high" })[] = [
-    { type: "input_text", text: instructions },
-  ];
+  const content: XaiContentPart[] = [{ type: "input_text", text: instructions }];
   for (const imageDataUrl of input.imageDataUrls) {
     content.push({ type: "input_image", image_url: imageDataUrl, detail: "high" });
   }
 
-  const result = await xaiRespond({
-    input: [{ role: "user", content }],
-    tools: [],
-    format: { name: "trip_document_extract", schema: buildSingleDocumentSchema() },
-  });
-  const parsed = llmResultSchema.safeParse(JSON.parse(result.text || '{"items":[]}'));
-  if (!parsed.success) throw Object.assign(new Error("Could not read that document"), { status: 502 });
-  return {
-    original: parsed.data.items,
-    items: parsed.data.items.map((item) =>
-      placeExtractedItem(item, input.cities, input.members, input.dates, input.text),
-    ),
-  };
+  const uploadedFileIds: string[] = [];
+  try {
+    for (const pdf of (input.pdfFiles ?? []).slice(0, 4)) {
+      const fileId = await uploadXaiFile(pdf.bytes, pdf.name, "application/pdf");
+      if (fileId) {
+        uploadedFileIds.push(fileId);
+        content.push({ type: "input_file", file_id: fileId });
+      }
+    }
+
+    const result = await xaiRespond({
+      input: [{ role: "user", content }],
+      tools: [],
+      format: { name: "trip_document_extract", schema: buildSingleDocumentSchema() },
+    });
+    const parsed = llmResultSchema.safeParse(JSON.parse(result.text || '{"items":[]}'));
+    if (!parsed.success) throw Object.assign(new Error("Could not read that document"), { status: 502 });
+    return {
+      original: parsed.data.items,
+      items: parsed.data.items.map((item) =>
+        placeExtractedItem(item, input.cities, input.members, input.dates, input.text),
+      ),
+    };
+  } finally {
+    await Promise.all(uploadedFileIds.map((id) => deleteXaiFile(id)));
+  }
 }
 
 type ExtractionUnit = {
@@ -901,9 +913,18 @@ function groupIntoExtractionUnits(docs: TripFolderDocument[]): ExtractionUnit[] 
   return units;
 }
 
-async function loadUnitPayload(unit: ExtractionUnit): Promise<{ rawText: string; imageDataUrls: string[] }> {
+async function loadUnitPayload(unit: ExtractionUnit): Promise<{
+  rawText: string;
+  imageDataUrls: string[];
+  pdfCount: number;
+  pdfSections: { name: string; text: string }[];
+  lowTextPdfs: { name: string; bytes: Buffer }[];
+}> {
   const textParts: string[] = [];
   const imageDataUrls: string[] = [];
+  const pdfSections: { name: string; text: string }[] = [];
+  const lowTextPdfs: { name: string; bytes: Buffer }[] = [];
+  let pdfCount = 0;
   const allDocs = [unit.primary, ...unit.siblings];
   for (const doc of allDocs) {
     if (doc.kind === "email") {
@@ -917,11 +938,24 @@ async function loadUnitPayload(unit: ExtractionUnit): Promise<{ rawText: string;
     if (doc.mime.startsWith("image/")) {
       imageDataUrls.push(`data:${doc.mime};base64,${image.bytes.toString("base64")}`);
     } else if (doc.mime === "application/pdf") {
-      const extracted = extractPdfText(image.bytes);
-      if (extracted) textParts.push(extracted);
+      pdfCount += 1;
+      const extracted = await extractPdfTextAsync(image.bytes);
+      if (extracted) {
+        pdfSections.push({ name: doc.name, text: extracted });
+        textParts.push(`--- Attachment: ${doc.name} ---\n${extracted}`);
+      }
+      if (extracted.trim().length < 80) {
+        lowTextPdfs.push({ name: doc.name, bytes: image.bytes });
+      }
     }
   }
-  return { rawText: textParts.filter(Boolean).join("\n\n"), imageDataUrls };
+  return {
+    rawText: textParts.filter(Boolean).join("\n\n"),
+    imageDataUrls,
+    pdfCount,
+    pdfSections,
+    lowTextPdfs,
+  };
 }
 
 export async function extractDocumentUnit(
@@ -951,12 +985,12 @@ export async function extractDocumentUnit(
       tripStartDate: trip.startDate,
       tripEndDate: trip.endDate,
     });
-    const { rawText, imageDataUrls } = await loadUnitPayload({
+    const { rawText, imageDataUrls, pdfCount, pdfSections, lowTextPdfs } = await loadUnitPayload({
       primary: claimedPrimary,
       siblings: claimedSiblings.length > 0 ? claimedSiblings : unit.siblings,
     });
 
-    if (!rawText.trim() && imageDataUrls.length === 0) {
+    if (!rawText.trim() && imageDataUrls.length === 0 && !(lowTextPdfs.length > 0 && llmConfigured())) {
       const saved = await saveDocumentExtraction(claimedPrimary.id, {
         runId, primaryId,
         extractionStatus: "needs_attention",
@@ -992,9 +1026,14 @@ export async function extractDocumentUnit(
     let source: ExtractionMeta["source"] = "llm";
     let verification: VerificationResult;
 
-    // Fast-path deterministic train parser for Smart EX / JR East tickets when no images & no flight signals.
+    // Fast-path deterministic train parser for single Smart EX / JR tickets when no images or extra PDFs are attached.
     const fastTrain =
-      signals.hasTrainSignal && !signals.hasHotelSignal && !signals.hasEventSignal && imageDataUrls.length === 0
+      pdfCount <= 1 &&
+      lowTextPdfs.length === 0 &&
+      signals.hasTrainSignal &&
+      !signals.hasHotelSignal &&
+      !signals.hasEventSignal &&
+      imageDataUrls.length === 0
         ? parseTrainTicket(prepared.text, dates)
         : null;
 
@@ -1026,13 +1065,23 @@ export async function extractDocumentUnit(
         }
         return saved;
       }
-      items = demoExtractDocument(prepared.text, cities, members, dates, claimedPrimary.name);
+      if (pdfSections.length > 1) {
+        const combined: ImportItem[] = [];
+        for (const section of pdfSections) {
+          const secPrepared = prepareBookingDocumentText(section.text, BOOKING_TEXT_MAX);
+          combined.push(...demoExtractDocument(secPrepared.text, cities, members, dates, section.name));
+        }
+        items = combined;
+      } else {
+        items = demoExtractDocument(prepared.text, cities, members, dates, claimedPrimary.name);
+      }
       verification = verifyDocumentExtraction(prepared.text, signals, items, prepared);
     } else {
       const first = await callGrokForSingleDocument({
         documentName: claimedPrimary.name,
         text: prepared.text,
         imageDataUrls,
+        pdfFiles: lowTextPdfs,
         cities,
         members,
         trip,
@@ -1054,6 +1103,7 @@ export async function extractDocumentUnit(
             documentName: claimedPrimary.name,
             text: prepared.text,
             imageDataUrls,
+            pdfFiles: lowTextPdfs,
             cities,
             members,
             trip,

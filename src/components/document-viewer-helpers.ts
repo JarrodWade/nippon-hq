@@ -84,6 +84,21 @@ export function isIosWebKit(
   return false;
 }
 
+export function isStandalonePwa(): boolean {
+  if (typeof window === "undefined") return false;
+  const matchStandalone =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(display-mode: standalone)").matches;
+  const iosStandalone =
+    typeof navigator !== "undefined" &&
+    Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+  return Boolean(matchStandalone || iosStandalone);
+}
+
+export function downloadUrlFor(url: string): string {
+  return `${url}${url.includes("?") ? "&" : "?"}download=1`;
+}
+
 export type DocumentBadgeInfo = {
   shortLabel: string;
   label: string;

@@ -1,10 +1,110 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { inflateSync } from "node:zlib";
 
-const TEXT_MAX = 20_000;
-const INFLATE_MAX = 1_000_000;
-const STREAM_MAX = 40;
+const TEXT_MAX = 40_000;
+const PDF_MAX_PAGES = 25;
+const INFLATE_MAX = 2_000_000;
+const STREAM_MAX = 120;
 
-/** Pull readable text out of a PDF. Booking PDFs with real text work. Scanned pages often return empty. */
+let cachedCMapUrl: string | null | undefined;
+
+function resolveCMapUrl(): string | null {
+  if (cachedCMapUrl !== undefined) return cachedCMapUrl;
+  const candidate = path.join(process.cwd(), "node_modules", "pdfjs-dist", "cmaps");
+  if (existsSync(candidate)) {
+    const url = pathToFileURL(candidate).href;
+    cachedCMapUrl = url.endsWith("/") ? url : `${url}/`;
+  } else {
+    cachedCMapUrl = null;
+  }
+  return cachedCMapUrl;
+}
+
+/**
+ * Full async PDF text extractor powered by pdfjs-dist with Adobe-Japan1/CID CMaps.
+ * Handles Japanese railway tickets (Haruka Express, JR-West, Smart EX), compressed
+ * object streams (/ObjStm), Type0 CID fonts, and multi-page booking confirmations.
+ * Falls back to the sync `extractPdfText` scanner if pdfjs throws or returns empty.
+ */
+export async function extractPdfTextAsync(bytes: Buffer): Promise<string> {
+  if (bytes.length < 5 || bytes.toString("ascii", 0, 5) !== "%PDF-") return "";
+  let destroyTask: (() => Promise<void>) | null = null;
+  try {
+    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const cMapUrl = resolveCMapUrl();
+    const loadingTask = pdfjs.getDocument({
+      data: new Uint8Array(bytes),
+      useSystemFonts: true,
+      disableFontFace: true,
+      verbosity: 0,
+      ...(cMapUrl ? { cMapUrl, cMapPacked: true } : {}),
+    });
+    destroyTask = () => loadingTask.destroy();
+    const doc = await loadingTask.promise;
+    const totalPages = Math.min(doc.numPages, PDF_MAX_PAGES);
+    const pageTexts: string[] = [];
+    let totalLen = 0;
+
+    for (let pageNum = 1; pageNum <= totalPages; pageNum += 1) {
+      const page = await doc.getPage(pageNum);
+      const content = await page.getTextContent();
+      const lines: string[] = [];
+      let currentLine = "";
+      let lastY: number | null = null;
+
+      for (const rawItem of content.items) {
+        if (!rawItem || typeof rawItem !== "object" || !("str" in rawItem)) continue;
+        const item = rawItem as { str?: unknown; hasEOL?: boolean; transform?: number[] };
+        const str = typeof item.str === "string" ? item.str : "";
+        const y = Array.isArray(item.transform) && typeof item.transform[5] === "number" ? item.transform[5] : null;
+        if (lastY !== null && y !== null && Math.abs(y - lastY) > 4 && currentLine.trim()) {
+          lines.push(currentLine.trim());
+          currentLine = "";
+        }
+        if (str) {
+          if (currentLine && !currentLine.endsWith(" ") && !str.startsWith(" ")) {
+            currentLine += " ";
+          }
+          currentLine += str;
+        }
+        if (item.hasEOL) {
+          if (currentLine.trim()) lines.push(currentLine.trim());
+          currentLine = "";
+          lastY = null;
+        } else if (y !== null) {
+          lastY = y;
+        }
+      }
+      if (currentLine.trim()) lines.push(currentLine.trim());
+      const joined = lines.join("\n").trim();
+      if (joined) {
+        pageTexts.push(joined);
+        totalLen += joined.length;
+        if (totalLen >= TEXT_MAX) break;
+      }
+    }
+
+    const result = pageTexts
+      .join("\n\n")
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim()
+      .slice(0, TEXT_MAX);
+
+    if (result) return result;
+  } catch {
+    // Fall back to synchronous regex extraction below.
+  } finally {
+    if (destroyTask) {
+      await destroyTask().catch(() => undefined);
+    }
+  }
+  return extractPdfText(bytes);
+}
+
+/** Pull readable text out of a PDF synchronously. Booking PDFs with simple text work; prefer `extractPdfTextAsync` in async code. */
 export function extractPdfText(bytes: Buffer): string {
   if (bytes.length < 5 || bytes.toString("ascii", 0, 5) !== "%PDF-") return "";
   const raw = bytes.toString("latin1");
@@ -41,12 +141,39 @@ function inflateMaybe(payload: Buffer): Buffer | null {
   }
 }
 
+function hasReadableChar(text: string): boolean {
+  return /[\p{L}\p{N}]/u.test(text);
+}
+
+function decodeHexPdfString(hex: string): string {
+  const clean = hex.replace(/\s+/g, "");
+  if (clean.length < 2 || clean.length % 2 !== 0) return "";
+  if (clean.startsWith("FEFF") || clean.startsWith("feff")) {
+    const body = clean.slice(4);
+    if (body.length % 4 !== 0) return "";
+    let out = "";
+    for (let i = 0; i < body.length; i += 4) {
+      const code = Number.parseInt(body.slice(i, i + 4), 16);
+      if (!Number.isNaN(code) && code >= 0x20) out += String.fromCharCode(code);
+    }
+    return out;
+  }
+  const buf = Buffer.from(clean, "hex");
+  const ascii = buf.toString("latin1");
+  return /^[\x20-\x7e\r\n\t]+$/.test(ascii) ? ascii : "";
+}
+
 function collectStrings(source: string, chunks: string[]): void {
   const literal = /\((?:\\.|[^\\)])*\)/g;
   let match: RegExpExecArray | null;
   while ((match = literal.exec(source))) {
     const text = unescapePdf(match[0].slice(1, -1)).trim();
-    if (text && /[A-Za-z0-9]/.test(text)) chunks.push(text);
+    if (text && hasReadableChar(text)) chunks.push(text);
+  }
+  const hexRe = /<([0-9A-Fa-f\s]{4,})>/g;
+  while ((match = hexRe.exec(source))) {
+    const decoded = decodeHexPdfString(match[1] ?? "").trim();
+    if (decoded && hasReadableChar(decoded)) chunks.push(decoded);
   }
 }
 
