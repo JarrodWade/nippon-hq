@@ -1,7 +1,12 @@
 import type { ChatAction, City, Idea } from "./contract";
 import { cityLabel, findCity, mentionedCity, noSuchCity } from "./city-match";
+import { isCalendarDate } from "./dates";
 import { parseExpenseNote } from "./note";
-import { createIdea, deleteIdea, listCities, listIdeas, listStays } from "./plan";
+import { createIdea, deleteIdea, getTrip, listCities, listIdeas, listStays, updateIdea } from "./plan";
+import { listFlights } from "./flights";
+import { listTrains } from "./trains";
+import { buildJourney } from "./journey";
+import { ideaLocation } from "./journey-places";
 import { knownWeather } from "./weather/summary";
 
 export type DemoResult = {
@@ -20,23 +25,27 @@ async function weatherText(): Promise<string> {
   return weather || "Weather unavailable.";
 }
 
-function defaultCity(cities: City[]): City | null {
-  return cities[0] ?? null;
+async function tripJourney(cities: City[]) {
+  return buildJourney({
+    trip: await getTrip(), cities, stays: await listStays(), ideas: await listIdeas(null),
+    flights: await listFlights(), trains: await listTrains(),
+  });
 }
 
-function plannedText(city: City, ideas: Idea[], hotels: { cityId: string; name: string }[]): string {
-  const inCity = ideas.filter((idea) => idea.cityId === city.id);
-  const stays = hotels.filter((stay) => stay.cityId === city.id);
-  if (inCity.length === 0 && stays.length === 0) return `Nothing is planned in ${city.name} yet.`;
+function plannedText(city: City | null, ideas: Idea[], hotels: { cityId: string | null; name: string }[]): string {
+  const inCity = ideas.filter((idea) => !city || idea.cityId === city.id || (!idea.cityId && ideaLocation(idea, [city]).label === city.name));
+  const stays = hotels.filter((stay) => !city || stay.cityId === city.id);
+  const where = city ? `in ${city.name}` : "for the trip";
+  if (inCity.length === 0 && stays.length === 0) return `Nothing is planned ${where} yet.`;
   const lines = [
     ...stays.map((stay) => `Hotel · ${stay.name}`),
     ...inCity.map((idea) => {
-      const when = idea.day ? `Day ${idea.day}` : "Backlog";
+      const when = idea.scheduledDate ?? (idea.day ? `Day ${idea.day}` : "Backlog");
       const time = idea.startTime ? ` ${idea.startTime}` : "";
       return `${when}${time} · ${idea.title}`;
     }),
   ];
-  return `What's planned in ${city.name}:\n${lines.join("\n")}`;
+  return `What's planned ${where}:\n${lines.join("\n")}`;
 }
 
 export async function demoReply(input: {
@@ -71,6 +80,30 @@ export async function demoReply(input: {
     };
   }
 
+  const schedule = text.match(/^(?:please\s+)?(?:schedule|move)\s+(.+?)\s+(?:to|on)\s+(\d{4}-\d{2}-\d{2})$/i);
+  const unschedule = text.match(/^(?:please\s+)?unschedule\s+(.+)$/i);
+  if (schedule || unschedule) {
+    const title = (schedule ?? unschedule)![1].trim().toLowerCase();
+    const matches = (await listIdeas(null)).filter(i => i.title.toLowerCase() === title);
+    const date = schedule?.[2] ?? null;
+    if (matches.length !== 1 || (date && !isCalendarDate(date))) {
+      return { text: "Check the activity title and date. I need one matching activity.", expenseId: null, actions: [] };
+    }
+    const updated = await updateIdea(matches[0].id, { scheduledDate: date }, { name: input.me, via: "assistant" });
+    return updated
+      ? { text: `Moved ${updated.value.title} to ${date ?? "the backlog"}.`, expenseId: null, actions: undoAction(updated.changeId) }
+      : { text: "Activity unavailable.", expenseId: null, actions: [] };
+  }
+  const addDate = text.match(/^(?:please\s+)?add\s+(.+?)\s+(?:to|on)\s+(\d{4}-\d{2}-\d{2})$/i);
+  if (addDate) {
+    const noteDate = addDate[2];
+    if (!isCalendarDate(noteDate)) return { text: "Check the calendar date.", expenseId: null, actions: [] };
+    const created = await createIdea(
+      { category: "events", title: addDate[1].trim(), scheduledDate: noteDate },
+      { name: input.me, via: "assistant" },
+    );
+    return { text: `Added ${created.value.title} to ${noteDate}.`, expenseId: null, actions: undoAction(created.changeId) };
+  }
   const addDay = text.match(/^(?:please\s+)?add\s+(.+?)\s+to\s+day\s+(\d+)(?:\s+in\s+(.+))?$/i);
   const addCity = text.match(/^(?:please\s+)?add\s+(.+?)\s+to\s+(.+)$/i);
   if (addDay || addCity) {
@@ -81,16 +114,18 @@ export async function demoReply(input: {
     if (named) {
       city = findCity(cities, named);
       if (!city) return { text: noSuchCity(cities, named), expenseId: null, actions: [] };
-    } else {
-      city = defaultCity(cities);
-      if (!city) return { text: "There are no cities on the trip yet, so add one first.", expenseId: null, actions: [] };
+    }
+    const days = day !== null ? (await tripJourney(cities)).days : [];
+    const date = day ? days[day - 1]?.date : undefined;
+    if (!date && (!city || (day !== null && days.length))) {
+      return { text: "Choose a Journey date for that day.", expenseId: null, actions: [] };
     }
     try {
       const created = await createIdea(
-        { cityId: city.id, category: "events", title, day, notes: "" },
+        { cityId: city?.id ?? null, category: "events", title, day: date ? null : day, scheduledDate: date, notes: "" },
         { name: input.me, via: "assistant" },
       );
-      const where = day ? `Day ${day} in ${cityLabel(cities, city)}` : cityLabel(cities, city);
+      const where = city ? (day ? `Day ${day} in ${cityLabel(cities, city)}` : cityLabel(cities, city)) : date;
       return {
         text: `Added ${created.value.title} to ${where}.`,
         expenseId: null,
@@ -138,14 +173,19 @@ export async function demoReply(input: {
         actions: [],
       };
     }
-    const city = defaultCity(cities);
-    if (!city) return { text: "There are no cities on the trip yet.", expenseId: null, actions: [] };
     const unknown = text.match(/\bin\s+([A-Za-z][A-Za-z\s'-]+)$/i);
     if (unknown && !findCity(cities, unknown[1].trim())) {
       return { text: noSuchCity(cities, unknown[1].trim()), expenseId: null, actions: [] };
     }
+    const { days, backlog } = await tripJourney(cities);
+    const lines = days.flatMap(d => d.items.map(i => {
+      const route = i.kind === "flight" ? `${i.flight.fromPlace} → ${i.flight.toPlace}`
+        : i.kind === "train" ? `${i.train.origin} → ${i.train.destination}` : i.label;
+      return `${d.date}${i.time ? " " + i.time : ""} · ${route}`;
+    }));
+    lines.push(...backlog.map(i => "Backlog · " + i.title));
     return {
-      text: plannedText(city, await listIdeas(null), await listStays()),
+      text: lines.join("\n") || "Nothing planned yet.",
       expenseId: null,
       actions: [],
     };

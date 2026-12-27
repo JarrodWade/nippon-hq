@@ -23,7 +23,6 @@ import { categoryForImportItems, DOCUMENT_CATEGORIES } from "./document-category
 import { sameFlightBooking } from "./flight-display";
 import { createFlight, listFlights } from "./flights";
 import {
-  activityDay,
   bookingDates,
   expandedDates,
   IMPORT_FILE_MAX,
@@ -31,6 +30,7 @@ import {
   rangeCrossesAnotherCity,
 } from "./import-itinerary";
 import { createCity, createIdea, createStay, getTrip, listCities, patchTrip, updateCity } from "./plan";
+import { googleMapsSearchUrl } from "./places/links";
 import { overnightArriveDate, sameTrainBooking } from "./train-display";
 import { trainDateFromWhen, trainTimeFromWhen } from "./train-import";
 import { createTrain, listTrains } from "./trains";
@@ -90,6 +90,7 @@ async function saveItems(
       }
     };
     const city = assigned.get(index);
+    const location = city ? null : item.city?.trim();
     const url = item.url && /^https?:\/\//i.test(item.url) ? item.url : null;
     const booking = {
       confirmation: item.confirmation ?? "",
@@ -145,7 +146,8 @@ async function saveItems(
       const created = (
         await createStay(
           stayCreateSchema.parse({
-            cityId: city?.id,
+            cityId: city?.id ?? null,
+            mapUrl: googleMapsSearchUrl(item.title, city?.name ?? location ?? ""),
             name: item.title.slice(0, 160),
             checkIn: calendar(item.checkIn),
             checkOut: calendar(item.checkOut),
@@ -169,11 +171,11 @@ async function saveItems(
         await createIdea(
           ideaCreateSchema.parse({
             cityId: city?.id ?? null,
-            day: activityDay(city, item),
-            startTime: clockTime(item.startTime),
+            scheduledDate: bookingDates(item)[0] ?? null,
+            startTime: clockTime(item.startTime) ?? clockTime(trainTimeFromWhen(item.departAt)),
             category: item.category ?? "events",
             title: item.title.slice(0, 200),
-            area: item.area ?? "",
+            area: [item.area, location].filter(Boolean).join(", ").slice(0, 120),
             notes: item.notes,
             url,
           }),
@@ -290,13 +292,7 @@ export async function saveImport(input: ImportSave) {
           dates && !crosses && daysBetween(dates.startDate, dates.endDate) < CITY_DAYS_MAX ? dates : null;
 
         if (!city) {
-          if (!approved.includes(key)) {
-            // Flight-only proposed leg can be declined without error; hotel/idea bound to an unapproved city cannot.
-            if (stop.indexes.length > 0) {
-              throw Object.assign(new Error("Approve the new city first"), { status: 400 });
-            }
-            continue;
-          }
+          if (!approved.includes(key)) continue;
           const place = places.get(key);
           city = (
             await createCity(

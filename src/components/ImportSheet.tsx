@@ -8,10 +8,9 @@ import { daysBetween } from "@/lib/dates";
 import { categoryForImportItems } from "@/lib/document-category";
 import {
   IMPORT_FILE_MAX,
-  activityDay,
   bookingDates,
   expandedDates,
-  planImportStops,
+  importStops,
   rangeCrossesAnotherCity,
 } from "@/lib/import-itinerary";
 import { trainDateFromWhen, trainTimeFromWhen } from "@/lib/train-import";
@@ -239,7 +238,7 @@ export function ImportSheet({
     if (choices[entry.key] !== undefined) choicesByIndex[idx] = choices[entry.key]!;
   });
 
-  const { stops, missing, itemStopKey } = planImportStops(activeItems, pickedArray, cities, choicesByIndex);
+  const { stops, itemStopKey } = importStops(activeItems, pickedArray, cities, choicesByIndex);
 
   const proposals = Array.from(stops.values()).map((stop) => {
     const rawRange = expandedDates(stop.city, stop.dates, stop.city?.dayCount);
@@ -253,8 +252,7 @@ export function ImportSheet({
     };
   });
 
-  // Items bound to an unapproved split-city stop (e.g. Andaz Tokyo when Tokyo (2) is declined)
-  // are safely deferred instead of blocking the rest of the batch!
+  // Keep split-stay review for waiting hotel documents. Activities never require a city.
   const deferredItemIndexes = new Set<number>();
   const deferredDocMap = new Map<string, string>();
   for (const proposal of proposals) {
@@ -264,6 +262,7 @@ export function ImportSheet({
         ? `Needs a ${proposal.name} (${rangeLabel}) stop to attach`
         : `Needs a ${proposal.displayName} stop to attach`;
       for (const idx of proposal.indexes) {
+        if (!reviewingFolder || activeItems[idx]?.kind !== "hotel") continue;
         deferredItemIndexes.add(idx);
         const docId = activeEntries[idx]?.docId;
         if (docId) deferredDocMap.set(docId, reason);
@@ -276,27 +275,6 @@ export function ImportSheet({
     bootstrap?.trip,
     effectiveSelectedEntries.flatMap((entry) => bookingDates(entry.item)),
   );
-
-  // Only non-split unapproved new cities or hotels with no city block saving.
-  const needsCity =
-    missing.length > 0 ||
-    proposals.some((p) => !p.city && !p.isSplitReturn && p.indexes.length > 0 && !approved[p.key]);
-
-  const droppedActivityDates = proposals.some(({ key, city, range, indexes }) => {
-    const effectiveStart = approved[key] && range ? range.startDate : city?.startDate ?? null;
-    const effectiveDays =
-      approved[key] && range ? daysBetween(range.startDate, range.endDate) + 1 : city?.dayCount ?? 0;
-    const effectiveCity = city
-      ? { ...city, startDate: effectiveStart, dayCount: effectiveDays }
-      : effectiveStart
-        ? ({ id: "", name: "", startDate: effectiveStart, dayCount: effectiveDays } as City)
-        : undefined;
-    return indexes.some((idx) => {
-      if (deferredItemIndexes.has(idx)) return false;
-      const item = activeItems[idx];
-      return item && item.kind === "idea" && bookingDates(item).length > 0 && activityDay(effectiveCity, item) === null;
-    });
-  });
 
   const uncheckedDateChanges =
     Boolean(tripDates && !approved.trip) ||
@@ -449,7 +427,7 @@ export function ImportSheet({
 
   const save = async (leaveAll = false) => {
     if (!requireMember()) return;
-    if (!leaveAll && (needsCity || effectiveSelectedEntries.length === 0)) return;
+    if (!leaveAll && effectiveSelectedEntries.length === 0) return;
     setBusy(true);
     setErr(null);
     try {
@@ -589,8 +567,10 @@ export function ImportSheet({
                 {[
                   item.city,
                   item.area,
-                  item.checkIn && item.checkOut ? `${item.checkIn} to ${item.checkOut}` : item.checkIn,
-                  item.startTime,
+                  item.kind === "idea"
+                    ? bookingDates(item)[0] ?? "Backlog"
+                    : item.checkIn && item.checkOut ? `${item.checkIn} to ${item.checkOut}` : item.checkIn,
+                  item.startTime || (item.kind === "idea" ? trainTimeFromWhen(item.departAt) : null),
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -601,13 +581,13 @@ export function ImportSheet({
 
         {isDeferred && stop ? (
           <p className="mt-1.5 text-xs font-medium text-[var(--amber-ink)]">
-            Check &ldquo;Add {stop.displayName}&rdquo; below to include this booking, or leave it unchecked to keep it waiting in Documents.
+            Clear the city or check &ldquo;Add {stop.displayName}&rdquo; to include this stay. Otherwise it stays in Documents for review.
           </p>
         ) : null}
 
         {isChecked && (item.kind === "hotel" || item.kind === "idea") ? (
           <label className="mt-2 block text-xs font-semibold">
-            City {item.kind === "idea" ? "(optional)" : ""}
+            City (optional)
             <input
               className="mt-1 block min-h-10 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-sm text-[var(--ink)]"
               list="import-cities"
@@ -632,10 +612,6 @@ export function ImportSheet({
           <option key={city.id} value={cityLabel(cities, city)} />
         ))}
       </datalist>
-
-      {missing.length > 0 ? (
-        <p className="text-sm text-[var(--amber-ink)]">Choose a city for each selected hotel or uncheck it.</p>
-      ) : null}
 
       {proposals.map((proposal) => {
         const showRow = !proposal.city || Boolean(proposal.range) || proposal.tooLong;
@@ -664,14 +640,14 @@ export function ImportSheet({
                 </span>
               </label>
             ) : null}
-            {!proposal.city && proposal.isSplitReturn && !approved[proposal.key] && proposal.indexes.length > 0 ? (
+            {proposal.indexes.some((idx) => deferredItemIndexes.has(idx)) ? (
               <p className="mt-1 pl-6 text-xs text-[var(--amber-ink)]">
-                If left unchecked, bookings for {proposal.displayName} will stay waiting in Documents while your other bookings save.
+                Unconfirmed hotel documents for {proposal.displayName} will stay waiting while other bookings save.
               </p>
             ) : null}
             {proposal.tooLong ? (
               <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                This spans more than {CITY_DAYS_MAX} days. Split the visit to schedule these dates.
+                This exceeds the {CITY_DAYS_MAX} day city limit. Journey keeps each booking’s dates.
               </p>
             ) : null}
           </div>
@@ -692,14 +668,9 @@ export function ImportSheet({
         </label>
       ) : null}
 
-      {droppedActivityDates ? (
-        <p className="rounded-xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3 py-2 text-xs text-[var(--amber-ink)]">
-          Some activity dates fall outside the city&apos;s dates and will be saved to backlog unless you update city dates above.
-        </p>
-      ) : null}
-      {!droppedActivityDates && uncheckedDateChanges ? (
+      {uncheckedDateChanges ? (
         <p className="text-xs text-[var(--ink-muted)]">
-          Unchecked date expansions will save bookings outside the current trip or city dates.
+          Journey keeps each item’s date even if you leave trip or city dates unchanged.
         </p>
       ) : null}
       {note ? <p className="text-xs text-[var(--ink-muted)]">{note}</p> : null}
@@ -708,7 +679,7 @@ export function ImportSheet({
       {effectiveSelectedEntries.length > 0 ? (
         <button
           type="button"
-          disabled={busy || needsCity}
+          disabled={busy}
           onClick={() => void save(false)}
           className="min-h-[44px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-white disabled:opacity-50"
         >

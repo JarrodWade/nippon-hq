@@ -165,7 +165,7 @@ const clockTimeSchema = z
 
 export const staySchema = z.object({
   id: z.string(),
-  cityId: z.string(),
+  cityId: z.string().nullable(),
   name: z.string(),
   checkIn: z.string().nullable(),
   checkOut: z.string().nullable(),
@@ -183,11 +183,15 @@ export type Stay = z.infer<typeof staySchema>;
 
 
 
-/**
- * Everything that goes in a city. `day` null means it sits in the city's backlog.
- * `cityId` null means it belongs to the whole trip, and then `day` is always null.
- */
+const placement = {
+  scheduledDate: calendarDateSchema.nullable().optional(),
+  // Flexible activities follow an event, precede all events ("start"), or go last (null).
+  afterKey: z.string().trim().min(1).max(256).nullable().optional(),
+};
+
+/** Journey uses local dates. day remains available for legacy city-relative plans. */
 export const ideaSchema = z.object({
+  ...placement,
   id: z.string(),
   cityId: z.string().nullable(),
   category: ideaCategorySchema,
@@ -455,7 +459,7 @@ export type CityCreate = z.infer<typeof cityCreateSchema>;
 export type CityPatch = z.infer<typeof cityPatchSchema>;
 
 const stayFields = {
-  cityId: z.string().min(1),
+  cityId: z.string().min(1).nullable().optional(),
   name: z.string().trim().min(1).max(160),
   checkIn: calendarDateSchema.nullable().optional(),
   checkOut: calendarDateSchema.nullable().optional(),
@@ -474,7 +478,8 @@ export type StayCreate = z.infer<typeof stayCreateSchema>;
 export type StayPatch = z.infer<typeof stayPatchSchema>;
 
 const ideaFields = {
-  cityId: z.string().nullable(),
+  ...placement,
+  cityId: z.string().min(1).nullable().optional(),
   category: ideaCategorySchema,
   title: z.string().trim().min(1).max(200),
   area: z.string().max(120).optional(),
@@ -494,7 +499,9 @@ const ideaFields = {
   sortOrder: z.number().int().optional(),
 };
 export const ideaCreateSchema = z.object(ideaFields);
-export const ideaPatchSchema = z.object(ideaFields).partial();
+export const ideaPatchSchema = z.object(ideaFields).partial().extend({
+  slotOrder: z.array(z.string().min(1).max(256)).min(1).max(500).optional(),
+});
 export type IdeaCreate = z.infer<typeof ideaCreateSchema>;
 export type IdeaPatch = z.infer<typeof ideaPatchSchema>;
 

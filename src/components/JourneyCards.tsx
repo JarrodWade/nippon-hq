@@ -1,0 +1,231 @@
+"use client";
+
+import { useRef, useState, type PointerEvent } from "react";
+import type { City, Idea, IdeaPatch } from "@/lib/contract";
+import { airportTimeZone } from "@/lib/airports";
+import { formatDayClock } from "@/lib/day-items";
+import { parseFlightPlace, parseFlightWhen, flightDurationMinutes } from "@/lib/flight-display";
+import { overnightArriveDate, trainDurationMinutes } from "@/lib/train-display";
+import { formatDurationMinutes } from "@/lib/duration";
+import { connection, flexible, knownEndpoint, movableRows, placement, type Booking, type JourneyDay, type JourneyItem } from "@/lib/journey";
+import { directions, ideaLocation, placeQuery, travelRoute } from "@/lib/journey-places";
+import { formatDateWithWeekday, categoryLabel } from "./city-theme";
+import { DocumentThumbs } from "./DocumentAttach";
+import { safeHttpUrl } from "./safe-url";
+import { BedIcon, CategoryIcon, FlightIcon, PlusIcon, TrainIcon } from "./TripIcons";
+import { DayStationBadge } from "./StationBadge";
+import { RenderObservation } from "./RenderObservation";
+
+export type Actions = {
+  cities: City[];
+  edit: (value: Booking | Idea) => void;
+  schedule: (idea: Idea) => void;
+  move: (idea: Idea, patch: IdeaPatch) => void;
+  busy: boolean;
+};
+
+function endpoint(place: string, date: string | null, time: string | null, air: boolean) {
+  const { code, city } = air && knownEndpoint(place) ? parseFlightPlace(place) : { code: "", city: place };
+  const zone = code && airportTimeZone(code);
+  return (
+    <span className="min-w-0 flex-1">
+      <strong className="block text-lg leading-tight tracking-tight">{code || city || "Unknown"}</strong>
+      {code && <span className="block text-xs text-[var(--ink-secondary)]">{city}</span>}
+      <span className="mt-2 block text-sm font-bold tabular-nums">{formatDayClock(time) || "Time TBD"}</span>
+      <span className="block text-[11px] text-[var(--ink-muted)]">{formatDateWithWeekday(date) || "Date TBD"}</span>
+      {zone && <span className="block text-[10px] text-[var(--ink-muted)]">{zone.replaceAll("_", " ")}</span>}
+    </span>
+  );
+}
+
+function Leg({ item, actions }: { item: Extract<JourneyItem, { kind: "train" | "flight" }>; actions: Actions }) {
+  const air = item.kind === "flight";
+  const booking = air ? item.flight : item.train;
+  const from = air ? item.flight.fromPlace : item.train.origin;
+  const to = air ? item.flight.toPlace : item.train.destination;
+  const depart = air ? parseFlightWhen(item.flight.departAt) : { date: item.train.date, time: item.train.departTime };
+  const arrive = air ? parseFlightWhen(item.flight.arriveAt) : {
+    date: item.train.arriveDate ?? overnightArriveDate(item.train.date, item.train.departTime, item.train.arriveTime),
+    time: item.train.arriveTime,
+  };
+  const duration = air
+    ? airportTimeZone(parseFlightPlace(from).code) && airportTimeZone(parseFlightPlace(to).code) && depart.date && arrive.date && flightDurationMinutes(item.flight)
+    : trainDurationMinutes(item.train);
+  const Icon = air ? FlightIcon : TrainIcon;
+  return (
+    <article className="journey-card">
+      <RenderObservation surface={item.kind} id={booking.id} />
+      <button className="block w-full text-left" onClick={() => actions.edit(booking)}>
+        <span className="journey-kind">
+          <Icon className="size-4" />{item.arrival ? "Arrival" : air ? "Flight" : "Train"} · {item.label}
+          <span className="ml-auto text-right text-[var(--ink-muted)]">{item.arrival ? formatDayClock(item.time) || "Time TBD" : "Local times"}</span>
+        </span>
+        {item.arrival ? (
+          <span className="mt-1 block text-sm font-bold">{to} · from {from}{!depart.date && " · Check departure date"}</span>
+        ) : (
+          <span className="mt-2 flex items-start justify-between gap-1">
+            {endpoint(from, depart.date, depart.time, air)}
+            <span className="flex w-14 flex-col items-center pt-0.5 text-center text-[10px] font-semibold text-[var(--ink-muted)]">
+              <span className="text-lg leading-5" aria-hidden="true">⟶</span>
+              {duration ? formatDurationMinutes(duration) : ""}
+            </span>
+            <span className="flex min-w-0 flex-1 text-right">{endpoint(to, arrive.date, arrive.time, air)}</span>
+          </span>
+        )}
+        {!air && [item.train.car, item.train.seat].some(Boolean) && (
+          <span className="mt-2 block text-xs text-[var(--ink-secondary)]">
+            {[item.train.car && "Car " + item.train.car, item.train.seat && "Seat " + item.train.seat].filter(Boolean).join(" · ")}
+          </span>
+        )}
+      </button>
+      {!item.arrival && <DocumentThumbs documents={booking.documents} />}
+    </article>
+  );
+}
+
+function Hotel({ item, actions }: { item: Extract<JourneyItem, { kind: "hotel" }>; actions: Actions }) {
+  const { stay, phase, city } = item;
+  const caption = { in: "Check-in", out: "Checkout", start: "From hotel", night: "Overnight" }[phase];
+  return (
+    <article className="journey-card">
+      <RenderObservation surface="stay" id={stay.id} />
+      <div className="flex items-center gap-1">
+        <button onClick={() => actions.edit(stay)} className="min-h-11 min-w-0 flex-1 text-left">
+          <span className="journey-kind"><BedIcon className="size-4" />{caption}
+            {item.time && <span className="ml-1 text-[var(--ink)]">{formatDayClock(item.time)}</span>}
+          </span>
+          <strong className="mt-1 block text-[15px] leading-snug">{stay.name}</strong>
+          <span className="block text-xs text-[var(--ink-muted)]">
+            {[city, phase === "in" && (stay.checkOut ? "Until " + formatDateWithWeekday(stay.checkOut) : "Checkout TBD")].filter(Boolean).join(" · ")}
+          </span>
+        </button>
+        <a className="journey-action" target="_blank" rel="noopener noreferrer" aria-label={`Open ${stay.name} in Maps`} href={safeHttpUrl(stay.mapUrl) || directions(item.enter, undefined, stay.mapUrl)}>Map ↗</a>
+      </div>
+      {(phase === "in" || phase === "out") && <DocumentThumbs documents={stay.documents} />}
+    </article>
+  );
+}
+
+export function Activity({ idea, actions, backlog = false, distance }: {
+  idea: Idea; actions: Actions; backlog?: boolean; distance?: string;
+}) {
+  const { label } = ideaLocation(idea, actions.cities);
+  const subtitle = [idea.area, label && !idea.area.includes(label) && label].filter(Boolean).join(" · ");
+  const query = placeQuery(idea.title, idea.area, label, idea.mapUrl);
+  const route = travelRoute(idea);
+  const links = [["Map", idea.mapUrl], ["Link", idea.url], ["Reserve", idea.reservationUrl], ["Ticket", idea.ticketUrl]];
+  return (
+    <article className="journey-card">
+      <RenderObservation surface="idea" id={idea.id} />
+      <button className="min-h-11 w-full text-left" onClick={() => actions.edit(idea)}>
+        <span className="journey-kind">
+          <CategoryIcon category={idea.category} className="size-4" />{categoryLabel(idea.category)}
+          {idea.isSample && " · Sample"}{idea.needsTypeReview && " · Review type"}
+          <span className="ml-auto text-[var(--ink-secondary)]">{formatDayClock(idea.startTime) || (!backlog && "Flexible")}</span>
+        </span>
+        <strong className="mt-1 block text-[15px] leading-snug">{idea.title}</strong>
+        <span className="block text-xs text-[var(--ink-muted)]">{[subtitle, distance, backlog && idea.day && `Legacy day ${idea.day}`].filter(Boolean).join(" · ")}</span>
+      </button>
+      <div className="mt-1 -mb-2 flex flex-wrap items-center gap-x-3 text-xs font-semibold">
+        {backlog ? <button className="journey-action" onClick={() => actions.schedule(idea)}>Schedule</button>
+          : <button disabled={actions.busy} className="journey-action" onClick={() => actions.move(idea, { scheduledDate: null })}>To backlog</button>}
+        <a className="journey-action" target="_blank" rel="noopener noreferrer" href={directions(route?.to ?? query, undefined, idea.mapUrl)}>Directions ↗</a>
+        {links.map(([label, url]) => {
+          const href = safeHttpUrl(url);
+          return href && <a key={label} className="journey-action" target="_blank" rel="noopener noreferrer" href={href}>{label}</a>;
+        })}
+      </div>
+      <DocumentThumbs documents={idea.documents} />
+    </article>
+  );
+}
+
+export function DaySection({ day, number, actions, add, nextMorning }: {
+  nextMorning?: JourneyItem;
+  day: JourneyDay; number: number; actions: Actions; add: () => void;
+}) {
+  const [collapsed, setCollapsed] = useState(false);
+  const [drag, setDrag] = useState<{ id: string; to: number } | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const rows = movableRows(day);
+  function reorder(idea: Idea, index: number) {
+    const patch = placement(day, idea.id, index);
+    if (patch) actions.move(idea, patch);
+  }
+  function destination(e: PointerEvent) {
+    const targets = Array.from(list.current!.querySelectorAll<HTMLElement>("[data-position]"));
+    return targets.reduce((best, node, i) => node.getBoundingClientRect().top <= e.clientY ? i : best, 0);
+  }
+  return (
+    <section id={"day-" + day.date} data-trip-day={day.date} className="pt-4">
+      <div className="mb-2 flex items-center gap-2">
+        <button className="flex min-h-11 flex-1 items-center gap-2.5 text-left" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
+          <DayStationBadge dayNumber={number} cityCode="DAY" colorVar="var(--tokyo)" size={36} />
+          <span>
+            <span className="sr-only">Day {number}, </span>
+            <span className="block text-lg font-extrabold tracking-tight">{formatDateWithWeekday(day.date)}</span>
+            {collapsed && <span className="block text-xs text-[var(--ink-muted)]">{rows.map(i => i.label).join(" · ") || "No stops"}</span>}
+          </span>
+          <span aria-hidden className="text-xs text-[var(--ink-muted)]">{collapsed ? "▸" : "▾"}</span>
+        </button>
+        <button className="journey-action" aria-label={"Add activity on " + day.date} onClick={add}><PlusIcon className="size-4" />Activity</button>
+      </div>
+      {!collapsed && (
+        <div ref={list} className="journey-track">
+          {!day.items.length && <button onClick={add} className="min-h-11 w-full rounded-xl border border-dashed border-[var(--border-strong)] text-sm text-[var(--ink-muted)]">Open day · Add an activity</button>}
+          {day.items.map((item, i) => {
+            const next = day.items[i + 1] ?? nextMorning;
+            const link = next && connection(item, next);
+            const pos = rows.indexOf(item);
+            const color = { flight: "var(--osaka)", train: "var(--rail-teal)", idea: "var(--kyoto)", hotel: "var(--rail-amber)" }[item.kind];
+            return (
+              <div key={item.key} data-position={pos >= 0 ? pos : undefined} className="journey-stop"
+                style={{ "--line-color": color } as React.CSSProperties}
+                data-drop={drag?.to === pos || undefined}>
+                {item.kind === "hotel" ? <Hotel actions={actions} item={item} /> : item.kind === "idea"
+                  ? <Activity idea={item.idea} actions={actions} /> : <Leg actions={actions} item={item} />}
+                {flexible(item) && rows.length > 1 && (
+                  <div className="journey-order" role="group" aria-label={"Order " + item.label}>
+                    <button aria-label={"Move " + item.label + " up"} disabled={actions.busy || pos === 0}
+                      onClick={() => reorder(item.idea, pos-1)}>↑</button>
+                    <button className="touch-none cursor-grab select-none active:cursor-grabbing" disabled={actions.busy}
+                      aria-label={"Drag " + item.label + " or use arrow keys"}
+                      onKeyDown={e => {
+                        if (["ArrowUp", "ArrowDown"].includes(e.key)) {
+                          e.preventDefault();
+                          reorder(item.idea, pos + (e.key === "ArrowUp" ? -1 : 1));
+                        }
+                      }}
+                      onPointerDown={e => {
+                        if (!e.isPrimary || e.button !== 0) return;
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        setDrag({ id: item.idea.id, to: pos });
+                      }}
+                      onPointerMove={e => {
+                        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                        if (e.clientY < 165) window.scrollBy(0, -14);
+                        if (e.clientY > window.innerHeight - 100) window.scrollBy(0, 14);
+                        setDrag({ id: item.idea.id, to: destination(e) });
+                      }}
+                      onPointerUp={e => {
+                        if (drag?.id === item.idea.id) reorder(item.idea, destination(e));
+                        setDrag(null);
+                      }}
+                      onLostPointerCapture={() => setDrag(null)}>⠿</button>
+                    <button aria-label={"Move " + item.label + " down"} disabled={actions.busy || pos === rows.length - 1}
+                      onClick={() => reorder(item.idea, pos+1)}>↓</button>
+                  </div>
+                )}
+                {next && link && <a target="_blank" rel="noopener noreferrer" href={link}
+                  className="flex min-h-11 items-center gap-1.5 py-1 text-[11px] font-semibold text-[var(--ink-muted)]">
+                  <TrainIcon className="size-3.5 shrink-0" />
+                  <span>Suggested transit{!day.items[i + 1] && " to next day"} · {item.kind === "idea" || item.kind === "hotel" ? item.label : item.exit} → {next.kind === "idea" || next.kind === "hotel" ? next.label : next.enter} ↗</span>
+                </a>}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}

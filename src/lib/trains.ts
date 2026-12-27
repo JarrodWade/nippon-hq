@@ -4,6 +4,7 @@ import { sql } from "./db";
 import { documentsFromInput, parseDocuments } from "./documents";
 import { newId } from "./ids";
 import type { Changed } from "./plan";
+import { overnightArriveDate } from "./train-display";
 import { currentTripId } from "./trip-context";
 
 type TrainRow = {
@@ -89,7 +90,7 @@ export async function createTrain(input: TrainCreate, actor: Actor): Promise<Cha
       ride_date: input.date ?? null,
       depart_time: input.departTime ?? null,
       arrive_time: input.arriveTime ?? null,
-      arrive_date: input.arriveDate ?? input.date ?? null,
+      arrive_date: input.arriveDate ?? overnightArriveDate(input.date ?? null, input.departTime ?? null, input.arriveTime ?? null),
       seat: input.seat ?? "",
       train_name: input.trainName ?? "",
       train_number: input.trainNumber ?? "",

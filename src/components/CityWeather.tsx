@@ -88,6 +88,7 @@ export function CityWeather({
 }) {
   const { entry, ready } = useCityForecast(cityId);
   const { unit, toggle } = useTemperatureUnit();
+  const [local, setLocal] = useState(false);
   const [here, setHere] = useState<WeatherCity | null>(null);
   const [hereLabel, setHereLabel] = useState<string | null>(null);
   const [openDays, setOpenDays] = useState(false);
@@ -100,6 +101,7 @@ export function CityWeather({
   }, [cityId]);
 
   useEffect(() => {
+    if (!local) return;
     const request = new AbortController();
     void (async () => {
       try {
@@ -119,7 +121,7 @@ export function CityWeather({
       }
     })();
     return () => request.abort();
-  }, [cities, cityId]);
+  }, [cities, cityId, local]);
 
   const shown = here ?? entry;
   const days = weatherDays(shown);
@@ -198,6 +200,7 @@ export function CityWeather({
         <p className="relative py-5 text-sm text-[var(--ink-muted)]">Weather unavailable</p>
       ) : null}
 
+      {!local && <button className="journey-action relative" onClick={() => setLocal(true)}>Use my location for weather</button>}
       {shown ? (
         <div id={forecastId} inert={!openDays} className="collapse-panel relative" data-open={openDays ? "true" : "false"}>
           <div>

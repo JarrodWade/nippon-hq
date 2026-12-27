@@ -1,5 +1,7 @@
 "use client";
 
+import { displayTrip } from "@/lib/journey-range";
+
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -412,7 +414,7 @@ export function ChatView({
 
   const expenseById = new Map(expenses.map((e) => [e.id, e]));
   const me = bootstrap?.me;
-  const currentTrip = bootstrap?.trip ?? null;
+  const currentTrip = bootstrap ? displayTrip(bootstrap) : null;
   const visibleMessages = archiveVisible ? mergeMessages(archiveMessages, messages) : messages;
   const canClearChat = messages.some((m) => !m.id.startsWith(LOCAL_MESSAGE_PREFIX));
   const tripDateText = (trip: { startDate?: string | null; endDate?: string | null; month?: number | null }) => {

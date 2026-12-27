@@ -18,13 +18,12 @@ import { useTrip } from "./TripProvider";
 export type StayEditorState =
   | { open: false }
   | { open: true; mode: "create"; city?: City | null }
-  | { open: true; mode: "edit"; city: City; stay: Stay };
+  | { open: true; mode: "edit"; city: City | null; stay: Stay };
 
 export function StayEditor({ state, onClose }: { state: StayEditorState; onClose: () => void }) {
   const { bootstrap, requireMember, upsertStayLocal, removeStayLocal, toastUndo, refresh } = useTrip();
   const cities = bootstrap?.cities ?? [];
   const stay = state.open && state.mode === "edit" ? state.stay : null;
-  const initialCity = state.open ? (state.mode === "edit" ? state.city : state.city ?? cities[0] ?? null) : null;
   const [cityId, setCityId] = useState("");
   const [name, setName] = useState("");
   const [nameEdited, setNameEdited] = useState(false);
@@ -52,7 +51,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
     setSaving(false);
     setDeleting(false);
     setNameEdited(false);
-    const city = state.mode === "edit" ? state.city : state.city ?? cities[0] ?? null;
+    const city = state.mode === "edit" ? state.city : state.city ?? null;
     setCityId(city?.id ?? "");
     if (stay) {
       setName(stay.name);
@@ -67,8 +66,8 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
       setNotes(stay.notes);
     } else {
       setName("");
-      setCheckIn(city?.startDate ?? "");
-      setCheckOut(city?.endDate ?? "");
+      setCheckIn("");
+      setCheckOut("");
       setCheckInTime("");
       setCheckOutTime("");
       setUrl("");
@@ -82,7 +81,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
 
   if (!state.open) return null;
 
-  const city = cities.find((row) => row.id === cityId) ?? initialCity;
+  const city = cities.find((row) => row.id === cityId) ?? null;
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
@@ -90,10 +89,6 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
     const trimmed = name.trim();
     if (!trimmed) {
       setErr("Name is required.");
-      return;
-    }
-    if (!city) {
-      setErr("Pick a city for this hotel.");
       return;
     }
     let safeUrl: string | null = null;
@@ -104,7 +99,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
         return;
       }
     }
-    const filledMap = mapUrl.trim() || googleMapsSearchUrl(trimmed, city.name);
+    const filledMap = mapUrl.trim() || googleMapsSearchUrl(trimmed, city?.name ?? "");
     const safeMap = safeHttpUrl(filledMap);
     if (!safeMap) {
       setErr("Map link must start with http:// or https://");
@@ -118,7 +113,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
     setErr(null);
     try {
       const body = {
-        cityId: city.id,
+        cityId: city?.id ?? null,
         name: trimmed,
         checkIn: checkIn || null,
         checkOut: checkOut || null,
@@ -212,6 +207,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
                 onPick={(hit) => {
                   setName(hit.name);
                   setMapUrl(hit.mapsUrl);
+                  if (!cityId) setCityId(cities.find(c => hit.area.toLowerCase().includes(c.name.toLowerCase()))?.id ?? "");
                 }}
               />
             </div>
@@ -223,14 +219,9 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
               onChange={(e) => {
                 const next = e.target.value;
                 setCityId(next);
-                const picked = cities.find((row) => row.id === next);
-                if (state.mode === "create" && picked) {
-                  if (!checkIn) setCheckIn(picked.startDate ?? "");
-                  if (!checkOut) setCheckOut(picked.endDate ?? "");
-                }
               }}
             >
-              {cities.length === 0 ? <option value="">No cities yet</option> : null}
+              <option value="">Optional</option>
               {cities.map((row) => (
                 <option key={row.id} value={row.id}>
                   {cityPickerLabel(row, cities)}

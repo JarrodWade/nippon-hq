@@ -219,8 +219,8 @@ function NextTripHeroCard({
   const footerBottom =
     trip.windowNote.trim() ||
     (trip.cityNames && trip.cityNames.length > 1
-      ? trip.cityNames.join(" → ")
-      : "Japan itinerary");
+      ? trip.cityNames.join(" · ")
+      : "Journey");
 
   return (
     <Link
@@ -377,9 +377,9 @@ function TripCard({
   const footerBottom =
     trip.windowNote.trim() ||
     (trip.cityNames && trip.cityNames.length > 1
-      ? trip.cityNames.join(" → ")
+      ? trip.cityNames.join(" · ")
       : trip.role === "owner"
-        ? "Japan itinerary"
+        ? "Journey"
         : "Shared with you");
 
   return (
@@ -605,7 +605,7 @@ export function TripListView() {
   }, [trips, today]);
 
   const visibleTrips = tab === "mine" ? mine : tab === "past" ? past : shared;
-  const primaryTripId = mine[0]?.id ?? shared[0]?.id ?? past[0]?.id ?? null;
+  const primaryTripId = visibleTrips[0]?.id ?? mine[0]?.id ?? shared[0]?.id ?? past[0]?.id ?? null;
 
   const openCreateSheet = (subtitle = "New Japan itinerary") => {
     setCreateError(null);
@@ -837,6 +837,11 @@ export function TripListView() {
                       fallbackMember={me}
                       matchingPendingCount={matchingPendingCount}
                     />
+                  )}
+                  {Boolean(trip.backlogCount) && (
+                    <Link className="journey-action ml-2" href={`/trips/${trip.id}?jump=backlog`}>
+                      Backlog · {trip.backlogCount} →
+                    </Link>
                   )}
                 </li>
               );

@@ -31,7 +31,8 @@ const TABLES: Record<Entity, { table: string; columns: string[] }> = {
     table: "ideas",
     columns: [
       "trip_id", "city_id", "category", "title", "area", "notes", "url", "map_url", "reservation_url", "ticket_url",
-      "confirmation_image_id", "documents", "day", "start_time", "sort_order", "is_sample", "needs_type_review", "created_by", ...COMMON,
+      "confirmation_image_id", "documents", "day", "scheduled_date", "after_key", "start_time", "sort_order",
+      "is_sample", "needs_type_review", "created_by", ...COMMON,
     ],
   },
   flight: {
@@ -244,6 +245,7 @@ type SetRow = {
 };
 
 const LABELS: Record<string, string> = {
+  scheduled_date: "Date",
   title: "Title", name: "Name", area: "Area", notes: "Notes", category: "Type", day: "Day", start_time: "Time",
   url: "Link", map_url: "Map link", reservation_url: "Reservation link", ticket_url: "Ticket link",
   start_date: "Start", end_date: "End", day_count: "Days", check_in: "Check-in", check_out: "Check-out",
@@ -268,8 +270,10 @@ function detailsOf(rows: { entity: Entity; before: Row | null; after: Row }[]): 
     const prefix = rows.length > 1 ? `${labelOf(row.entity, row.after)}: ` : "";
     for (const [key, label] of Object.entries(LABELS)) {
       if (!(key in row.after) || same(row.before[key], row.after[key])) continue;
-      const from = key === "day" && row.before[key] == null ? "backlog" : show(row.before[key]);
-      const to = key === "day" && row.after[key] == null ? "backlog" : show(row.after[key]);
+      if (key === "day" && (row.before.scheduled_date || row.after.scheduled_date)) continue;
+      const placement = key === "day" || key === "scheduled_date";
+      const from = placement && row.before[key] == null ? "backlog" : show(row.before[key]);
+      const to = placement && row.after[key] == null ? "backlog" : show(row.after[key]);
       lines.push(`${prefix}${label}: ${from} → ${to}`);
     }
   }
@@ -347,10 +351,16 @@ export async function undoChange(id: number, name: string | null, force = false)
       const current = await w.read(row.entity, row.entity_id);
       if (!current) continue;
       const changed = TABLES[row.entity].columns.filter(
-        (c) => !IGNORED_IN_DIFF.has(c) && (before === null || !same(before[c], after[c])),
+        (c) => !IGNORED_IN_DIFF.has(c) && c in after && (before === null || !same(before[c], after[c])),
       );
       const patch: Row =
         before === null ? hidden(row.entity) : Object.fromEntries(changed.map((c) => [c, before[c] ?? null]));
+      // Before migration 032 a placement was entirely defined by the city/day pair.
+      // Reverting it must also release the date backfilled from the newer pair.
+      if (row.entity === "idea" && before && !("scheduled_date" in after) && (changed.includes("day") || changed.includes("city_id"))) {
+        patch.scheduled_date = null;
+        patch.after_key = null;
+      }
       const alreadyBack = Object.keys(patch).every((c) => (c === "deleted_at" ? !patch[c] === !current[c] : same(patch[c], current[c])));
       if (alreadyBack) continue;
       if (!force && changed.some((c) => !same(current[c], after[c]))) {

@@ -1,5 +1,6 @@
 import type { Member, Trip, TripCreate } from "./contract";
 import { sql, transaction } from "./db";
+import { journeyRange } from "./journey-range";
 import { newId } from "./ids";
 
 export type TripSummary = Trip & {
@@ -23,6 +24,7 @@ export type TripCardSummary = TripSummary & {
   waitingDocCount?: number;
   readingDocCount?: number;
   readyDocCount?: number;
+  backlogCount?: number;
 };
 
 export type TripMembership = {
@@ -50,7 +52,7 @@ export async function listTripCardsForUser(userId: string): Promise<TripCardSumm
   const trips = await listTripsForUser(userId);
   if (trips.length === 0) return [];
   const ids = trips.map((trip) => trip.id);
-  const [members, cities, docCounts] = await Promise.all([
+  const [members, cities, events, docCounts] = await Promise.all([
     sql<{ tripId: string; id: string; name: string; role: "owner" | "member"; photoUrl: string | null }>(
       `select m.trip_id as "tripId", u.id, u.name, m.role,
               case when u.photo_mime is not null then '/api/profile-photos/' || u.id else null end as "photoUrl"
@@ -60,11 +62,31 @@ export async function listTripCardsForUser(userId: string): Promise<TripCardSumm
        order by case when m.role = 'owner' then 0 else 1 end, u.name`,
       [ids],
     ),
-    sql<{ tripId: string; name: string; dayCount: number }>(
-      `select trip_id as "tripId", name, day_count as "dayCount"
+    sql<{ tripId: string; name: string; start: string | null; end: string | null }>(
+      `select trip_id as "tripId", name, start_date::text as start,
+              (start_date + greatest(0, day_count - 1))::text as "end"
        from cities
        where trip_id = any($1::text[]) and deleted_at is null
-       order by sort_order, created_at, id`,
+       order by start_date nulls last, sort_order, created_at, id`,
+      [ids],
+    ),
+    sql<{ tripId: string; start: string | null; end: string | null; activity: boolean }>(
+      `select i.trip_id as "tripId", coalesce(i.scheduled_date,
+          case when i.day <= c.day_count then c.start_date + (i.day - 1) end)::text as start,
+          null::text as "end", true as activity
+       from ideas i left join cities c on c.id = i.city_id
+       where i.trip_id = any($1::text[]) and i.deleted_at is null and c.deleted_at is null
+       union all
+       select s.trip_id, s.check_in::text, s.check_out::text, false
+       from stays s left join cities c on c.id = s.city_id
+       where s.trip_id = any($1::text[]) and s.deleted_at is null and c.deleted_at is null
+       union all
+       select trip_id, left(trim(depart_at),10), left(trim(arrive_at),10), false
+       from flights where trip_id = any($1::text[]) and deleted_at is null
+       union all
+       select trip_id, ride_date::text, coalesce(arrive_date, ride_date +
+           case when arrive_time < depart_time then 1 else 0 end)::text, false
+       from trains where trip_id = any($1::text[]) and deleted_at is null`,
       [ids],
     ),
     sql<{ tripId: string; waitingDocCount: number; readingDocCount: number; readyDocCount: number }>(
@@ -95,29 +117,24 @@ export async function listTripCardsForUser(userId: string): Promise<TripCardSumm
     membersByTrip.set(row.tripId, list);
   }
 
-  const citiesByTrip = new Map<string, { names: string[]; dayCount: number }>();
-  for (const row of cities) {
-    const entry = citiesByTrip.get(row.tripId) ?? { names: [], dayCount: 0 };
-    if (row.name.trim()) entry.names.push(row.name.trim());
-    entry.dayCount += Number(row.dayCount) || 0;
-    citiesByTrip.set(row.tripId, entry);
-  }
-
   return trips.map((trip) => {
     const tripMembers = membersByTrip.get(trip.id) ?? [];
     const owner = tripMembers.find((m) => m.role === "owner") ?? tripMembers[0];
-    const cityInfo = citiesByTrip.get(trip.id);
     const docInfo = docsByTrip.get(trip.id);
+    const stops = cities.filter(c => c.tripId === trip.id);
+    const items = events.filter(e => e.tripId === trip.id);
+    const span = journeyRange(trip, items.flatMap(e => [e.start, e.end]), stops.flatMap(c => [c.start, c.end]));
     return {
       ...trip,
       ownerName: owner?.name,
       memberCount: tripMembers.length,
       members: tripMembers,
-      cityNames: cityInfo?.names ?? [],
-      dayCount: cityInfo?.dayCount ?? 0,
       waitingDocCount: docInfo?.waitingDocCount ?? 0,
       readingDocCount: docInfo?.readingDocCount ?? 0,
       readyDocCount: docInfo?.readyDocCount ?? 0,
+      cityNames: [...new Set(stops.map(c => c.name.trim()).filter(Boolean))],
+      ...span,
+      backlogCount: items.filter(e => e.activity && !e.start).length,
     };
   });
 }

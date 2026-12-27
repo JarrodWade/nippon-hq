@@ -64,7 +64,9 @@ export function DocumentsFolder({
   tripId,
   onReview,
   onOpenPendingMail,
+  compact = false,
 }: {
+  compact?: boolean;
   documents: TripFolderDocument[];
   tripId?: string;
   onReview: () => void;
@@ -83,7 +85,7 @@ export function DocumentsFolder({
     : 0;
 
   return (
-    <section className="relative mt-14 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+    <section className={`relative ${compact ? "[&>button]:right-2" : "mt-14"} rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2`}>
       <KabukiYoooPeek onClick={() => showToast("ヨォォォ! Safe travels!")} />
 
       {pendingMail.length > 0 && onOpenPendingMail ? (

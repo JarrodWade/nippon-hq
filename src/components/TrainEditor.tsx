@@ -40,7 +40,7 @@ export function TrainEditor({ state, onClose }: { state: TrainEditorState; onClo
     setDate(train?.date ?? "");
     setDepartTime(train?.departTime ?? "");
     setArriveTime(train?.arriveTime ?? "");
-    setArriveDate(train?.arriveDate ?? train?.date ?? "");
+    setArriveDate(train?.arriveDate ?? "");
     setSeat(train?.seat ?? "");
     setTrainName(train?.trainName ?? "");
     setTrainNumber(train?.trainNumber ?? "");

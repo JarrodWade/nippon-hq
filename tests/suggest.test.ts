@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { GET as suggest } from "../src/app/api/places/suggest/route";
 import { POST as messages } from "../src/app/api/messages/route";
 import { sql } from "../src/lib/db";
+import { mapPoint } from "../src/lib/journey-places";
 import { suggestPlaces } from "../src/lib/places/suggest";
 import { openTestSession, TEST_PASSWORD } from "./helpers";
 import { closeServer, completed, json, listen, messageOutput } from "./stub";
@@ -23,6 +24,7 @@ describe("place suggestions", () => {
         {
           name: "Garaku",
           display_name: "Garaku, Sapporo, Japan",
+          lat: "43.05", lon: "141.35",
           address: { suburb: "Susukino", city: "Sapporo" },
         },
       ]);
@@ -33,6 +35,7 @@ describe("place suggestions", () => {
     expect(found.source).toBe("openstreetmap");
     expect(found.results[0]?.name).toBe("Garaku");
     expect(found.results[0]?.mapsUrl).toContain("google.com/maps");
+    expect(mapPoint(found.results[0]!.mapsUrl)).toEqual({ latitude: 43.05, longitude: 141.35 });
     expect(stub.requests[0]?.url).toContain("countrycodes=jp");
     expect(stub.requests[0]?.url).toContain("Sapporo");
     await closeServer(stub.server);

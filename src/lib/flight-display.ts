@@ -181,7 +181,7 @@ export function flightDurationMinutes(
   return minutes > 0 ? minutes : null;
 }
 
-function cityHitsFlightPlace(city: City, place: string): boolean {
+export function cityHitsFlightPlace(city: City, place: string): boolean {
   const cityName = city.name.trim().toLowerCase();
   if (!cityName) return false;
   const parsed = parseFlightPlace(place);

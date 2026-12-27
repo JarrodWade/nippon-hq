@@ -44,6 +44,17 @@ Run `npm run clerk:invite -- m-joel` to validate a selection locally. With no pr
 
 Document review handles up to eight documents at once. The remaining documents stay in the queue. Undo reverts the imported itinerary changes together and retains the source files.
 
+## Journey
+
+The Trip tab uses local calendar dates. Activities can have a date without a city, and undated activities share one backlog. Drag an untimed activity or use the arrow controls to place it between bookings. The app saves the order independently of clock times. Transit links open Maps and do not create bookings.
+
+Migration 032 copies valid city-relative days to calendar dates and retains the original day for compatibility. Migration 033 allows hotel bookings without a city. Verify placement, history and import review with `npm test -- tests/journey.test.ts tests/journey-persistence.test.ts tests/journey-import.test.ts`.
+
+### Import follow-up after Journey validation
+
+- Reproduce the Asian Kung-Fu Generation concert ticket misclassified as a train and review Grok classification separately.
+- Review related documents together for a Taipei checkout, KIX arrival and Kyoto hotel. Show evidence for an editable “Getting to Kyoto” suggestion. Treat Haruka as optional unless a ticket confirms it, and avoid inferring an Osaka stay from the airport.
+
 ## Joel's payment tracker
 
 Set `TRACKER_TOKEN_ENCRYPTION_KEY` on the server to a stable, random 32-byte value encoded as base64. Keep it separate for each environment and out of source control. Changing it requires everyone to reconnect. Without this key, travelers can still log expenses locally and copy a note.

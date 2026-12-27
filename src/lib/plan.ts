@@ -84,7 +84,7 @@ export async function getCity(id: string): Promise<City | null> {
 
 type StayRow = {
   id: string;
-  city_id: string;
+  city_id: string | null;
   name: string;
   check_in: string | null;
   check_out: string | null;
@@ -101,8 +101,8 @@ type StayRow = {
 
 const STAYS = `select s.id, s.city_id, s.name, s.check_in::text, s.check_out::text, s.check_in_time, s.check_out_time, s.url, s.map_url,
     s.confirmation_url, s.confirmation_image_id, s.documents, s.notes, s.updated_by
-  from stays s join cities c on c.id = s.city_id and c.deleted_at is null
-  where s.deleted_at is null and s.trip_id = $1`;
+  from stays s left join cities c on c.id = s.city_id
+  where s.deleted_at is null and s.trip_id = $1 and (s.city_id is null or c.deleted_at is null)`;
 
 function mapStay(row: StayRow): Stay {
   return {
@@ -147,6 +147,8 @@ type IdeaRow = {
   confirmation_image_id: string | null;
   documents: unknown;
   day: number | null;
+  scheduled_date: string | null;
+  after_key: string | null;
   start_time: string | null;
   sort_order: number;
   is_sample: boolean;
@@ -156,9 +158,10 @@ type IdeaRow = {
   my_vote: string | number;
 };
 
-// A day past the end of the stop can come back through undo; it reads as backlog rather than vanishing.
+// Legacy day-only writes and pre-Journey history can still supply a city-relative placement.
 const IDEAS = `select i.id, i.city_id, i.category, i.needs_type_review, i.title, i.area, i.notes, i.url, i.map_url, i.reservation_url,
     i.ticket_url, i.confirmation_image_id, i.documents, case when i.day <= c.day_count then i.day end as day, i.start_time, i.sort_order, i.is_sample,
+    coalesce(i.scheduled_date, case when i.day <= c.day_count then c.start_date + (i.day - 1) end)::text as scheduled_date, i.after_key,
     i.created_by, i.updated_by,
     coalesce((select sum(v.vote) from idea_votes v where v.idea_id = i.id), 0) as score,
     coalesce((select v.vote from idea_votes v where v.idea_id = i.id and v.member_id = $1), 0) as my_vote
@@ -182,6 +185,8 @@ function mapIdea(row: IdeaRow): Idea {
     confirmationImageId: row.confirmation_image_id,
     documents: parseDocuments(row.documents, row.confirmation_image_id),
     day: row.day,
+    scheduledDate: row.scheduled_date,
+    afterKey: row.after_key,
     startTime: row.start_time,
     sortOrder: row.sort_order,
     score: Number(row.score),
@@ -193,11 +198,11 @@ function mapIdea(row: IdeaRow): Idea {
   };
 }
 
-/** Order inside a city: by day, then by time, then by hand order. The backlog comes last. */
+/** Calendar order for non-timeline consumers. Journey interleaves flexible items with bookings. */
 export async function listIdeas(memberId: string | null): Promise<Idea[]> {
   const rows = await sql<IdeaRow>(
     `select * from (${IDEAS}) x
-     order by day nulls last, start_time nulls last, sort_order, score desc, title, id`,
+     order by scheduled_date nulls last, day nulls last, start_time nulls last, sort_order, score desc, title, id`,
     [memberId, currentTripId()],
   );
   return rows.map(mapIdea);
@@ -356,10 +361,13 @@ export async function createCity(input: CityCreate, actor: Actor): Promise<Chang
   return { value: (await getCity(id))!, changeId };
 }
 
-/**
- * Moving a stop without changing its length carries its days along. Changing its length keeps every
- * placed idea on the same calendar date, and anything that no longer fits goes back to the backlog.
- */
+function legacyDay(date: string, start: string | null, days: number): number | null {
+  if (!start) return null;
+  const day = daysBetween(start, date) + 1;
+  return day >= 1 && day <= days ? day : null;
+}
+
+/** Recompute day for older clients without moving any Journey date. */
 export async function updateCity(id: string, patch: CityPatch, actor: Actor): Promise<Changed<City> | null> {
   const { result, changeId } = await change(actor, "plan", async (w) => {
     const before = await w.read("city", id);
@@ -389,12 +397,19 @@ export async function updateCity(id: string, patch: CityPatch, actor: Actor): Pr
 
     const shift = oldStart && start && days !== oldDays ? daysBetween(start, oldStart) : 0;
     let returned = 0;
-    if (days !== oldDays || shift !== 0) {
-      const placed = await w.q<{ id: string; day: number }>(
-        "select id, day from ideas where city_id = $1 and day is not null and deleted_at is null order by id",
-        [id],
+    if (days !== oldDays || start !== oldStart) {
+      const placed = await w.q<{ id: string; day: number | null; scheduled_date: string | null }>(
+        `select id, day, scheduled_date::text from ideas where city_id = $1 and trip_id = $2
+         and (day is not null or scheduled_date is not null) and deleted_at is null order by id`,
+        [id, currentTripId()],
       );
       for (const idea of placed) {
+        if (idea.scheduled_date) {
+          const day = legacyDay(idea.scheduled_date, start, days);
+          if (day !== idea.day) await w.update("idea", idea.id, { day, updated_by: actor.name });
+          continue;
+        }
+        if (idea.day == null || days === oldDays) continue;
         const day = idea.day + shift;
         const fits = day >= 1 && day <= days;
         if (!fits) returned += 1;
@@ -413,13 +428,24 @@ export async function updateCity(id: string, patch: CityPatch, actor: Actor): Pr
   return city ? { value: city, changeId } : null;
 }
 
-/** Its hotels and ideas stay attached and hidden, so undoing this brings the whole city back. */
+/** Detach labels without losing bookings, legacy calendar dates, or the backlog. */
 export async function deleteCity(id: string, actor: Actor): Promise<{ changeId: number | null } | null> {
   const { result, changeId } = await change(actor, "plan", async (w) => {
     const row = await w.read("city", id);
     if (!row || row.deleted_at) return { summary: "", result: false };
+    const activities = await w.q<IdeaRow>(`${IDEAS} and i.city_id = $3 order by i.id`, [null, currentTripId(), id]);
+    for (const idea of activities) {
+      await w.update("idea", idea.id, {
+        city_id: null, day: null, scheduled_date: idea.scheduled_date, updated_by: actor.name,
+      });
+    }
+    const hotels = await w.q<{ id: string }>(
+      "select id from stays where city_id = $1 and trip_id = $2 and deleted_at is null order by id",
+      [id, currentTripId()],
+    );
+    for (const stay of hotels) await w.update("stay", stay.id, { city_id: null, updated_by: actor.name });
     await w.update("city", id, { deleted_at: new Date().toISOString(), updated_by: actor.name });
-    return { summary: `Removed ${cityName(row)} and everything in it`, result: true };
+    return { summary: `Removed ${cityName(row)}`, result: true };
   });
   return result ? { changeId } : null;
 }
@@ -442,9 +468,9 @@ export async function createStay(input: StayCreate, actor: Actor): Promise<Chang
   const id = newId();
   checkStayDates(input.checkIn, input.checkOut);
   const { changeId } = await change(actor, "plan", async (w) => {
-    await liveCity(w, input.cityId);
+    if (input.cityId) await liveCity(w, input.cityId);
     const cities = await liveCities(w);
-    const cityId = cityForHotel(
+    const cityId = !input.cityId ? null : cityForHotel(
       cities,
       {
         name: input.name,
@@ -457,7 +483,7 @@ export async function createStay(input: StayCreate, actor: Actor): Promise<Chang
       input.cityId,
       { explicit: true },
     );
-    const city = await liveCity(w, cityId);
+    const city = cityId ? await liveCity(w, cityId) : null;
     const attached = stayDocuments(input);
     await w.insert("stay", id, {
       trip_id: currentTripId(),
@@ -475,7 +501,7 @@ export async function createStay(input: StayCreate, actor: Actor): Promise<Chang
       notes: input.notes ?? "",
       updated_by: actor.name,
     });
-    return { summary: `Added hotel ${input.name} to ${cityName(city)}`, result: null };
+    return { summary: `Added hotel ${input.name}${city ? ` to ${cityName(city)}` : ""}`, result: null };
   });
   return { value: (await getStay(id))!, changeId };
 }
@@ -489,9 +515,9 @@ export async function updateStay(id: string, patch: StayPatch, actor: Actor): Pr
       patch.checkIn === undefined ? before.check_in : patch.checkIn,
       patch.checkOut === undefined ? before.check_out : patch.checkOut,
     );
-    const assignedCityId = patch.cityId ?? String(before.city_id);
+    const assignedCityId = patch.cityId === undefined ? before.city_id as string | null : patch.cityId;
     const cities = await liveCities(w);
-    const cityId = cityForHotel(
+    const cityId = !assignedCityId ? null : cityForHotel(
       cities,
       {
         name: patch.name ?? String(before.name),
@@ -529,7 +555,7 @@ export async function updateStay(id: string, patch: StayPatch, actor: Actor): Pr
       notes: patch.notes,
       updated_by: actor.name,
     });
-    const moved = cityId !== String(before.city_id);
+    const moved = cityId !== before.city_id;
     const hotelName = patch.name ?? String(before.name);
     const city = moved ? cities.find((entry) => entry.id === cityId) : null;
     return {
@@ -564,17 +590,20 @@ async function checkDay(w: ChangeWriter, cityId: string | null, day: number | nu
 
 export async function createIdea(input: IdeaCreate, actor: Actor): Promise<Changed<Idea>> {
   const id = newId();
-  const day = input.day ?? null;
+  const cityId = input.cityId ?? null;
   const { changeId } = await change(actor, "plan", async (w) => {
-    const city = await checkDay(w, input.cityId, day);
+    const date = input.scheduledDate ?? null;
+    const legacy = input.scheduledDate === undefined ? input.day ?? null : null;
+    const city = await checkDay(w, cityId, legacy);
+    const day = date && city ? legacyDay(date, city.start_date as string | null, Number(city.day_count)) : legacy;
     const last = await w.q<{ n: number | null }>(
-      "select max(sort_order) as n from ideas where trip_id = $2 and city_id is not distinct from $1::text and deleted_at is null",
-      [input.cityId, currentTripId()],
+      "select max(sort_order) as n from ideas where trip_id = $1 and deleted_at is null",
+      [currentTripId()],
     );
     const attached = stayDocuments(input);
     await w.insert("idea", id, {
       trip_id: currentTripId(),
-      city_id: input.cityId,
+      city_id: cityId,
       category: input.category,
       title: input.title,
       area: input.area ?? "",
@@ -586,6 +615,8 @@ export async function createIdea(input: IdeaCreate, actor: Actor): Promise<Chang
       confirmation_image_id: attached.confirmation_image_id,
       documents: attached.documents,
       day,
+      scheduled_date: date,
+      after_key: date && !input.startTime ? input.afterKey ?? null : null,
       start_time: input.startTime ?? null,
       sort_order: input.sortOrder ?? (last[0]?.n ?? 0) + 1,
       is_sample: false,
@@ -594,9 +625,28 @@ export async function createIdea(input: IdeaCreate, actor: Actor): Promise<Chang
       updated_by: actor.name,
     });
     const place = city ? cityName(city) : "the whole trip";
-    return { summary: `Added ${input.title} to ${place}${day ? `, Day ${day}` : ""}`, result: null };
+    return { summary: `Added ${input.title} to ${date ?? place}${!date && day ? `, Day ${day}` : ""}`, result: null };
   });
   return { value: (await getIdea(id))!, changeId };
+}
+
+/** Validate peers against the same trip snapshot and record the entire move in one undo. */
+async function orderSlot(w: ChangeWriter, id: string, ids: string[], date: string | null): Promise<number> {
+  if (!date || !ids.includes(id) || new Set(ids).size !== ids.length) {
+    throw badRequest("Invalid activity order");
+  }
+  const peers = await w.q<IdeaRow>(`${IDEAS} and i.id = any($3::text[]) and i.id <> $4`, [
+    null, currentTripId(), ids, id,
+  ]);
+  if (peers.length !== ids.length - 1 || peers.some((p) => p.start_time || p.scheduled_date !== date)) {
+    throw badRequest("Only flexible activities on the same date can be reordered");
+  }
+  const ranks = new Map(ids.map((key, index) => [key, index + 1]));
+  for (const peer of peers) {
+    const rank = ranks.get(peer.id)!;
+    if (rank !== peer.sort_order) await w.update("idea", peer.id, { sort_order: rank, updated_by: w.actor.name });
+  }
+  return ranks.get(id)!;
 }
 
 export async function updateIdea(
@@ -611,9 +661,30 @@ export async function updateIdea(
     const oldCity = (before.city_id as string | null) ?? null;
     const cityId = patch.cityId === undefined ? oldCity : patch.cityId;
     const movedCity = cityId !== oldCity;
-    let day = patch.day === undefined ? ((before.day as number | null) ?? null) : patch.day;
-    if (movedCity && patch.day === undefined) day = null;
-    const city = movedCity || patch.day ? await checkDay(w, cityId, day) : null;
+    const oldDate = before.scheduled_date as string | null;
+    const oldDay = before.day as number | null;
+    const oldTime = before.start_time as string | null;
+    const time = patch.startTime === undefined ? oldTime : patch.startTime;
+    let date = oldDate;
+    let day = oldDay;
+    if (patch.scheduledDate !== undefined) {
+      date = patch.scheduledDate;
+      day = null;
+    } else if (patch.day !== undefined) {
+      date = null;
+      day = patch.day;
+    } else if (!oldDate && oldDay && (movedCity || patch.afterKey !== undefined || patch.slotOrder)) {
+      // Resolve a legacy day against its original city before retagging or reordering.
+      date = (await getIdea(id))?.scheduledDate ?? null;
+      day = null;
+    }
+    const city = movedCity || date || patch.day ? await checkDay(w, cityId, date ? null : day) : null;
+    if (date) day = city ? legacyDay(date, city.start_date as string | null, Number(city.day_count)) : null;
+    if ((patch.slotOrder || patch.afterKey) && (oldTime || time || !date)) {
+      throw badRequest("Only flexible activities on a date can be reordered");
+    }
+    const sortOrder = patch.slotOrder ? await orderSlot(w, id, patch.slotOrder, date) : patch.sortOrder;
+    const clearAnchor = !date || time || (patch.afterKey === undefined && (date !== oldDate || time !== oldTime));
     const attached =
       patch.documents !== undefined || patch.confirmationImageId !== undefined
         ? stayDocuments({
@@ -637,16 +708,20 @@ export async function updateIdea(
       confirmation_image_id: attached ? attached.confirmation_image_id : patch.confirmationImageId,
       documents: attached?.documents,
       day,
+      scheduled_date: date,
+      after_key: clearAnchor ? null : patch.afterKey,
       start_time: patch.startTime,
-      sort_order: patch.sortOrder,
+      sort_order: sortOrder,
       is_sample: false,
       needs_type_review: patch.category !== undefined ? false : Boolean(before.needs_type_review),
       updated_by: actor.name,
     });
     const title = patch.title ?? String(before.title);
-    const movedDay = day !== ((before.day as number | null) ?? null);
+    const movedDay = day !== oldDay;
     let summary = `Edited ${title}`;
-    if (movedCity) summary = `Moved ${title} to ${city ? cityName(city) : "the whole trip"}`;
+    if (patch.slotOrder) summary = `Reordered ${title} on ${date}`;
+    else if (date !== oldDate) summary = `Moved ${title} to ${date ?? "the backlog"}`;
+    else if (movedCity) summary = `Moved ${title} to ${city ? cityName(city) : "the whole trip"}`;
     else if (movedDay) summary = day === null ? `Moved ${title} to the backlog` : `Put ${title} on Day ${day}`;
     return { summary, result: true };
   });

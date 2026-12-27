@@ -139,8 +139,8 @@ function pickByDates(candidates: City[], when?: CityWhen): City | null {
 }
 
 /**
- * Pick the trip city a hotel belongs to. Dates win when they cover exactly one stretch.
- * Name and place are used when the dates do not decide.
+ * Prefer hotel name and address evidence. Dates can disambiguate repeated visits
+ * to a city, but a city window alone cannot override an explicit location.
  * A checkout that lands on another city's first day is a transfer, not a reason to keep the hotel there.
  * An explicit city stays unless that city is clearly wrong and another match is clear.
  */
@@ -152,10 +152,12 @@ export function cityForHotel(
 ): string {
   const assigned = cities.find((city) => city.id === assignedCityId) ?? null;
   const assignedName = assigned?.name;
-  const fromDates = dateCity(cities, hotel);
+  const dated = dateCity(cities, hotel);
+  const fromDates = dated && (!options.explicit || !assigned || key(dated.name) === key(assigned.name))
+    ? dated : null;
   const fromName = cityHint(cities, hotel.name);
   const fromPlace = cityHint(cities, placeText(hotel, assignedName));
-  const match = fromDates ?? fromName ?? fromPlace;
+  const match = fromName ?? fromPlace ?? fromDates;
   if (!match) return assignedCityId;
   if (!assigned || match.id === assigned.id) return match.id;
 

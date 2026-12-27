@@ -341,3 +341,89 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
     scroll-behavior: auto !important;
   }
 }
+
+/* Journey follows one rail across bookings and flexible stops. */
+.journey-track {
+  margin-left: 17px;
+  padding-left: 20px;
+  border-left: 2px solid var(--track-line);
+  --line-color: var(--kyoto);
+}
+.journey-stop {
+  position: relative;
+  overflow-wrap: anywhere;
+  padding-bottom: 6px;
+}
+.journey-stop::before {
+  content: "";
+  position: absolute;
+  background: var(--bg);
+  border: 3px solid var(--line-color);
+  border-radius: 100%;
+  width: 14px;
+  height: 14px;
+  top: 15px;
+  left: -28px;
+}
+.journey-stop[data-drop] .journey-card {
+  outline: 2px solid var(--tokyo);
+  background: color-mix(in srgb, var(--tokyo) 12%, var(--surface));
+}
+.journey-card {
+  padding: 12px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.journey-kind {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 750;
+  color: color-mix(in srgb, var(--line-color, var(--kyoto)) 65%, var(--ink));
+}
+.journey-kind svg { flex-shrink: 0; }
+.journey-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 44px;
+  padding: 0 3px;
+  color: color-mix(in srgb, var(--osaka) 57%, var(--ink));
+  font-size: 12px;
+  font-weight: 650;
+}
+.journey-order {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  left: -41px;
+  top: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--bg);
+}
+.journey-order button {
+  height: 41px;
+  width: 39px;
+  background: var(--surface);
+  font-weight: bold;
+}
+.journey-order button:disabled { opacity: .35; }
+
+.journey-order button:nth-child(2) { color: color-mix(in srgb, var(--kyoto) 70%, var(--ink)); }
+.journey-stop:has(.journey-order) .journey-card { min-height: 123px; }
+.journey-order button:focus-visible { outline: 2px solid var(--ink); outline-offset: -3px; }
+#journey .journey-stop { scroll-margin-top: 84px; }
+#journey button:not(:disabled), #journey select { cursor: pointer; }
+#journey .journey-order button:nth-child(2) { cursor: grab; }
+#journey .journey-order button:nth-child(2):active { cursor: grabbing; }
+@media (min-width: 768px) {
+  .trip-shell:has(#journey) .max-w-lg { max-width: 40rem; }
+  .journey-track { padding-left: 28px; }
+  .journey-stop::before { left: -36px; }
+  .journey-order { left: -49px; }
+}

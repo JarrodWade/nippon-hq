@@ -12,6 +12,7 @@ import {
   listIdeas,
   listStays,
   updateCity,
+  updateIdea,
   patchTrip,
   updateStay,
 } from "../src/lib/plan";
@@ -79,6 +80,13 @@ describe("cities, days and the backlog", () => {
     expect(edited!.value.cityId).toBe(tokyo.id);
   });
 
+  it("keeps the calendar date when an activity changes city", async () => {
+    const city = await otaru();
+    const made = await idea(city.id, "Canal", 2);
+    const sapporo = (await listCities()).find((c) => c.name === "Sapporo")!;
+    const moved = await updateIdea(made.id, { cityId: sapporo.id }, joel);
+    expect(moved!.value).toMatchObject({ day: null, scheduledDate: "2027-07-11" });
+  });
 });
 
 describe("change log", () => {
@@ -93,16 +101,16 @@ describe("change log", () => {
     expect(await getTrip()).toMatchObject({ month: 5, windowNote: "May, about two weeks, Hokkaido down to Tokyo" });
   });
 
-  it("brings a deleted city back with everything in it", async () => {
+  it("keeps hotels visible when deleting a city and restores the link on undo", async () => {
     const city = await otaru();
     await idea(city.id, "Canal", 1);
     await createStay({ cityId: city.id, name: "Canal Hotel" }, joel);
     const gone = await deleteCity(city.id, robby);
-    expect((await listIdeas(null)).some((i) => i.title === "Canal")).toBe(false);
-    expect(await listStays()).toHaveLength(0);
+    expect((await listIdeas(null)).find((i) => i.title === "Canal")).toMatchObject({ cityId: null, scheduledDate: "2027-07-10" });
+    expect(await listStays()).toMatchObject([{ name: "Canal Hotel", cityId: null }]);
     await undoChange(gone!.changeId!, "Joel");
     expect((await listIdeas(null)).find((i) => i.title === "Canal")!.day).toBe(1);
-    expect(await listStays()).toHaveLength(1);
+    expect(await listStays()).toMatchObject([{ cityId: city.id }]);
   });
 
 });
