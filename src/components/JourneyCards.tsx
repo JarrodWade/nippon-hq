@@ -7,7 +7,7 @@ import { formatDayClock } from "@/lib/day-items";
 import { parseFlightPlace, parseFlightWhen, flightDurationMinutes } from "@/lib/flight-display";
 import { overnightArriveDate, trainDurationMinutes } from "@/lib/train-display";
 import { formatDurationMinutes } from "@/lib/duration";
-import { connection, flexible, knownEndpoint, movableRows, placement, type Booking, type JourneyDay, type JourneyItem } from "@/lib/journey";
+import { connection, flexible, knownEndpoint, movableRows, type Booking, type JourneyDay, type JourneyItem } from "@/lib/journey";
 import { tonightAt } from "@/lib/journey-today";
 import { directions, ideaLocation, placeQuery, travelRoute } from "@/lib/journey-places";
 import { formatDateWithWeekday, categoryLabel } from "./city-theme";
@@ -27,6 +27,8 @@ export type Actions = {
   schedule: (idea: Idea) => void;
   move: (idea: Idea, patch: IdeaPatch) => void;
   busy: boolean;
+  savingOrder: boolean;
+  reorder: (day: JourneyDay, id: string, index: number) => void;
 };
 
 function endpoint(place: string, date: string | null, time: string | null, air: boolean) {
@@ -133,7 +135,7 @@ export function Activity({ idea, actions, backlog = false, distance }: {
       </button>
       <div className="mt-1 -mb-2 flex flex-wrap items-center gap-x-3 text-xs font-semibold">
         {backlog ? <button className="journey-action" onClick={() => actions.schedule(idea)}>Schedule</button>
-          : <button disabled={actions.busy} className="journey-action" onClick={() => actions.move(idea, { scheduledDate: null })}>To backlog</button>}
+          : <button disabled={actions.busy || actions.savingOrder} className="journey-action" onClick={() => actions.move(idea, { scheduledDate: null })}>To backlog</button>}
         {knownEndpoint(route?.to ?? query) && <a className="journey-action" target="_blank" rel="noopener noreferrer"
           href={directions(route?.to ?? query, undefined, idea.mapUrl)}>Directions ↗</a>}
         {links.map(([label, url]) => {
@@ -185,11 +187,46 @@ export function DaySection({ day, number, actions, add, nextMorning, jump }: {
   }, [jump, collapsed, dayId]);
   const rows = movableRows(day);
   const summary = daySummary(day, rows);
-  function reorder(idea: Idea, index: number) {
-    const patch = placement(day, idea.id, index);
-    if (patch) actions.move(idea, patch);
-  }
   const order = JSON.stringify(rows.map(row => [row.key, flexible(row)]));
+  const before = useRef<{ tops: Map<HTMLElement, number>; focus: HTMLButtonElement | null } | null>(null);
+  const animations = useRef<Animation[]>([]);
+  function stopAnimations() {
+    animations.current.forEach(animation => animation.cancel());
+    animations.current = [];
+  }
+  function reorder(idea: Idea, index: number) {
+    if (!list.current || !rows[index]) return;
+    const tops = new Map<HTMLElement, number>();
+    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      for (const row of list.current.querySelectorAll<HTMLElement>("[data-position]")) {
+        tops.set(row, row.getBoundingClientRect().top);
+      }
+    }
+    const active = document.activeElement;
+    before.current = { tops, focus: active instanceof HTMLButtonElement && list.current.contains(active) ? active : null };
+    actions.reorder(day, idea.id, index);
+  }
+  useLayoutEffect(() => {
+    const snapshot = before.current;
+    before.current = null;
+    if (!snapshot) return;
+    // React can detach the focused button when a keyed row changes position.
+    const { focus, tops } = snapshot;
+    if (focus?.isConnected) {
+      const target = focus.disabled ? focus.parentElement?.querySelector<HTMLButtonElement>(".journey-handle") : focus;
+      target?.focus({ preventScroll: true });
+    }
+    for (const [row, top] of tops) {
+      if (!row.isConnected || !row.animate) continue;
+      // Limit travel for long drops so the destination is immediately visible.
+      const delta = Math.max(-48, Math.min(48, top - row.getBoundingClientRect().top));
+      if (delta) animations.current.push(row.animate(
+        [{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }],
+        { duration: 160, easing: "ease-out" },
+      ));
+    }
+    return stopAnimations;
+  }, [order]);
   useLayoutEffect(() => () => {
     cancelDrag.current?.();
     cancelDrag.current = null;
@@ -238,6 +275,7 @@ export function DaySection({ day, number, actions, add, nextMorning, jump }: {
                       onPointerDown={e => {
                         if (!e.isPrimary || e.button !== 0 || !list.current) return;
                         cancelDrag.current?.();
+                        stopAnimations();
                         cancelDrag.current = beginJourneyDrag(e.nativeEvent, e.currentTarget, list.current, pos, setDrag,
                           index => reorder(item.idea, index));
                       }}>⠿</button>
