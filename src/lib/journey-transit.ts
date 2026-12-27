@@ -19,6 +19,16 @@ function zoneAt(item: JourneyItem, entering: boolean, cities: City[]) {
   return cities.find(city => city.name === name)?.timeZone;
 }
 
+export function japanTransfer(from: JourneyItem, to: JourneyItem, cities: City[]) {
+  return [zoneAt(from, false, cities), zoneAt(to, true, cities)].every(zone => !zone || zone === "Asia/Tokyo");
+}
+
+export function arrivalBound(from: JourneyItem) {
+  const earliest = from.kind === "flight" ? parseFlightWhen(from.flight.arriveAt).time :
+    from.kind === "train" ? from.train.arriveTime : from.kind === "idea" ? from.idea.startTime : null;
+  return earliest && isClockTime(earliest) ? earliest : null;
+}
+
 // Use actual endpoint clocks. A card's sort time can be an arrival fallback,
 // and a hotel's check-in time is not an arrival deadline.
 export function transferWindow(from: JourneyItem, to: JourneyItem, date: string, tomorrow: boolean, cities: City[]) {
@@ -27,19 +37,18 @@ export function transferWindow(from: JourneyItem, to: JourneyItem, date: string,
     to.kind === "train" ? to.train.departTime : to.idea.startTime;
   if (!target || !isClockTime(target)) return null;
 
-  const earliest = from.kind === "flight" ? parseFlightWhen(from.flight.arriveAt).time :
-    from.kind === "train" ? from.train.arriveTime : from.kind === "idea" ? from.idea.startTime : null;
+  const earliest = arrivalBound(from);
   if ((from.kind === "flight" || from.kind === "train") && !isClockTime(earliest)) return null;
   const startZone = zoneAt(from, false, cities), endZone = zoneAt(to, true, cities);
   if (startZone && endZone && startZone !== endZone) return null;
   return {
     date, targetDate: tomorrow ? addDays(date, 1) : date, target,
-    earliest: isClockTime(earliest) ? earliest : null,
+    earliest,
     zone: endZone || startZone, confirmClock: !startZone || !endZone,
   };
 }
 
-type TransferWindow = NonNullable<ReturnType<typeof transferWindow>>;
+export type TransferWindow = NonNullable<ReturnType<typeof transferWindow>>;
 
 // Wall-clock subtraction is safe only across an unchanged local clock.
 // Avoid ambiguous or missing times near daylight-saving transitions.
@@ -63,4 +72,11 @@ export function leaveBy(plan: TransferWindow, travel: string, buffer: string, co
   const leave = new Date(deadline - (Number(travel) + Number(buffer)) * 60_000).toISOString();
   if (plan.earliest && leave < plan.date + "T" + plan.earliest) return "conflict";
   return { date: leave.slice(0, 10), time: leave.slice(11, 16) };
+}
+
+// Use the exact adjacent pair, local clocks and Maps endpoints. The database
+// retains only a digest, so an old estimate cannot follow a moved stop.
+export function transferSignature(from: JourneyItem, to: JourneyItem, date: string, tomorrow: boolean,
+  link: string, plan: TransferWindow | null) {
+  return JSON.stringify([date, from.key, to.key, tomorrow, link, from.time, arrivalBound(from), to.time, plan]);
 }

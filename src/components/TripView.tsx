@@ -29,12 +29,13 @@ import { StayEditor, type StayEditorState } from "./StayEditor";
 import type { VisitJapanPassSummary } from "@/lib/visit-japan-prep";
 import { PendingMailSheet, type PendingMailTripChoice } from "./PendingMailSheet";
 import { SafariHomeScreenHint } from "./TripShell";
+import { TransitContext } from "./JourneyTransfer";
 import { useTrip } from "./TripProvider";
 
 export function TripView() {
   const { tripId } = useParams<{ tripId: string }>();
   const searchParams = useSearchParams();
-  const { bootstrap, loading, error, refresh, requireMember, toastUndo, showToast, setNamePickerOpen, setTripEditorOpen } = useTrip();
+  const { bootstrap, loading, error, refresh, setEstimateLocal, requireMember, toastUndo, showToast, setNamePickerOpen, setTripEditorOpen } = useTrip();
   const { days, review, backlog } = useMemo(() => bootstrap ? buildJourney(bootstrap) : { days: [], review: [], backlog: [] }, [bootstrap]);
   const { cities = [], members = [], documents = [], unmatchedMail = [] } = bootstrap ?? {};
   const waitingDocuments = documents.filter(doc => doc.status === "waiting");
@@ -276,10 +277,18 @@ export function TripView() {
               setJourneyJump(null);
               setShowEarlier(!showEarlier);
             }}>{showEarlier ? "Hide" : "Show"} {earlier} earlier days {showEarlier ? "▴" : "▾"}</button>}
-            {days.map((day, i) => foldEarlier && i < earlier ? null : <DaySection key={day.date} day={day} number={i + 1} actions={actions}
-              jump={journeyJump?.date === day.date ? journeyJump : null}
-              nextMorning={days[i + 1]?.date === addDays(day.date, 1) ? days[i + 1].items[0] : undefined}
-              add={() => requireMember() && setIdeaEditor({ open: true, create: true, cityId: null, date: day.date })} />)}
+            <TransitContext.Provider value={bootstrap?.me && bootstrap.transit ? {
+              scope: JSON.stringify([tripId, bootstrap.me.id]), ...bootstrap.transit,
+              saved: (key, value) => {
+                setEstimateLocal(key, value);
+                showToast(value ? "Estimate saved for you" : "Estimate reset");
+              },
+            } : null}>
+              {days.map((day, i) => foldEarlier && i < earlier ? null : <DaySection key={day.date} day={day} number={i + 1} actions={actions}
+                jump={journeyJump?.date === day.date ? journeyJump : null}
+                nextMorning={days[i + 1]?.date === addDays(day.date, 1) ? days[i + 1].items[0] : undefined}
+                add={() => requireMember() && setIdeaEditor({ open: true, create: true, cityId: null, date: day.date })} />)}
+            </TransitContext.Provider>
             {!days.length && <div className="mt-4 rounded-2xl border border-dashed border-[var(--border-strong)] p-4">
               <h2 className="font-bold">Start your journey</h2>
               <p className="mt-1 text-sm text-[var(--ink-muted)]">Set trip dates or add a dated booking or activity. Save undecided plans below.</p>
