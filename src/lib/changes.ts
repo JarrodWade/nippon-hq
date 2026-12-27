@@ -326,14 +326,15 @@ function hidden(entity: Entity): Row {
   return entity === "vote" ? { vote: 0 } : { deleted_at: new Date().toISOString() };
 }
 
-/** Preserve later bookings when a city is removed, even by undoing its creation. */
+/** Preserve later bookings when a city is removed, even by undoing its creation.
+ * Include soft-deleted children so a separate undelete can still display them. */
 export async function detachCityDependents(w: ChangeWriter, id: string) {
   const params = [id, currentTripId()];
   const activities = await w.q<{ id: string; date: string | null }>(
     `select i.id, coalesce(i.scheduled_date,
        case when i.day <= c.day_count then c.start_date + (i.day - 1) end)::text as date
      from ideas i join cities c on c.id = i.city_id and c.trip_id = i.trip_id
-     where i.city_id = $1 and i.trip_id = $2 and i.deleted_at is null order by i.id`,
+     where i.city_id = $1 and i.trip_id = $2 order by i.id`,
     params,
   );
   for (const idea of activities) {
@@ -342,7 +343,7 @@ export async function detachCityDependents(w: ChangeWriter, id: string) {
     });
   }
   const hotels = await w.q<{ id: string }>(
-    "select id from stays where city_id = $1 and trip_id = $2 and deleted_at is null order by id", params,
+    "select id from stays where city_id = $1 and trip_id = $2 order by id", params,
   );
   for (const stay of hotels) await w.update("stay", stay.id, { city_id: null, updated_by: w.actor.name });
 }
@@ -401,6 +402,19 @@ export async function undoChange(id: number, name: string | null, force = false)
       // Before migration 032 a placement was entirely defined by the city/day pair.
       // Reverting it must also release the date backfilled from the newer pair.
       if (row.entity === "idea" && before && !("scheduled_date" in after) && (changed.includes("day") || changed.includes("city_id"))) {
+        if (!force) {
+          // Migration 032 only backfilled the matching calendar day, never an anchor.
+          // Do not erase a later reorder or an independently scheduled date.
+          const [legacy] = current.scheduled_date ? await w.q<{ date: string | null }>(
+            `select (start_date + ($3::int - 1))::text as date from cities
+             where id = $1 and trip_id = $2 and $3::int between 1 and day_count`,
+            [after.city_id, currentTripId(), after.day],
+          ) : [];
+          if (current.after_key || (current.scheduled_date && current.scheduled_date !== legacy?.date)) {
+            conflicts.push(labelOf(row.entity, current));
+            continue;
+          }
+        }
         patch.scheduled_date = null;
         patch.after_key = null;
       }

@@ -354,13 +354,14 @@ export function ExpenseCard({
     try {
       const res = await apiJson<{ expense: Expense }>(
         `/api/expenses/${encodeURIComponent(expense.id)}/discard`,
-        { method: "POST" },
+        { method: "POST", body: JSON.stringify({ expectedRevision: expense.revision }) },
       );
       applyUpdated(res.expense);
       setEditing(false);
       showToast("Expense discarded");
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Could not discard expense.");
+      void refresh();
     } finally {
       setDiscarding(false);
     }

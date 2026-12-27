@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
   VISIT_JAPAN_LIVE_URL,
   VISIT_JAPAN_WEB_URL,
@@ -11,7 +11,7 @@ import {
   type VisitJapanQrKind,
 } from "@/lib/visit-japan-prep";
 import { apiJson, ApiClientError } from "./api";
-import { pruneQrCache, readQrCopy, removeQrCopy, saveQrCopy } from "./visit-japan-cache";
+import { pruneQrCache, readQrCopy, removeQrCopy, saveQrCopy, watchQrCopy } from "./visit-japan-cache";
 import { BackButton } from "./BackButton";
 import { ShinkansenProgressBar } from "./icons/JapanUIElements";
 import { prepareReceiptPhoto } from "./photo";
@@ -386,24 +386,21 @@ function EntryPass({ tripId, initialPass }: { tripId: string; initialPass?: Visi
     return () => controller.abort();
   }, [tripId, meId, serverSynced, pass.hasEntryQr, pass.hasTaxFreeQr, pass.updatedAt]);
 
+  const forgetSnapshot = useCallback((k: VisitJapanQrKind) => {
+    setSavedUntil(prev => ({ ...prev, [k]: 0 }));
+    setCachedUrls(prev => ({ ...prev, [k]: null }));
+    setImgFailed(prev => ({ ...prev, [k]: true }));
+    if (kind === k) setFullScreen(false);
+  }, [kind]);
+
   useEffect(() => {
     if (!meId) return;
-    const next = Math.min(...Object.values(savedUntil).filter(Boolean));
-    if (!Number.isFinite(next)) return;
-    const cleanup = () => {
-      pruneQrCache(meId);
-      setSavedUntil({
-        entry: readQrCopy(tripId, meId, "entry")?.expires ?? 0,
-        taxfree: readQrCopy(tripId, meId, "taxfree")?.expires ?? 0,
-      });
-    };
-    const timer = window.setTimeout(cleanup, Math.max(0, next - Date.now()));
-    document.addEventListener("visibilitychange", cleanup);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", cleanup);
-    };
-  }, [tripId, meId, savedUntil]);
+    const watchers = (["entry", "taxfree"] as const).map(k => {
+      if (!savedUntil[k]) return;
+      return watchQrCopy(tripId, meId, k, savedUntil[k], () => forgetSnapshot(k));
+    });
+    return () => watchers.forEach(stop => stop?.());
+  }, [tripId, meId, savedUntil, forgetSnapshot]);
 
   const updatePass = (updated: VisitJapanPassSummary) => {
     revision.current++;
@@ -425,7 +422,8 @@ function EntryPass({ tripId, initialPass }: { tripId: string; initialPass?: Visi
     if (!meId) return;
     if (savedUntil[kind]) {
       removeQrCopy(tripId, meId, kind);
-      setSavedUntil(prev => ({ ...prev, [kind]: 0 }));
+      if (offline) forgetSnapshot(kind);
+      else setSavedUntil(prev => ({ ...prev, [kind]: 0 }));
       return;
     }
     if (!cachedUrls[kind] || !pass.updatedAt || !serverSynced) return;

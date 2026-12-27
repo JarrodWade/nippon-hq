@@ -97,3 +97,22 @@ it("retains a return to the first city in the chronological trip card", async ()
   const card = (await listTripCardsForUser("m-jarrod")).find(t => t.id === TEST_TRIP)!;
   expect(card.cityNames?.join(" → ")).toContain("Tokyo → Sapporo → Tokyo");
 });
+
+it("bounds a stalled bootstrap and gives the queued edit its own fresh signal", async () => {
+  vi.useFakeTimers();
+  try {
+    const reads: AbortSignal[] = [];
+    const sync = createTripSync(async (force, signal) => {
+      reads.push(signal);
+      if (!force) await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve()));
+    });
+    const pending = [sync.poll(), sync.refresh(), sync.refresh()];
+    expect(reads).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(20_000);
+    await Promise.all(pending);
+    expect(reads.map(signal => signal.aborted)).toEqual([true, false]);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});

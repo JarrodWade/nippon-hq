@@ -197,13 +197,15 @@ export function suggestTripForPendingMail(
 }
 
 function intendedMailbox(recipients: unknown, address: string) {
-  return Array.isArray(recipients) && recipients.some(value =>
-    typeof value === "string" && extractEmailAddress(value) === address);
+  const values = Array.isArray(recipients) ? recipients : [recipients];
+  const addresses = values.map(value => typeof value === "string" ? extractEmailAddress(value) : "").filter(Boolean);
+  if (!addresses.length) throw Object.assign(new Error("Missing booking email recipient. Retry delivery."), { status: 503 });
+  return addresses.includes(address);
 }
 
 export async function receiveResendEmail(emailId: string, webhookFrom: string, webhookSubject: string, to: unknown) {
   const address = await getForwardingAddress();
-  if (!address) throw Object.assign(new Error("Booking mailbox unavailable"), { status: 503 });
+  if (!address) throw Object.assign(new Error("Booking mailbox unavailable. Check Resend receiving and BOOKING_FORWARD_ADDRESS."), { status: 503 });
   return receiveBooking(address, emailId, webhookFrom, webhookSubject, to);
 }
 
@@ -216,7 +218,8 @@ async function receiveBooking(address: string, emailId: string, webhookFrom: str
   if (existing[0]) return { status: "duplicate" };
 
   const email = await fetchReceivedEmail(emailId);
-  if (email.id !== emailId || !intendedMailbox(email.to, address)) return { status: "ignored" };
+  if (email.id !== emailId) throw Object.assign(new Error("Could not verify received email"), { status: 502 });
+  if (!intendedMailbox(email.to, address)) return { status: "ignored" };
   const attachments = await fetchReceivedAttachments(emailId);
   const fromEmail = extractEmailAddress(email.from || email.headerFrom || webhookFrom);
   const headerFrom = extractEmailAddress(email.headerFrom || email.from || webhookFrom);

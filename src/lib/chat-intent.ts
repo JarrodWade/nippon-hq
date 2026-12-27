@@ -33,6 +33,12 @@ export function writeIntents(text: string): Intent[] {
   return intents;
 }
 
+export function ambiguousActivityTitle(title: string) {
+  return /^(?:it|that|this|them|these|those|(?:an?|the|that|this) (?:activity|idea|one)|something)$/.test(
+    normalize(title).replace(/[.!?]+$/, ""),
+  );
+}
+
 type Fields = Record<string, unknown>;
 type Proposal = ChatAction & { proposal: { tool: string; fields: Fields; revision: string } };
 
@@ -43,7 +49,7 @@ export async function exactActivityCommand(tool: string, fields: Fields, intent:
   if (tool === "add_idea" && typeof fields.title === "string" && fields.title.trim()) {
     if (Object.keys(fields).some(k => !["title", "category", "scheduledDate", "city"].includes(k))) return false;
     const title = normalize(fields.title);
-    if (/^(?:it|that|this|them|these|those|an? (?:activity|idea))$/.test(title)) return false;
+    if (ambiguousActivityTitle(title)) return false;
     if (fields.city && fields.scheduledDate) return false;
     if (fields.city && typeof fields.city === "string") {
       const city = normalize(fields.city);
@@ -59,7 +65,7 @@ export async function exactActivityCommand(tool: string, fields: Fields, intent:
   const idea = ideas.find(i => i.id === fields.id);
   if (!idea) return false;
   const title = normalize(idea.title);
-  if (ideas.filter(i => normalize(i.title) === title).length !== 1) return false;
+  if (ambiguousActivityTitle(title) || ideas.filter(i => normalize(i.title) === title).length !== 1) return false;
   if (fields.scheduledDate === null) {
     return (intent.verb === "unschedule" && subject === title) ||
       (intent.verb === "move" && [title + " to backlog", title + " to the backlog"].includes(subject));

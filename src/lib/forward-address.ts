@@ -20,10 +20,11 @@ let pending: Promise<string | null> | null = null;
 
 async function discoverMailbox(): Promise<string | null> {
   try {
-    const domains = await fetchReceivingDomains();
+    const domains = [...new Set(await fetchReceivingDomains())];
     const owned = domains.find(domain => domain === "nipponhq.app");
     const managed = domains.filter(domain => domain.endsWith(".resend.app"));
-    const domain = owned ?? (managed.length === 1 ? managed[0] : null);
+    // Preserve existing single-domain setups, never choose by provider list order.
+    const domain = owned ?? (managed.length === 1 ? managed[0] : domains.length === 1 ? domains[0] : null);
     return domain ? normalizeEmailAddress(`${SHARED_LOCAL_PART}@${domain}`) : null;
   } catch {
     return null;
@@ -32,9 +33,12 @@ async function discoverMailbox(): Promise<string | null> {
 
 /** A malformed override must never silently switch to a different inbox. */
 export async function getForwardingAddress(): Promise<string | null> {
-  const configured = process.env.BOOKING_FORWARD_ADDRESS;
-  if (configured !== undefined && configured !== "") return normalizeEmailAddress(configured);
   if (!resendApiKey()) return null;
+  const configured = process.env.BOOKING_FORWARD_ADDRESS;
+  if (configured !== undefined && configured !== "") {
+    const address = normalizeEmailAddress(configured);
+    return address && !/[,;<>]/.test(address) ? address : null;
+  }
   if (process.env.VITEST === "true") return discoverMailbox();
   if (discovered && discovered.expires > Date.now()) return discovered.address;
   pending ??= discoverMailbox().then(address => {

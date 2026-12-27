@@ -19,7 +19,7 @@ Set these values in the relevant Vercel environment. Use separate test accounts 
 | `DATABASE_URL`, `DATABASE_URL_UNPOOLED` | Production Postgres connection and optional direct migration connection to the same database. |
 | `PREVIEW_DATABASE_URL` | Dedicated, isolated Postgres database for previews only. Use a separate database or Neon branch with synthetic data. Never point this at production. |
 | `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET` | Sending and receiving email. Register the email.received event at `https://nipponhq.app/api/inbound/resend`. |
-| `BOOKING_FORWARD_ADDRESS` | Optional forwarding address override. Otherwise the app checks receiving domains. |
+| `BOOKING_FORWARD_ADDRESS` | Optional for unambiguous receiving domains. Set the exact intended mailbox if discovery is ambiguous or unavailable. |
 | `XAI_API_KEY`, `GOOGLE_PLACES_API_KEY` | Optional assistant, enhanced booking extraction, and place lookup. |
 
 Use this shape for `ALLOWED_EMAILS`, replacing the example addresses privately.
@@ -44,9 +44,10 @@ Run `npm run clerk:invite -- m-joel` to validate a selection locally. With no pr
 
 ## Shared information and recovery
 
-- Manual import review sends the selected material to the configured reader. It retains no originals in the trip until a reviewer explicitly checks them. A shared original remains in Documents after undo. Delete it there separately if needed.
-- For inbound mail, set `BOOKING_FORWARD_ADDRESS` explicitly for custom domains. Automatic discovery accepts the receiving domain nipponhq.app or one unambiguous managed Resend domain. The signed webhook and received envelope must both include this recipient. Keep the webhook enabled for immediate delivery. The inbox and All Trips still check for missed messages. Only the original trip owner can triage unmatched mail into trips they own.
-- Chat notes are shared through Shared notes. Authors and trip owners can remove them. Existing shared notes are retained. Confirmation previews expire after 15 minutes or another plan edit. Clearing private chat removes its private photos. Migration 036 restricts historical unattributed photos with no shared references.
+- Manual import review sends the selected material to the configured reader. It retains no originals in the trip until a reviewer explicitly checks them. A shared original remains in Documents after undo. Delete it there separately if needed. Use the WhatsApp file picker for exported TXT or ZIP files. It rejects unsupported headers. Pasted text relies on automatic detection, so remove private details before review.
+- Before rollout, check the forwarding address in Documents → Add documents. An explicit `BOOKING_FORWARD_ADDRESS` takes precedence. Discovery uses `bookings@` on the receiving domain nipponhq.app, then a single managed Resend domain, then a sole enabled custom domain. Set an explicit address for multiple custom domains or if the key cannot list all domains. A malformed override or unresolved domain disables forwarding and returns 503 to signed deliveries. Both the signed event and received envelope must include the intended recipient. Only the original trip owner can triage unmatched mail into trips they own.
+- Keep the receiving webhook enabled for immediate delivery. If forwarding is unavailable, verify the receiving domain, API key permissions, exact mailbox and webhook secret. After correcting the settings, reopen All Trips or Profile to check recent mail. Check provider delivery history for gaps and retry missed deliveries while available. Older messages may need forwarding again. A repeat delivery with the same provider email ID is deduplicated.
+- Chat notes are shared through Shared notes. Authors and trip owners can remove them. Existing shared notes are retained. Confirmation previews expire after 15 minutes or another plan edit. Clearing private chat removes its private photos. Migration 036 restricts historical unattributed photos with no shared references and marks private photos from older workers during rollout.
 - Entry QR device copies require an explicit choice, expire after 24 hours and are cleared on sign-out. Keep a separate secure backup for offline airport use. Opening the app may require connectivity.
 - Reload an already-open app after upgrading. Older clients lack the revision information required to reorder, restore or edit expense drafts safely.
 

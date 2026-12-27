@@ -126,3 +126,22 @@ it("matches a Journey date without a city and disambiguates repeat visits and ra
   expect(matchTripDocument("RAIL17", data)).toBeNull();
   expect(matchTripDocument("RAIL17 Tokyo 2027-05-17", data)).toMatchObject({ kind: "train", id: "2027-05-17" });
 });
+
+it("requires evidence for numeric train references and matches Japanese station/service pairs", () => {
+  const train = {
+    id: "night", date: "2027-05-12", trainName: "のぞみ", trainNumber: "7", origin: "東京", destination: "京都",
+    confirmation: "2003", departTime: "23:00", arriveTime: "01:30", arriveDate: null,
+    seat: "", car: "", confirmationUrl: null, documents: [], notes: "", travelers: "", updatedBy: null,
+  };
+  const match = (text: string, confirmation = train.confirmation) =>
+    matchTripDocument(text, { ...trip, trains: [{ ...train, confirmation }] });
+  expect(match("Coffee ¥2003")).toBeNull();
+  expect(match("Park pass 2027-05-12", "2027")?.kind).toBe("day");
+  expect(match("Reservation number:2003")?.kind).toBe("train");
+  expect(match("予約番号：２００３")?.kind).toBe("train");
+  expect(match("JR 1234-5678", "1234-5678")?.kind).toBe("train");
+  expect(match("JR 1234-56789", "1234-5678")).toBeNull();
+  expect(match("のぞみ７号 東京駅 2027-05-13")?.kind).toBe("train");
+  expect(match("のぞみ７号 東京駅 2027-05-14")?.kind).toBe("day");
+  expect(match("のぞみ７１号 東京駅")).toBeNull();
+});

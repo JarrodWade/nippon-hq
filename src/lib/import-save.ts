@@ -362,13 +362,16 @@ export async function saveImport(input: ImportSave, form?: FormData) {
         tripStartDate: currentTrip.startDate,
         tripEndDate: currentTrip.endDate,
       });
+      // Only legacy batches without source mapping use every document as a
+      // fallback. A null source on a draft means its original stayed private.
+      const legacySources = hasPerDocTracking || draft ? [] : [...appliedDocIds];
       for (const id of appliedDocIds) {
         reviewed.add(id);
         await audit(id, "review_confirmed", {
-          runId, items: items.filter((item) => !item.sourceDocumentId || item.sourceDocumentId === id || item.attachmentDocumentId === id),
+          runId, items: items.filter(item => legacySources.length || item.sourceDocumentId === id || item.attachmentDocumentId === id),
         });
       }
-      const targetsByDoc = await saveItems(items, assigned, actor, dates, runId, [...appliedDocIds]);
+      const targetsByDoc = await saveItems(items, assigned, actor, dates, runId, legacySources);
 
       // 4. Attach and transition ONLY the acted-upon documents.
       const fallbackCategory = categoryForImportItems(items) ?? input.leaveCategory;

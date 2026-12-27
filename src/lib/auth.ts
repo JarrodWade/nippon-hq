@@ -164,34 +164,22 @@ export async function getSession(request: Request): Promise<Session | null> {
 export type PageAccess =
   | { status: "signed-out" }
   | { status: "closed" }
-  | { status: "ok"; person: Person };
+  | { status: "ok"; member: Member | null };
 
 export async function readPageAccess(): Promise<PageAccess> {
   const { headers } = await import("next/headers");
   const request = new Request("http://local/", { headers: await headers() });
   try {
-    return { status: "ok", person: await requirePerson(request) };
+    // Resolve the profile inside the same boundary as the Clerk identity.
+    // A valid address mapped to a different account must also land on /closed.
+    const session = await getSession(request);
+    return session ? { status: "ok", member: session.member } : { status: "signed-out" };
   } catch (error) {
     const status = typeof error === "object" && error && "status" in error ? Number((error as { status: number }).status) : 500;
     if (status === 401) return { status: "signed-out" };
     if (status === 403) return { status: "closed" };
     throw error;
   }
-}
-
-export async function getPagePerson(): Promise<Person | null> {
-  const access = await readPageAccess();
-  return access.status === "ok" ? access.person : null;
-}
-
-export async function getPageSession(): Promise<Session | null> {
-  const person = await getPagePerson();
-  if (!person) return null;
-  const profile = await getProfileBySub(person.sub, person.email);
-  return {
-    tokenHash: person.sub,
-    member: profile?.ready ? memberFromProfile(profile) : null,
-  };
 }
 
 export async function requireSession(request: Request): Promise<Session> {

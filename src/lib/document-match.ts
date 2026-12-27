@@ -1,6 +1,7 @@
 import type { City, Flight, Idea, Stay, Train, Trip } from "./contract";
 import { mentionedCity } from "./city-match";
 import { extractImportDates, tripDateContext } from "./dates";
+import { overnightArriveDate } from "./train-display";
 import { dayDate } from "./trip-day";
 
 export type DocumentMatchKind = "stay" | "flight" | "train" | "idea" | "city" | "day";
@@ -92,11 +93,23 @@ function matchTrain(text: string, trains: Train[]): Train | null {
   const words = wordsOf(text);
   return uniqueById(trains.filter(train => {
     const code = compact(train.confirmation);
-    if (code.length >= 4 && words.includes(` ${code} `)) return true;
-    const service = key(train.trainName) + " " + key(train.trainNumber);
+    // A four-digit JR reservation number can also be a price or a year.
+    if (/^\d{4,6}$/.test(code)) {
+      const label = "(?:(?:reservation|booking|confirmation)(?: number| no| code| id)? |予約番号 ?|受付番号 ?)";
+      if (new RegExp(` ${label}${code} `).test(words)) return true;
+    } else if (code.length >= 4 &&
+      (words.includes(` ${code} `) || words.includes(` ${wordsOf(train.confirmation).trim()} `))) {
+      return true;
+    }
+    const service = wordsOf(train.trainName + " " + train.trainNumber).trim();
+    const station = (name: string) => {
+      const stop = key(name).replace(/駅$/, "");
+      return mentionsName(text, name) || (/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{2,}$/u.test(stop)
+        && (words.includes(` ${stop} `) || words.includes(` ${stop}駅 `)));
+    };
     return Boolean(train.trainNumber && train.trainName &&
-      (words.includes(` ${service} `) || words.includes(` ${compact(service)} `))
-      && (mentionsName(text, train.origin) || mentionsName(text, train.destination)));
+      [service, compact(service)].some(s => words.includes(` ${s} `) || words.includes(` ${s}号 `))
+      && (station(train.origin) || station(train.destination)));
   }));
 }
 
@@ -114,7 +127,8 @@ export function matchTripDocument(text: string, trip: DocumentMatchTrip): Docume
   const flight = matchFlights(haystack, trip.flights.filter(f => compatible(f.departAt, f.arriveAt)));
   const stay = matchStays(haystack, trip.stays.filter(s => compatible(s.checkIn, s.checkOut)));
   const idea = matchIdeas(haystack, trip.ideas.filter(i => compatible(i.scheduledDate)));
-  const train = matchTrain(haystack, (trip.trains ?? []).filter(t => compatible(t.date, t.arriveDate)));
+  const train = matchTrain(haystack, (trip.trains ?? []).filter(t =>
+    compatible(t.date, t.arriveDate ?? overnightArriveDate(t.date, t.departTime, t.arriveTime))));
   const specific: DocumentMatch[] = [];
   if (train) specific.push({ kind: "train", id: train.id, label: `${train.origin} → ${train.destination}` });
   if (flight) specific.push({ kind: "flight", id: flight.id, label: flightLabel(flight) });

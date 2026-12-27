@@ -38,6 +38,11 @@ export function ProfileSetupView({ nextPath = "/" }: { nextPath?: string }) {
     void load().catch((err) => setError(err instanceof Error ? err.message : "Could not load your profile."));
   }, []);
 
+  // Migrated profiles can already be complete when their Clerk account binds.
+  useEffect(() => {
+    if (profile?.ready) window.location.replace(safeNextPath(nextPath));
+  }, [profile?.ready, nextPath]);
+
   const bind = async (e: FormEvent) => {
     e.preventDefault();
     if (!picked) return;

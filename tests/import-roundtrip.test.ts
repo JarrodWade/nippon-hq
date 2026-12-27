@@ -4,6 +4,7 @@ import { POST as undo } from "../src/app/api/changes/[id]/undo/route";
 import { POST as upload } from "../src/app/api/import/route";
 import { POST as save } from "../src/app/api/import/save/route";
 import type { Bootstrap, ImportItem, TripFolderDocument } from "../src/lib/contract";
+import { sql } from "../src/lib/db";
 import { reviewConnections } from "../src/lib/import-review";
 import { pdfWithText } from "../src/lib/pdf-text";
 import { mutateHeaders, openTestSession, readHeaders, TEST_TRIP } from "./helpers";
@@ -90,9 +91,9 @@ const transcript = [
 ].join("\n");
 
 // A single uncompressed _chat.txt with its ZIP directory.
-function chatZip() {
+function chatZip(content = transcript) {
   const name = Buffer.from("_chat.txt");
-  const text = Buffer.from(transcript);
+  const text = Buffer.from(content);
   const local = Buffer.alloc(30);
   local.writeUInt32LE(0x04034b50);
   local.writeUInt16LE(name.length, 26);
@@ -111,6 +112,27 @@ function chatZip() {
   end.writeUInt32LE(local.length + name.length + text.length, 16);
   return new Uint8Array(Buffer.concat([local, name, text, directory, name, end]));
 }
+
+it.each(["txt", "zip"])("rejects unrecognized %s exports before any model request or fallback", async mode => {
+  const cookie = await openTestSession();
+  const headers = { cookie, "sec-fetch-site": "same-origin", "x-nippon-trip": TEST_TRIP };
+  const text = "[23 déc. 2026 14h30] PrivateSender: confidential-synthetic-message";
+  const form = new FormData();
+  form.set("export", mode === "txt" ? new File([text], "_chat.txt") : new File([chatZip(text)], "chat.zip"));
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  try {
+    for (const key of ["", "stub"]) {
+      vi.stubEnv("XAI_API_KEY", key);
+      const response = await upload(new Request("http://local/api/import", { method: "POST", headers, body: form }));
+      expect(response.status).toBe(400);
+      expect(await response.text()).toContain("WhatsApp message headers");
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 it.each(["paste", "txt", "zip"])("keeps %s chat sources private on review and saving plans without consent", async mode => {
   vi.stubEnv("XAI_API_KEY", "");
@@ -170,6 +192,17 @@ it("shares only approved sources, rolls back invalid approval and safely retries
   expect(await (await confirm()).json()).toEqual(await receipt.json());
   const after = await trip();
   expect(after.documents).toHaveLength(before.documents.length + 1);
-  expect(after.documents.some(doc => doc.name === "inbound.pdf" && doc.attachedKind === "flight")).toBe(true);
+  const shared = after.documents.find(doc => doc.name === "inbound.pdf");
+  expect(shared?.attachedKind).toBe("flight");
+  expect(items.map((item: ImportItem) => item.kind)).toEqual(["flight", "hotel"]);
+  const audit = await sql(
+    `select event, target_kind, details->'items' as items from document_audit
+     where document_id = $1 and event in ('review_confirmed','created','reused') order by seq`,
+    [shared!.id],
+  );
+  expect(audit).toMatchObject([
+    { event: "review_confirmed", items: [{ kind: "flight" }] },
+    { target_kind: "flight", items: [{ kind: "flight" }] },
+  ]);
   expect(JSON.stringify(after)).not.toMatch(/PrivateSender|confidential-synthetic-message/);
 });

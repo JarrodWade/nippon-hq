@@ -154,13 +154,13 @@ export function TripProvider({ children }: { children: ReactNode }) {
   const { refresh, poll } = useMemo(() => {
     let revision = "";
     let lastFull = 0;
-    return createTripSync(async force => {
+    return createTripSync(async (force, signal) => {
       const version = ++refreshVersion.current;
       try {
         // Force a periodic full read even when version hints agree.
         const since = !force && Date.now() - lastFull < 120_000 ? revision : "";
         const response = await apiJson<(Bootstrap & { revision?: string; expenses?: Expense[] | null }) | { unchanged: true }>(
-          "/api/bootstrap", { headers: { "x-nippon-trip": tripId, "x-nippon-sync": since || "full" } },
+          "/api/bootstrap", { signal, headers: { "x-nippon-trip": tripId, "x-nippon-sync": since || "full" } },
         );
         if (version < refreshFloor.current) return;
         refreshFloor.current = version;
@@ -181,7 +181,8 @@ export function TripProvider({ children }: { children: ReactNode }) {
           setBootstrap(null);
           setExpenses([]);
         }
-        setError(err instanceof Error ? err.message : "Could not load trip data.");
+        setError(signal.aborted ? "Trip refresh timed out. Check your connection and try again."
+          : err instanceof Error ? err.message : "Could not load trip data.");
       } finally {
         if (version >= refreshFloor.current) setLoading(false);
       }

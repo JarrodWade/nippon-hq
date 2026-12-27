@@ -29,3 +29,17 @@ where (i.filename is null or exists (
       and (refs.confirmation_image_id = i.id
            or refs.documents @> jsonb_build_array(jsonb_build_object('id', i.id)))
   );
+
+-- During rollout, older workers still insert the image and its private
+-- message together without setting the new columns. Tag it in that same
+-- transaction, before the old worker or a later clear can orphan the bytes.
+create function mark_private_chat_photo() returns trigger language plpgsql as $$
+begin
+  update images set private_chat = true, private_owner_id = new.thread_user_id
+    where id = new.image_id and trip_id = new.trip_id and not private_chat;
+  return new;
+end;
+$$;
+create trigger private_chat_photo_on_insert after insert on chat_messages
+  for each row when (new.image_id is not null and new.thread_user_id is not null)
+  execute function mark_private_chat_photo();

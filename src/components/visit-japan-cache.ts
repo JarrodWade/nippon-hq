@@ -69,3 +69,34 @@ export function removeQrCopy(trip: string, user: string, kind: VisitJapanQrKind)
     // The server removal can still succeed when storage is blocked.
   }
 }
+
+/** Drop an open snapshot when its consent expires or another tab removes it. */
+export function watchQrCopy(
+  trip: string, user: string, kind: VisitJapanQrKind, expires: number, onInvalid: () => void,
+) {
+  let timer: ReturnType<typeof setTimeout>;
+  const stop = () => {
+    clearTimeout(timer);
+    document.removeEventListener("visibilitychange", check);
+    window.removeEventListener("pageshow", check);
+    window.removeEventListener("storage", changed);
+  };
+  const check = () => {
+    clearTimeout(timer);
+    const copy = readQrCopy(trip, user, kind);
+    if (!copy || copy.expires !== expires) {
+      stop();
+      onInvalid();
+      return;
+    }
+    timer = setTimeout(check, Math.max(0, expires - Date.now()));
+  };
+  const changed = (event: StorageEvent) => {
+    if (event.key === null || event.key === key(trip, user, kind)) check();
+  };
+  document.addEventListener("visibilitychange", check);
+  window.addEventListener("pageshow", check);
+  window.addEventListener("storage", changed);
+  check();
+  return stop;
+}

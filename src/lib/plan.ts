@@ -18,7 +18,9 @@ import { cityForHotel, type HotelPlace } from "./city-match";
 import { addDays, daysBetween } from "./dates";
 import { sql } from "./db";
 import { documentsFromInput, firstImageId, parseDocuments, type TripDocument } from "./documents";
+import { parseFlightWhen } from "./flight-display";
 import { newId } from "./ids";
+import { overnightArriveDate } from "./train-display";
 import { currentTripId } from "./trip-context";
 
 type Row = Record<string, unknown>;
@@ -620,9 +622,33 @@ export async function createIdea(input: IdeaCreate, actor: Actor): Promise<Chang
   return { value: (await getIdea(id))!, changeId };
 }
 
+/** Flexible peers alone cannot detect a booking that moved to a different day.
+ * Check only the selected anchor under the plan lock, using Journey's local dates. */
+async function anchorOnDate(w: ChangeWriter, key: string, date: string): Promise<boolean> {
+  if (key === "start") return true;
+  const [kind, id, phase, extra] = key.split(":");
+  if (!id || extra !== undefined) return false;
+  if (kind === "idea") {
+    const idea = await getIdea(id);
+    return !phase && !!idea?.startTime && idea.scheduledDate === date;
+  }
+  if (kind === "stay") {
+    const stay = await getStay(id);
+    return (phase === "in" && stay?.checkIn === date) || (phase === "out" && stay?.checkOut === date);
+  }
+  if ((kind !== "flight" && kind !== "train") || (phase && phase !== "arrival")) return false;
+  const leg = await w.read(kind, id);
+  if (!leg || leg.deleted_at) return false;
+  const departure = kind === "flight" ? parseFlightWhen(leg.depart_at as string | null).date : leg.ride_date as string | null;
+  if (!phase) return departure === date;
+  const arrival = kind === "flight" ? parseFlightWhen(leg.arrive_at as string | null).date :
+    leg.arrive_date ?? overnightArriveDate(departure, leg.depart_time as string | null, leg.arrive_time as string | null);
+  return arrival === date && arrival !== departure;
+}
+
 /** Validate peers against the same trip snapshot and record the entire move in one undo. */
 async function orderSlot(
-  w: ChangeWriter, id: string, ids: string[], date: string | null, expected: IdeaPatch["expectedOrder"],
+  w: ChangeWriter, id: string, ids: string[], date: string | null, patch: IdeaPatch,
 ): Promise<number> {
   if (!date || !ids.includes(id) || new Set(ids).size !== ids.length) {
     throw badRequest("Invalid activity order");
@@ -637,7 +663,8 @@ async function orderSlot(
     [currentTripId(), date],
   );
   const byId = new Map(day.map(row => [row.id, row]));
-  if (ids.some(key => !byId.has(key)) || (expected && (
+  const { expectedOrder: expected, afterKey } = patch;
+  if (!afterKey || !await anchorOnDate(w, afterKey, date) || ids.some(key => !byId.has(key)) || (expected && (
     expected.length !== day.length || new Set(expected.map(item => item.id)).size !== day.length ||
     expected.some(item => {
       const row = byId.get(item.id);
@@ -689,7 +716,7 @@ export async function updateIdea(
     if ((patch.slotOrder || patch.afterKey) && (oldTime || time || !date)) {
       throw badRequest("Only flexible activities on a date can be reordered");
     }
-    const sortOrder = patch.slotOrder ? await orderSlot(w, id, patch.slotOrder, date, patch.expectedOrder) : patch.sortOrder;
+    const sortOrder = patch.slotOrder ? await orderSlot(w, id, patch.slotOrder, date, patch) : patch.sortOrder;
     const clearAnchor = !date || time || (patch.afterKey === undefined && (date !== oldDate || time !== oldTime));
     const attached =
       patch.documents !== undefined || patch.confirmationImageId !== undefined

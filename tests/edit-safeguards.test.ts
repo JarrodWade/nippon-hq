@@ -2,13 +2,16 @@ import { expect, it } from "vitest";
 import { POST as restore } from "../src/app/api/changes/restore/route";
 import { PATCH as editExpense } from "../src/app/api/expenses/[id]/route";
 import { POST as confirm } from "../src/app/api/expenses/[id]/confirm/route";
+import { POST as discard } from "../src/app/api/expenses/[id]/discard/route";
 import { PATCH as reorder } from "../src/app/api/ideas/[id]/route";
 import { listChanges, previewRestore, restoreTo, undoChange } from "../src/lib/changes";
 import { sql } from "../src/lib/db";
 import { buildPayload, createDraft, getExpense, patchExpense } from "../src/lib/expenses";
+import { createTrain, updateTrain } from "../src/lib/trains";
+import { createFlight } from "../src/lib/flights";
 import { buildJourney, placement } from "../src/lib/journey";
 import { splitUsd } from "../src/lib/money";
-import { createCity, createIdea, createStay, getIdea, listStays, updateIdea } from "../src/lib/plan";
+import { createCity, createIdea, createStay, deleteCity, deleteIdea, deleteStay, getIdea, listStays, updateIdea } from "../src/lib/plan";
 import { mutateHeaders, openTestSession } from "./helpers";
 
 const first = { name: "Aki", via: "app" as const };
@@ -41,6 +44,46 @@ it("rejects stale reorders after a reschedule, unschedule, peer reorder or unver
   const newer = await getIdea(b.id);
   expect((await patch(move)).status).toBe(409);
   expect(await getIdea(b.id)).toEqual(newer);
+});
+
+it("validates the actual anchor on the selected day, including overnight rail arrival", async () => {
+  const date = "2032-04-24";
+  const { value: idea } = await createIdea({ ...activity, scheduledDate: date }, first);
+  const { value: fixed } = await createIdea({ ...activity, scheduledDate: date, startTime: "10:00" }, second);
+  const { value: stay } = await createStay({ name: "Inn", checkIn: date }, second);
+  const { value: flight } = await createFlight({ fromPlace: "KIX", toPlace: "HND", departAt: date + "T11:30" }, second);
+  const { value: train } = await createTrain({
+    origin: "Tokyo", destination: "Okayama", date: "2032-04-23", departTime: "22:00", arriveTime: "06:30",
+  }, second);
+  const move = (afterKey: string) => updateIdea(idea.id, { scheduledDate: date, afterKey, slotOrder: [idea.id] }, first);
+  for (const key of ["idea:" + fixed.id, "stay:" + stay.id + ":in", "flight:" + flight.id, "train:" + train.id + ":arrival"]) {
+    expect((await move(key))?.value.afterKey).toBe(key);
+  }
+  await updateTrain(train.id, { arriveDate: "2032-04-25" }, second);
+  await updateIdea(fixed.id, { scheduledDate: "2032-04-25" }, second);
+  await deleteStay(stay.id, second);
+  const before = await getIdea(idea.id);
+  for (const key of ["idea:" + fixed.id, "stay:" + stay.id + ":in", "flight:" + flight.id + ":arrival", "train:" + train.id + ":arrival"]) {
+    await expect(move(key)).rejects.toMatchObject({ status: 409 });
+  }
+  expect(await getIdea(idea.id)).toEqual(before);
+});
+
+it("keeps independently deleted activities and stays visible when restored after their city was removed", async () => {
+  const { value: city } = await createCity({ name: "Kobe", startDate: "2032-05-06", dayCount: 3 }, first);
+  const { value: idea } = await createIdea({ ...activity, cityId: city.id, day: 2 }, second);
+  const { value: stay } = await createStay({ name: "Bay Inn", cityId: city.id, checkIn: "2032-05-06" }, second);
+  const goneIdea = await deleteIdea(idea.id, second);
+  const goneStay = await deleteStay(stay.id, second);
+  const removed = await deleteCity(city.id, first);
+  expect(await getIdea(idea.id)).toBeNull();
+  await undoChange(goneIdea!.changeId!, second.name);
+  await undoChange(goneStay!.changeId!, second.name);
+  expect(await getIdea(idea.id)).toMatchObject({ cityId: null, scheduledDate: "2032-05-07" });
+  expect((await listStays()).find(s => s.id === stay.id)).toMatchObject({ cityId: null });
+  await undoChange(removed!.changeId!, first.name);
+  expect(await getIdea(idea.id)).toMatchObject({ cityId: city.id, scheduledDate: "2032-05-07" });
+  expect((await listStays()).find(s => s.id === stay.id)).toMatchObject({ cityId: city.id });
 });
 
 it("undoing city creation preserves later stays, dated, legacy and backlog activities, including redo", async () => {
@@ -89,6 +132,42 @@ it("restores pre-migration history without nulling required fields and uses hist
   });
 });
 
+it("distinguishes a backfilled date from a newer placement when undoing a legacy move", async () => {
+  const { value: city } = await createCity({ name: "Kobe", startDate: "2032-05-10", dayCount: 3 }, first);
+  const { value } = await createIdea({ ...activity, cityId: city.id, day: 1 }, first);
+  const changed = await updateIdea(value.id, { scheduledDate: "2032-05-11" }, first);
+  const changeId = changed!.changeId!;
+  await sql(`update change_rows set before = before - 'scheduled_date' - 'after_key',
+    after = after - 'scheduled_date' - 'after_key' where set_id = $1`, [changeId]);
+  await updateIdea(value.id, { afterKey: "start" }, second);
+  await expect(undoChange(changeId, first.name)).rejects.toMatchObject({ status: 409 });
+  expect((await getIdea(value.id))?.afterKey).toBe("start");
+  await updateIdea(value.id, { afterKey: null }, second);
+  await undoChange(changeId, first.name);
+  expect(await getIdea(value.id)).toMatchObject({ day: 1, scheduledDate: "2032-05-10" });
+});
+
+it("requires the reviewed draft revision for discard and allows a safe retry", async () => {
+  await sql(`insert into fx_cache (id,rate,source,as_of,fetched_at) values (1,0.01,'test',current_date,now())
+    on conflict (id) do update set rate = 0.01, fetched_at = now()`);
+  const draft = await createDraft(await buildPayload({
+    description: "Tea", paidBy: "Aki", submittedBy: "Aki", participants: ["Aki"], totalJpy: 800,
+  }));
+  const cookie = await openTestSession("Joel");
+  const ctx = { params: Promise.resolve({ id: draft.id }) };
+  const drop = (expectedRevision?: string) => discard(request(cookie, { expectedRevision }, "POST"), ctx);
+  const updated = await patchExpense(draft.id, { notes: "Reviewed" }, second.name, draft.revision);
+  expect((await drop()).status).toBe(409);
+  expect((await drop(draft.revision)).status).toBe(409);
+  expect((await getExpense(draft.id))?.status).toBe("draft");
+  const previous = (await listChanges({ limit: 1 })).changes[0].id;
+  for (let i = 0; i < 2; i++) {
+    expect((await (await drop(updated!.revision)).json()).expense.status).toBe("discarded");
+  }
+  expect((await listChanges({ limit: 2 })).changes[1].id).toBe(previous);
+  expect((await editExpense(request(cookie, { expectedRevision: updated!.revision, payload: {} }), ctx)).status).toBe(409);
+});
+
 it("saves a custom split once, rejects invalid and stale patches, and checks confirmation even if note is unchanged", async () => {
   await sql(`insert into fx_cache (id,rate,source,as_of,fetched_at) values (1,0.01,'test',current_date,now())
     on conflict (id) do update set rate = 0.01, fetched_at = now()`);
@@ -101,7 +180,7 @@ it("saves a custom split once, rejects invalid and stale patches, and checks con
     editExpense(request(cookie, { expectedRevision, payload }), ctx);
   const participants = ["Aki", "Sora", "Rei", "Nami", "Kai"];
   const splits = participants.map((name, i) => ({ name, jpy: [500, 225, 125, 100, 50][i], usd: 999 }));
-  const before = (await listChanges({})).changes.length;
+  const previous = (await listChanges({ limit: 1 })).changes[0].id;
   for (const invalid of [splits.slice(1), [...splits].reverse(), splits.map(s => ({ ...s, jpy: 10 }))]) {
     expect((await save({ participants, splits: invalid })).status).toBe(400);
   }
@@ -113,7 +192,7 @@ it("saves a custom split once, rejects invalid and stale patches, and checks con
   const { expense } = await result.json();
   expect(expense.payload.participants).toEqual(participants);
   expect(expense.payload.splits).toEqual(splits.map(s => ({ ...s, usd: s.jpy / 100 })));
-  expect((await listChanges({})).changes.length).toBe(before + 1);
+  expect((await listChanges({ limit: 2 })).changes[1].id).toBe(previous);
   expect((await save({ notes: "stale" })).status).toBe(409);
   const next = await patchExpense(draft.id, {
     splits: participants.map(name => ({ name, jpy: 200 })),
@@ -121,8 +200,10 @@ it("saves a custom split once, rejects invalid and stale patches, and checks con
   const approve = (expectedRevision: string) => confirm(request(cookie, {
     expectedRevision, expectedNote: expense.trackerNote, sendToTracker: false,
   }, "POST"), ctx);
+  expect((await confirm(request(cookie, {}, "POST"), ctx)).status).toBe(409);
   expect((await approve(expense.revision)).status).toBe(409);
   expect((await approve(next!.revision!)).status).toBe(200);
+  expect((await discard(request(cookie, { expectedRevision: next!.revision }, "POST"), ctx)).status).toBe(409);
   expect((await save({ participants, splits }, next!.revision)).status).toBe(409);
   expect((await getExpense(draft.id))?.payload.splits.map(s => s.jpy)).toEqual([200, 200, 200, 200, 200]);
   expect(splitUsd([1, 1, 1, 0], 0.02)).toEqual([0.01, 0, 0.01, 0]);

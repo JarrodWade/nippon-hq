@@ -1,4 +1,4 @@
-import { reviewChange, writeIntents } from "./chat-intent";
+import { ambiguousActivityTitle, reviewChange, writeIntents } from "./chat-intent";
 import type { ChatAction, City, Idea } from "./contract";
 import { cityLabel, findCity, mentionedCity, noSuchCity } from "./city-match";
 import { isCalendarDate } from "./dates";
@@ -91,7 +91,7 @@ export async function demoReply(input: {
     const title = (schedule ?? unschedule)![1].trim().toLowerCase();
     const matches = (await listIdeas(null)).filter(i => i.title.toLowerCase() === title);
     const date = schedule?.[2] ?? null;
-    if (matches.length !== 1 || (date && !isCalendarDate(date))) {
+    if (ambiguousActivityTitle(title) || matches.length !== 1 || (date && !isCalendarDate(date))) {
       return { text: "Check the activity title and date. I need one matching activity.", expenseId: null, actions: [] };
     }
     const updated = await updateIdea(matches[0].id, { scheduledDate: date }, { name: input.me, via: "assistant" });
@@ -100,6 +100,12 @@ export async function demoReply(input: {
       : { text: "Activity unavailable.", expenseId: null, actions: [] };
   }
   const addDate = text.match(/^(?:please\s+)?add\s+(.+?)\s+(?:to|on)\s+(\d{4}-\d{2}-\d{2})$/i);
+  const addDay = text.match(/^(?:please\s+)?add\s+(.+?)\s+to\s+day\s+(\d+)(?:\s+in\s+(.+))?$/i);
+  const addCity = text.match(/^(?:please\s+)?add\s+(.+?)\s+to\s+(.+)$/i);
+  const add = addDate ?? addDay ?? addCity;
+  if (add && ambiguousActivityTitle(add[1])) {
+    return { text: "Please name the activity you want to add.", expenseId: null, actions: [] };
+  }
   if (addDate) {
     const noteDate = addDate[2];
     if (!isCalendarDate(noteDate)) return { text: "Check the calendar date.", expenseId: null, actions: [] };
@@ -109,8 +115,6 @@ export async function demoReply(input: {
     );
     return { text: `Added ${created.value.title} to ${noteDate}.`, expenseId: null, actions: undoAction(created.changeId) };
   }
-  const addDay = text.match(/^(?:please\s+)?add\s+(.+?)\s+to\s+day\s+(\d+)(?:\s+in\s+(.+))?$/i);
-  const addCity = text.match(/^(?:please\s+)?add\s+(.+?)\s+to\s+(.+)$/i);
   if (addDay || addCity) {
     const title = (addDay?.[1] ?? addCity?.[1] ?? "").trim();
     const day = addDay ? Number(addDay[2]) : null;

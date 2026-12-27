@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
-import { getPageSession } from "@/lib/auth";
 import { TripProvider } from "@/components/TripProvider";
 import { TripShell } from "@/components/TripShell";
 import { requireReadyPage } from "@/lib/page-access";
@@ -16,10 +15,8 @@ export default async function TripLayout({
   params: Promise<{ tripId: string }>;
 }) {
   const { tripId } = await params;
-  await requireReadyPage(`/trips/${tripId}`);
-  const session = await getPageSession();
-  if (!session?.member) redirect("/");
-  const membership = await getTripMembership(tripId, session.member.id);
+  const member = await requireReadyPage(`/trips/${tripId}`);
+  const membership = await getTripMembership(tripId, member.id);
   if (!membership) {
     redirect("/");
   }

@@ -45,6 +45,8 @@ export async function fetchReceivingDomains(): Promise<string[]> {
   const data = await resendGet("/domains?limit=100");
   const record = asRecord(data);
   const list = Array.isArray(record?.data) ? record.data : [];
+  // A partial result cannot establish a unique fallback domain.
+  if (record?.has_more) return [];
   const domains: string[] = [];
   for (const item of list) {
     const row = asRecord(item);
@@ -53,9 +55,14 @@ export async function fetchReceivingDomains(): Promise<string[]> {
     const capabilities = asRecord(row?.capabilities);
     const receiving = stringField(capabilities?.receiving);
     const managed = name.endsWith(".resend.app");
-    if (managed || receiving === "enabled") domains.push(name);
+    if ((managed && !receiving) || receiving === "enabled") domains.push(name);
   }
   return domains;
+}
+
+function recipientList(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
 }
 
 export async function fetchReceivedEmail(emailId: string): Promise<ReceivedEmail> {
@@ -64,9 +71,9 @@ export async function fetchReceivedEmail(emailId: string): Promise<ReceivedEmail
   if (!record) throw Object.assign(new Error("Could not read that email"), { status: 502 });
   const headers = asRecord(record.headers) ?? {};
   return {
-    id: stringField(record.id) || emailId,
+    id: stringField(record.id),
     from: stringField(record.from),
-    to: Array.isArray(record.to) ? record.to.filter((value): value is string => typeof value === "string") : [],
+    to: recipientList(record.to),
     subject: stringField(record.subject),
     text: stringField(record.text),
     html: stringField(record.html),
@@ -91,11 +98,10 @@ export async function listReceivedEmails(to: string, after = ""): Promise<{
     const row = asRecord(item);
     const id = stringField(row?.id).trim();
     if (!id) continue;
-    const recipients = Array.isArray(row?.to) ? row.to.filter((value): value is string => typeof value === "string") : [];
     emails.push({
       id,
       from: stringField(row?.from),
-      to: recipients,
+      to: recipientList(row?.to),
       subject: stringField(row?.subject),
     });
   }
@@ -126,11 +132,12 @@ async function resendGet(path: string): Promise<unknown> {
   const key = resendApiKey();
   if (!key) throw Object.assign(new Error("Mail receiving is not configured"), { status: 503 });
   const response = await fetch(`${resendApiBase()}${path}`, {
+    signal: AbortSignal.timeout(path.startsWith("/domains?") ? 4000 : 15000),
     headers: { authorization: `Bearer ${key}` },
     redirect: "error",
   });
   if (!response.ok) {
-    throw Object.assign(new Error("Could not fetch that email"), { status: 502 });
+    throw Object.assign(new Error("Could not fetch that email"), { status: response.status === 429 ? 429 : 502 });
   }
   return response.json() as Promise<unknown>;
 }
@@ -149,7 +156,7 @@ async function downloadAttachment(url: string): Promise<Buffer> {
   }
   const loopback = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
   if (!(parsed.protocol === "https:" || (loopback && parsed.protocol === "http:"))) throw attachmentFailure();
-  const response = await fetch(parsed, { redirect: "error" });
+  const response = await fetch(parsed, { redirect: "error", signal: AbortSignal.timeout(15000) });
   if (!response.ok) throw attachmentFailure();
   const bytes = Buffer.from(await response.arrayBuffer());
   if (!bytes.length) throw attachmentFailure();

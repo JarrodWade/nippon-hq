@@ -80,7 +80,7 @@ export function ImportSheet({
   const exportRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
   const [files, setFiles] = useState<File[]>([]);
-  const [exportFile, setExportFile] = useState<File | null>(null);
+  const [exportFile, setExportFile] = useState<File | "chat-text" | null>(null);
   const [previewUrls, setPreviewUrls] = useState<string[]>([]);
   const [manualItems, setManualItems] = useState<ImportItem[] | null>(null);
   const [manualSourceDocs, setManualSourceDocs] = useState<TripFolderDocument[]>([]);
@@ -313,6 +313,10 @@ export function ImportSheet({
     if (!next) return;
     setErr(null);
     setNote(null);
+    if (!next.size) {
+      setErr("That export is empty.");
+      return;
+    }
     const name = next.name.toLowerCase();
     const zip = name.endsWith(".zip") || next.type === "application/zip" || next.type === "application/x-zip-compressed";
     if (zip) {
@@ -322,14 +326,17 @@ export function ImportSheet({
       return;
     }
     const version = draftVersion.current;
+    setPreparing(true);
     try {
       const contents = await next.text();
       if (version !== draftVersion.current) return;
-      setExportFile(null);
+      setExportFile("chat-text");
       setText(contents);
       setNote("Review removes recognized sender labels and timestamps before analysis. Check for personal details before sending.");
     } catch {
       if (version === draftVersion.current) setErr("Could not read that WhatsApp export.");
+    } finally {
+      if (version === draftVersion.current) setPreparing(false);
     }
   };
 
@@ -350,9 +357,11 @@ export function ImportSheet({
     previewRequest.current = request;
     try {
       const form = new FormData();
-      form.set("text", text);
+      // Keep TXT in export mode even after redaction. Only send the edited text.
+      if (exportFile === "chat-text") form.set("export", new Blob([text], { type: "text/plain" }), "_chat.txt");
+      else if (exportFile) form.set("export", exportFile, exportFile.name);
+      else form.set("text", text);
       for (const file of files) form.append("image", file, file.name);
-      if (exportFile) form.set("export", exportFile, exportFile.name);
       const res = await apiJson<{
         items: ImportItem[];
         documents?: TripFolderDocument[];
@@ -890,11 +899,14 @@ export function ImportSheet({
       ) : manualItems === null ? (
         <form onSubmit={(e) => void previewManual(e)} onPaste={onPaste} className="space-y-3">
           <textarea
-            disabled={busy}
+            disabled={busy || preparing}
             value={text}
             onChange={(e) => {
               setText(e.target.value);
-              if (exportFile) setExportFile(null);
+              if (exportFile && (exportFile !== "chat-text" || !e.target.value.trim())) {
+                setExportFile(null);
+                setNote(null);
+              }
             }}
             rows={6}
             placeholder="Hotel confirmation, flight, train ticket, activities, email, or a WhatsApp export"
@@ -905,7 +917,10 @@ export function ImportSheet({
             type="file"
             accept=".txt,.zip,text/plain,application/zip,application/x-zip-compressed"
             className="hidden"
-            onChange={(e) => void attachExport(e.target.files?.[0] ?? null)}
+            onChange={(e) => {
+              void attachExport(e.target.files?.[0] ?? null);
+              e.target.value = "";
+            }}
           />
           <button
             type="button"
@@ -950,7 +965,9 @@ export function ImportSheet({
           <p className="text-xs text-[var(--ink-muted)]">Select several photos or PDFs at once.</p>
           {exportFile ? (
             <p className="text-xs text-[var(--ink-muted)]">
-              Using {exportFile.name}. In WhatsApp: group name, Export chat, Without media.
+              {exportFile === "chat-text"
+                ? "Review uses the edited WhatsApp text above. Clear it to start a regular import."
+                : `Using ${exportFile.name}. In WhatsApp: group name, Export chat, Without media.`}
             </p>
           ) : (
             <p className="text-xs leading-relaxed text-[var(--ink-muted)]">

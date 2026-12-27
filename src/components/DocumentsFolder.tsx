@@ -362,7 +362,8 @@ function AddDocumentsSheet({
   onClose: () => void;
   onReview: () => void;
 }) {
-  const { requireMember, refresh, showToast } = useTrip();
+  const { requireMember, refresh, showToast, bootstrap } = useTrip();
+  const forwardingAddress = bootstrap?.forwardingAddress;
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [emailText, setEmailText] = useState("");
@@ -432,23 +433,30 @@ function AddDocumentsSheet({
     >
       <div className="space-y-3">
         <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-sm text-[var(--ink)]">
-              Forward bookings to <span className="font-semibold">bookings@nipponhq.app</span>
+          {forwardingAddress ? (
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm text-[var(--ink)]">
+                Forward bookings to <span className="break-all font-semibold">{forwardingAddress}</span>
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!navigator.clipboard) return setErr("Select the address to copy it.");
+                  void navigator.clipboard.writeText(forwardingAddress)
+                    .then(() => showToast("Forwarding address copied"))
+                    .catch(() => setErr("Could not copy address."));
+                }}
+                className="min-h-[44px] shrink-0 rounded-lg border border-[var(--border)] px-2.5 text-xs font-semibold text-[var(--ink)]"
+              >
+                Copy
+              </button>
+            </div>
+          ) : (
+            <p role="status" className="text-sm text-[var(--ink)]">
+              Forwarding unavailable. Paste the booking below or add a file.
+              Ask the owner to check Resend receiving and <code className="break-all">BOOKING_FORWARD_ADDRESS</code>.
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                void navigator.clipboard
-                  ?.writeText("bookings@nipponhq.app")
-                  .then(() => showToast("Forwarding address copied"))
-                  .catch(() => setErr("Could not copy address."));
-              }}
-              className="min-h-[36px] shrink-0 rounded-lg border border-[var(--border)] px-2.5 text-xs font-semibold text-[var(--ink)]"
-            >
-              Copy
-            </button>
-          </div>
+          )}
           <a
             href={profileHref(currentAppPath(pathname, searchParams.toString()))}
             className="inline-flex min-h-[36px] items-center text-sm font-semibold text-[var(--osaka)]"

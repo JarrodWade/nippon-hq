@@ -150,6 +150,7 @@ export function ChatView({
     initialPending ? normalizeChatProgress(initialProgress) : null,
   );
   const [memory, setMemory] = useState<TripMemoryFact[]>([]);
+  const notesVersion = useRef(0);
   const [hasArchive, setHasArchive] = useState(false);
   const [archiveVisible, setArchiveVisible] = useState(false);
   const [archiveLoading, setArchiveLoading] = useState(false);
@@ -328,20 +329,27 @@ export function ChatView({
     if (incremental && (loadingRef.current || waitLoop.current)) return;
     loadingRef.current = true;
     const sequence = ++generation.current;
+    const notesAtStart = notesVersion.current;
     const pollStartedAt = Date.now();
+    // A stalled mobile read would otherwise block every later poll.
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), 20_000);
     try {
       const after = incremental && lastIdRef.current ? `?after=${encodeURIComponent(lastIdRef.current)}` : "";
-      const res = await apiJson<ChatApiResult>(`/api/messages${after}`);
+      const res = await apiJson<ChatApiResult>(`/api/messages${after}`, { signal: controller.signal });
       if (sequence !== generation.current) return;
       applyMessages(res.messages, incremental && !res.reset, res.pending, res.progress, pollStartedAt);
-      if (res.memory) setMemory(res.memory);
+      // An older poll cannot restore a note just removed in Shared notes.
+      if (res.memory && notesVersion.current === notesAtStart) setMemory(res.memory);
       if (typeof res.hasArchive === "boolean") setHasArchive(res.hasArchive);
       setError(null);
     } catch (err) {
-      if (!incremental) {
-        setError(err instanceof Error ? err.message : "Could not load chat.");
+      if (!incremental && sequence === generation.current) {
+        setError(controller.signal.aborted ? "Chat refresh timed out. Check your connection."
+          : err instanceof Error ? err.message : "Could not load chat.");
       }
     } finally {
+      clearTimeout(deadline);
       if (sequence === generation.current) {
         loadingRef.current = false;
         setLoading(false);
@@ -777,7 +785,10 @@ export function ChatView({
           </p>
         ) : null}
 
-        <SharedNotes key={tripId} memory={memory} onChange={setMemory} />
+        <SharedNotes key={tripId} memory={memory} onChange={notes => {
+          notesVersion.current++;
+          setMemory(notes);
+        }} />
 
         {hasArchive ? (
           <div className="mb-3 flex justify-center">

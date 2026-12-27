@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { pruneQrCache, readQrCopy, removeQrCopy, saveQrCopy } from "../src/components/visit-japan-cache";
+import { pruneQrCache, readQrCopy, removeQrCopy, saveQrCopy, watchQrCopy } from "../src/components/visit-japan-cache";
 
 const qr = "data:image/png;base64,YQ==";
 const day = 86_400_000;
@@ -12,7 +12,8 @@ function browser() {
     setItem: (key: string, value: string) => data.set(key, value),
     removeItem: (key: string) => data.delete(key),
   };
-  vi.stubGlobal("window", { localStorage: storage });
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: storage }));
+  vi.stubGlobal("document", new EventTarget());
   return data;
 }
 
@@ -59,4 +60,43 @@ it("handles restricted storage without implying a saved copy", () => {
   expect(saveQrCopy("a", "b", "entry", qr, "revision")).toBeNull();
   expect(readQrCopy("a", "b", "entry")).toBeNull();
   expect(() => pruneQrCache()).not.toThrow();
+});
+
+it("invalidates open snapshots on expiry and cross-tab removal, only for the affected kind", () => {
+  vi.useFakeTimers();
+  const data = browser();
+  const entry = saveQrCopy("a", "b", "entry", qr, "rev")!;
+  const tax = saveQrCopy("a", "b", "taxfree", qr, "rev")!;
+  const dropEntry = vi.fn();
+  const dropTax = vi.fn();
+  const stop = watchQrCopy("a", "b", "entry", entry.expires, dropEntry);
+  watchQrCopy("a", "b", "taxfree", tax.expires, dropTax);
+  vi.advanceTimersByTime(day - 1);
+  expect(dropEntry).not.toHaveBeenCalled();
+  const key = [...data.keys()].find(id => id.endsWith(":taxfree"));
+  removeQrCopy("a", "b", "taxfree");
+  window.dispatchEvent(Object.assign(new Event("storage"), { key }));
+  expect(dropTax).toHaveBeenCalledTimes(1);
+  expect(dropEntry).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(dropEntry).toHaveBeenCalledTimes(1);
+  expect(data.size).toBe(0);
+  stop();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("checks suspended snapshots on return and detaches listeners on unmount", () => {
+  vi.useFakeTimers();
+  browser();
+  const entry = saveQrCopy("a", "b", "entry", qr, "rev")!;
+  const drop = vi.fn();
+  watchQrCopy("a", "b", "entry", entry.expires, drop);
+  const unmounted = vi.fn();
+  watchQrCopy("a", "b", "entry", entry.expires, unmounted)();
+  pruneQrCache();
+  window.dispatchEvent(new Event("pageshow"));
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(drop).toHaveBeenCalledTimes(1);
+  expect(unmounted).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
 });

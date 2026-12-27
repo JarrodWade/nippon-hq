@@ -207,17 +207,23 @@ export async function patchExpense(
   });
 }
 
-export async function discardExpense(id: string, name: string | null = null): Promise<Expense | null> {
-  const rows = await sql<ExpenseRow>(
-    `update expenses set status = 'discarded', updated_at = now()
-     where id = $1 and trip_id = $2 and status = 'draft'
-     returning ${fields}`,
-    [id, currentTripId()],
-  );
-  if (!rows[0]) return getExpense(id);
-  const expense = mapExpense(rows[0]);
-  await logOnly({ name, via: "app" }, "expense", `Discarded ${label(expense.payload)}`);
-  return expense;
+export async function discardExpense(id: string, name: string | null, expectedRevision: string): Promise<Expense | null> {
+  return transaction(async q => {
+    const [row] = await q<ExpenseRow>(
+      `update expenses set status = 'discarded', updated_at = now()
+       where id = $1 and trip_id = $2 and status = 'draft' and extract(epoch from updated_at)::text = $3
+       returning ${fields}`,
+      [id, currentTripId(), expectedRevision],
+    );
+    if (!row) {
+      const current = await getExpense(id);
+      if (!current || current.status === "discarded") return current;
+      throw Object.assign(new Error("This expense changed. Reopen it before discarding."), { status: 409 });
+    }
+    const expense = mapExpense(row);
+    await logOnly({ name, via: "app" }, "expense", `Discarded ${label(expense.payload)}`);
+    return expense;
+  });
 }
 
 /** Claim locally before the HTTP call. An interrupted attempt can be retried
@@ -229,8 +235,8 @@ export async function confirmExpense(
   const member = currentUser();
   const tripId = currentTripId();
   const delivery = await transaction(async q => {
-    const [row] = await q<ExpenseRow>(
-      `select ${fields} from expenses where id = $1 and trip_id = $2 for update`, [id, tripId],
+    const [row] = await q<ExpenseRow & { edited: boolean }>(
+      `select ${fields}, created_at <> updated_at as edited from expenses where id = $1 and trip_id = $2 for update`, [id, tripId],
     );
     if (!row) return;
     const expense = mapExpense(row);
@@ -241,6 +247,11 @@ export async function confirmExpense(
       if (!expense.canSendToTracker || expense.retryAt) return;
     } else if (expense.status !== "draft") return;
 
+    // Legacy local-only confirmation sent an empty body. Once edited, the
+    // note alone cannot distinguish two drafts with different custom splits.
+    if (!options.retry && row.edited && !options.expectedRevision) {
+      throw Object.assign(new Error("This draft changed. Refresh it and review the split before confirming."), { status: 409 });
+    }
     assertRevision(expense, options.expectedRevision);
     const note = expense.trackerNote;
     if (!note || (options.send && note.length > 4000)) {
