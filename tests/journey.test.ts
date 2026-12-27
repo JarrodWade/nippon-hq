@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buildJourney, connection, movableRows, placement } from "../src/lib/journey";
+import { buildJourney, connection, connectionLabel, movableRows, placement } from "../src/lib/journey";
 import { directions, ideaLocation, mapPoint } from "../src/lib/journey-places";
+import { leaveBy, transferWindow } from "../src/lib/journey-transit";
 import { journeyToday } from "../src/lib/journey-today";
 import { displayTrip } from "../src/lib/journey-range";
 import { createFlight, listFlights } from "../src/lib/flights";
@@ -198,3 +199,68 @@ it("only names a unique hotel covering the device-local night, ignoring repeated
   expect(at(3)?.tonight).toBeNull();
   expect(at(4)).toBeNull();
 }));
+
+describe("Journey transfer guidance", () => {
+  const date = "2027-03-04";
+  it("connects the correct ends of a saved route and preserves both Maps pins", () => fixture(async () => {
+    const search = "https://www.google.com/maps/search/?api=1&query=";
+    await createStay({ name: "Morning hotel", checkOut: date, checkOutTime: "08:00",
+      mapUrl: search + "Kyoto+Inn&query_place_id=hotel" }, actor);
+    await createIdea({ title: "Cross town", category: "travel", scheduledDate: date, startTime: "10:00",
+      mapUrl: "https://www.google.com/maps/dir/?api=1&origin=Kyoto+Station&origin_place_id=rail&destination=Osaka+Station&destination_place_id=arrival" }, actor);
+    await createIdea({ title: "Asian Kung-Fu Generation", category: "events", scheduledDate: date, startTime: "18:00",
+      mapUrl: search + "Osaka+Hall&query_place_id=venue" }, actor);
+    await createIdea({ title: "Encore", category: "events", scheduledDate: date, startTime: "20:00",
+      mapUrl: search + "Same+building&query_place_id=venue" }, actor);
+    await createIdea({ title: "Return", category: "travel", scheduledDate: date, startTime: "21:00",
+      mapUrl: "https://www.google.com/maps/dir?api=1&destination=Kyoto+Station" }, actor);
+    const [hotel, route, concert, encore, home] = (await journey()).days[0].items;
+    expect(connection(encore, home)).toBeNull();
+    expect(home.exit).toBe("Kyoto Station");
+    expect(connectionLabel(route, "enter")).toBe("Kyoto Station");
+    expect(connectionLabel(route, "exit")).toBe("Osaka Station");
+    expect(Object.fromEntries(new URL(connection(hotel, route)!).searchParams)).toMatchObject({
+      origin: "Kyoto Inn", origin_place_id: "hotel", destination: "Kyoto Station", destination_place_id: "rail",
+    });
+    expect(Object.fromEntries(new URL(connection(route, concert)!).searchParams)).toMatchObject({
+      origin: "Osaka Station", origin_place_id: "arrival", destination: "Osaka Hall", destination_place_id: "venue", travelmode: "transit",
+    });
+    expect(connection(concert, encore)).toBeNull();
+    expect(connection(route, { ...concert, enter: "TBD" })).toBeNull();
+  }));
+
+  it("compares the Haruka departure with KIX arrival, never the Taipei departure", () => fixture(async () => {
+    await createFlight({ fromPlace: "TPE", toPlace: "KIX", departAt: date + "T11:00", arriveAt: date + "T14:20" }, actor);
+    await createTrain({ origin: "Kansai Airport", destination: "Kyoto", trainName: "Haruka", date,
+      departTime: "15:00", arriveTime: "16:20" }, actor);
+    await createStay({ name: "Kyoto Inn", checkIn: date, checkInTime: "17:00" }, actor);
+    const [flight, train, hotel] = (await journey()).days[0].items;
+    const plan = transferWindow(flight, train, date, false, [])!;
+    expect(plan).toMatchObject({ earliest: "14:20", target: "15:00", zone: "Asia/Tokyo", confirmClock: true });
+    expect(leaveBy(plan, "20", "10", false)).toBeNull();
+    expect(leaveBy(plan, "20", "10", true)).toEqual({ date, time: "14:30" });
+    expect(leaveBy(plan, "35", "10", true)).toBe("conflict");
+    expect(transferWindow(train, hotel, date, false, [])).toBeNull();
+  }));
+
+  it("rolls over midnight and withholds uncertain or invalid calculations", () => fixture(async () => {
+    await createIdea({ title: "Evening walk", scheduledDate: date, category: "sites" }, actor);
+    await createFlight({ fromPlace: "HND", toPlace: "TPE", departAt: "2027-03-05T00:40", arriveAt: "2027-03-05T03:00" }, actor);
+    await createFlight({ fromPlace: "TPE", toPlace: "KIX", departAt: "2027-03-05", arriveAt: "2027-03-05T14:20" }, actor);
+    await createFlight({ fromPlace: "TPE", toPlace: "HND", departAt: "2027-03-05T17:30", arriveAt: "2027-03-05T21:20" }, actor);
+    const { days } = await journey();
+    const [walk] = days[0].items;
+    const [night, partial, overseas] = days[1].items;
+    const plan = transferWindow(walk, night, date, true, [])!;
+    expect(leaveBy(plan, "40", "60", true)).toEqual({ date, time: "23:00" });
+    expect(leaveBy(plan, "10", "0", true)).toEqual({ date: "2027-03-05", time: "00:30" });
+    for (const [travel, buffer] of [["", "0"], ["0", "60"], ["5", ""], ["50", "-1"], ["1.5", "0"], ["1440", "1"]]) {
+      expect(leaveBy(plan, travel, buffer, true)).toBeNull();
+    }
+    expect(leaveBy({ ...plan, targetDate: "2027-03-14", zone: "America/New_York" }, "30", "0", true)).toBe("clock");
+    expect(partial.time).toBe("14:20");
+    expect(transferWindow(night, partial, days[1].date, false, [])).toBeNull();
+    expect(transferWindow(night, walk, date, false, [])).toBeNull();
+    expect(transferWindow(partial, overseas, days[1].date, false, [])).toBeNull();
+  }));
+});

@@ -399,8 +399,19 @@ export const trainSchema = z.object({
 });
 export type Train = z.infer<typeof trainSchema>;
 
+export const manualEstimateSchema = z.object({
+  travel: z.number().int().min(1).max(1440),
+  buffer: z.number().int().min(0).max(1439),
+  confirmed: z.boolean(),
+}).strict().refine(v => v.travel + v.buffer <= 1440);
+export type ManualEstimate = z.infer<typeof manualEstimateSchema>;
+
 export const bootstrapSchema = z.object({
   trip: tripSchema,
+  transit: z.object({
+    enabled: z.boolean(),
+    estimates: z.record(z.string(), manualEstimateSchema),
+  }).optional(),
   members: z.array(memberSchema),
   me: memberSchema.nullable(),
   cities: z.array(citySchema),

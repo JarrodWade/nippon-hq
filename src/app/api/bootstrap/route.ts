@@ -1,3 +1,5 @@
+import { timetableBudget } from "@/lib/ekispert";
+import { personalEstimates } from "@/lib/transit-store";
 import { hasLegacyToken } from "@/lib/notes-tokens";
 import type { Bootstrap } from "@/lib/contract";
 import { json, withTrip } from "@/lib/http";
@@ -37,6 +39,7 @@ export async function GET(request: Request) {
         google: googleConfigured() ? "live" : "off",
       },
     };
+    body.transit = { enabled: timetableBudget() > 0, estimates: await personalEstimates(body) };
     return json(body);
   });
 }

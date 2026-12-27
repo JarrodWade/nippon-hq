@@ -3,7 +3,7 @@ import { addDays, daysBetween, isCalendarDate } from "./dates";
 import { flightDayCode } from "./day-items";
 import { stationMapsQuery } from "./day-hops";
 import { parseFlightPlace, parseFlightWhen } from "./flight-display";
-import { cityHint, directions, ideaLocation, mapText, placeQuery, travelRoute } from "./journey-places";
+import { cityHint, directions, ideaLocation, mapText, placeId, placeQuery, travelRoute } from "./journey-places";
 import { overnightArriveDate } from "./train-display";
 
 type Source = Pick<Bootstrap, "trip" | "cities" | "stays" | "ideas" | "flights" | "trains">;
@@ -159,7 +159,19 @@ export function placement(day: JourneyDay, id: string, index: number) {
   };
 }
 
+function savedMap(item: JourneyItem) {
+  return item.kind === "idea" ? item.idea.mapUrl : item.kind === "hotel" ? item.stay.mapUrl : null;
+}
+
+export function connectionLabel(item: JourneyItem, side: "enter" | "exit") {
+  if (item.kind === "hotel" || (item.kind === "idea" && !travelRoute(item.idea))) return item.label;
+  return item[side];
+}
+
 export function connection(a: JourneyItem, b: JourneyItem) {
-  if (!a.exit || !b.enter || a.exit.toLowerCase() === b.enter.toLowerCase()) return null;
-  return directions(b.enter, a.exit, b.kind === "idea" ? b.idea.mapUrl : b.kind === "hotel" ? b.stay.mapUrl : null);
+  if (!knownEndpoint(a.exit) || !knownEndpoint(b.enter)) return null;
+  const from = savedMap(a), to = savedMap(b);
+  const start = placeId(from, a.exit), end = placeId(to, b.enter);
+  if (start && end ? start === end : a.exit.trim().toLowerCase() === b.enter.trim().toLowerCase()) return null;
+  return directions(b.enter, a.exit, to, from);
 }

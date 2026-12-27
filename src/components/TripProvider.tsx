@@ -10,7 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { Bootstrap, City, Expense, Idea, Stay, Trip } from "@/lib/contract";
+import type { Bootstrap, City, Expense, Idea, ManualEstimate, Stay, Trip } from "@/lib/contract";
 import { ApiClientError, apiJson } from "./api";
 
 export type ToastAction = {
@@ -42,6 +42,7 @@ type TripContextValue = {
   historyOpen: boolean;
   setHistoryOpen: (open: boolean) => void;
   requireMember: () => boolean;
+  setEstimateLocal: (key: string, estimate: ManualEstimate | null) => void;
   setTripLocal: (trip: Trip) => void;
   upsertCityLocal: (city: City) => void;
   removeCityLocal: (cityId: string) => void;
@@ -247,6 +248,16 @@ export function TripProvider({ children }: { children: ReactNode }) {
 
   const requireMember = useCallback(() => Boolean(bootstrap?.me), [bootstrap?.me]);
 
+  const setEstimateLocal = useCallback((key: string, estimate: ManualEstimate | null) => {
+    setBootstrap(prev => {
+      if (!prev?.transit) return prev;
+      const estimates = { ...prev.transit.estimates };
+      if (estimate) estimates[key] = estimate;
+      else delete estimates[key];
+      return { ...prev, transit: { ...prev.transit, estimates } };
+    });
+  }, []);
+
   const setTripLocal = useCallback((trip: Trip) => {
     setBootstrap((prev) => (prev ? { ...prev, trip } : prev));
   }, []);
@@ -330,6 +341,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
       historyOpen,
       setHistoryOpen,
       requireMember,
+      setEstimateLocal,
       setTripLocal,
       upsertCityLocal,
       removeCityLocal,
@@ -357,6 +369,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
       tripMenuOpen,
       historyOpen,
       requireMember,
+      setEstimateLocal,
       setTripLocal,
       upsertCityLocal,
       removeCityLocal,

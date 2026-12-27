@@ -50,6 +50,23 @@ The Trip tab uses local calendar dates. Activities can have a date without a cit
 
 Migration 032 copies valid city-relative days to calendar dates and retains the original day for compatibility. Migration 033 allows hotel bookings without a city. Verify placement, history and import review with `npm test -- tests/journey.test.ts tests/journey-persistence.test.ts tests/journey-import.test.ts`.
 
+### Journey travel estimates and Japan rail
+
+Use **Leave by** between adjacent stops, enter travel and extra minutes, then tap **Save estimate**. **Plan** saves travel minutes alone when there is no reliable deadline. Estimates are private to the signed-in member and trip. **Reset** clears the saved value. If the stops, dates, endpoints or relevant clocks change, the estimate stops matching. Migration 035 adds personal estimates and an aggregate daily lookup counter. Apply migrations through the normal build before serving the new routes.
+
+Rail lookup is off by default. Configure both server-only variables to enable it.
+
+| Variable | Purpose |
+| --- | --- |
+| `EKISPERT_API_KEY` | A key licensed for [Ekispert timetable route searches](https://docs.ekispert.com/v1/api/search/course/extreme.html) and display in this app. Check the account's display and attribution terms before enabling. |
+| `EKISPERT_DAILY_LIMIT` | Maximum lookup attempts per Japan calendar day across the database, from 1 to 9999. Start small. Missing, zero or invalid values disable lookup. Timeouts and unsuccessful searches count. |
+
+**Check timetable** makes one request for the selected stations, date and time in Japan. Browsing, editing and saving estimates do not call Ekispert. The app uses a limited station list, including Kansai Airport and Kyoto. Select the nearest stations for a hotel or activity. Allow time for walking, airport formalities and reaching the platform. The timetable excludes live delays, cancellations and availability. Maps remains available for other routes.
+
+The app discards provider results on a changed query, closing the transfer panel, departure or after five minutes. It stores only personal inputs and a digest for the connection, plus the aggregate counter. Avoid logging external request URLs because the provider uses a query-string key. No real key is needed to run `npm test -- tests/ekispert.test.ts tests/journey-estimate.test.ts tests/journey-drag.test.ts`.
+
+On an installed iPhone app, drag only from the dotted grip of an untimed item. Check that swiping the card still scrolls, dragging near the visible edges scrolls within the day, interrupting a drag leaves order unchanged, and the new order survives reopening the trip. Arrow buttons and keyboard controls remain available.
+
 ### Import follow-up after Journey validation
 
 - Reproduce the Asian Kung-Fu Generation concert ticket misclassified as a train and review Grok classification separately.

@@ -53,26 +53,46 @@ export function ideaLocation(idea: Idea, cities: City[], here?: Coordinates) {
   return { label, approximate: !point, km: here && coords ? distanceKm(here, coords) : null };
 }
 
-export function directions(to: string, from?: string, mapUrl?: string | null) {
+// For a saved route the next transfer starts at its destination, or ends
+// at its origin. Never carry the opposite station's pin across that boundary.
+export function placeId(mapUrl: string | null | undefined, endpoint: string) {
+  const url = mapsLink(mapUrl ?? null);
+  if (!url) return null;
+  const params = url.searchParams;
+  if (/^\/maps\/dir(?:\/|$)/.test(url.pathname)) {
+    for (const side of ["origin", "destination"]) {
+      if (params.get(side) === endpoint) return params.get(side + "_place_id");
+    }
+    return null;
+  }
+  return params.get("query_place_id");
+}
+
+export function directions(to: string, from?: string, mapUrl?: string | null, originMapUrl?: string | null) {
   const params = new URLSearchParams({ api: "1", destination: to, travelmode: "transit" });
   if (from) params.set("origin", from);
-  const id = mapsLink(mapUrl ?? null)?.searchParams.get("query_place_id");
+  const originId = from && placeId(originMapUrl, from);
+  if (originId) params.set("origin_place_id", originId);
+  const id = placeId(mapUrl, to);
   if (id) params.set("destination_place_id", id);
   return "https://www.google.com/maps/dir/?" + params;
 }
 
 export function travelRoute(idea: Idea) {
   const url = idea.category === "travel" && mapsLink(idea.mapUrl);
-  if (!url || !url.pathname.startsWith("/maps/dir/")) return null;
+  if (!url || !/^\/maps\/dir(?:\/|$)/.test(url.pathname)) return null;
   const from = url.searchParams.get("origin");
   const to = url.searchParams.get("destination");
-  return from && to ? { from, to } : null;
+  // From-current-location links have no fixed origin. Do not route the
+  // preceding stop to the activity title or to the end of this leg.
+  return from || to ? { from: from ?? "", to: to ?? "" } : null;
 }
 
 export function placeQuery(name: string, area: string, city: string, mapUrl: string | null) {
   const point = mapPoint(mapUrl);
   if (point) return `${point.latitude},${point.longitude}`;
   const query = mapText(mapUrl);
+  if (query && placeId(mapUrl, query)) return query;
   const base = query.toLowerCase().includes(name.toLowerCase()) && query.length > name.length ? query : [name, area].filter(Boolean).join(" ");
   return !city || base.toLowerCase().includes(city.toLowerCase()) ? base : base + " " + city;
 }
