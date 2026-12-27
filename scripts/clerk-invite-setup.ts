@@ -18,7 +18,7 @@ export async function runInvites(
   },
 ) {
   const profiles = parseProfileEmails(env.ALLOWED_EMAILS);
-  if (!profiles) throw new Error("Invalid ALLOWED_EMAILS. Check all four profile assignments.");
+  if (!profiles) throw new Error("Invalid ALLOWED_EMAILS. Check the named profile assignments.");
   const instanceId = env.CLERK_INSTANCE_ID?.trim();
   const instance = env.CLERK_INSTANCE?.trim() || "production";
   const key = env.CLERK_SECRET_KEY?.trim();

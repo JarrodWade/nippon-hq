@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as bootstrap } from "../src/app/api/bootstrap/route";
 import { GET as readImage } from "../src/app/api/images/[id]/route";
 import { GET as inboundList, POST as inboundAction } from "../src/app/api/inbound/route";
@@ -8,7 +8,8 @@ import { POST as createTrip } from "../src/app/api/trips/route";
 import { POST as saveProfileEmail } from "../src/app/api/profile/emails/route";
 import { POST as verifyEmail } from "../src/app/api/verify-email/route";
 import * as db from "../src/lib/db";
-import { listPendingMailFor } from "../src/lib/inbound-mail";
+import { getForwardingAddress } from "../src/lib/forward-address";
+import { listPendingMailFor, pullReceivedMail } from "../src/lib/inbound-mail";
 import * as trips from "../src/lib/trips";
 import { pdfWithText } from "../src/lib/pdf-text";
 import { signResendPayload } from "../src/lib/resend-webhook";
@@ -70,6 +71,7 @@ function receivedEmail(id: string, from: string, subject: string, text: string, 
   return Response.json({
     id,
     from,
+    to: [process.env.BOOKING_FORWARD_ADDRESS],
     subject,
     text,
     html,
@@ -81,7 +83,7 @@ function receivedEvent(emailId: string, from: string, subject: string): string {
   return JSON.stringify({
     type: "email.received",
     created_at: new Date().toISOString(),
-    data: { email_id: emailId, from, subject, to: ["bookings@example.resend.app"] },
+    data: { email_id: emailId, from, subject, to: [process.env.BOOKING_FORWARD_ADDRESS] },
   });
 }
 
@@ -91,6 +93,8 @@ describe("inbound booking mail", () => {
     process.env.VITEST = "true";
     process.env.PGLITE_MEMORY = "1";
   });
+
+  beforeEach(() => { process.env.BOOKING_FORWARD_ADDRESS = "bookings@abcd.resend.app"; });
 
   afterEach(() => {
     vi.restoreAllMocks();
@@ -139,6 +143,44 @@ describe("inbound booking mail", () => {
 
     const badSig = await resendWebhook(signedRequest(payload, WEBHOOK_SECRET, "v1,not-a-real-signature"));
     expect(badSig.status).toBe(401);
+  });
+
+  it("uses a single known receiving domain, failing closed on malformed overrides and ambiguous domains", async () => {
+    process.env.RESEND_API_KEY = "re_test_local";
+    const domains = ["other.example"];
+    const fetch = vi.fn(async () => Response.json({
+      data: domains.map(name => ({ name, capabilities: { receiving: "enabled" } })),
+    }));
+    vi.stubGlobal("fetch", fetch);
+    process.env.BOOKING_FORWARD_ADDRESS = "invalid";
+    expect(await getForwardingAddress()).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+    delete process.env.BOOKING_FORWARD_ADDRESS;
+    expect(await getForwardingAddress()).toBe("bookings@other.example");
+    domains.push("other.example");
+    expect(await getForwardingAddress()).toBe("bookings@other.example");
+    domains.push("another.example");
+    expect(await getForwardingAddress()).toBeNull();
+    domains.push("solo.resend.app");
+    expect(await getForwardingAddress()).toBe("bookings@solo.resend.app");
+    domains.push("more.resend.app");
+    expect(await getForwardingAddress()).toBeNull();
+    domains.push("nipponhq.app");
+    expect(await getForwardingAddress()).toBe("bookings@nipponhq.app");
+  });
+
+  it("requires the intended mailbox in both the webhook and received envelope before fetching files", async () => {
+    process.env.RESEND_WEBHOOK_SECRET = WEBHOOK_SECRET;
+    process.env.RESEND_API_KEY = "re_test_local";
+    const fetch = vi.fn(async () => Response.json({ id: "mail-wrong", to: ["other@example.org"] }));
+    vi.stubGlobal("fetch", fetch);
+    const event = receivedEvent("mail-wrong", "sender@example.org", "Unknown address");
+    const wrong = event.replace("bookings@abcd.resend.app", "other@example.org");
+    expect(await (await resendWebhook(signedRequest(wrong))).json()).toMatchObject({ status: "ignored" });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await (await resendWebhook(signedRequest(event))).json()).toMatchObject({ status: "ignored" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(await db.sql("select id from inbound_mail where resend_email_id='mail-wrong'")).toHaveLength(0);
   });
 
   it("saves a signed received email as waiting unmatched mail", async () => {
@@ -204,11 +246,28 @@ describe("inbound booking mail", () => {
       forwardingAddress: string | null;
       stays: unknown[];
     };
-    expect(body.forwardingAddress).toBeNull();
+    expect(body.forwardingAddress).toBe(process.env.BOOKING_FORWARD_ADDRESS);
     expect(body.unmatchedMail.some((mail) => mail.subject === "Park Hyatt Tokyo" && mail.fromEmail === "stranger@example.com")).toBe(
       true,
     );
     expect(body.documents.some((doc) => doc.kind === "email" && doc.status === "waiting")).toBe(false);
+
+    const friend = await openTestSession("Joel");
+    const friendView = await bootstrap(new Request("http://local/api/bootstrap", { headers: readHeaders(friend) }));
+    expect((await friendView.json()).unmatchedMail).toEqual([]);
+    const waiting = await inboundList(new Request("http://local/api/inbound", { headers: readHeaders(cookie) }));
+    const id = (await waiting.json()).unmatched[0].id;
+    const action = (as: string, data: object) => inboundAction(new Request("http://local/api/inbound", {
+      method: "POST", headers: mutateHeaders(as), body: JSON.stringify(data),
+    }));
+    expect((await action(friend, { discardId: id })).status).toBe(404);
+    expect((await action(friend, { assignId: id, tripId: "trip-nippon-v3" })).status).toBe(404);
+    const other = await createTrip(new Request("http://local/api/trips", {
+      method: "POST", headers: mutateHeaders(friend), body: JSON.stringify({ name: "Other trip" }),
+    }));
+    const tripId = (await other.json()).trip.id;
+    await db.sql("insert into trip_members(trip_id,user_id,role) values ($1,'m-jarrod','member')", [tripId]);
+    expect((await action(cookie, { assignId: id, tripId })).status).toBe(404);
 
     const assigned = await inboundAction(
       new Request("http://local/api/inbound", {
@@ -333,6 +392,7 @@ describe("inbound booking mail", () => {
       if (url.includes("/emails/receiving/email-nopath")) {
         return Response.json({
           id: "email-nopath",
+          to: [process.env.BOOKING_FORWARD_ADDRESS],
           from: "jarrod-envelope@example.com",
           subject: "No return path",
           text: "Hotel stay",
@@ -414,5 +474,70 @@ describe("inbound booking mail", () => {
       }),
     );
     expect(discarded.status).toBe(404);
+  });
+
+  it("hides unusable inboxes, including incomplete discovery and disabled managed domains", async () => {
+    expect(await getForwardingAddress()).toBeNull();
+    process.env.RESEND_API_KEY = "re_test_local";
+    delete process.env.BOOKING_FORWARD_ADDRESS;
+    const domain = { name: "travel.example", capabilities: { receiving: "enabled" } };
+    const disabled = { name: "disabled.resend.app", capabilities: { receiving: "disabled" } };
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ data: [domain], has_more: true }))
+      .mockResolvedValueOnce(Response.json({ data: [disabled] }))
+      .mockResolvedValueOnce(Response.json({ data: [domain, disabled] }));
+    vi.stubGlobal("fetch", fetch);
+    expect(await getForwardingAddress()).toBeNull();
+    expect(await getForwardingAddress()).toBeNull();
+    expect(await getForwardingAddress()).toBe("bookings@travel.example");
+  });
+
+  it("recovers missed deliveries after resolving an ambiguous domain without duplicate storage", async () => {
+    process.env.RESEND_WEBHOOK_SECRET = WEBHOOK_SECRET;
+    process.env.RESEND_API_KEY = "re_test_local";
+    delete process.env.BOOKING_FORWARD_ADDRESS;
+    const msg = { id: "mail-recovery", from: "hotel@example.test", subject: "Test stay", to: ["bookings@travel.example"] };
+    const payload = JSON.stringify({ type: "email.received", data: { ...msg, email_id: msg.id } });
+    const domains = ["travel.example", "second.example"];
+    let downloads = 0;
+    const fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/domains") {
+        return Response.json({ data: domains.map(name => ({ name, capabilities: { receiving: "enabled" } })) });
+      }
+      if (url.pathname === "/emails/receiving" && url.searchParams.get("to") === msg.to[0]) {
+        return Response.json({ data: [msg] });
+      }
+      if (url.pathname.endsWith("/attachments")) {
+        downloads++;
+        return Response.json({ data: [] });
+      }
+      if (url.pathname === "/emails/receiving/mail-recovery") return Response.json({ ...msg, to: msg.to[0] });
+      throw new Error("Unexpected mail request");
+    });
+    vi.stubGlobal("fetch", fetch);
+    const failed = await resendWebhook(signedRequest(payload));
+    expect(failed.status).toBe(503);
+    expect((await failed.json()).error).toContain("BOOKING_FORWARD_ADDRESS");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    domains.pop();
+    expect(await pullReceivedMail()).toEqual({ pulled: 1 });
+    expect(await (await resendWebhook(signedRequest(payload))).json()).toMatchObject({ status: "duplicate" });
+    expect(downloads).toBe(1);
+    expect(await db.sql("select id from inbound_mail where resend_email_id='mail-recovery'")).toHaveLength(1);
+  });
+
+  it("retries when the signed event or fetched envelope has no usable recipient", async () => {
+    process.env.RESEND_WEBHOOK_SECRET = WEBHOOK_SECRET;
+    process.env.RESEND_API_KEY = "re_test_local";
+    const id = "missing-recipient";
+    const fetch = vi.fn(async () => Response.json({ id, to: [] }));
+    vi.stubGlobal("fetch", fetch);
+    const missing = JSON.stringify({ type: "email.received", data: { email_id: id } });
+    expect((await resendWebhook(signedRequest(missing))).status).toBe(503);
+    expect(fetch).not.toHaveBeenCalled();
+    expect((await resendWebhook(signedRequest(receivedEvent(id, "hotel@example.test", "Test")))).status).toBe(503);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(await db.sql("select id from inbound_mail where resend_email_id=$1", [id])).toHaveLength(0);
   });
 });

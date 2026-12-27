@@ -103,6 +103,16 @@ describe("trips, invites, and isolation", () => {
       new Request("http://local/api/bootstrap", { headers: { cookie: mikaAfterReset, "x-nippon-trip": solo.id } }),
     );
     expect(gone.status).toBe(404);
+    const redeem = (link: string) => acceptInvite(
+      new Request(`http://local/api/invites/${link}`, { method: "POST", headers: mutateHeaders(mika) }),
+      { params: Promise.resolve({ token: link }) },
+    );
+    expect((await redeem(token)).status).toBe(400);
+    const fresh = await createInvite(
+      new Request(`http://local/api/trips/${solo.id}/invites`, { method: "POST", headers: mutateHeaders(jarrod, solo.id) }),
+      { params: Promise.resolve({ id: solo.id }) },
+    );
+    expect((await redeem((await fresh.json()).token)).status).toBe(200);
   });
 
   it("allows only the owner to soft-delete a trip, hides it from lists/bootstrap, and revokes invites", async () => {

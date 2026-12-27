@@ -1,4 +1,4 @@
-import { change, type Actor, type ChangeWriter } from "./changes";
+import { change, detachCityDependents, type Actor, type ChangeWriter } from "./changes";
 import {
   CITY_DAYS_MAX,
   type City,
@@ -18,7 +18,9 @@ import { cityForHotel, type HotelPlace } from "./city-match";
 import { addDays, daysBetween } from "./dates";
 import { sql } from "./db";
 import { documentsFromInput, firstImageId, parseDocuments, type TripDocument } from "./documents";
+import { parseFlightWhen } from "./flight-display";
 import { newId } from "./ids";
+import { overnightArriveDate } from "./train-display";
 import { currentTripId } from "./trip-context";
 
 type Row = Record<string, unknown>;
@@ -433,17 +435,7 @@ export async function deleteCity(id: string, actor: Actor): Promise<{ changeId: 
   const { result, changeId } = await change(actor, "plan", async (w) => {
     const row = await w.read("city", id);
     if (!row || row.deleted_at) return { summary: "", result: false };
-    const activities = await w.q<IdeaRow>(`${IDEAS} and i.city_id = $3 order by i.id`, [null, currentTripId(), id]);
-    for (const idea of activities) {
-      await w.update("idea", idea.id, {
-        city_id: null, day: null, scheduled_date: idea.scheduled_date, updated_by: actor.name,
-      });
-    }
-    const hotels = await w.q<{ id: string }>(
-      "select id from stays where city_id = $1 and trip_id = $2 and deleted_at is null order by id",
-      [id, currentTripId()],
-    );
-    for (const stay of hotels) await w.update("stay", stay.id, { city_id: null, updated_by: actor.name });
+    await detachCityDependents(w, id);
     await w.update("city", id, { deleted_at: new Date().toISOString(), updated_by: actor.name });
     return { summary: `Removed ${cityName(row)}`, result: true };
   });
@@ -630,17 +622,58 @@ export async function createIdea(input: IdeaCreate, actor: Actor): Promise<Chang
   return { value: (await getIdea(id))!, changeId };
 }
 
+/** Flexible peers alone cannot detect a booking that moved to a different day.
+ * Check only the selected anchor under the plan lock, using Journey's local dates. */
+async function anchorOnDate(w: ChangeWriter, key: string, date: string): Promise<boolean> {
+  if (key === "start") return true;
+  const [kind, id, phase, extra] = key.split(":");
+  if (!id || extra !== undefined) return false;
+  if (kind === "idea") {
+    const idea = await getIdea(id);
+    return !phase && !!idea?.startTime && idea.scheduledDate === date;
+  }
+  if (kind === "stay") {
+    const stay = await getStay(id);
+    return (phase === "in" && stay?.checkIn === date) || (phase === "out" && stay?.checkOut === date);
+  }
+  if ((kind !== "flight" && kind !== "train") || (phase && phase !== "arrival")) return false;
+  const leg = await w.read(kind, id);
+  if (!leg || leg.deleted_at) return false;
+  const departure = kind === "flight" ? parseFlightWhen(leg.depart_at as string | null).date : leg.ride_date as string | null;
+  if (!phase) return departure === date;
+  const arrival = kind === "flight" ? parseFlightWhen(leg.arrive_at as string | null).date :
+    leg.arrive_date ?? overnightArriveDate(departure, leg.depart_time as string | null, leg.arrive_time as string | null);
+  return arrival === date && arrival !== departure;
+}
+
 /** Validate peers against the same trip snapshot and record the entire move in one undo. */
-async function orderSlot(w: ChangeWriter, id: string, ids: string[], date: string | null): Promise<number> {
+async function orderSlot(
+  w: ChangeWriter, id: string, ids: string[], date: string | null, patch: IdeaPatch,
+): Promise<number> {
   if (!date || !ids.includes(id) || new Set(ids).size !== ids.length) {
     throw badRequest("Invalid activity order");
   }
-  const peers = await w.q<IdeaRow>(`${IDEAS} and i.id = any($3::text[]) and i.id <> $4`, [
-    null, currentTripId(), ids, id,
-  ]);
-  if (peers.length !== ids.length - 1 || peers.some((p) => p.start_time || p.scheduled_date !== date)) {
-    throw badRequest("Only flexible activities on the same date can be reordered");
+  // change() serializes plan writes. Include the moving row in the date check
+  // and resolve legacy city days exactly as the Journey read query does.
+  const day = await w.q<Pick<IdeaRow, "id" | "after_key" | "sort_order">>(
+    `select i.id, i.after_key, i.sort_order from ideas i
+     left join cities c on c.id = i.city_id and c.trip_id = i.trip_id
+     where i.trip_id = $1 and i.deleted_at is null and c.deleted_at is null and i.start_time is null
+       and coalesce(i.scheduled_date, case when i.day <= c.day_count then c.start_date + (i.day - 1) end) = $2::date`,
+    [currentTripId(), date],
+  );
+  const byId = new Map(day.map(row => [row.id, row]));
+  const { expectedOrder: expected, afterKey } = patch;
+  if (!afterKey || !await anchorOnDate(w, afterKey, date) || ids.some(key => !byId.has(key)) || (expected && (
+    expected.length !== day.length || new Set(expected.map(item => item.id)).size !== day.length ||
+    expected.some(item => {
+      const row = byId.get(item.id);
+      return !row || row.after_key !== item.afterKey || row.sort_order !== item.sortOrder;
+    })
+  ))) {
+    throw Object.assign(new Error("This day changed. Review the latest order and try again."), { status: 409 });
   }
+  const peers = ids.filter(key => key !== id).map(key => byId.get(key)!);
   const ranks = new Map(ids.map((key, index) => [key, index + 1]));
   for (const peer of peers) {
     const rank = ranks.get(peer.id)!;
@@ -683,7 +716,7 @@ export async function updateIdea(
     if ((patch.slotOrder || patch.afterKey) && (oldTime || time || !date)) {
       throw badRequest("Only flexible activities on a date can be reordered");
     }
-    const sortOrder = patch.slotOrder ? await orderSlot(w, id, patch.slotOrder, date) : patch.sortOrder;
+    const sortOrder = patch.slotOrder ? await orderSlot(w, id, patch.slotOrder, date, patch) : patch.sortOrder;
     const clearAnchor = !date || time || (patch.afterKey === undefined && (date !== oldDate || time !== oldTime));
     const attached =
       patch.documents !== undefined || patch.confirmationImageId !== undefined

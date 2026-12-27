@@ -178,11 +178,14 @@ function NamePickerModal() {
   };
 
   const removeMember = async (userId: string, name: string) => {
+    if (!window.confirm(`Remove ${name} from this trip? Existing invite links will stop working for everyone.`)) return;
     setErr(null);
     try {
       await apiJson(`/api/trips/${tripId}`, { method: "DELETE", body: JSON.stringify({ userId }) });
       setMembers((prev) => prev.filter((member) => member.id !== userId));
-      showToast(`Removed ${name}`);
+      setInvites([]);
+      setInviteUrl(null);
+      showToast(`Removed ${name} and expired existing links`);
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Could not remove that person.");
     }

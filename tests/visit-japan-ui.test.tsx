@@ -138,6 +138,9 @@ describe("VisitJapanView SSR", () => {
     );
 
     expect(html).toContain("Show full screen");
+    expect(html).toContain("Keep this QR on this device for 24 hours");
+    expect(html).toContain("Reopening the app can require a connection.");
+    expect(html).not.toContain("checked=");
     expect(html).toContain("Replace");
     expect(html).toContain("Remove");
     expect(html).not.toContain("Save QR screenshot");

@@ -1,7 +1,8 @@
+import { assertShareableImages } from "./chat-images";
 import { auditFileChanges } from "./document-audit";
 import { parseDocuments } from "./documents";
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { Change, ChangeKind, ChangesResponse, ChangeVia, RestorePreview } from "./contract";
+import { normalizeIdeaCategory, type Change, type ChangeKind, type ChangesResponse, type ChangeVia, type RestorePreview } from "./contract";
 import { sql, transaction, type Query } from "./db";
 import { currentTripId } from "./trip-context";
 
@@ -132,6 +133,7 @@ export class ChangeWriter {
 
   async insert(entity: Entity, id: string, values: Row): Promise<Row> {
     const { table, columns } = TABLES[entity];
+    await assertShareableImages(this.q, values);
     const used = columns.filter((c) => values[c] !== undefined);
     await this.q(
       `insert into ${table} (id, ${used.join(", ")})
@@ -149,6 +151,7 @@ export class ChangeWriter {
     const { table, columns } = TABLES[entity];
     const used = columns.filter((c) => patch[c] !== undefined && !same(patch[c], before[c]));
     if (!used.some((c) => !IGNORED_IN_DIFF.has(c))) return before;
+    await assertShareableImages(this.q, patch);
     const touch = "updated_at" in before ? ", updated_at = now()" : "";
     if (entity === "trip" || entity === "vote") {
       await this.q(
@@ -323,9 +326,49 @@ function hidden(entity: Entity): Row {
   return entity === "vote" ? { vote: 0 } : { deleted_at: new Date().toISOString() };
 }
 
+/** Preserve later bookings when a city is removed, even by undoing its creation.
+ * Include soft-deleted children so a separate undelete can still display them. */
+export async function detachCityDependents(w: ChangeWriter, id: string) {
+  const params = [id, currentTripId()];
+  const activities = await w.q<{ id: string; date: string | null }>(
+    `select i.id, coalesce(i.scheduled_date,
+       case when i.day <= c.day_count then c.start_date + (i.day - 1) end)::text as date
+     from ideas i join cities c on c.id = i.city_id and c.trip_id = i.trip_id
+     where i.city_id = $1 and i.trip_id = $2 order by i.id`,
+    params,
+  );
+  for (const idea of activities) {
+    await w.update("idea", idea.id, {
+      city_id: null, day: null, scheduled_date: idea.date, updated_by: w.actor.name,
+    });
+  }
+  const hotels = await w.q<{ id: string }>(
+    "select id from stays where city_id = $1 and trip_id = $2 order by id", params,
+  );
+  for (const stay of hotels) await w.update("stay", stay.id, { city_id: null, updated_by: w.actor.name });
+}
+
 function revertPatch(entity: Entity, before: Row | null): Row {
   if (before === null) return hidden(entity);
-  return Object.fromEntries(TABLES[entity].columns.map((c) => [c, before[c] ?? null]));
+  // Older history predates multi-trip, attached files and explicit Journey dates.
+  // Never move a row between trips or null out columns added after the snapshot.
+  const patch: Row = Object.fromEntries(TABLES[entity].columns
+    .filter(c => c !== "trip_id" && c in before).map(c => [c, before[c]]));
+  if (TABLES[entity].columns.includes("documents") && !("documents" in before)) {
+    patch.documents = parseDocuments([], before.confirmation_image_id as string | undefined);
+  }
+  if (entity === "idea") {
+    if (!("needs_type_review" in before)) {
+      const legacy = normalizeIdeaCategory(before.category);
+      patch.category = legacy.category;
+      patch.needs_type_review = legacy.needsTypeReview;
+    }
+    if (!("scheduled_date" in before)) {
+      patch.scheduled_date = null;
+      patch.after_key = null;
+    }
+  }
+  return patch;
 }
 
 /**
@@ -345,6 +388,7 @@ export async function undoChange(id: number, name: string | null, force = false)
     );
     if (rows.length === 0) throw Object.assign(new Error("This one can't be undone"), { status: 400 });
     const conflicts: string[] = [];
+    const hiddenCities = new Set<string>();
     for (const row of rows) {
       const before = row.before === null ? null : parse<Row>(row.before);
       const after = parse<Row>(row.after);
@@ -358,6 +402,19 @@ export async function undoChange(id: number, name: string | null, force = false)
       // Before migration 032 a placement was entirely defined by the city/day pair.
       // Reverting it must also release the date backfilled from the newer pair.
       if (row.entity === "idea" && before && !("scheduled_date" in after) && (changed.includes("day") || changed.includes("city_id"))) {
+        if (!force) {
+          // Migration 032 only backfilled the matching calendar day, never an anchor.
+          // Do not erase a later reorder or an independently scheduled date.
+          const [legacy] = current.scheduled_date ? await w.q<{ date: string | null }>(
+            `select (start_date + ($3::int - 1))::text as date from cities
+             where id = $1 and trip_id = $2 and $3::int between 1 and day_count`,
+            [after.city_id, currentTripId(), after.day],
+          ) : [];
+          if (current.after_key || (current.scheduled_date && current.scheduled_date !== legacy?.date)) {
+            conflicts.push(labelOf(row.entity, current));
+            continue;
+          }
+        }
         patch.scheduled_date = null;
         patch.after_key = null;
       }
@@ -368,8 +425,13 @@ export async function undoChange(id: number, name: string | null, force = false)
         continue;
       }
       await w.update(row.entity, row.entity_id, { ...patch, updated_by: name });
+      if (row.entity === "city" && patch.deleted_at) hiddenCities.add(row.entity_id);
     }
     if (conflicts.length > 0) throw new ChangeConflict([...new Set(conflicts)]);
+    // Undo all grouped edits first, so only surviving dependents are detached.
+    for (const cityId of hiddenCities) {
+      if ((await w.read("city", cityId))?.deleted_at) await detachCityDependents(w, cityId);
+    }
     return { summary: `Undid: ${sets[0].summary}`, result: null, undoes: id };
   });
   return done.changeId;
@@ -387,8 +449,8 @@ async function firstRowsAfter(q: Query, to: number): Promise<StoredRow[]> {
 }
 
 export async function previewRestore(to: number): Promise<RestorePreview> {
-  const sets = await sql<{ summary: string }>(
-    `select s.summary from change_sets s
+  const sets = await sql<{ id: string; summary: string }>(
+    `select s.id::text, s.summary from change_sets s
      where s.trip_id = $2 and s.id > $1 and exists (select 1 from change_rows r where r.set_id = s.id)
      order by s.id desc`,
     [to, currentTripId()],
@@ -405,12 +467,22 @@ export async function previewRestore(to: number): Promise<RestorePreview> {
     });
     if (differs) rowCount += 1;
   }
-  return { to, changeCount: sets.length, rowCount, summaries: sets.slice(0, 20).map((s) => s.summary) };
+  return { to, revision: Number(sets[0]?.id ?? to), changeCount: sets.length, rowCount, summaries: sets.slice(0, 20).map((s) => s.summary) };
 }
 
 /** Puts every plan row back to how it stood right after change `to`. The restore is itself one undoable change. */
-export async function restoreTo(to: number, name: string | null): Promise<number | null> {
+export async function restoreTo(to: number, name: string | null, revision?: number): Promise<number | null> {
   const done = await change({ name, via: "restore" }, "plan", async (w) => {
+    if (revision !== undefined) {
+      const [latest] = await w.q<{ id: string }>(
+        `select s.id::text from change_sets s where s.trip_id = $1 and s.id > $2
+         and exists (select 1 from change_rows r where r.set_id = s.id) order by s.id desc limit 1`,
+        [currentTripId(), to],
+      );
+      if (Number(latest?.id ?? to) !== revision) {
+        throw Object.assign(new Error("The trip changed. Review the updated preview before restoring."), { status: 409 });
+      }
+    }
     let when = "the start";
     if (to > 0) {
       const sets = await w.q<{ summary: string }>("select summary from change_sets where id = $1 and trip_id = $2", [

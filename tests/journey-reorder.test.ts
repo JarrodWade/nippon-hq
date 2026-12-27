@@ -45,7 +45,7 @@ async function setup(scheduledDate: string) {
     },
   });
   const move = (id: string, to: number) => reorder(day(), id, to);
-  return { move, labels, reload, day, booked, a, b, c, frames, save, saves, settled, done: done.promise };
+  return { initial, move, labels, reload, day, booked, a, b, c, frames, save, saves, settled, done: done.promise };
 }
 
 it("moves immediately, projects adjacent transit and serializes rapid moves without intermediate flicker", async () => {
@@ -109,4 +109,13 @@ it("restores the original order and signals an error on a single rejected move",
   await done;
   expect(labels()).toEqual(original);
   expect(settled).toHaveBeenCalledWith(null, true);
+});
+
+it("does not project a delayed drag over a newer backlog placement", async () => {
+  const { initial, move, b, save, saves, done } = await setup("2031-04-05");
+  move(b.id, 0);
+  const fresh = { ...initial, ideas: initial.ideas.map(i => i.id === b.id ? { ...i, scheduledDate: null } : i) };
+  expect(applyOrder(fresh, save.mock.calls[0][0])).toBe(fresh);
+  saves[0].reject(new Error("Reordered elsewhere"));
+  await done;
 });

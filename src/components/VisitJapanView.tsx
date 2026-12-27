@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
   VISIT_JAPAN_LIVE_URL,
   VISIT_JAPAN_WEB_URL,
@@ -10,7 +10,8 @@ import {
   type VisitJapanPassSummary,
   type VisitJapanQrKind,
 } from "@/lib/visit-japan-prep";
-import { apiJson } from "./api";
+import { apiJson, ApiClientError } from "./api";
+import { pruneQrCache, readQrCopy, removeQrCopy, saveQrCopy, watchQrCopy } from "./visit-japan-cache";
 import { BackButton } from "./BackButton";
 import { ShinkansenProgressBar } from "./icons/JapanUIElements";
 import { prepareReceiptPhoto } from "./photo";
@@ -100,38 +101,6 @@ function execCommandCopy(value: string): boolean {
     return ok;
   } catch {
     return false;
-  }
-}
-
-function cacheKey(tripId: string, userId: string, kind: VisitJapanQrKind): string {
-  return `nippon-hq:vjw:${tripId}:${userId}:${kind}`;
-}
-
-function readCachedQr(tripId: string, userId: string | null, kind: VisitJapanQrKind): string | null {
-  if (typeof window === "undefined" || !userId) return null;
-  try {
-    const val = window.localStorage.getItem(cacheKey(tripId, userId, kind));
-    return val && val.startsWith("data:image/") ? val : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeCachedQr(tripId: string, userId: string | null, kind: VisitJapanQrKind, dataUrl: string) {
-  if (typeof window === "undefined" || !userId) return;
-  try {
-    window.localStorage.setItem(cacheKey(tripId, userId, kind), dataUrl);
-  } catch {
-    // Ignore storage quota or private browsing errors silently
-  }
-}
-
-function removeCachedQr(tripId: string, userId: string | null, kind: VisitJapanQrKind) {
-  if (typeof window === "undefined" || !userId) return;
-  try {
-    window.localStorage.removeItem(cacheKey(tripId, userId, kind));
-  } catch {
-    // Ignore storage errors silently
   }
 }
 
@@ -251,6 +220,12 @@ function CopyFieldRow({
 
 export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSummary }) {
   const tripId = useParams<{ tripId: string }>().tripId;
+  const { bootstrap } = useTrip();
+  // Never render another account's previous in-memory screenshot, even for a frame.
+  return <EntryPass key={JSON.stringify([tripId, bootstrap?.me?.id])} tripId={tripId} initialPass={initialPass} />;
+}
+
+function EntryPass({ tripId, initialPass }: { tripId: string; initialPass?: VisitJapanPassSummary }) {
   const { bootstrap, loading, error, refresh, showToast } = useTrip();
   const me = bootstrap?.me ?? null;
   const meId = me?.id ?? null;
@@ -258,6 +233,9 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
   const [kind, setKind] = useState<VisitJapanQrKind>("entry");
   const [pass, setPass] = useState<VisitJapanPassSummary>(initialPass ?? EMPTY_PASS);
   const [serverSynced, setServerSynced] = useState(false);
+  const [savedUntil, setSavedUntil] = useState<Record<VisitJapanQrKind, number>>({ entry: 0, taxfree: 0 });
+  const [offline, setOffline] = useState(false);
+  const revision = useRef(0);
   const [cachedUrls, setCachedUrls] = useState<{ entry: string | null; taxfree: string | null }>({
     entry: null,
     taxfree: null,
@@ -346,65 +324,113 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
     return () => controller.abort();
   }, [stayName, stayCity, stayCityId, needsHotelLookup]);
 
-  // Hydrate offline cached QR data URLs when user/trip is available
+  // Local copies are opt-in snapshots. Never extend their lifetime on read,
+  // and never fall back to a snapshot after authorization is denied.
   useEffect(() => {
     if (!meId) return;
-    setCachedUrls({
-      entry: readCachedQr(tripId, meId, "entry"),
-      taxfree: readCachedQr(tripId, meId, "taxfree"),
-    });
-  }, [tripId, meId]);
-
-  // Fetch server pass summary on mount
-  useEffect(() => {
-    let active = true;
-    apiJson<VisitJapanPassSummary>("/api/visit-japan")
-      .then((summary) => {
-        if (!active) return;
+    const controller = new AbortController();
+    const expected = revision.current;
+    const sync = async () => {
+      let summary: VisitJapanPassSummary | null = null;
+      try {
+        summary = await apiJson<VisitJapanPassSummary>("/api/visit-japan", { signal: controller.signal });
+      } catch (err) {
+        if (err instanceof ApiClientError && err.status < 500) {
+          if (!controller.signal.aborted) pruneQrCache();
+          return;
+        }
+      }
+      if (controller.signal.aborted || revision.current !== expected) return;
+      const urls = { entry: null, taxfree: null } as Record<VisitJapanQrKind, string | null>;
+      const until = { entry: 0, taxfree: 0 };
+      for (const k of ["entry", "taxfree"] as const) {
+        const copy = readQrCopy(tripId, meId, k);
+        if (!copy) continue;
+        if (summary && (copy.version !== summary.updatedAt || !(k === "entry" ? summary.hasEntryQr : summary.hasTaxFreeQr))) {
+          removeQrCopy(tripId, meId, k);
+          continue;
+        }
+        urls[k] = copy.url;
+        until[k] = copy.expires;
+      }
+      setCachedUrls(urls);
+      setSavedUntil(until);
+      setOffline(!summary);
+      if (summary) {
         setPass(summary);
         setServerSynced(true);
-      })
-      .catch(() => {
-        // Offline or error: silently fall back to initialPass / local cache
-      });
-    return () => {
-      active = false;
-    };
-  }, [tripId]);
-
-  // Sync local offline QR cache with authoritative server state when online
-  useEffect(() => {
-    if (!meId) return;
-    let cancelled = false;
-    const kinds: VisitJapanQrKind[] = ["entry", "taxfree"];
-    for (const k of kinds) {
-      const hasOnServer = k === "entry" ? pass.hasEntryQr : pass.hasTaxFreeQr;
-      if (!hasOnServer) {
-        if (serverSynced) {
-          removeCachedQr(tripId, meId, k);
-          setCachedUrls((prev) => (prev[k] === null ? prev : { ...prev, [k]: null }));
-          setImgFailed((prev) => (prev[k] ? { ...prev, [k]: false } : prev));
-        }
-        continue;
       }
-      const url = qrApiUrl(tripId, k, pass.updatedAt);
-      fetch(url, { credentials: "same-origin" })
-        .then((res) => (res.ok ? res.blob() : null))
-        .then((blob) => (blob ? blobToDataUrl(blob) : null))
-        .then((dataUrl) => {
-          if (cancelled || !dataUrl) return;
-          writeCachedQr(tripId, meId, k, dataUrl);
-          setCachedUrls((prev) => (prev[k] === dataUrl ? prev : { ...prev, [k]: dataUrl }));
-          setImgFailed((prev) => (prev[k] ? { ...prev, [k]: false } : prev));
+    };
+    void sync();
+    return () => controller.abort();
+  }, [tripId, meId]);
+
+  useEffect(() => {
+    if (!meId || !serverSynced) return;
+    const controller = new AbortController();
+    for (const k of ["entry", "taxfree"] as const) {
+      if (!(k === "entry" ? pass.hasEntryQr : pass.hasTaxFreeQr) || readQrCopy(tripId, meId, k)?.version === pass.updatedAt) continue;
+      fetch(qrApiUrl(tripId, k, pass.updatedAt), { credentials: "same-origin", signal: controller.signal })
+        .then(res => {
+          if (!res.ok) throw new Error("QR unavailable");
+          return res.blob();
+        })
+        .then(blobToDataUrl)
+        .then(url => {
+          if (!controller.signal.aborted) setCachedUrls(prev => ({ ...prev, [k]: url }));
         })
         .catch(() => {
-          // Offline: keep existing cached data URL
+          if (!controller.signal.aborted) setImgFailed(prev => ({ ...prev, [k]: true }));
         });
     }
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [tripId, meId, serverSynced, pass.hasEntryQr, pass.hasTaxFreeQr, pass.updatedAt]);
+
+  const forgetSnapshot = useCallback((k: VisitJapanQrKind) => {
+    setSavedUntil(prev => ({ ...prev, [k]: 0 }));
+    setCachedUrls(prev => ({ ...prev, [k]: null }));
+    setImgFailed(prev => ({ ...prev, [k]: true }));
+    if (kind === k) setFullScreen(false);
+  }, [kind]);
+
+  useEffect(() => {
+    if (!meId) return;
+    const watchers = (["entry", "taxfree"] as const).map(k => {
+      if (!savedUntil[k]) return;
+      return watchQrCopy(tripId, meId, k, savedUntil[k], () => forgetSnapshot(k));
+    });
+    return () => watchers.forEach(stop => stop?.());
+  }, [tripId, meId, savedUntil, forgetSnapshot]);
+
+  const updatePass = (updated: VisitJapanPassSummary) => {
+    revision.current++;
+    // One server version covers both kinds. Never persist a replacement
+    // automatically under the consent given for an older screenshot.
+    if (meId) {
+      removeQrCopy(tripId, meId, "entry");
+      removeQrCopy(tripId, meId, "taxfree");
+    }
+    setCachedUrls({ entry: null, taxfree: null });
+    setSavedUntil({ entry: 0, taxfree: 0 });
+    setImgFailed({ entry: false, taxfree: false });
+    setOffline(false);
+    setServerSynced(true);
+    setPass(updated);
+  };
+
+  const toggleDeviceCopy = () => {
+    if (!meId) return;
+    if (savedUntil[kind]) {
+      removeQrCopy(tripId, meId, kind);
+      if (offline) forgetSnapshot(kind);
+      else setSavedUntil(prev => ({ ...prev, [kind]: 0 }));
+      return;
+    }
+    if (!cachedUrls[kind] || !pass.updatedAt || !serverSynced) return;
+    const copy = saveQrCopy(tripId, meId, kind, cachedUrls[kind], pass.updatedAt);
+    if (copy) setSavedUntil(prev => ({ ...prev, [kind]: copy.expires }));
+    else showToast("Could not save a device copy. Keep your own screenshot.", { tone: "error" });
+  };
 
   // Close full-screen overlay on Escape and lock body scroll while open
   useEffect(() => {
@@ -424,14 +450,12 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
   const serverHasActive = kind === "entry" ? pass.hasEntryQr : pass.hasTaxFreeQr;
   const cachedActive = cachedUrls[kind];
   const hasActiveQr = serverHasActive || Boolean(cachedActive);
-  const activeQrSrc = imgFailed[kind]
-    ? cachedActive
-    : cachedActive ?? (serverHasActive ? qrApiUrl(tripId, kind, pass.updatedAt) : null);
+  const activeQrSrc = imgFailed[kind] ? null : cachedActive;
 
   const kindLabel = kind === "entry" ? "Immigration & Customs QR code" : "Tax-Free QR code";
   const privacyText = me?.name
-    ? `Private to ${me.name} · Only you can see your QR codes.`
-    : "Private to you · Only you can see your QR codes.";
+    ? `Private to ${me.name} · Hidden from other trip members.`
+    : "Private to you · Hidden from other trip members.";
 
   const airlineDisplay = (() => {
     if (!prep.arrivalFlight) return "";
@@ -523,16 +547,7 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
         method: "POST",
         body: form,
       });
-      setPass(updated);
-
-      try {
-        const dataUrl = await blobToDataUrl(fileToUpload);
-        writeCachedQr(tripId, meId, kind, dataUrl);
-        setCachedUrls((prev) => ({ ...prev, [kind]: dataUrl }));
-      } catch {
-        // Non-fatal: server copy is saved
-      }
-      setImgFailed((prev) => ({ ...prev, [kind]: false }));
+      updatePass(updated);
       showToast("QR screenshot saved");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Could not save QR screenshot.", {
@@ -554,10 +569,7 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
         `/api/visit-japan?kind=${encodeURIComponent(kind)}`,
         { method: "DELETE" },
       );
-      setPass(updated);
-      removeCachedQr(tripId, meId, kind);
-      setCachedUrls((prev) => ({ ...prev, [kind]: null }));
-      setImgFailed((prev) => ({ ...prev, [kind]: false }));
+      updatePass(updated);
       setConfirmRemove(false);
       setFullScreen(false);
       showToast("QR screenshot removed");
@@ -659,6 +671,7 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
               <div className="mt-4">
                 <button
                   type="button"
+                  disabled={!activeQrSrc}
                   onClick={() => setFullScreen(true)}
                   aria-label={`Open ${kindLabel} full screen`}
                   className="mx-auto block w-full max-w-[280px] rounded-2xl bg-white p-3 shadow-sm ring-1 ring-black/5 transition-transform active:scale-[0.99]"
@@ -672,13 +685,14 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
                     />
                   ) : (
                     <div className="flex aspect-square w-full items-center justify-center text-xs font-semibold text-black/60">
-                      QR saved — tap to open
+                      {imgFailed[kind] ? "QR unavailable. Reconnect and reopen Entry." : "Loading QR…"}
                     </div>
                   )}
                 </button>
 
                 <button
                   type="button"
+                  disabled={!activeQrSrc}
                   onClick={() => setFullScreen(true)}
                   className="mt-4 inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[var(--tokyo)] px-4 text-sm font-bold text-white transition-opacity active:opacity-90"
                 >
@@ -686,10 +700,20 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
                   <span>Show full screen</span>
                 </button>
 
+                <label className="mt-2 flex min-h-11 items-center gap-2 text-sm font-semibold">
+                  <input type="checkbox" checked={Boolean(savedUntil[kind])}
+                    disabled={uploading || removing || (!savedUntil[kind] && (!activeQrSrc || !serverSynced))}
+                    onChange={toggleDeviceCopy} />
+                  Keep this QR on this device for 24 hours
+                </label>
+                <p className="text-xs leading-relaxed text-[var(--ink-secondary)]">
+                  {savedUntil[kind] ? `Device copy expires ${new Date(savedUntil[kind]).toLocaleString()}. ` : "Use only on a private device. "}
+                  Signing out or changing either QR clears device copies.
+                </p>
                 <div className="mt-2.5 flex items-center justify-center gap-2">
                   <button
                     type="button"
-                    disabled={uploading}
+                    disabled={uploading || removing}
                     onClick={triggerUpload}
                     className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] px-3 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--border-strong)] disabled:opacity-60"
                   >
@@ -697,7 +721,7 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
                   </button>
                   <button
                     type="button"
-                    disabled={removing}
+                    disabled={uploading || removing}
                     onClick={() => void handleRemove()}
                     className={`inline-flex min-h-[44px] flex-1 items-center justify-center rounded-xl border px-3 text-xs font-semibold transition-colors disabled:opacity-60 ${
                       confirmRemove
@@ -718,7 +742,7 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
                   No {kind === "entry" ? "Immigration & Customs" : "Tax-Free"} QR saved yet
                 </p>
                 <p className="mt-1 max-w-[280px] text-xs text-[var(--ink-muted)]">
-                  Upload a screenshot from Visit Japan Web so it stays ready offline at the airport.
+                  Upload a screenshot from Visit Japan Web for quick access in this trip.
                 </p>
                 <button
                   type="button"
@@ -731,7 +755,11 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
               </div>
             )}
 
-            <p className="mt-3.5 text-center text-[11px] font-medium text-[var(--ink-muted)]">
+            <p className="mt-3 text-xs leading-relaxed text-[var(--ink-secondary)]">
+              {offline && "Couldn’t verify your latest QR. "}
+              Reopening the app can require a connection. Keep your own screenshot for offline use.
+            </p>
+            <p className="mt-2 text-center text-xs font-medium text-[var(--ink-muted)]">
               {privacyText}
             </p>
           </section>
@@ -749,7 +777,7 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
             </a>
             <p className="mt-2.5 text-xs leading-relaxed text-[var(--ink-muted)]">
               Web-only (Japan Digital Agency) — there is no official App Store app. Save a screenshot
-              of your unified QR code here for offline airport access.{" "}
+              of your unified QR code before you travel.{" "}
               <a
                 href={VISIT_JAPAN_WEB_URL}
                 target="_blank"
@@ -984,7 +1012,7 @@ export function VisitJapanView({ initialPass }: { initialPass?: VisitJapanPassSu
                   3
                 </span>
                 <span>
-                  Screenshot the QR code and save it here for 1-tap offline scanning at arrival.
+                  Save a screenshot on your phone before arrival.
                 </span>
               </li>
             </ol>

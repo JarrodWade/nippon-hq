@@ -68,7 +68,7 @@ export function cleanWhatsAppExport(raw: string): string {
   const flush = () => {
     if (!current) return;
     if (current.sender && keepBody(current.body)) {
-      kept.push(`${current.sender}: ${current.body}`.trim());
+      kept.push(current.body.trim());
     } else if (!current.sender && keepBody(current.body) && !SYSTEM_BODY.test(current.body)) {
       // System lines have no "Name: " prefix; drop those and keep stray text.
       if (!/end-to-end encrypted|created group|changed the subject/i.test(current.body)) {
@@ -206,5 +206,11 @@ export function readWhatsAppExportFile(bytes: Buffer, filename: string): { text:
   const name = filename.trim() || "chat.txt";
   const text = isZip(bytes) || name.toLowerCase().endsWith(".zip") ? readZipChatText(bytes) : decodeText(bytes);
   if (!text.trim()) throw Object.assign(new Error("That file has no chat text"), { status: 400 });
-  return { text: text.slice(0, IMPORT_RAW_TEXT_MAX), filename: name };
+  // Files from the dedicated WhatsApp picker must never fall back to ordinary
+  // booking text. A filename alone is insufficient evidence we can strip senders.
+  const selected = text.slice(0, IMPORT_RAW_TEXT_MAX);
+  if (!looksLikeWhatsAppExport(selected)) {
+    throw Object.assign(new Error("Could not recognize WhatsApp message headers. Paste only the trip details instead."), { status: 400 });
+  }
+  return { text: selected, filename: name };
 }

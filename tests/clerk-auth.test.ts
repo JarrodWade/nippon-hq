@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as session } from "../src/app/api/session/route";
 import { POST as updateProfile } from "../src/app/api/profile/route";
 import { sql } from "../src/lib/db";
-import { setupRedirectIfNeeded } from "../src/lib/page-access";
+import { requireReadyPage, setupRedirectIfNeeded } from "../src/lib/page-access";
 import { hashPin } from "../src/lib/pins";
 
 const { auth, currentUser, redirect } = vi.hoisted(() => ({
@@ -74,6 +74,52 @@ describe("Clerk request boundary", () => {
       ],
     });
     await expect(setupRedirectIfNeeded(next)).resolves.toBeUndefined();
+  });
+
+  it("requires a verified primary identity for the optional named slot and does not inherit trips", async () => {
+    const fifth = "visitor@example.test";
+    vi.stubEnv("ALLOWED_EMAILS", JSON.stringify({
+      "m-jarrod": "jarrod@example.test", "m-joel": memberEmail, "m-robby": "robby@example.test",
+      "m-sam": "sam@example.test", "m-fifth": fifth,
+    }));
+    const register = () => updateProfile(profileRequest({ action: "create", name: "Test traveler" }));
+    const login = (verified: boolean) => {
+      auth.mockResolvedValue({ userId: "user_new", sessionId: "sess_new" });
+      currentUser.mockResolvedValue({
+        id: "user_new",
+        primaryEmailAddress: { emailAddress: fifth, verification: { status: verified ? "verified" : "unverified" } },
+      });
+    };
+    login(false);
+    expect((await register()).status).toBe(403);
+    login(true);
+    expect((await register()).status).toBe(200);
+    expect(await (await session(request())).json()).toMatchObject({ me: { id: "m-fifth" } });
+    expect(await sql("select trip_id from trip_members where user_id = 'm-fifth'")).toEqual([]);
+    expect((await register()).status).toBe(403);
+  });
+
+  it("keeps a completed legacy profile ready on claim and closes a mismatched binding", async () => {
+    await sql("update users set grok_sub = 'legacy-test', profile_ready_at = now() where id = 'm-robby'");
+    const signInAs = (email: string) => {
+      auth.mockResolvedValue({ userId: "user_migrated", sessionId: "sess_migrated" });
+      currentUser.mockResolvedValue({
+        id: "user_migrated",
+        primaryEmailAddress: { emailAddress: email, verification: { status: "verified" } },
+      });
+    };
+    signInAs("robby@example.test");
+    await expect(setupRedirectIfNeeded(next)).resolves.toBeUndefined();
+    const bound = await updateProfile(profileRequest({ action: "bind", userId: "m-robby" }));
+    expect(await bound.json()).toMatchObject({ profile: { ready: true, id: "m-robby" } });
+    await expect(setupRedirectIfNeeded(next)).rejects.toThrow(next);
+    currentUser.mockClear();
+    expect((await requireReadyPage(next)).id).toBe("m-robby");
+    expect(currentUser).toHaveBeenCalledTimes(1);
+    signInAs(memberEmail);
+    await expect(setupRedirectIfNeeded(next)).rejects.toThrow("/closed");
+    await expect(requireReadyPage(next)).rejects.toThrow("/closed");
+    expect((await session(request())).status).toBe(403);
   });
 
   it("uses an invited email and the existing PIN to complete setup on the original profile", async () => {

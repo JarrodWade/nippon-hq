@@ -6,7 +6,7 @@ import { apiJson } from "./api";
 import { ModalSheet } from "./StationBadge";
 import { useTrip } from "./TripProvider";
 
-type TripChoice = { id: string; name: string };
+type TripChoice = { id: string; name: string; role: "owner" | "member" };
 
 export function UnmatchedMailSheet({
   open,
@@ -30,7 +30,7 @@ export function UnmatchedMailSheet({
   useEffect(() => {
     if (!open) return;
     void apiJson<{ trips: TripChoice[] }>("/api/trips")
-      .then((data) => setTrips(data.trips))
+      .then((data) => setTrips(data.trips.filter(trip => trip.role === "owner")))
       .catch(() => setTrips([]));
   }, [open]);
 
@@ -75,7 +75,7 @@ export function UnmatchedMailSheet({
     <ModalSheet
       open
       title="Which trip is this email for?"
-      subtitle="A forwarded booking is waiting. Pick the trip, then review it before anything is added."
+      subtitle="Sender unverified. Choose a trip you own to share the email and attachments with its members. Review the plans afterward."
       onClose={onClose}
     >
       <div className="space-y-3">
@@ -95,7 +95,7 @@ export function UnmatchedMailSheet({
                 : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
             }`}
           >
-            {trip.name}
+            Share with {trip.name}
             {trip.id === currentTripId ? " · this trip" : ""}
           </button>
         ))}

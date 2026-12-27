@@ -1,3 +1,4 @@
+import { publishSources, readApprovedSources } from "./import-sources";
 import { newId } from "./ids";
 import { audit } from "./document-audit";
 import { createHash } from "node:crypto";
@@ -44,10 +45,12 @@ const deferredDocSchema = z.object({
 });
 
 export const importSaveSchema = z.object({
-  documentIds: z.array(z.string().min(1).max(100)).min(1).max(IMPORT_FILE_MAX),
-  leaveDocumentIds: z.array(z.string().min(1).max(100)).max(IMPORT_FILE_MAX).optional(),
+  // One email envelope may accompany a full eight-file batch.
+  documentIds: z.array(z.string().min(1).max(100)).min(1).max(IMPORT_FILE_MAX + 1),
+  leaveDocumentIds: z.array(z.string().min(1).max(100)).max(IMPORT_FILE_MAX + 1).optional(),
   deferredDocuments: z.array(deferredDocSchema).max(IMPORT_FILE_MAX).optional(),
   waiting: z.boolean(),
+  shareOriginals: z.array(z.string().max(100)).max(IMPORT_FILE_MAX).optional(),
   leaveCategory: z.enum(DOCUMENT_CATEGORIES).nullish(),
   items: z.array(importItemSchema).max(40),
   approved: z.array(z.string().max(100)).max(25),
@@ -201,15 +204,26 @@ async function saveItems(
   return targetsByDoc;
 }
 
-export async function saveImport(input: ImportSave) {
-  const { items, approved, documentIds } = input;
+export async function saveImport(input: ImportSave, form?: FormData) {
+  const { approved } = input;
+  let { items, documentIds } = input;
+  const draft = documentIds.some(id => id.startsWith("preview:"));
+  const share = input.shareOriginals ?? [];
+  if ((draft && (documentIds.length > IMPORT_FILE_MAX || input.waiting || input.leaveDocumentIds?.length || input.deferredDocuments?.length ||
+      !documentIds.every(id => /^preview:[0-9a-f-]{36}:\d+$/.test(id)) ||
+      items.some(item => !item.sourceDocumentId || item.attachmentDocumentId) ||
+      (!items.length && !share.length))) ||
+      share.some(id => !draft || !documentIds.includes(id))) {
+    throw Object.assign(new Error("Review the selected originals again."), { status: 400 });
+  }
+  const sources = await readApprovedSources(form, share);
   if (items.some(item => (item.sourceDocumentId && !documentIds.includes(item.sourceDocumentId)) ||
     (item.attachmentDocumentId && !item.sourceDocumentId))) {
     throw Object.assign(new Error("Check the source documents and reopen the review."), { status: 400 });
   }
   const runId = newId();
   const reviewed = new Set<string>();
-  const leaveDocumentIds = input.leaveDocumentIds ?? [];
+  let leaveDocumentIds = input.leaveDocumentIds ?? [];
   const deferredDocuments = input.deferredDocuments ?? [];
   const tripId = currentTripId();
   const actor: Actor = { name: currentUser().name, via: "app" };
@@ -217,6 +231,7 @@ export async function saveImport(input: ImportSave) {
     .update(
       JSON.stringify({
         ...input,
+        ...(draft && { reviewer: currentUser().id }),
         documentIds: [...documentIds].sort(),
         leaveDocumentIds: [...leaveDocumentIds].sort(),
         approved: [...approved].sort(),
@@ -241,6 +256,10 @@ export async function saveImport(input: ImportSave) {
         [tripId, hash],
       );
       if (receipt) return { changeId: receipt.change_id === null ? null : Number(receipt.change_id) };
+
+      if (draft) {
+        ({ items, documentIds, leaveDocumentIds } = await publishSources(items, sources));
+      }
 
       // Verify every document we are acting on still exists and is waiting (when reviewing folder).
       const hasPerDocTracking =
@@ -343,13 +362,16 @@ export async function saveImport(input: ImportSave) {
         tripStartDate: currentTrip.startDate,
         tripEndDate: currentTrip.endDate,
       });
+      // Only legacy batches without source mapping use every document as a
+      // fallback. A null source on a draft means its original stayed private.
+      const legacySources = hasPerDocTracking || draft ? [] : [...appliedDocIds];
       for (const id of appliedDocIds) {
         reviewed.add(id);
         await audit(id, "review_confirmed", {
-          runId, items: items.filter((item) => !item.sourceDocumentId || item.sourceDocumentId === id || item.attachmentDocumentId === id),
+          runId, items: items.filter(item => legacySources.length || item.sourceDocumentId === id || item.attachmentDocumentId === id),
         });
       }
-      const targetsByDoc = await saveItems(items, assigned, actor, dates, runId, [...appliedDocIds]);
+      const targetsByDoc = await saveItems(items, assigned, actor, dates, runId, legacySources);
 
       // 4. Attach and transition ONLY the acted-upon documents.
       const fallbackCategory = categoryForImportItems(items) ?? input.leaveCategory;
@@ -398,6 +420,7 @@ export async function saveImport(input: ImportSave) {
         const warnings = [...(doc.extractionWarnings ?? [])];
         if (note && !warnings.includes(note)) warnings.push(note);
         await saveDocumentExtraction(id, {
+          reviewed: true,
           extractionStatus: "needs_attention",
           extractedItems: doc.extractedItems ?? [],
           extractionMeta: { warnings },

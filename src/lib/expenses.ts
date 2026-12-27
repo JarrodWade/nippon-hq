@@ -11,6 +11,7 @@ import { clearMemberNotesToken, getNotesConnection } from "./notes-tokens";
 import { formatPaymentNote, requestIdFor, sendToTracker, TrackerSendError } from "./tracker";
 
 type ExpenseRow = {
+  revision: string;
   id: string;
   status: Expense["status"];
   payload: ExpensePayload | string;
@@ -22,7 +23,7 @@ type ExpenseRow = {
   tracker_error_code: string | null;
 };
 
-const fields = `id, status, payload, error, confirmed_by, tracker_note, tracker_request_id,
+const fields = `id, extract(epoch from updated_at)::text as revision, status, payload, error, confirmed_by, tracker_note, tracker_request_id,
   tracker_retry_at, tracker_error_code`;
 
 const permanent = new Set(["invalid_json", "invalid_text", "invalid_request_id", "method_not_allowed",
@@ -34,7 +35,7 @@ function mapExpense(row: ExpenseRow): Expense {
   const interrupted = row.status === "sending" && (!retry || retry.getTime() <= Date.now());
   const status = interrupted ? "failed" : row.status;
   return {
-    id: row.id, status, payload,
+    id: row.id, revision: row.revision, status, payload,
     trackerNote: row.tracker_note ?? formatPaymentNote(payload, currentUser().name),
     error: interrupted ? "Delivery was interrupted. Retry to check for an existing draft." : row.error,
     canSendToTracker: row.confirmed_by === currentUser().id && (status === "logged" || status === "failed")
@@ -149,69 +150,93 @@ export async function createDraft(
   return (await getExpense(payload.id))!;
 }
 
-export async function patchExpense(
-  id: string,
-  patch: Partial<ExpensePayload>,
-  name: string | null = null,
-): Promise<Expense | null> {
-  const current = await getExpense(id);
-  if (!current || current.status !== "draft") return current;
-  const merged = expensePayloadSchema.parse({ ...current.payload, ...patch, id: current.id, schema: "nippon-hq.expense.v1" });
-  const totalChanged = patch.totalJpy !== undefined && patch.totalJpy !== current.payload.totalJpy;
-  const participantsChanged =
-    patch.participants !== undefined &&
-    JSON.stringify(patch.participants) !== JSON.stringify(current.payload.participants);
-  if (patch.splits) {
-    merged.splits = patch.splits;
-    merged.totalJpy = patch.splits.reduce((sum, s) => sum + s.jpy, 0);
-    merged.totalUsd = Math.round(patch.splits.reduce((sum, s) => sum + s.usd, 0) * 100) / 100;
-  } else if (totalChanged || participantsChanged) {
-    const names = merged.participants;
-    const jpyParts = splitEqual(merged.totalJpy, names.length);
-    const totalUsd = usdFromJpy(merged.totalJpy, merged.fx.rate);
-    const usdParts = splitUsd(jpyParts, totalUsd);
-    merged.totalUsd = totalUsd;
-    merged.splits = names.map((name, i) => ({ name, jpy: jpyParts[i] ?? 0, usd: usdParts[i] ?? 0 }));
-  } else {
-    merged.splits = current.payload.splits;
-    merged.totalJpy = current.payload.totalJpy;
-    merged.totalUsd = current.payload.totalUsd;
+type DraftPatch = Partial<Pick<ExpensePayload,
+  "description" | "merchant" | "date" | "paidBy" | "participants" | "lineItems" | "taxJpy" | "totalJpy" | "notes"
+>> & { splits?: { name: string; jpy: number; usd?: number }[] };
+
+function assertRevision(expense: Expense, expected?: string) {
+  if (expected !== undefined && expense.revision !== expected) {
+    throw Object.assign(new Error("This draft changed. Reopen it to review the latest split."), { status: 409 });
   }
-  await sql("update expenses set payload = $2::jsonb, updated_at = now() where id = $1 and trip_id = $3 and status = 'draft'", [
-    id,
-    JSON.stringify(merged),
-    currentTripId(),
-  ]);
-  if (JSON.stringify(merged) !== JSON.stringify(current.payload)) {
-    await logOnly({ name, via: "app" }, "expense", `Edited the draft for ${label(merged)}`);
-  }
-  return getExpense(id);
 }
 
-export async function discardExpense(id: string, name: string | null = null): Promise<Expense | null> {
-  const rows = await sql<ExpenseRow>(
-    `update expenses set status = 'discarded', updated_at = now()
-     where id = $1 and trip_id = $2 and status = 'draft'
-     returning ${fields}`,
-    [id, currentTripId()],
-  );
-  if (!rows[0]) return getExpense(id);
-  const expense = mapExpense(rows[0]);
-  await logOnly({ name, via: "app" }, "expense", `Discarded ${label(expense.payload)}`);
-  return expense;
+export async function patchExpense(
+  id: string,
+  patch: DraftPatch,
+  name: string | null = null,
+  expectedRevision?: string,
+): Promise<Expense | null> {
+  return transaction(async q => {
+    const [row] = await q<ExpenseRow>(
+      `select ${fields} from expenses where id = $1 and trip_id = $2 for update`, [id, currentTripId()],
+    );
+    if (!row) return null;
+    const current = mapExpense(row);
+    if (current.status !== "draft") return current;
+    assertRevision(current, expectedRevision);
+    const { splits, ...edits } = patch;
+    const merged = { ...current.payload, ...edits };
+    const names = merged.participants;
+    if (!names.length || names.some(n => !n.trim()) || new Set(names.map(n => n.trim())).size !== names.length ||
+        !Number.isSafeInteger(merged.totalJpy) || merged.totalJpy <= 0) {
+      throw Object.assign(new Error("Check the bill and select each participant once."), { status: 400 });
+    }
+    if (splits || merged.totalJpy !== current.payload.totalJpy ||
+        JSON.stringify(names) !== JSON.stringify(current.payload.participants)) {
+      const jpy = splits ? splits.map(s => s.jpy) : splitEqual(merged.totalJpy, names.length);
+      if (splits && (splits.length !== names.length ||
+          splits.some((s, i) => s.name !== names[i] || !Number.isSafeInteger(s.jpy) || s.jpy < 0) ||
+          jpy.reduce((sum, value) => sum + value, 0) !== merged.totalJpy)) {
+        throw Object.assign(new Error("Match each participant and make the shares add up to the full bill."), { status: 400 });
+      }
+      // Derive USD from the draft's original exchange rate, never client-supplied shares.
+      merged.totalUsd = usdFromJpy(merged.totalJpy, current.payload.fx.rate);
+      const usd = splitUsd(jpy, merged.totalUsd);
+      merged.splits = names.map((name, i) => ({ name, jpy: jpy[i], usd: usd[i] }));
+    }
+    // Embedded databases can complete consecutive edits in the same clock tick.
+    const [saved] = await q<ExpenseRow>(
+      `update expenses set payload = $2::jsonb,
+         updated_at = greatest(clock_timestamp(), updated_at + interval '1 microsecond')
+       where id = $1 and trip_id = $3 and status = 'draft' and payload is distinct from $2::jsonb
+       returning ${fields}`, [id, JSON.stringify(expensePayloadSchema.parse(merged)), currentTripId()],
+    );
+    if (!saved) return current;
+    await logOnly({ name, via: "app" }, "expense", `Edited the draft for ${label(merged)}`);
+    return mapExpense(saved);
+  });
+}
+
+export async function discardExpense(id: string, name: string | null, expectedRevision: string): Promise<Expense | null> {
+  return transaction(async q => {
+    const [row] = await q<ExpenseRow>(
+      `update expenses set status = 'discarded', updated_at = now()
+       where id = $1 and trip_id = $2 and status = 'draft' and extract(epoch from updated_at)::text = $3
+       returning ${fields}`,
+      [id, currentTripId(), expectedRevision],
+    );
+    if (!row) {
+      const current = await getExpense(id);
+      if (!current || current.status === "discarded") return current;
+      throw Object.assign(new Error("This expense changed. Reopen it before discarding."), { status: 409 });
+    }
+    const expense = mapExpense(row);
+    await logOnly({ name, via: "app" }, "expense", `Discarded ${label(expense.payload)}`);
+    return expense;
+  });
 }
 
 /** Claim locally before the HTTP call. An interrupted attempt can be retried
  * after the lease expires using the exact text and ID stored at first send. */
 export async function confirmExpense(
   id: string,
-  options: { send: boolean; expectedNote?: string; retry?: boolean },
+  options: { send: boolean; expectedNote?: string; expectedRevision?: string; retry?: boolean },
 ): Promise<Expense | null> {
   const member = currentUser();
   const tripId = currentTripId();
   const delivery = await transaction(async q => {
-    const [row] = await q<ExpenseRow>(
-      `select ${fields} from expenses where id = $1 and trip_id = $2 for update`, [id, tripId],
+    const [row] = await q<ExpenseRow & { edited: boolean }>(
+      `select ${fields}, created_at <> updated_at as edited from expenses where id = $1 and trip_id = $2 for update`, [id, tripId],
     );
     if (!row) return;
     const expense = mapExpense(row);
@@ -222,6 +247,12 @@ export async function confirmExpense(
       if (!expense.canSendToTracker || expense.retryAt) return;
     } else if (expense.status !== "draft") return;
 
+    // Legacy local-only confirmation sent an empty body. Once edited, the
+    // note alone cannot distinguish two drafts with different custom splits.
+    if (!options.retry && row.edited && !options.expectedRevision) {
+      throw Object.assign(new Error("This draft changed. Refresh it and review the split before confirming."), { status: 409 });
+    }
+    assertRevision(expense, options.expectedRevision);
     const note = expense.trackerNote;
     if (!note || (options.send && note.length > 4000)) {
       throw Object.assign(new Error("Check the date, full yen amount and description length."), { status: 400 });

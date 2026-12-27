@@ -1,8 +1,9 @@
+import { ambiguousActivityTitle, reviewChange, writeIntents } from "./chat-intent";
 import type { ChatAction, City, Idea } from "./contract";
 import { cityLabel, findCity, mentionedCity, noSuchCity } from "./city-match";
 import { isCalendarDate } from "./dates";
 import { parseExpenseNote } from "./note";
-import { createIdea, deleteIdea, getTrip, listCities, listIdeas, listStays, updateIdea } from "./plan";
+import { createIdea, getTrip, listCities, listIdeas, listStays, updateIdea } from "./plan";
 import { listFlights } from "./flights";
 import { listTrains } from "./trains";
 import { buildJourney } from "./journey";
@@ -80,13 +81,17 @@ export async function demoReply(input: {
     };
   }
 
+  if (/^(?:please\s+)?(?:add|schedule|move|unschedule|delete|remove)\s+/i.test(text) && writeIntents(text).length !== 1) {
+    return { text: "Please specify one change at a time.", expenseId: null, actions: [] };
+  }
+
   const schedule = text.match(/^(?:please\s+)?(?:schedule|move)\s+(.+?)\s+(?:to|on)\s+(\d{4}-\d{2}-\d{2})$/i);
   const unschedule = text.match(/^(?:please\s+)?unschedule\s+(.+)$/i);
   if (schedule || unschedule) {
     const title = (schedule ?? unschedule)![1].trim().toLowerCase();
     const matches = (await listIdeas(null)).filter(i => i.title.toLowerCase() === title);
     const date = schedule?.[2] ?? null;
-    if (matches.length !== 1 || (date && !isCalendarDate(date))) {
+    if (ambiguousActivityTitle(title) || matches.length !== 1 || (date && !isCalendarDate(date))) {
       return { text: "Check the activity title and date. I need one matching activity.", expenseId: null, actions: [] };
     }
     const updated = await updateIdea(matches[0].id, { scheduledDate: date }, { name: input.me, via: "assistant" });
@@ -95,6 +100,12 @@ export async function demoReply(input: {
       : { text: "Activity unavailable.", expenseId: null, actions: [] };
   }
   const addDate = text.match(/^(?:please\s+)?add\s+(.+?)\s+(?:to|on)\s+(\d{4}-\d{2}-\d{2})$/i);
+  const addDay = text.match(/^(?:please\s+)?add\s+(.+?)\s+to\s+day\s+(\d+)(?:\s+in\s+(.+))?$/i);
+  const addCity = text.match(/^(?:please\s+)?add\s+(.+?)\s+to\s+(.+)$/i);
+  const add = addDate ?? addDay ?? addCity;
+  if (add && ambiguousActivityTitle(add[1])) {
+    return { text: "Please name the activity you want to add.", expenseId: null, actions: [] };
+  }
   if (addDate) {
     const noteDate = addDate[2];
     if (!isCalendarDate(noteDate)) return { text: "Check the calendar date.", expenseId: null, actions: [] };
@@ -104,8 +115,6 @@ export async function demoReply(input: {
     );
     return { text: `Added ${created.value.title} to ${noteDate}.`, expenseId: null, actions: undoAction(created.changeId) };
   }
-  const addDay = text.match(/^(?:please\s+)?add\s+(.+?)\s+to\s+day\s+(\d+)(?:\s+in\s+(.+))?$/i);
-  const addCity = text.match(/^(?:please\s+)?add\s+(.+?)\s+to\s+(.+)$/i);
   if (addDay || addCity) {
     const title = (addDay?.[1] ?? addCity?.[1] ?? "").trim();
     const day = addDay ? Number(addDay[2]) : null;
@@ -144,19 +153,17 @@ export async function demoReply(input: {
   if (remove) {
     const needle = remove[1].trim().toLowerCase();
     const ideas = await listIdeas(null);
-    const idea = ideas.find((row) => row.title.toLowerCase().includes(needle));
-    if (!idea) return { text: `I couldn't find "${remove[1].trim()}" on the trip.`, expenseId: null, actions: [] };
-    const removed = await deleteIdea(idea.id, { name: input.me, via: "assistant" });
-    if (!removed) return { text: `I couldn't find "${remove[1].trim()}" on the trip.`, expenseId: null, actions: [] };
+    const matches = ideas.filter(row => row.title.toLowerCase() === needle);
+    if (matches.length !== 1) return { text: "Please specify one exact activity title.", expenseId: null, actions: [] };
     return {
-      text: `Removed ${removed.title}.`,
+      text: "Review this removal before changing the shared trip.",
       expenseId: null,
-      actions: undoAction(removed.changeId),
+      actions: [await reviewChange("remove_idea", { id: matches[0].id })],
     };
   }
 
   if (/^(?:please\s+)?remember(?:\s+that)?[:\s]+/i.test(text)) {
-    return { text: "Noted for the trip.", expenseId: null, actions: [] };
+    return { text: "This stays in your private chat. Open Shared notes to share with the trip.", expenseId: null, actions: [] };
   }
 
   if (/\bweather\b/.test(lower)) {

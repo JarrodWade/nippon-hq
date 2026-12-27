@@ -84,6 +84,17 @@ it("persists a flexible move as one change and rejects timed, duplicated or unre
   expect(await getIdea(peer.id)).toEqual(peer);
 });
 
+it("demo chat asks for names before adding ambiguous shared activities", async () => {
+  const context = { me: "Jarrod", members: ["Jarrod"], hasPhoto: false };
+  const before = await listIdeas(null);
+  for (const text of ["Add it on 2028-02-18", "Please add this to day 1", "Add that one to Tokyo"]) {
+    const result = await demoReply({ ...context, text });
+    expect(result.actions).toEqual([]);
+    expect(result.text).toContain("name the activity");
+  }
+  expect(await listIdeas(null)).toEqual(before);
+});
+
 it("demo chat can add and find a date-only activity without selecting a city", async () => {
   const context = { me: "Jarrod", members: ["Jarrod"], hasPhoto: false };
   const added = await demoReply({ ...context, text: "Add Jiufen walk on 2028-02-18" });
@@ -114,7 +125,10 @@ it("chat reads and changes Journey dates independently of city, with undo", asyn
     requestId, text,
     members: ["Jarrod"], me: "Jarrod", sessionHash: "journey-test", imageId: null, imageMime: null,
   });
-  const prompt = JSON.parse(requests[0]).input[0].content;
+  const [rules, context] = JSON.parse(requests[0]).input;
+  expect(rules.content).not.toContain("Taipei walk");
+  expect(context.role).toBe("user");
+  const prompt = context.content;
   expect(prompt).toContain("2028-02-17 11:30");
   expect(prompt.split("Backlog: ").at(-1)).not.toContain("Taipei walk");
   const inputs = JSON.parse(requests[1]).input;

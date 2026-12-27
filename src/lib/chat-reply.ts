@@ -1,5 +1,5 @@
 import { assistantTurn } from "./assistant";
-import { compactPrivateChat, rememberFactsFromText } from "./chat-memory";
+import { compactPrivateChat } from "./chat-memory";
 import { transaction } from "./db";
 import { currentTripId, currentUser } from "./trip-context";
 import { failChatTurn, insertMessage, listMessages } from "./store";
@@ -30,11 +30,9 @@ export async function finishAssistantReply(input: AssistantTurnInput) {
       if (!claimed.length) throw new Error("Chat turn expired");
       await insertMessage({ requestId: input.requestId, authorId: null, role: "assistant", ...reply });
     });
-    await rememberFactsFromText(input.text);
     await compactPrivateChat(await listMessages(), input.sessionHash);
   } catch {
     // Independent of inserting another message, including when that insert failed.
     await failChatTurn(input.requestId);
-    await rememberFactsFromText(input.text).catch(() => undefined);
   }
 }

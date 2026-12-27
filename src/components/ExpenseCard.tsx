@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Expense, ExpensePayload } from "@/lib/contract";
 import { useParams } from "next/navigation";
+import { splitEqual } from "@/lib/money";
 import { formatPaymentNote } from "@/lib/payment-note";
 import { TRACKER_CONFIRM_DISCLOSURE, trackerTripUrl } from "@/lib/tracker-copy";
 import { apiJson } from "./api";
@@ -128,7 +129,7 @@ export function ExpenseCard({
   onChange?: (updated: Expense) => void;
   showSentHint?: boolean;
 }) {
-  const { bootstrap, upsertExpenseLocal, showToast, refresh, refreshExpenses } = useTrip();
+  const { bootstrap, upsertExpenseLocal, showToast, refresh } = useTrip();
   const { tripId } = useParams<{ tripId: string }>();
   const trackerUrl = trackerTripUrl(tripId);
   const connected = bootstrap?.status.tracker === "live";
@@ -235,7 +236,8 @@ export function ExpenseCard({
       })),
     );
     setSplitDrafts(p.splits.map((s) => ({ name: s.name, jpy: String(s.jpy) })));
-    setCustomSplitsMode(false);
+    const equal = splitEqual(p.totalJpy, p.participants.length);
+    setCustomSplitsMode(p.splits.some((s, i) => s.jpy !== equal[i]));
     setActionError(null);
     setDetailsOpen(true);
     setEditing(true);
@@ -286,75 +288,23 @@ export function ExpenseCard({
         notes: notes.trim(),
       };
 
-      if (customSplitsMode) {
-        const usdPerJpy = expense.payload.fx.rate > 0 ? expense.payload.fx.rate : 1 / 150;
-        const jpyList = cleanParticipants.map((name) => {
-          const match = splitDrafts.find((s) => s.name === name);
-          return Math.max(0, Math.trunc(Number(match?.jpy) || 0));
-        });
-        const customTotalJpy = jpyList.reduce((sum, n) => sum + n, 0);
-        if (customTotalJpy !== parsedTotal) {
-          setActionError("Make the individual shares add up to the full bill.");
-          return;
-        }
-        const customTotalUsd = Math.round(customTotalJpy * usdPerJpy * 100) / 100;
-        const usdList = jpyList.map((jpy) =>
-          customTotalJpy > 0
-            ? Math.round((jpy / customTotalJpy) * customTotalUsd * 100) / 100
-            : 0,
-        );
-        if (usdList.length > 0) {
-          const drift =
-            Math.round((customTotalUsd - usdList.reduce((sum, n) => sum + n, 0)) * 100) / 100;
-          usdList[usdList.length - 1] =
-            Math.round((usdList[usdList.length - 1] + drift) * 100) / 100;
-        }
-        const customSplits = cleanParticipants.map((name, i) => ({
-          name,
-          jpy: jpyList[i] ?? 0,
-          usd: usdList[i] ?? 0,
-        }));
-
-        // Update participant list first if it changed, then save custom splits without totalJpy/participants
-        const participantsChanged =
-          cleanParticipants.length !== expense.payload.participants.length ||
-          cleanParticipants.some((n, i) => expense.payload.participants[i] !== n);
-        if (participantsChanged) {
-          await apiJson<{ expense: Expense }>(`/api/expenses/${encodeURIComponent(expense.id)}`, {
-            method: "PATCH",
-            body: JSON.stringify({
-              payload: { ...baseFields, participants: cleanParticipants, totalJpy: parsedTotal },
-            }),
-          });
-        }
-
-        const res = await apiJson<{ expense: Expense }>(
-          `/api/expenses/${encodeURIComponent(expense.id)}`,
-          {
-            method: "PATCH",
-            body: JSON.stringify({
-              payload: { ...baseFields, splits: customSplits },
-            }),
-          },
-        );
-        applyUpdated(res.expense);
-      } else {
-        const res = await apiJson<{ expense: Expense }>(
-          `/api/expenses/${encodeURIComponent(expense.id)}`,
-          {
-            method: "PATCH",
-            body: JSON.stringify({
-              payload: {
-                ...baseFields,
-                participants: cleanParticipants,
-                totalJpy: parsedTotal,
-              },
-            }),
-          },
-        );
-        applyUpdated(res.expense);
+      const equal = splitEqual(parsedTotal, cleanParticipants.length);
+      const splits = cleanParticipants.map((name, i) => ({
+        name, jpy: customSplitsMode ? Number(splitDrafts.find(s => s.name === name)?.jpy ?? 0) : equal[i],
+      }));
+      if (splits.some(s => !Number.isSafeInteger(s.jpy) || s.jpy < 0) ||
+          splits.reduce((sum, s) => sum + s.jpy, 0) !== parsedTotal) {
+        setActionError("Enter whole yen shares that add up to the full bill.");
+        return;
       }
-
+      const res = await apiJson<{ expense: Expense }>(`/api/expenses/${encodeURIComponent(expense.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          expectedRevision: expense.revision,
+          payload: { ...baseFields, participants: cleanParticipants, totalJpy: parsedTotal, splits },
+        }),
+      });
+      applyUpdated(res.expense);
       setEditing(false);
       showToast("Expense draft saved");
     } catch (err) {
@@ -376,7 +326,7 @@ export function ExpenseCard({
         `/api/expenses/${encodeURIComponent(expense.id)}/${sendOnly ? "tracker" : "confirm"}`,
         {
           method: "POST",
-          body: JSON.stringify(sendOnly ? { expectedNote } : { expectedNote, sendToTracker: connected }),
+          body: JSON.stringify(sendOnly ? { expectedNote } : { expectedNote, expectedRevision: expense.revision, sendToTracker: connected }),
         },
       );
       applyUpdated(res.expense);
@@ -391,7 +341,6 @@ export function ExpenseCard({
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Could not check the expense. Please try again.");
       void refresh();
-      void refreshExpenses();
     } finally {
       setConfirming(false);
       confirmGuardRef.current = false;
@@ -405,13 +354,14 @@ export function ExpenseCard({
     try {
       const res = await apiJson<{ expense: Expense }>(
         `/api/expenses/${encodeURIComponent(expense.id)}/discard`,
-        { method: "POST" },
+        { method: "POST", body: JSON.stringify({ expectedRevision: expense.revision }) },
       );
       applyUpdated(res.expense);
       setEditing(false);
       showToast("Expense discarded");
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Could not discard expense.");
+      void refresh();
     } finally {
       setDiscarding(false);
     }

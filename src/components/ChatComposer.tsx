@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { MESSAGE_TEXT_MAX, type ChatMessage } from "@/lib/contract";
 import { sendChatTurn, type ChatProgress } from "./chat-wait";
+import { tripIdFromPath } from "./api";
+import { nearbyRequest } from "@/lib/chat-location";
 import { requestRoundedLocation } from "./location";
 import { prepareReceiptPhoto } from "./photo";
 import { useTrip } from "./TripProvider";
@@ -12,6 +14,8 @@ type PhotoDraft = {
   file: File;
   previewUrl: string;
 };
+
+type FailedDraft = { id: string; text: string; file?: File; tripId: string | null };
 
 export function ChatComposer({
   placeholder = "Ask or update the trip",
@@ -30,13 +34,17 @@ export function ChatComposer({
   onSent?: (messages: ChatMessage[]) => void;
   onSendFailed?: () => void;
 }) {
-  const { requireMember, refresh } = useTrip();
+  const { bootstrap, requireMember, refresh } = useTrip();
   const [text, setText] = useState("");
   const [photo, setPhoto] = useState<PhotoDraft | null>(null);
   const [preparingPhoto, setPreparingPhoto] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const retry = useRef<{ id: string; text: string; photo: PhotoDraft | null } | null>(null);
+  const [failed, setFailed] = useState<FailedDraft | null>(null);
+  const [shareLocation, setShareLocation] = useState(false);
+  const composing = useRef(false);
+  const draftVersion = useRef(0);
+  const retry = useRef<FailedDraft | null>(null);
   const busy = sending || waiting;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -79,14 +87,14 @@ export function ChatComposer({
     });
   };
 
-  const handleSubmit = async (e?: FormEvent) => {
+  const handleSubmit = async (e?: FormEvent, resend?: FailedDraft) => {
     if (e) e.preventDefault();
-    if (busy || preparingPhoto) return;
+    if (busy || preparingPhoto || composing.current || (failed && !resend)) return;
     if (!requireMember()) return;
 
-    const trimmed = text.trim();
-    const draftPhoto = photo;
-    if (!trimmed && !draftPhoto) return;
+    const trimmed = resend?.text ?? text.trim();
+    const file = resend ? resend.file : photo?.file;
+    if (!trimmed && !file) return;
     if (trimmed.length > MESSAGE_TEXT_MAX) {
       setError(`Message is too long (${trimmed.length.toLocaleString("en-US")} / ${MESSAGE_TEXT_MAX.toLocaleString("en-US")} characters).`);
       return;
@@ -94,24 +102,33 @@ export function ChatComposer({
 
     setSending(true);
     setError(null);
-    setText("");
-    if (textareaRef.current) textareaRef.current.style.height = "auto";
-    const previous = retry.current;
-    const requestId = previous?.text === trimmed && previous.photo === draftPhoto ? previous.id : crypto.randomUUID();
-    retry.current = { id: requestId, text: trimmed, photo: draftPhoto };
-    onSendStart?.({ requestId, text: trimmed, imageUrl: draftPhoto?.previewUrl ?? null });
+    const version = draftVersion.current;
+    const previous = resend ?? retry.current;
+    const tripId = tripIdFromPath();
+    const requestId = previous?.text === trimmed && previous.file === file && previous.tripId === tripId
+      ? previous.id : crypto.randomUUID();
+    const draft = { id: requestId, text: trimmed, file, tripId };
+    if (!resend) {
+      setText("");
+      setShareLocation(false);
+      if (textareaRef.current) textareaRef.current.style.height = "auto";
+    }
+    onSendStart?.({ requestId, text: trimmed, imageUrl: resend ? null : photo?.previewUrl ?? null });
 
     try {
       const form = new FormData();
       if (trimmed) form.append("text", trimmed);
-      if (draftPhoto) form.append("image", draftPhoto.file, draftPhoto.file.name);
+      if (file) form.append("image", file, file.name);
       form.append("timeZone", Intl.DateTimeFormat().resolvedOptions().timeZone);
-      try {
-        const here = await requestRoundedLocation(1500, 120000);
-        form.append("latitude", String(here.latitude));
-        form.append("longitude", String(here.longitude));
-      } catch {
-        // Chat still goes out when location is off. The assistant is told none was shared.
+      if (!resend && shareLocation && nearbyRequest(trimmed)) {
+        try {
+          const here = await requestRoundedLocation(2500, 120000);
+          form.append("shareLocation", "1");
+          form.append("latitude", String(here.latitude));
+          form.append("longitude", String(here.longitude));
+        } catch {
+          // Send without coordinates when unavailable.
+        }
       }
 
       const waited = await sendChatTurn(
@@ -119,17 +136,27 @@ export function ChatComposer({
         requestId,
         (messages) => {
           retry.current = null;
-          clearPhoto();
+          setFailed(null);
+          if (!resend) clearPhoto();
           onAccepted?.(messages);
         },
         onProgress,
+        tripId,
       );
       if (waited.pending) setError("Message sent. Check chat for the reply before sending again.");
       onSent?.(waited.messages);
       void refresh();
     } catch (err) {
       onSendFailed?.();
-      setText(trimmed);
+      if (!resend && draftVersion.current === version && !composing.current) {
+        retry.current = draft;
+        setText(trimmed);
+        requestAnimationFrame(() => resizeTextarea(textareaRef.current));
+      } else {
+        // Preserve newer typing, including an in-progress IME composition.
+        setFailed(draft);
+        if (!resend) clearPhoto();
+      }
       setError(err instanceof Error ? err.message : "Failed to send message. Try again.");
     } finally {
       setSending(false);
@@ -140,6 +167,7 @@ export function ChatComposer({
   const overLimit = trimmedLen > MESSAGE_TEXT_MAX;
   const canSend =
     (trimmedLen > 0 || Boolean(photo)) &&
+    !failed &&
     !overLimit &&
     !busy &&
     !preparingPhoto;
@@ -172,6 +200,22 @@ export function ChatComposer({
             ×
           </button>
         </div>
+      ) : null}
+
+      {failed ? (
+        <div className="mb-1 flex items-center gap-2 text-xs text-[var(--ink)]">
+          <span className="min-w-0 flex-1 truncate">Unsent · {failed.text || failed.file?.name}</span>
+          <button type="button" disabled={busy} className="min-h-11 px-2 font-bold text-[var(--tokyo)]"
+            onClick={() => void handleSubmit(undefined, failed)}>Retry</button>
+          <button type="button" disabled={busy} className="min-h-11 px-2"
+            onClick={() => { setError(null); setFailed(null); }}>Discard</button>
+        </div>
+      ) : null}
+      {bootstrap?.status.llm === "live" && nearbyRequest(text) ? (
+        <label className="flex min-h-11 items-center gap-2 text-xs text-[var(--ink)]">
+          <input type="checkbox" checked={shareLocation} onChange={e => setShareLocation(e.target.checked)} />
+          Share approximate location with Grok for this message
+        </label>
       ) : null}
 
       {photo ? (
@@ -232,9 +276,13 @@ export function ChatComposer({
           rows={1}
           value={text}
           onChange={(e) => {
+            draftVersion.current++;
+            if (!nearbyRequest(e.target.value)) setShareLocation(false);
             setText(e.target.value);
             resizeTextarea(e.target);
           }}
+          onCompositionStart={() => { composing.current = true; draftVersion.current++; }}
+          onCompositionEnd={() => { composing.current = false; }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault();

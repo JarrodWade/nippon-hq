@@ -1,7 +1,8 @@
-import { transaction } from "@/lib/db";
+import { nearbyRequest } from "@/lib/chat-location";
+import { sql, transaction } from "@/lib/db";
 import { newId } from "@/lib/ids";
 import { after } from "next/server";
-import { clearPrivateSummary, listTripMemory } from "@/lib/chat-memory";
+import { listTripMemory } from "@/lib/chat-memory";
 import { finishAssistantReply } from "@/lib/chat-reply";
 import { coordinatesSchema, messageTextSchema } from "@/lib/contract";
 import { resolveTimeZone } from "@/lib/dates";
@@ -26,11 +27,17 @@ export const maxDuration = 300;
 
 async function chatPayload(afterId: string | null, requestId: string | null) {
   await failChatTurn();
+  const { tripId, user } = currentTrip();
+  const reset = Boolean(afterId && !(await sql(
+    "select 1 from chat_messages where id = $1 and trip_id = $2 and thread_user_id = $3",
+    [afterId, tripId, user.id],
+  )).length);
   const turn = requestId
     ? await turnMessages(requestId)
-    : { messages: await listMessages(afterId), ...await chatPendingState() };
+    : { messages: await listMessages(reset ? null : afterId), ...await chatPendingState() };
   return {
     ...turn,
+    reset,
     memory: await listTripMemory(),
     hasArchive: await hasArchiveMessages(),
   };
@@ -48,7 +55,13 @@ export async function GET(request: Request) {
         hasArchive: await hasArchiveMessages(),
       });
     }
-    return json(await chatPayload(url.searchParams.get("after"), url.searchParams.get("requestId")));
+    const requestId = url.searchParams.get("requestId");
+    if (requestId) {
+      // A turn poll needs neither the shared notes nor group archive state.
+      await failChatTurn();
+      return json(await turnMessages(requestId));
+    }
+    return json(await chatPayload(url.searchParams.get("after"), null));
   });
 }
 
@@ -79,7 +92,9 @@ export async function POST(request: Request) {
       typeof lat === "string" && typeof lon === "string" && lat !== "" && lon !== ""
         ? coordinatesSchema.safeParse({ latitude: Number(lat), longitude: Number(lon) })
         : null;
-    const here = hereParsed?.success ? hereParsed.data : null;
+    const here = form.get("shareLocation") === "1" && nearbyRequest(text) && hereParsed?.success
+      ? { latitude: Number(hereParsed.data.latitude.toFixed(2)), longitude: Number(hereParsed.data.longitude.toFixed(2)) }
+      : null;
 
     const member = session.member;
     const members = (await listMembers()).map((m) => m.name);
@@ -87,7 +102,7 @@ export async function POST(request: Request) {
       // Serialize concurrent retries before saving a photo or scheduling work.
       await q("select pg_advisory_xact_lock(24, hashtext($1))", [requestId]);
       if ((await turnMessages(requestId)).messages.length) return null;
-      const imageId = imageMime && bytes ? await saveImage(imageMime, bytes) : null;
+      const imageId = imageMime && bytes ? await saveImage(imageMime, bytes, null, "private-chat") : null;
       const user = await insertMessage({ requestId, authorId: member.id, role: "user", text, imageId });
       return { user, imageId };
     });
@@ -135,7 +150,6 @@ export async function DELETE(request: Request) {
   return withTrip(request, { mutate: true }, async (session) => {
     if (!session.member) return error("Pick a display name first", 400);
     const deleted = await clearPrivateChat();
-    await clearPrivateSummary();
     return json({
       messages: [],
       pending: false,

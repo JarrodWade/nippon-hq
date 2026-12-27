@@ -132,7 +132,7 @@ export async function listTripCardsForUser(userId: string): Promise<TripCardSumm
       waitingDocCount: docInfo?.waitingDocCount ?? 0,
       readingDocCount: docInfo?.readingDocCount ?? 0,
       readyDocCount: docInfo?.readyDocCount ?? 0,
-      cityNames: [...new Set(stops.map(c => c.name.trim()).filter(Boolean))],
+      cityNames: stops.map(c => c.name.trim()).filter(Boolean),
       ...span,
       backlogCount: items.filter(e => e.activity && !e.start).length,
     };
@@ -204,13 +204,19 @@ export async function addTripMember(tripId: string, userId: string, role: "owner
 }
 
 export async function removeTripMember(tripId: string, userId: string): Promise<void> {
-  const trip = await sql<{ owner_id: string }>(
-    "select owner_id from trips where id = $1 and deleted_at is null",
-    [tripId],
-  );
-  if (!trip[0]) throw Object.assign(new Error("Trip not found"), { status: 404 });
-  if (trip[0].owner_id === userId) throw badRequest("The owner stays on the trip");
-  await sql("delete from trip_members where trip_id = $1 and user_id = $2", [tripId, userId]);
+  await transaction(async (q) => {
+    const [trip] = await q<{ owner_id: string }>(
+      "select owner_id from trips where id = $1 and deleted_at is null for update", [tripId],
+    );
+    if (!trip) throw Object.assign(new Error("Trip not found"), { status: 404 });
+    if (trip.owner_id === userId) throw badRequest("The owner stays on the trip");
+    // Links are reusable and not addressed to a particular person. Revoke all
+    // outstanding links before removal, serializing with redemption on the trip.
+    const target = await getTripMembership(tripId, userId);
+    if (!target) return;
+    await q("update invites set revoked_at = now() where trip_id = $1 and revoked_at is null", [tripId]);
+    await q("delete from trip_members where trip_id = $1 and user_id = $2", [tripId, userId]);
+  });
 }
 
 export async function deleteTrip(tripId: string, ownerId: string): Promise<void> {

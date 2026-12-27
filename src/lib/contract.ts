@@ -130,6 +130,7 @@ export const tripFolderDocumentSchema = z.object({
   attachedId: z.string().nullable(),
   attachedLabel: z.string().nullable(),
   extractionStatus: extractionStatusSchema.optional(),
+  extractionStartedAt: z.string().nullable().optional(),
   extractedItems: z.array(importItemSchema).optional(),
   extractionWarnings: z.array(z.string()).optional(),
   extractionError: z.string().nullable().optional(),
@@ -242,10 +243,10 @@ export const changesResponseSchema = z.object({
 });
 export type ChangesResponse = z.infer<typeof changesResponseSchema>;
 export const undoBodySchema = z.object({ force: z.boolean().optional() });
-export const restoreBodySchema = z.object({ to: z.number().int().min(0) });
+export const restorePointSchema = z.object({ to: z.number().int().min(0) });
+export const restoreBodySchema = restorePointSchema.extend({ revision: z.number().int().min(0) });
 /** What restoring to just after change `to` would revert. */
-export const restorePreviewSchema = z.object({
-  to: z.number().int(),
+export const restorePreviewSchema = restoreBodySchema.extend({
   changeCount: z.number().int(),
   rowCount: z.number().int(),
   summaries: z.array(z.string()),
@@ -330,6 +331,7 @@ export type ExpensePayload = z.infer<typeof expensePayloadSchema>;
 export const expenseSchema = z.object({
   id: z.string(),
   status: expenseStatusSchema,
+  revision: z.string().optional(),
   payload: expensePayloadSchema,
   trackerNote: z.string().optional(),
   canSendToTracker: z.boolean().optional(),
@@ -514,6 +516,11 @@ const ideaFields = {
 export const ideaCreateSchema = z.object(ideaFields);
 export const ideaPatchSchema = z.object(ideaFields).partial().extend({
   slotOrder: z.array(z.string().min(1).max(256)).min(1).max(500).optional(),
+  expectedOrder: z.array(z.object({
+    id: z.string().min(1).max(256),
+    afterKey: z.string().min(1).max(256).nullable(),
+    sortOrder: z.number().int(),
+  })).min(1).max(1000).optional(),
 });
 export type IdeaCreate = z.infer<typeof ideaCreateSchema>;
 export type IdeaPatch = z.infer<typeof ideaPatchSchema>;

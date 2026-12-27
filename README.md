@@ -1,6 +1,6 @@
 # Nippon HQ
 
-A shared Japan itinerary for four invited travelers. Clerk authenticates each traveler, and a one-time claim links the account to the existing trip profile. A seeded profile may still require its migration PIN. New profiles cannot be created from the sign-in screen.
+A shared Japan itinerary for up to five invited travelers. Clerk authenticates each traveler, and a one-time claim links the account to the existing trip profile. A seeded profile may still require its migration PIN. New profiles cannot be created from the sign-in screen.
 
 ## Local development
 
@@ -15,11 +15,11 @@ Set these values in the relevant Vercel environment. Use separate test accounts 
 | Setting | Purpose |
 | --- | --- |
 | `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | Matching keys for the selected Clerk instance. Enable email and password sign-in, invite-only enrollment and email verification for new devices. Review session settings in Clerk. iOS can clear local site data. |
-| `ALLOWED_EMAILS` | One email per seeded profile. Use the named JSON format below. |
+| `ALLOWED_EMAILS` | One email per seeded profile and an optional fifth invite. Use the named JSON format below. |
 | `DATABASE_URL`, `DATABASE_URL_UNPOOLED` | Production Postgres connection and optional direct migration connection to the same database. |
 | `PREVIEW_DATABASE_URL` | Dedicated, isolated Postgres database for previews only. Use a separate database or Neon branch with synthetic data. Never point this at production. |
 | `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET` | Sending and receiving email. Register the email.received event at `https://nipponhq.app/api/inbound/resend`. |
-| `BOOKING_FORWARD_ADDRESS` | Optional forwarding address override. Otherwise the app checks receiving domains. |
+| `BOOKING_FORWARD_ADDRESS` | Optional for unambiguous receiving domains. Set the exact intended mailbox if discovery is ambiguous or unavailable. |
 | `XAI_API_KEY`, `GOOGLE_PLACES_API_KEY` | Optional assistant, enhanced booking extraction, and place lookup. |
 
 Use this shape for `ALLOWED_EMAILS`, replacing the example addresses privately.
@@ -30,11 +30,26 @@ Use this shape for `ALLOWED_EMAILS`, replacing the example addresses privately.
 
 The previous comma-separated format is accepted in Jarrod, Joel, Robby, Sam order for migration. Preserve that order when converting. Missing, invalid, duplicate or extra entries invalidate the configuration. Addresses ending in `@placeholder.com` cannot sign in or receive invitations. Switching the mapping does not transfer an already claimed profile.
 
+### Optional fifth traveler
+
+Keep the four named entries unchanged. Add exactly one optional property `"m-fifth":"five@example.test"` with the intended traveler's verified address to the private JSON configuration. A fifth comma-separated address is rejected. Omit this key to keep the four-person limit. Never reuse a claimed slot for someone else.
+
+Keep Clerk enrollment invite-only. After deploying the updated configuration, validate just this selection with `npm run clerk:invite -- m-fifth`. The authorized owner can add `--send` when ready to invite that person. The traveler signs in with the verified primary address and chooses their own unique name during setup. This creates one new profile with no trip memberships. An owner must separately share a current trip invitation. Removing the optional mapping blocks access while preserving the account and history.
+
 ## Inviting travelers
 
 Configure invite-only enrollment and session settings separately in the Clerk dashboard. The invitation command does not modify instance settings. Export `CLERK_SECRET_KEY`, `CLERK_INSTANCE_ID`, and `ALLOWED_EMAILS` in your shell. For development, also set `CLERK_INSTANCE=development` and `NIPPON_APP_ORIGIN` to the development app origin. Production uses `https://nipponhq.app`.
 
 Run `npm run clerk:invite -- m-joel` to validate a selection locally. With no profile IDs, the command selects all configured travelers. Add `--send` only when ready to send email. The command checks the instance ID and environment first. On partial failure, check pending invitations and existing accounts in Clerk, then retry only the failed profile IDs.
+
+## Shared information and recovery
+
+- Manual import review sends the selected material to the configured reader. It retains no originals in the trip until a reviewer explicitly checks them. A shared original remains in Documents after undo. Delete it there separately if needed. Use the WhatsApp file picker for exported TXT or ZIP files. It rejects unsupported headers. Pasted text relies on automatic detection, so remove private details before review.
+- Before rollout, check the forwarding address in Documents → Add documents. An explicit `BOOKING_FORWARD_ADDRESS` takes precedence. Discovery uses `bookings@` on the receiving domain nipponhq.app, then a single managed Resend domain, then a sole enabled custom domain. Set an explicit address for multiple custom domains or if the key cannot list all domains. A malformed override or unresolved domain disables forwarding and returns 503 to signed deliveries. Both the signed event and received envelope must include the intended recipient. Only the original trip owner can triage unmatched mail into trips they own.
+- Keep the receiving webhook enabled for immediate delivery. If forwarding is unavailable, verify the receiving domain, API key permissions, exact mailbox and webhook secret. After correcting the settings, reopen All Trips or Profile to check recent mail. Check provider delivery history for gaps and retry missed deliveries while available. Older messages may need forwarding again. A repeat delivery with the same provider email ID is deduplicated.
+- Chat notes are shared through Shared notes. Authors and trip owners can remove them. Existing shared notes are retained. Confirmation previews expire after 15 minutes or another plan edit. Clearing private chat removes its private photos. Migration 036 restricts historical unattributed photos with no shared references and marks private photos from older workers during rollout.
+- Entry QR device copies require an explicit choice, expire after 24 hours and are cleared on sign-out. Keep a separate secure backup for offline airport use. Opening the app may require connectivity.
+- Reload an already-open app after upgrading. Older clients lack the revision information required to reorder, restore or edit expense drafts safely.
 
 ## Deploying and checking a release
 

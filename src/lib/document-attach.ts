@@ -5,7 +5,7 @@ import { DOCUMENT_MAX } from "./documents";
 import { matchTripDocument, isItemMatch, type DocumentMatch } from "./document-match";
 import { extractPdfTextAsync } from "./pdf-text";
 import { listFlights, updateFlight } from "./flights";
-import { listCities, listIdeas, listStays, updateIdea, updateStay } from "./plan";
+import { getTrip, listCities, listIdeas, listStays, updateIdea, updateStay } from "./plan";
 import { getImage } from "./store";
 import { listTrains, updateTrain } from "./trains";
 import { currentTripId } from "./trip-context";
@@ -113,6 +113,8 @@ export async function attachTripDocumentIfClear(id: string, actor: Actor): Promi
   if (!doc) return null;
   const match = matchTripDocument(await documentText(doc), {
     cities: await listCities(),
+    trip: await getTrip(),
+    trains: await listTrains(),
     stays: await listStays(),
     flights: await listFlights(),
     ideas: await listIdeas(null),
@@ -129,7 +131,7 @@ export async function attachTripDocumentIfClear(id: string, actor: Actor): Promi
   const kept = isItemMatch(match);
   return updateTripDocument(id, {
     status: kept ? "kept" : doc.status,
-    category: match.kind === "stay" ? "stay" : match.kind === "flight" ? "flight" : match.kind === "idea" ? "activity" : doc.category,
+    category: match.kind === "stay" ? "stay" : match.kind === "flight" ? "flight" : match.kind === "train" ? "train" : match.kind === "idea" ? "activity" : doc.category,
     attachedKind: match.kind,
     attachedId: match.id,
     attachedLabel: match.label,

@@ -26,8 +26,16 @@ export function splitUsd(jpySplits: number[], totalUsd: number): number[] {
     const even = splitEqual(Math.round(totalUsd * 100), jpySplits.length);
     return even.map((cents) => cents / 100);
   }
-  const raw = jpySplits.map((jpy) => Math.round(((jpy / totalJpy) * totalUsd) * 100) / 100);
-  const drift = Math.round((totalUsd - raw.reduce((sum, n) => sum + n, 0)) * 100) / 100;
-  raw[raw.length - 1] = Math.round((raw[raw.length - 1] + drift) * 100) / 100;
-  return raw;
+  // Allocate rounded cumulative cents. A zero share stays zero even when
+  // rounding several other shares would otherwise overdraw the final one.
+  const cents = Math.round(totalUsd * 100);
+  let jpySoFar = 0;
+  let allocated = 0;
+  return jpySplits.map(jpy => {
+    jpySoFar += jpy;
+    const through = Math.round((jpySoFar / totalJpy) * cents);
+    const amount = through - allocated;
+    allocated = through;
+    return amount / 100;
+  });
 }

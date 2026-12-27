@@ -196,11 +196,30 @@ export function suggestTripForPendingMail(
   return { suggestedTripId: best.tripId, matchReason: best.reason };
 }
 
-export async function receiveResendEmail(emailId: string, webhookFrom = "", webhookSubject = ""): Promise<{ status: "pending" | "unmatched" | "duplicate" }> {
+function intendedMailbox(recipients: unknown, address: string) {
+  const values = Array.isArray(recipients) ? recipients : [recipients];
+  const addresses = values.map(value => typeof value === "string" ? extractEmailAddress(value) : "").filter(Boolean);
+  if (!addresses.length) throw Object.assign(new Error("Missing booking email recipient. Retry delivery."), { status: 503 });
+  return addresses.includes(address);
+}
+
+export async function receiveResendEmail(emailId: string, webhookFrom: string, webhookSubject: string, to: unknown) {
+  const address = await getForwardingAddress();
+  if (!address) throw Object.assign(new Error("Booking mailbox unavailable. Check Resend receiving and BOOKING_FORWARD_ADDRESS."), { status: 503 });
+  return receiveBooking(address, emailId, webhookFrom, webhookSubject, to);
+}
+
+async function receiveBooking(address: string, emailId: string, webhookFrom: string, webhookSubject: string,
+  to: unknown): Promise<{ status: "pending" | "unmatched" | "duplicate" | "ignored" }> {
+  // Verify the signed event (or listing) before reading any message. Verify
+  // again against the fetched envelope before downloading or storing files.
+  if (!intendedMailbox(to, address)) return { status: "ignored" };
   const existing = await sql<{ id: string }>("select id from inbound_mail where resend_email_id = $1", [emailId]);
   if (existing[0]) return { status: "duplicate" };
 
   const email = await fetchReceivedEmail(emailId);
+  if (email.id !== emailId) throw Object.assign(new Error("Could not verify received email"), { status: 502 });
+  if (!intendedMailbox(email.to, address)) return { status: "ignored" };
   const attachments = await fetchReceivedAttachments(emailId);
   const fromEmail = extractEmailAddress(email.from || email.headerFrom || webhookFrom);
   const headerFrom = extractEmailAddress(email.headerFrom || email.from || webhookFrom);
@@ -233,8 +252,8 @@ export async function pullReceivedMail(): Promise<{ pulled: number }> {
     const listed = await listReceivedEmails(address, after);
     for (const email of listed.emails) {
       try {
-        const result = await receiveResendEmail(email.id, email.from, email.subject);
-        if (result.status !== "duplicate") pulled += 1;
+        const result = await receiveBooking(address, email.id, email.from, email.subject, email.to);
+        if (result.status === "pending" || result.status === "unmatched") pulled += 1;
       } catch (error) {
         const status = typeof error === "object" && error && "status" in error ? Number((error as { status: number }).status) : 500;
         if (status === 429) return { pulled };
@@ -255,24 +274,21 @@ export async function pullReceivedMailQuietly(): Promise<void> {
 }
 
 export async function canSeeUnmatchedMail(tripId: string, userId: string): Promise<boolean> {
-  const membership = await getTripMembership(tripId, userId);
-  if (!membership) return false;
+  // One household inbox. Only the original trip owner may triage unknown
+  // senders, and only while viewing an active trip that they also own.
   const rows = await sql<{ ok: number }>(
-    `select 1 as ok
-     from trips t
-     join trip_members owner_on_home
-       on owner_on_home.trip_id = $2
-      and owner_on_home.user_id = t.owner_id
-     where t.id = $1
-     limit 1`,
-    [tripId, MAY_TRIP_ID],
+    `select 1 as ok from trips t
+     join trip_members m on m.trip_id = t.id and m.user_id = t.owner_id and m.role = 'owner'
+     where t.id = $1 and t.deleted_at is null and t.owner_id = $2
+       and exists (select 1 from trips home where home.id = $3 and home.owner_id = $2)`,
+    [tripId, userId, MAY_TRIP_ID],
   );
   return Boolean(rows[0]);
 }
 
-export async function listUnmatchedMail(): Promise<UnmatchedMail[]> {
+async function listUnmatchedMail(): Promise<UnmatchedMail[]> {
   const rows = await sql<InboundRow>(
-    `select id, resend_email_id, from_email, return_path, header_from, subject, body, trip_id, owner_user_id, status, created_at::text
+    `select id, from_email, subject, created_at::text
      from inbound_mail
      where status = 'unmatched'
      order by created_at, id`,
@@ -350,7 +366,7 @@ async function placeOnTrip(
 ): Promise<PlacedMailResult> {
   return transaction(async (q) => {
     const membership = await getTripMembership(tripId, member.id);
-    if (!membership) throw Object.assign(new Error("Trip not found"), { status: 404 });
+    if (!membership || (status === "unmatched" && membership.role !== "owner")) throw Object.assign(new Error("Trip not found"), { status: 404 });
     // Claim once. A competing placement or discard rechecks the predicate after this transaction finishes.
     const [mail] = await q<InboundRow>(
       `update inbound_mail set status = 'placed', trip_id = $2
@@ -394,8 +410,11 @@ export async function assignUnmatchedMailFor(
   member: Member,
   viewingTripId: string,
 ): Promise<PlacedMailResult> {
-  await requireUnmatchedMailAccess(viewingTripId, member.id);
-  return placeOnTrip(id, tripId, member, "unmatched");
+  return transaction(async () => {
+    await requireUnmatchedMailAccess(viewingTripId, member.id);
+    if (tripId !== viewingTripId) await requireUnmatchedMailAccess(tripId, member.id);
+    return placeOnTrip(id, tripId, member, "unmatched");
+  });
 }
 
 export async function approvePendingMail(id: string, tripId: string, member: Member): Promise<PlacedMailResult> {

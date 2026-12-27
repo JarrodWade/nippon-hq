@@ -19,7 +19,7 @@ export const TRIP_DOCUMENT_MAX = 100;
 export const WAITING_DOCUMENT_MAX = 20;
 const EMAIL_BODY_MAX = 200_000;
 const BODY_PREVIEW_MAX = 4000;
-export const EXTRACTION_STALE_SECONDS = 90;
+export const EXTRACTION_STALE_SECONDS = 300;
 
 export type ExtractionMeta = {
   charCount?: number;
@@ -159,6 +159,7 @@ export function folderDocumentFromRow(row: DocumentRow, includeBody = false): Tr
     attachedId: row.attached_id,
     attachedLabel: row.attached_label,
     extractionStatus: parseExtractionStatus(row.extraction_status),
+    extractionStartedAt: row.extraction_started_at ? new Date(row.extraction_started_at).toISOString() : null,
     extractedItems: parseExtractedItems(row.extracted_items),
     extractionWarnings: warnings,
     extractionError: row.extraction_error ?? null,
@@ -307,12 +308,12 @@ export async function updateTripDocument(
 /**
  * Atomic lease claim for per-document extraction.
  * Even a forced retry needs a waiting document. Explicit re-reads requeue it first.
- * Prevents duplicate concurrent extraction while allowing stale 'reading' rows (>90s) to recover.
+ * Prevents duplicate concurrent extraction while allowing stale 'reading' rows (after the worker time limit) to recover.
  */
 export async function claimDocumentForExtraction(
   id: string,
   options: { force?: boolean } = {},
-): Promise<TripFolderDocument | null> {
+): Promise<(TripFolderDocument & { attempt: number }) | null> {
   const tripId = currentTripId();
   const predicate = options.force
     ? `(extraction_status in ('idle', 'queued', 'failed', 'ready', 'needs_attention')
@@ -335,7 +336,7 @@ export async function claimDocumentForExtraction(
     [id, tripId],
   );
   if (!rows[0]) return null;
-  return folderDocumentFromRow(rows[0], true);
+  return { ...folderDocumentFromRow(rows[0], true), attempt: Number(rows[0].extraction_attempts) };
 }
 
 /**
@@ -343,7 +344,7 @@ export async function claimDocumentForExtraction(
  */
 export async function saveDocumentExtraction(
   id: string,
-  result: {
+  result: ({ attempt: number } | { reviewed: true }) & {
     runId?: string;
     primaryId?: string;
     extractionStatus: "ready" | "needs_attention" | "failed";
@@ -363,7 +364,8 @@ export async function saveDocumentExtraction(
            extraction_error = $6,
            extracted_at = now(),
            category = coalesce($7, category)
-       where id = $1 and trip_id = $2 and deleted_at is null
+       where id = $1 and trip_id = $2 and deleted_at is null and status = 'waiting'
+         and ($8::integer is null or (extraction_status = 'reading' and extraction_attempts = $8))
        returning ${DOCUMENT_RETURNING}`,
       [
         id,
@@ -373,6 +375,7 @@ export async function saveDocumentExtraction(
         result.extractionMeta ? JSON.stringify(result.extractionMeta) : null,
         result.extractionError ?? null,
         result.category ?? null,
+        "attempt" in result ? result.attempt : null,
       ],
     );
     if (!rows[0]) return null;
@@ -401,10 +404,12 @@ export async function requeueDocumentForExtraction(id: string): Promise<TripFold
            extraction_started_at = null,
            extracted_at = null
        where id = $1 and trip_id = $2 and deleted_at is null
+        and (extraction_status <> 'reading' or extraction_started_at is null
+          or extraction_started_at < now() - interval '${EXTRACTION_STALE_SECONDS} seconds')
        returning ${DOCUMENT_RETURNING}`,
       [id, currentTripId()],
     );
-    if (!rows[0]) return null;
+    if (!rows[0]) throw Object.assign(new Error("Already reading this document."), { status: 409 });
     await audit(id, "requeued");
     return getTripDocument(id);
   });

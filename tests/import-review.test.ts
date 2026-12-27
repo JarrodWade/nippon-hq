@@ -12,7 +12,7 @@ import { saveImport } from "../src/lib/import-save";
 import { listIdeas, listStays } from "../src/lib/plan";
 import { listTrains } from "../src/lib/trains";
 import { currentUser, runWithTrip } from "../src/lib/trip-context";
-import { addTripEmail, addTripFile, getTripDocument } from "../src/lib/trip-documents";
+import { addTripEmail, addTripFile, getTripDocument, listTripDocuments } from "../src/lib/trip-documents";
 import { createTrip } from "../src/lib/trips";
 import { openTestSession, TEST_TRIP } from "./helpers";
 
@@ -97,16 +97,21 @@ it("keeps one model request for mixed screenshots, rejects unknown indexes and s
   expect(items[1]).toMatchObject({ kind: "idea", startTime: "18:30", city: "Sapporo", toPlace: null });
   expect(items[1]).not.toHaveProperty("bookingEvidence");
   const request = { items: items.slice(0, 2), documentIds: docs.map(d => d.id), waiting: false, approved: [] };
-  const receipt = await saveImport(request);
-  expect(await saveImport(request)).toEqual(receipt);
+  expect(await getTripDocument(docs[1].id)).toBeNull();
+  const approval = { ...request, shareOriginals: request.documentIds };
+  const formFiles = new FormData();
+  for (const [i, file] of form.getAll("image").entries()) formFiles.set("source:" + docs[i].id, file);
+  const receipt = await saveImport(approval, formFiles);
+  expect(await saveImport(approval, formFiles)).toEqual(receipt);
+  const trainDoc = (await listTripDocuments()).find(doc => doc.name === "haruka.jpg")!;
   expect((await listTrains()).find(t => t.trainNumber === "24")?.documents.map(d => d.name)).toEqual(["haruka.jpg"]);
   expect((await listIdeas(null)).find(i => i.title.includes("KUNG-FU"))).toMatchObject({
     documents: [{ name: "show.jpg" }], scheduledDate: "2028-02-19", startTime: "18:30",
   });
-  expect(await getTripDocument(docs[1].id)).toMatchObject({ attachedKind: "train", category: "train" });
+  expect(await getTripDocument(trainDoc.id)).toMatchObject({ attachedKind: "train", category: "train" });
   await undoChange(receipt.changeId!, currentUser().name);
   expect((await listTrains()).some(t => t.trainNumber === "24")).toBe(false);
-  expect(await getTripDocument(docs[1].id)).toMatchObject({ status: "kept", name: "haruka.jpg" });
+  expect(await getTripDocument(trainDoc.id)).toMatchObject({ status: "kept", name: "haruka.jpg" });
 });
 
 it("retains distinct shared-reference legs, deduplicates exact repeats and refuses cross-trip sources", async () => {

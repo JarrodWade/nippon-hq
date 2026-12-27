@@ -15,18 +15,35 @@ export function extractEmailAddress(value: string): string {
   return normalizeEmailAddress(angled?.[1] ?? value) ?? "";
 }
 
-/** Shared forwarding address from configuration or Resend. Never invent one, and never ask a member to type it. */
-export async function getForwardingAddress(): Promise<string | null> {
-  const fromEnv = normalizeEmailAddress(process.env.BOOKING_FORWARD_ADDRESS ?? "");
-  if (fromEnv) return fromEnv;
-  if (!resendApiKey()) return null;
+let discovered: { address: string; expires: number } | null = null;
+let pending: Promise<string | null> | null = null;
+
+async function discoverMailbox(): Promise<string | null> {
   try {
-    const domains = await fetchReceivingDomains();
-    const owned = domains.find((domain) => domain === "nipponhq.app");
-    const managed = domains.find((domain) => domain.endsWith(".resend.app"));
-    const domain = owned ?? managed ?? domains[0];
+    const domains = [...new Set(await fetchReceivingDomains())];
+    const owned = domains.find(domain => domain === "nipponhq.app");
+    const managed = domains.filter(domain => domain.endsWith(".resend.app"));
+    // Preserve existing single-domain setups, never choose by provider list order.
+    const domain = owned ?? (managed.length === 1 ? managed[0] : domains.length === 1 ? domains[0] : null);
     return domain ? normalizeEmailAddress(`${SHARED_LOCAL_PART}@${domain}`) : null;
   } catch {
     return null;
   }
+}
+
+/** A malformed override must never silently switch to a different inbox. */
+export async function getForwardingAddress(): Promise<string | null> {
+  if (!resendApiKey()) return null;
+  const configured = process.env.BOOKING_FORWARD_ADDRESS;
+  if (configured !== undefined && configured !== "") {
+    const address = normalizeEmailAddress(configured);
+    return address && !/[,;<>]/.test(address) ? address : null;
+  }
+  if (process.env.VITEST === "true") return discoverMailbox();
+  if (discovered && discovered.expires > Date.now()) return discovered.address;
+  pending ??= discoverMailbox().then(address => {
+    if (address) discovered = { address, expires: Date.now() + 5 * 60_000 };
+    return address;
+  }).finally(() => { pending = null; });
+  return pending;
 }
