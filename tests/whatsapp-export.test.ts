@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { previewImport } from "../src/lib/import-plan";
-import { cleanWhatsAppExport } from "../src/lib/whatsapp-export";
+import { cleanWhatsAppExport, looksLikeWhatsAppExport } from "../src/lib/whatsapp-export";
 
 const androidExport = [
   "12/23/26, 1:04 AM - Messages and calls are end-to-end encrypted. No one outside of this chat, not even WhatsApp, can read or listen to them.",
@@ -20,6 +20,7 @@ describe("WhatsApp export cleaning", () => {
     expect(cleaned).toContain("Joel: NH 61 HND CTS");
     expect(cleaned).toContain("Sam: TeamLab Planets in Tokyo");
     expect(cleaned).not.toMatch(/end-to-end encrypted|created group|Media omitted/i);
+    expect(looksLikeWhatsAppExport("Departure\nTPE\n2026-03-06 14:40 PM\nArrival\nKIX\n2026-03-06 17:55 PM")).toBe(false);
   });
 });
 

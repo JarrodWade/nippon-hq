@@ -8,8 +8,10 @@ export const WHATSAPP_EXPORT_FILE_MAX = 2 * 1024 * 1024;
 
 const LTR = /[\u200e\u200f\u202a-\u202e\ufeff]/g;
 
-const HEADER =
-  /^(?:\[)?(\d{1,4}[./-]\d{1,2}[./-]\d{2,4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap]\.?\s*M\.?)?)(?:\])?(?:\s+-\s+|\s+)(.+)$/;
+const HEADER_IOS =
+  /^\[(\d{1,4}[./-]\d{1,2}[./-]\d{2,4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap]\.?\s*M\.?)?)\]\s+(.+)$/;
+const HEADER_ANDROID =
+  /^(\d{1,4}[./-]\d{1,2}[./-]\d{2,4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap]\.?\s*M\.?)?)\s+-\s+(.+)$/;
 
 const SYSTEM_BODY =
   /^(?:messages and calls are end-to-end encrypted|.* created (?:this )?group\b|.* added\b|.* removed\b|.* left$|.* joined using|.* changed (?:the subject|this group's|the group)|.* changed their phone number|your security code with\b|missed (?:voice|video) call|.* omitted$|.*\(file attached\)$|<attached:|<media omitted>|this message was deleted|you deleted this message|waiting for this message)/i;
@@ -24,21 +26,23 @@ function stripMarks(value: string): string {
   return value.replace(LTR, "").replace(/^\uFEFF/, "");
 }
 
-function headerCount(text: string): number {
-  let count = 0;
-  for (const line of text.split(/\r?\n/)) {
-    if (HEADER.test(stripMarks(line))) count += 1;
-    if (count >= 2) return count;
-  }
-  return count;
+function matchHeaderBody(line: string): string | null {
+  const clean = stripMarks(line);
+  const match = clean.match(HEADER_IOS) ?? clean.match(HEADER_ANDROID);
+  return match?.[3] ?? null;
 }
 
 export function looksLikeWhatsAppExport(text: string, filename = ""): boolean {
   const name = filename.trim().toLowerCase();
-  if (name === "_chat.txt" || name.includes("whatsapp chat") || name.endsWith(".zip")) {
-    return headerCount(text) >= 1 || HEADER.test(stripMarks(text.split(/\r?\n/)[0] ?? ""));
+  const namedExport = name === "_chat.txt" || name.includes("whatsapp chat") || name.endsWith(".zip");
+  for (const line of text.split(/\r?\n/)) {
+    const rest = matchHeaderBody(line);
+    if (!rest) continue;
+    if (namedExport) return true;
+    const { sender, body } = splitSender(rest);
+    if (sender || SYSTEM_BODY.test(body)) return true;
   }
-  return headerCount(text) >= 1;
+  return false;
 }
 
 function splitSender(rest: string): { sender: string | null; body: string } {
@@ -75,10 +79,10 @@ export function cleanWhatsAppExport(raw: string): string {
   };
 
   for (const line of lines) {
-    const match = stripMarks(line).match(HEADER);
-    if (match) {
+    const rest = matchHeaderBody(line);
+    if (rest !== null) {
       flush();
-      current = splitSender(match[3] ?? "");
+      current = splitSender(rest);
       continue;
     }
     if (current) {

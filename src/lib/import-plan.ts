@@ -1,6 +1,9 @@
 import { z } from "zod";
+import { airportCity } from "./airports";
 import { cityLabel, findCity, mentionedCity } from "./city-match";
 import { ideaCategorySchema, type City, type ImportItem, type Member } from "./contract";
+import { stripForwardedEmailHeaders } from "./email-text";
+import { parseFlightPlace } from "./flight-display";
 import { assignedNames, formatTravelers } from "./flight-people";
 import {
   normalizeImportDate,
@@ -15,9 +18,15 @@ import { LLM_LIMIT_MESSAGE, reserveLlmCall } from "./llm-budget";
 import { getTrip, listCities } from "./plan";
 import { listMembers, llmConfigured } from "./store";
 import {
+  findAirportCodes,
   hasExplicitRailSignal,
+  isPlausibleTrainConfirmation,
   looksLikeEventTicket,
+  looksLikeFlightConfirmation,
   looksLikeTrainTicket,
+  normalizeCar,
+  normalizeSeat,
+  normalizeTrainNameAndNumber,
   parseTrainTicket,
   trainDateFromWhen,
   trainTimeFromWhen,
@@ -111,17 +120,212 @@ function hotelTitleFromText(text: string): string | null {
   return title || null;
 }
 
+const KNOWN_AIRLINES: readonly [RegExp, string][] = [
+  [/tigerair\s*taiwan|台灣虎航|台湾虎航|虎航/i, "Tigerair Taiwan"],
+  [/eva\s*air|長榮航空|长荣航空/i, "EVA Air"],
+  [/china\s*airlines|中華航空|中华航空/i, "China Airlines"],
+  [/starlux|星宇航空/i, "STARLUX"],
+  [/peach(?:\s+aviation)?|樂桃航空|乐桃航空|ピーチ/i, "Peach"],
+  [/zipair/i, "ZIPAIR"],
+  [/jetstar|捷星/i, "Jetstar"],
+  [/scoot|酷航/i, "Scoot"],
+  [/all\s+nippon|\bana\b|全日空/i, "ANA"],
+  [/japan\s+airlines|\bjal\b|日本航空/i, "JAL"],
+  [/cathay\s+pacific|國泰航空|国泰航空/i, "Cathay Pacific"],
+  [/singapore\s+airlines|新加坡航空/i, "Singapore Airlines"],
+  [/korean\s+air|大韓航空|大韩航空/i, "Korean Air"],
+  [/asiana|韓亞航空|韩亚航空/i, "Asiana Airlines"],
+  [/united\s+airlines/i, "United"],
+  [/delta\s+air/i, "Delta"],
+  [/american\s+airlines/i, "American Airlines"],
+];
+
+const FLIGHT_CODE_AFTER_LABEL =
+  /(?:[Ff]light|FLIGHT|航班|班機|班机|フライト)\s*(?:[Nn]o\.?|[Nn]umber|#)?\s*[:：#]?\s*([A-Z]{2}|[A-Z]\d|\d[A-Z])\s*-?\s*(\d{1,4})\b/;
+const KNOWN_CARRIER_CODE =
+  /\b(IT|NH|JL|BR|CI|JX|MM|GK|ZG|TR|JQ|UA|DL|AA|AC|CX|SQ|KE|OZ|CA|MU|CZ|HX|UO|7C|LJ|TW|BX|BC|HD|7G|FW|NU)\s?-?(\d{1,4})\b/;
+const DEPART_SECTION =
+  /^(?:depart(?:ure)?(?:\s*\/\s*(?:出發|出发|出発))?|(?:出發|出发|出発)(?:\s*\/\s*depart(?:ure)?)?)(?:\s*[:：\-]\s*(.*))?$/i;
+const ARRIVE_SECTION =
+  /^(?:arriv(?:al|e)(?:\s*\/\s*(?:抵達|抵达|到着))?|(?:抵達|抵达|到着)(?:\s*\/\s*arriv(?:al|e)?)?)(?:\s*[:：\-]\s*(.*))?$/i;
+const LEG_BOUNDARY =
+  /^(?:departing|returning|outbound|inbound|manage\s+booking|detailed\s+information|important\s+information|price\s+summary|payment\s+details|flight\s*(?:number|no\.?))/i;
+
+function flightPlaceLabel(code: string): string {
+  const city = airportCity(code);
+  return city ? `${code} ${city}` : code;
+}
+
+function extractFlightNumberFromBlock(block: string): { prefix: string | null; number: string | null } {
+  const labeled = block.match(FLIGHT_CODE_AFTER_LABEL);
+  if (labeled?.[1] && labeled?.[2]) {
+    return { prefix: labeled[1].toUpperCase(), number: `${labeled[1].toUpperCase()}${labeled[2]}` };
+  }
+  const carrier = block.match(KNOWN_CARRIER_CODE);
+  if (carrier?.[1] && carrier?.[2]) {
+    return { prefix: carrier[1].toUpperCase(), number: `${carrier[1].toUpperCase()}${carrier[2]}` };
+  }
+  const bareAfterHeader = block.match(/(?:flight\s*(?:number|no\.?)|航班)\s*\n+\s*([A-Z]{2}|[A-Z]\d|\d[A-Z])\s*-?\s*(\d{1,4})\b/i);
+  if (bareAfterHeader?.[1] && bareAfterHeader?.[2]) {
+    const prefix = bareAfterHeader[1].toUpperCase();
+    return { prefix, number: `${prefix}${bareAfterHeader[2]}` };
+  }
+  return { prefix: null, number: null };
+}
+
+function passengerFromEmail(text: string): string | null {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  for (let i = 0; i < lines.length; i += 1) {
+    const clean = lines[i]!.replace(/^\*+|\*+$/g, "").trim();
+    const inline = clean.match(
+      /^(?:passenger(?:\s+name)?|travell?er|旅客|乘客)(?:\s*\/\s*(?:passenger(?:\s+name)?|旅客|乘客))?\s*[:：]\s*(.+)$/i,
+    );
+    if (inline?.[1]) return inline[1].replace(/^\*+|\*+$/g, "").trim();
+    if (/^(?:passenger(?:\s+name)?|旅客|乘客)$/i.test(clean) && lines[i + 1]) {
+      return lines[i + 1]!.replace(/^\*+|\*+$/g, "").trim();
+    }
+  }
+  return null;
+}
+
+function flightDateExcludingIssue(text: string, dates: ImportDateContext): string | null {
+  const labeled = text.match(
+    /^\s*(?:departure\s*date|flight\s*date|出發日期|出发日期|航班日期)(?:\s*\/\s*(?:departure\s*date|出發日期|出发日期))?\s*[:：\-]?\s*(.+)$/im,
+  );
+  if (labeled?.[1]) {
+    const parsed = normalizeImportDate(labeled[1], dates);
+    if (parsed) return parsed;
+  }
+  const filtered = text
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*\*?(?:issue\s*date|issued|booking\s*date|開票日期|開立日期)/i.test(line))
+    .join("\n");
+  return normalizeImportDate(filtered, dates);
+}
+
+function parseFlightsFallback(text: string, dates: ImportDateContext): ImportItem[] {
+  const cleaned = stripForwardedEmailHeaders(text);
+  if (!cleaned) return [];
+
+  const lines = cleaned.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const sharedAirline = KNOWN_AIRLINES.find(([re]) => re.test(cleaned))?.[1] ?? null;
+  const confirmMatch = cleaned.match(
+    /(?:booking\s*(?:ref(?:erence)?|code|no\.?|number)|confirmation\s*(?:code|no\.?|number|#)?|pnr|record\s*locator|訂位代號|訂位編號|預訂編號|预订编号|定位代號)\s*[:：#]?\s*([A-Z0-9]{5,10})\b/i,
+  );
+  const confirmation = confirmMatch?.[1]?.toUpperCase() ?? null;
+  const travelers = passengerFromEmail(cleaned);
+  const defaultDate = flightDateExcludingIssue(cleaned, dates);
+
+  const legs: ImportItem[] = [];
+  let lastEnd = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!DEPART_SECTION.test(lines[i]!)) continue;
+    let arrIdx = -1;
+    for (let j = i + 1; j < Math.min(lines.length, i + 10); j += 1) {
+      if (ARRIVE_SECTION.test(lines[j]!)) {
+        arrIdx = j;
+        break;
+      }
+      if (DEPART_SECTION.test(lines[j]!)) break;
+    }
+    if (arrIdx < 0) continue;
+
+    let arrEnd = arrIdx + 1;
+    while (arrEnd < Math.min(lines.length, arrIdx + 6)) {
+      if (DEPART_SECTION.test(lines[arrEnd]!) || LEG_BOUNDARY.test(lines[arrEnd]!)) break;
+      arrEnd += 1;
+    }
+
+    const depBlock = lines.slice(i, arrIdx).join("\n");
+    const arrBlock = lines.slice(arrIdx, arrEnd).join("\n");
+    const fromCode = findAirportCodes(depBlock)[0];
+    const toCode = findAirportCodes(arrBlock)[0];
+    if (!fromCode || !toCode || fromCode === toCode) continue;
+
+    const lookbackStart = Math.max(lastEnd, i - 6);
+    const headerBlock = lines.slice(lookbackStart, i).join("\n");
+    const flightInfo = extractFlightNumberFromBlock(headerBlock);
+    const airline = sharedAirline ?? flightInfo.prefix;
+    const flightNumber = flightInfo.number;
+    const departDate = normalizeImportDate(depBlock, dates) ?? defaultDate;
+    const departTime = trainTimeFromWhen(depBlock);
+    const arriveDate = normalizeImportDate(arrBlock, dates) ?? departDate;
+    const arriveTime = trainTimeFromWhen(arrBlock);
+
+    legs.push(
+      blankItem({
+        kind: "flight",
+        title: flightNumber
+          ? [airline && airline !== flightInfo.prefix ? airline : "", flightNumber].filter(Boolean).join(" ")
+          : `${fromCode} to ${toCode}`,
+        airline,
+        flightNumber,
+        fromPlace: flightPlaceLabel(fromCode),
+        toPlace: flightPlaceLabel(toCode),
+        departAt: departDate && departTime ? `${departDate}T${departTime}:00` : departDate,
+        arriveAt: arriveDate && arriveTime ? `${arriveDate}T${arriveTime}:00` : null,
+        confirmation,
+        travelers,
+      }),
+    );
+    lastEnd = arrEnd;
+    i = arrEnd - 1;
+  }
+  if (legs.length > 0) return legs;
+
+  const inline = cleaned.match(/\b([A-Z]{2})\s?(\d{1,4})\b(?![/-]).*?\b([A-Z]{3})\b.*?\b([A-Z]{3})\b/);
+  if (inline) {
+    return [
+      blankItem({
+        kind: "flight",
+        title: `${inline[1]!.toUpperCase()}${inline[2]}`,
+        airline: inline[1]!.toUpperCase(),
+        flightNumber: inline[2] ?? null,
+        fromPlace: inline[3]!.toUpperCase(),
+        toPlace: inline[4]!.toUpperCase(),
+      }),
+    ];
+  }
+  if (!looksLikeFlightConfirmation(cleaned)) return [];
+  const airports = findAirportCodes(cleaned);
+  if (airports.length < 2) return [];
+
+  const flightInfo = extractFlightNumberFromBlock(cleaned);
+  const airlineName = sharedAirline ?? flightInfo.prefix;
+  const flightNumber = flightInfo.number;
+  const fromCode = airports[0]!;
+  const toCode = airports[1]!;
+
+  return [
+    blankItem({
+      kind: "flight",
+      title: flightNumber
+        ? [airlineName && airlineName !== flightInfo.prefix ? airlineName : "", flightNumber].filter(Boolean).join(" ")
+        : `${fromCode} to ${toCode}`,
+      airline: airlineName,
+      flightNumber,
+      fromPlace: flightPlaceLabel(fromCode),
+      toPlace: flightPlaceLabel(toCode),
+      departAt: defaultDate,
+      arriveAt: null,
+      confirmation,
+      travelers,
+    }),
+  ];
+}
+
 function demoImport(text: string, cities: City[], dates: ImportDateContext): ImportItem[] {
   const items: ImportItem[] = [];
+  const train = parseTrainTicket(text, dates);
+  const flights = parseFlightsFallback(text, dates);
   const labeledStay = parseLabeledStayDates(text, dates);
-  const hotelWord = /(?:hotel|stay|inn)\b/i.test(text);
+  const hotelWord = train || flights.length > 0 ? /\b(?:hotel|inn|ryokan)\b/i.test(text) : /\b(?:hotel|stay|inn|ryokan)\b/i.test(text);
   const hotelTitle = hotelTitleFromText(text);
-  const flightMatch = text.match(/\b([A-Za-z]{2})\s?(\d{1,4})\b.*?\b([A-Za-z]{3})\b.*?\b([A-Za-z]{3})\b/);
   const hasHotelBooking = Boolean(hotelTitle && (hotelWord || labeledStay.checkIn || labeledStay.checkOut));
   const isEventTicket = looksLikeEventTicket(text) && !hasExplicitRailSignal(text);
   // Dedicated concert notices stay events. Mixed chats that also book a hotel or flight
   // must keep those items, even if a line mentions TeamLab or another venue.
-  if (isEventTicket && !hasHotelBooking && !flightMatch && !labeledStay.checkIn && !labeledStay.checkOut) {
+  if (isEventTicket && !hasHotelBooking && flights.length === 0 && !labeledStay.checkIn && !labeledStay.checkOut) {
     const jpDateMatch = text.match(/(20\d{2})年\s*(\d{1,2})月\s*(\d{1,2})日/);
     const jpDate = jpDateMatch
       ? `${jpDateMatch[1]}-${jpDateMatch[2]!.padStart(2, "0")}-${jpDateMatch[3]!.padStart(2, "0")}`
@@ -176,20 +380,8 @@ function demoImport(text: string, cities: City[], dates: ImportDateContext): Imp
       }),
     );
   }
-  const train = items.length === 0 ? parseTrainTicket(text, dates) : null;
-  if (train) items.push(train);
-  if (flightMatch) {
-    items.push(
-      blankItem({
-        kind: "flight",
-        title: `${flightMatch[1]!.toUpperCase()}${flightMatch[2]}`,
-        airline: flightMatch[1]!.toUpperCase(),
-        flightNumber: flightMatch[2] ?? null,
-        fromPlace: flightMatch[3]!.toUpperCase(),
-        toPlace: flightMatch[4]!.toUpperCase(),
-      }),
-    );
-  }
+  if (items.length === 0 && train) items.push(train);
+  items.push(...flights);
   if (items.length === 0 && text.trim()) {
     items.push(
       blankItem({
@@ -284,9 +476,13 @@ export async function previewImport(input: {
         "Hotel screenshots often put Check-in and Checkout on the left and the dates on the right, or put the date on the next line. Read both dates. Include checkInTime/checkOutTime (HH:MM) when stated.",
         "For concerts, shows, museum tickets, or Japanese ticket notices (e.g., Lawson Ticket / ローチケ / ローソンチケット, イープラス, チケットぴあ, 公演, 会場, 開場/開演, 座席), ALWAYS emit kind idea with category events — NEVER kind train, even when the notice includes seat numbers, times, or Japanese city names like Tokyo/Sapporo/Shinagawa in venue or company addresses. Put the event date in checkIn, startTime (HH:MM) if stated, venue in area, and reservation details in notes.",
         "Return checkIn and checkOut as YYYY-MM-DD. If a stay date has no year, use the trip dates.",
+        "Booking emails and screenshots may be in English, Japanese, or Traditional/Simplified Chinese (Mandarin), or bilingual (such as Tigerair Taiwan / 台灣虎航, EVA Air / 長榮航空, China Airlines / 中華航空, STARLUX / 星宇航空, Peach / 樂桃, ANA, or JAL). Read Mandarin and Japanese labels cleanly (for example 航班/班機 = flight, 出發/起飛 = depart, 抵達/降落 = arrive, 訂位代號/預訂編號 = confirmation, 航廈 = terminal, 機場 = airport, 旅客/乘客 = travelers, 桃園/台北 = TPE, 關西/大阪 = KIX).",
+        "An airline booking is always kind flight (never kind train), even when the email is in Mandarin/Chinese or mentions Japanese cities like Osaka, Kyoto, or Tokyo. Extract every booked flight leg in a round-trip or connecting confirmation as its own flight item, ignore Issue Date, and ignore boilerplate airport notices in footers (such as Macau/MFM check-in rules). For flights, include the 3-letter IATA airport code in fromPlace and toPlace (such as TPE Taipei and KIX Osaka), put the airline in airline, and put the flight number (such as IT212) in flightNumber.",
         "A booked train or Shinkansen is kind train, not a flight and not a travel idea. Smart EX, EX App, and JR East Eki-net confirmations are trains. Never invent a train that was not booked.",
-        "For a train, put the origin station in fromPlace and the destination station in toPlace. Keep station names such as Hakata, Shin-Osaka, Odawara, or Kyoto. Do not convert them to airport codes.",
-        "Train departAt and arriveAt use YYYY-MM-DDTHH:MM:00 in Japan time. Put the seat in seat, the car in car, and the train name and number such as Nozomi 23.",
+        "Ignore forwarded email headers (From, To, Date, Sent, Subject) and email sent or 'as of' timestamps.",
+        "For a train, put the origin station in fromPlace and the destination station in toPlace (never email addresses). Keep station names such as Hakata, Shin-Osaka, Odawara, Kyoto, or Tokyo. Do not convert them to airport codes.",
+        "Train departAt and arriveAt use YYYY-MM-DDTHH:MM:00 in Japan time from the train schedule (for example Kyoto(10:01)-->NOZOMI 6-->Tokyo(12:15) departs at 10:01 and arrives at 12:15). Put the train service name in trainName (Nozomi), the number in trainNumber (6), only the car number in car (Car.9 -> 9), and only the seat code in seat (Seat.1-D -> 1D).",
+        "For train confirmation, use the reservation or booking number (for example Reservation number:2003 -> 2003), not a membership ID and not words like Service or details. Put useful boarding notes like Green Car or Oversized baggage area in notes. Do not put generic guide or info links in url.",
         "Airport codes such as HND or NRT mean a flight. Station pairs such as Hakata to Shin-Osaka mean a train.",
         "Use null for unknown fields. Do not invent confirmation numbers or prices.",
         prepared.text ? `Text:\n${prepared.text}` : "No pasted text.",
@@ -400,7 +596,7 @@ function placeItem(
     const matched = assignedNames(asTrain.travelers ?? "", members);
     return matched.length > 0 ? { ...asTrain, travelers: formatTravelers(matched) } : asTrain;
   }
-  if (asTrain.kind === "train") return normalizeTrainItem(asTrain, dates);
+  if (asTrain.kind === "train") return normalizeTrainItem(asTrain, dates, sourceText);
 
   const when = { start: dated.checkIn, end: dated.checkOut };
   if (dated.city) {
@@ -412,6 +608,24 @@ function placeItem(
   const byName = mentionedCity(cities, `${dated.title} ${dated.notes} ${dated.area ?? ""} ${sourceText}`);
   const inferred = byName?.name ?? inferDestinationCityName(`${dated.title} ${dated.notes} ${dated.area ?? ""} ${sourceText}`);
   return inferred ? { ...dated, city: inferred } : dated;
+}
+
+const RAIL_OPERATOR_NAME =
+  /smart\s*ex|eki-?net|shinkansen|jr\s*(?:east|central|west|kyushu)?|新幹線|nozomi|hikari|kodama|mizuho|hayabusa|komachi/i;
+const FLIGHT_NUMBER_CODE = /^[A-Z0-9]{2}\s*-?\s*\d{1,4}$/i;
+const GENERIC_RAIL_GUIDE_URL = /smart-ex\.jp\/(?:en\/)?entraining\/(?:oversized-baggage|iccard)/i;
+
+function isRealFlightItem(item: ImportItem, sourceText: string): boolean {
+  if (parseFlightPlace(item.fromPlace).code || parseFlightPlace(item.toPlace).code) return true;
+  if (item.airline?.trim() && !RAIL_OPERATOR_NAME.test(item.airline)) return true;
+  if (item.flightNumber?.trim() && FLIGHT_NUMBER_CODE.test(item.flightNumber.trim())) return true;
+  if (
+    looksLikeFlightConfirmation(sourceText) &&
+    !RAIL_OPERATOR_NAME.test(`${item.title} ${item.airline ?? ""} ${item.trainName ?? ""}`)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function classifyTrain(item: ImportItem, sourceText: string, dates: ImportDateContext): ImportItem {
@@ -438,6 +652,7 @@ function classifyTrain(item: ImportItem, sourceText: string, dates: ImportDateCo
   }
   if (item.kind === "idea" && item.category === "events") return item;
   if (pureEventDoc) return item;
+  if (item.kind === "flight" && isRealFlightItem(item, sourceText)) return item;
   const parsed = parseTrainTicket(combinedText, dates);
   const stationPair = Boolean(item.fromPlace && item.toPlace && looksLikeTrainTicket(`${item.fromPlace} ${item.toPlace} ${sourceText}`));
   if (item.kind === "flight" && (parsed || stationPair) && !/\b[A-Z]{3}\b/.test(`${item.fromPlace ?? ""} ${item.toPlace ?? ""}`)) {
@@ -452,23 +667,60 @@ function classifyTrain(item: ImportItem, sourceText: string, dates: ImportDateCo
       car: item.car ?? parsed?.car ?? null,
     };
   }
-  if (item.kind === "idea" && parsed) return { ...parsed, notes: item.notes || parsed.notes };
+  if (item.kind === "idea" && parsed && !looksLikeFlightConfirmation(sourceText)) {
+    return { ...parsed, notes: item.notes || parsed.notes };
+  }
   return item;
 }
 
-function normalizeTrainItem(item: ImportItem, dates: ImportDateContext): ImportItem {
-  const date = trainDateFromWhen(item.departAt, dates) ?? trainDateFromWhen(item.checkIn, dates);
-  const parsedArrive = trainDateFromWhen(item.arriveAt, dates);
-  const departTime = trainTimeFromWhen(item.departAt);
-  const arriveTime = trainTimeFromWhen(item.arriveAt);
+function invalidStation(value: string | null | undefined): boolean {
+  const trimmed = value?.trim() ?? "";
+  return !trimmed || /@|https?:\/\//i.test(trimmed);
+}
+
+function normalizeTrainItem(item: ImportItem, dates: ImportDateContext, sourceText = ""): ImportItem {
+  const parsed = sourceText ? parseTrainTicket(sourceText, dates) : null;
+  const sameLeg =
+    !parsed ||
+    invalidStation(item.fromPlace) ||
+    invalidStation(item.toPlace) ||
+    (parsed.fromPlace?.toLowerCase() === item.fromPlace?.trim().toLowerCase() &&
+      parsed.toPlace?.toLowerCase() === item.toPlace?.trim().toLowerCase());
+  const fallback = sameLeg ? parsed : null;
+
+  const fromPlace = !invalidStation(item.fromPlace) ? item.fromPlace!.trim() : (fallback?.fromPlace ?? null);
+  const toPlace = !invalidStation(item.toPlace) ? item.toPlace!.trim() : (fallback?.toPlace ?? null);
+  const departSource = item.departAt ?? fallback?.departAt ?? null;
+  const arriveSource = item.arriveAt ?? fallback?.arriveAt ?? null;
+  const date = trainDateFromWhen(departSource, dates) ?? trainDateFromWhen(item.checkIn, dates);
+  const parsedArrive = trainDateFromWhen(arriveSource, dates);
+  const departTime = trainTimeFromWhen(departSource) ?? trainTimeFromWhen(fallback?.departAt);
+  const arriveTime = trainTimeFromWhen(arriveSource) ?? trainTimeFromWhen(fallback?.arriveAt);
   const resolvedArrive = parsedArrive ?? overnightArriveDate(date, departTime, arriveTime) ?? date;
+  const named = normalizeTrainNameAndNumber(item.trainName, item.trainNumber);
+  const trainName = named.trainName ?? fallback?.trainName ?? null;
+  const trainNumber = named.trainNumber ?? fallback?.trainNumber ?? null;
+  const car = normalizeCar(item.car) ?? fallback?.car ?? null;
+  const seat = normalizeSeat(item.seat) ?? fallback?.seat ?? null;
+  const confirmation = isPlausibleTrainConfirmation(item.confirmation)
+    ? item.confirmation!.trim()
+    : (fallback?.confirmation ?? null);
+  const url = item.url && !GENERIC_RAIL_GUIDE_URL.test(item.url) ? item.url : null;
+  const notes = item.notes.trim() || fallback?.notes || "";
   return {
     ...item,
     kind: "train",
-    fromPlace: item.fromPlace,
-    toPlace: item.toPlace,
+    fromPlace,
+    toPlace,
     departAt: date && departTime ? `${date}T${departTime}:00` : date,
     arriveAt: resolvedArrive && arriveTime ? `${resolvedArrive}T${arriveTime}:00` : resolvedArrive,
-    title: item.title || [item.trainName, item.trainNumber].filter(Boolean).join(" ") || `${item.fromPlace ?? ""} to ${item.toPlace ?? ""}`.trim(),
+    trainName,
+    trainNumber,
+    car,
+    seat,
+    confirmation,
+    url,
+    notes,
+    title: [trainName, trainNumber].filter(Boolean).join(" ") || item.title || `${fromPlace ?? ""} to ${toPlace ?? ""}`.trim(),
   };
 }
