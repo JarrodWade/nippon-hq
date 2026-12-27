@@ -7,7 +7,7 @@ import { cityHint, ideaLocation } from "./journey-places";
 import { cityMatchesStation, isClockTime, overnightArriveDate } from "./train-display";
 
 type Hotel = Extract<JourneyItem, { kind: "hotel" }>;
-type Stop = { date: string; item: JourneyItem; time: string; arrival: boolean };
+type Stop = { instant: number; date: string; item: JourneyItem; time: string; arrival: boolean };
 type Summary = { today: string; next: Stop | null; tonight: Hotel | null };
 
 export function tonightAt(day: JourneyDay) {
@@ -50,7 +50,7 @@ export function journeyToday(days: JourneyDay[], cities: City[], now: Date, loca
         if (instant === null || instant <= nowMs) return false;
         if (instant < earliest) {
           earliest = instant;
-          next = { date, item, time, arrival };
+          next = { instant, date, item, time, arrival };
         }
         return true; // A pending departure always takes precedence over its own arrival.
       }
@@ -85,3 +85,32 @@ export function journeyToday(days: JourneyDay[], cities: City[], now: Date, loca
   }
   return { today, next, tonight: tonightAt(current) };
 }
+
+export function planName(item: JourneyItem, arrival: boolean) {
+  if (item.kind === "idea") return item.label;
+  if (item.kind === "hotel") return (item.phase === "out" ? "Checkout · " : item.phase === "in" ? "Check-in · " : "") + item.label;
+  const place = item.kind === "flight"
+    ? arrival ? item.flight.toPlace : item.flight.fromPlace
+    : arrival ? item.train.destination : item.train.origin;
+  return (arrival ? "Arrive " : "Depart ") + place + " · " + item.label;
+}
+
+// Keep document links, notes, reservation details and unrelated stops off the list page.
+export function tripPreview(summary: Summary | null) {
+  if (!summary) return null;
+  const { today, next, tonight } = summary;
+  const sameStay = next?.item.kind === "hotel" && next.item.phase === "in" &&
+    next.item.stay.id === tonight?.stay.id;
+  return {
+    today,
+    next: next && {
+      name: planName(next.item, next.arrival),
+      date: next.date,
+      time: next.time,
+      instant: next.instant,
+    },
+    tonight: sameStay ? null : tonight?.label ?? null,
+  };
+}
+
+export type TripPreview = NonNullable<ReturnType<typeof tripPreview>>;

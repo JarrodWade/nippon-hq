@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { City } from "@/lib/contract";
 import { formatDayClock } from "@/lib/day-items";
 import { knownEndpoint, type JourneyDay, type JourneyItem } from "@/lib/journey";
 import { directions } from "@/lib/journey-places";
-import { journeyToday } from "@/lib/journey-today";
+import { useJourneyClock } from "./useJourneyClock";
+import { journeyToday, planName } from "@/lib/journey-today";
 import { formatShortDate } from "./city-theme";
 import { DocumentViewer, tripDocToViewable, type ViewableDocument } from "./DocumentViewer";
 import { BedIcon, FolderIcon, TicketIcon } from "./TripIcons";
@@ -15,40 +16,10 @@ export type JourneyJump = { date: string; itemKey?: string };
 type Summary = NonNullable<ReturnType<typeof journeyToday>>;
 
 export function useJourneyToday(days: JourneyDay[], cities: City[]) {
-  const [now, setNow] = useState<Date | null>(null);
-  useEffect(() => {
-    let timer: number;
-    function tick() {
-      window.clearTimeout(timer);
-      const current = new Date();
-      setNow(current);
-      // Booking clocks have minute precision. Refresh at each minute and on return.
-      timer = window.setTimeout(tick, 60_000 - current.getTime() % 60_000);
-    }
-    tick();
-    document.addEventListener("visibilitychange", tick);
-    window.addEventListener("pageshow", tick);
-    window.addEventListener("focus", tick);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", tick);
-      window.removeEventListener("pageshow", tick);
-      window.removeEventListener("focus", tick);
-    };
-  }, []);
-
+  const { now, zone } = useJourneyClock();
   return useMemo(() => now
-    ? journeyToday(days, cities, now, Intl.DateTimeFormat().resolvedOptions().timeZone)
-    : undefined, [now, days, cities]);
-}
-
-function planName(item: JourneyItem, arrival: boolean) {
-  if (item.kind === "idea") return item.label;
-  if (item.kind === "hotel") return (item.phase === "out" ? "Checkout · " : item.phase === "in" ? "Check-in · " : "") + item.label;
-  const place = item.kind === "flight"
-    ? arrival ? item.flight.toPlace : item.flight.fromPlace
-    : arrival ? item.train.destination : item.train.origin;
-  return (arrival ? "Arrive " : "Depart ") + place + " · " + item.label;
+    ? journeyToday(days, cities, now, zone)
+    : undefined, [now, zone, days, cities]);
 }
 
 function Shortcuts({ item, arrival = false, open }: {
