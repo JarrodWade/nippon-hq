@@ -2,6 +2,8 @@ import { newId } from "./ids";
 import { observeExtraction, classification } from "./document-audit";
 import { after } from "next/server";
 import { z } from "zod";
+import { parseFlightSections } from "./flight-sections";
+import { stripForwardedEmailHeaders } from "./email-text";
 import { lookupAirport } from "./airports";
 import { cityLabel, findCity, mentionedCity } from "./city-match";
 import {
@@ -23,7 +25,7 @@ import { categoryForImportItems } from "./document-category";
 import { BOOKING_TEXT_MAX, modelBookingText, prepareBookingDocumentText, type PreparedBookingText } from "./document-text";
 import { parseFlightPlace } from "./flight-display";
 import { assignedNames, formatTravelers } from "./flight-people";
-import { eventFromEvidence, resolveImportEvidence, stayDatesFromEvidence } from "./import-evidence";
+import { blankImportItem, eventFromEvidence, resolveImportEvidence, stayDatesFromEvidence } from "./import-evidence";
 import { LLM_LIMIT_MESSAGE, reserveLlmCall } from "./llm-budget";
 import { extractPdfTextAsync } from "./pdf-text";
 import { getTrip, listCities } from "./plan";
@@ -69,7 +71,7 @@ const NON_AIRPORT_CODES = new Set([
 ]);
 
 const AIRLINE_PREFIX =
-  /\b(UA|NH|JL|AA|DL|AC|AS|WN|B6|HA|SQ|CX|KE|OZ|BR|CI|QF|BA|LH|AF|KL|MM|GK|BC|7G|ANA|JAL)\s*-?\s*(\d{1,4})\b/g;
+  /\b(UA|NH|JL|AA|DL|AC|IT|AS|WN|B6|HA|SQ|CX|KE|OZ|BR|CI|QF|BA|LH|AF|KL|MM|GK|BC|7G|ANA|JAL)\s*-?\s*(\d{1,4})\b/g;
 
 const STRONG_HOTEL_BOOKING_RE =
   /you(?:'|’)re\s+booked\s+at|upcoming\s+stay|hotel\s+reservation|宿泊予約|チェックイン[\s\S]{0,120}チェックアウト/i;
@@ -263,33 +265,7 @@ function normalizeClockTime(value: string | null | undefined): string | null {
   return `${String(hour).padStart(2, "0")}:${h12[2]}`;
 }
 
-export function blankImportItem(partial: Partial<ImportItem> & Pick<ImportItem, "kind" | "title">): ImportItem {
-  return {
-    city: null,
-    notes: "",
-    url: null,
-    checkIn: null,
-    checkOut: null,
-    checkInTime: null,
-    checkOutTime: null,
-    startTime: null,
-    category: null,
-    area: null,
-    airline: null,
-    flightNumber: null,
-    fromPlace: null,
-    toPlace: null,
-    departAt: null,
-    arriveAt: null,
-    confirmation: null,
-    travelers: null,
-    seat: null,
-    trainName: null,
-    trainNumber: null,
-    car: null,
-    ...partial,
-  };
-}
+export { blankImportItem } from "./import-evidence";
 
 function extractFlightAirportCode(place: string | null | undefined): string {
   const raw = (place ?? "").trim();
@@ -571,7 +547,8 @@ const GENERIC_STAY_TITLE = /^(details|reservation|upcoming stay details|your res
 const SKIP_STAY_LINE =
   /^(upcoming stay details|your reservation|manage|dining options|view all|confirmation\s*#?.*|check[\s-]*in\b.*|check[\s-]*out\b.*|\d+\s+nights?\b.*|world of hyatt.*|\d+\s+king bed|subject:.*|from:.*|to:.*|date:.*)$/i;
 
-function hotelTitleFromText(text: string, fallbackName = ""): string | null {
+export function hotelTitleFromText(raw: string, fallbackName = ""): string | null {
+  const text = stripForwardedEmailHeaders(raw);
   const labeled = text.match(/(?:hotel|stay|inn|property)\s*[:\-]\s*([^\n]+)/i);
   if (labeled?.[1]) {
     const title = labeled[1]
@@ -587,6 +564,10 @@ function hotelTitleFromText(text: string, fallbackName = ""): string | null {
     const title = bookedAt[1].trim().slice(0, 160);
     if (title && !GENERIC_STAY_TITLE.test(title)) return title;
   }
+  const propertyLine = text.split(/\r?\n/).map(line => line.trim()).find(line =>
+    /\b(?:hotel|inn|ryokan|resort)\b|ホテル|旅館/i.test(line) && line.length <= 100 &&
+    !/^(?:subject|address|access|booking|your |reservation|hotel (?:confirmation|details))|[:：@]|check[ -]?(?:in|out)/i.test(line));
+  if (propertyLine) return propertyLine;
   if (fallbackName && /(?:hotel|andaz|hyatt|hilton|marriott|inn|ryokan|resort|monterey|grand)/i.test(fallbackName)) {
     const clean = fallbackName
       .replace(/^(?:booking\s+confirmation|your\s+reservation|confirmation)\s*[:\-–—]\s*/i, "")
@@ -621,9 +602,9 @@ export function demoExtractDocument(
   const items: ImportItem[] = [];
   const signals = scanDocumentSignals(`${fallbackName}\n${text}`);
 
-  if (signals.airportPairs.length > 0) {
-    items.push(...parseAirlineEticket(text, dates, members));
-  }
+  const { legs } = parseFlightSections(text, dates);
+  if (legs.length) items.push(...legs);
+  else if (signals.airportPairs.length > 0) items.push(...parseAirlineEticket(text, dates, members));
 
   if (signals.hasEventSignal && items.length === 0) {
     const event = eventFromEvidence(`${fallbackName}\n${text}`, dates);
@@ -650,8 +631,7 @@ export function demoExtractDocument(
           kind: "hotel",
           title,
           city: cityName,
-          checkIn,
-          checkOut,
+          ...labeledStay,
           confirmation: confirm,
           notes: confirm ? `Confirmation ${confirm}` : "",
         }),
@@ -1193,13 +1173,13 @@ export async function extractTripDocuments(
     let targets: TripFolderDocument[];
     if (documentIds && documentIds.length > 0 && options.force) {
       const loaded = await Promise.all(documentIds.map((id) => getTripDocument(id)));
-      targets = loaded.filter((doc): doc is TripFolderDocument => Boolean(doc));
+      targets = loaded.filter((doc): doc is TripFolderDocument => doc?.status === "waiting");
       // Also include any siblings sharing sourceInboundId so inbound email + attachments stay grouped.
       const inboundIds = new Set(targets.map((d) => d.sourceInboundId).filter((v): v is string => Boolean(v)));
       if (inboundIds.size > 0) {
         const allDocs = await listTripDocuments();
         for (const doc of allDocs) {
-          if (doc.sourceInboundId && inboundIds.has(doc.sourceInboundId) && !targets.some((t) => t.id === doc.id)) {
+          if (doc.status === "waiting" && doc.sourceInboundId && inboundIds.has(doc.sourceInboundId) && !targets.some((t) => t.id === doc.id)) {
             const full = await getTripDocument(doc.id);
             if (full) targets.push(full);
           }

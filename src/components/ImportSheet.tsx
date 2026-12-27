@@ -4,7 +4,7 @@ import { RenderObservation } from "./RenderObservation";
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import { CITY_DAYS_MAX, type City, type ImportItem, type TripFolderDocument } from "@/lib/contract";
 import { cityLabel } from "@/lib/city-match";
-import { reviewConnections, reviewWarnings, type ReviewEntry } from "@/lib/import-review";
+import { reviewAttachment, reviewConnections, reviewWarnings, type ReviewEntry } from "@/lib/import-review";
 import { ImportConnections, ImportEditFields } from "./ImportReview";
 import { DocumentViewer, folderDocToViewable } from "./DocumentViewer";
 import { daysBetween } from "@/lib/dates";
@@ -226,9 +226,11 @@ export function ImportSheet({
 
   const activeItems = activeEntries.map(entry => entry.item);
   const warnings = bootstrap ? reviewWarnings(bootstrap, activeEntries) : new Map<string, string[]>();
-  const pickedArray = activeEntries.map(({ key, docId }) => {
+  const attachmentOptions = activeEntries.map(({ docId, item }) =>
+    reviewAttachment(docs.find(d => d.id === docId), item.attachmentDocumentId, waitingDocuments));
+  const pickedArray = activeEntries.map(({ key, docId }, index) => {
     const doc = docs.find(d => d.id === docId);
-    if (!doc || doc.extractionStatus === "reading") return false;
+    if (!doc || doc.extractionStatus === "reading" || attachmentOptions[index]!.unavailable) return false;
     return pickedByKey[key] ?? (!doc.isDuplicate && !warnings.has(key) && doc.extractionStatus !== "needs_attention");
   });
   const { stops } = importStops(activeItems, pickedArray, cities, {});
@@ -477,9 +479,7 @@ export function ImportSheet({
     const isChecked = pickedArray[flatIdx];
     const issues = warnings.get(key) ?? [];
     const source = docs.find(doc => doc.id === entry.docId);
-    const attachments = source?.kind === "email" && source.sourceInboundId
-      ? waitingDocuments.filter(doc => doc.kind === "file" && doc.sourceInboundId === source.sourceInboundId && doc.extractionStatus === "ready")
-      : [];
+    const { choices: attachments, unavailable } = attachmentOptions[flatIdx]!;
     const change = (value: ImportItem) => {
       setEdits(current => ({ ...current, [key]: value }));
       if (!isChecked) setPickedByKey(current => ({ ...current, [key]: false }));
@@ -492,7 +492,7 @@ export function ImportSheet({
           <input
             type="checkbox"
             checked={isChecked}
-            disabled={busy || !source || !!retryingDocId}
+            disabled={busy || !source || unavailable || !!retryingDocId}
             onChange={(e) => {
               setApproved({});
               setPickedByKey((current) => ({ ...current, [key]: e.target.checked }));
@@ -546,10 +546,14 @@ export function ImportSheet({
             <span className="truncate">View original · {source.name}</span>
           </button>}
         </>}
-        {attachments.length > 0 && <label className="mt-2 block text-xs font-semibold">Attach original
+        {unavailable && <p className="mt-2 text-xs text-[var(--amber-ink)]">
+          This attachment is unavailable. Choose a source, then select the item again.
+        </p>}
+        {(attachments.length > 0 || unavailable) && <label className="mt-2 block text-xs font-semibold">Attach original
           <select className="mt-1 block min-h-11 w-full rounded-lg bg-[var(--surface)] px-2 text-base"
             disabled={busy} value={item.attachmentDocumentId ?? ""}
             onChange={e => change({ ...item, attachmentDocumentId: e.target.value || null })}>
+            {unavailable && <option disabled value={item.attachmentDocumentId!}>Choose source</option>}
             <option value="">Email only</option>
             {attachments.map(doc => <option key={doc.id} value={doc.id}>{doc.name}</option>)}
           </select>

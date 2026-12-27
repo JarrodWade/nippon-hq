@@ -255,7 +255,7 @@ const TRAIN_NAMES = [
 
 const ARROW_SPLIT = /\s*(?:--+>|->|→|⇒|➡|—>|–>)\s*/;
 const METADATA_LINE =
-  /(?:\bas\s+of\b|\bsent\s+(?:according|on|at)\b|\bemail\s+is\s+sent\b|\bissued\s+(?:on|at)\b|\bupdated\s+(?:on|at)\b|https?:\/\/)/i;
+  /(?:\bas\s+of\b|\bsent\s+(?:according|on|at)\b|\bemail\s+is\s+sent\b|\b(?:issue[d]?|booking|purchase|payment|reservation|pickup)\s+(?:date|time|deadline|on|at)\b|発行日|発券日|購入日|予約日時?|引換期限|開票日期|\bupdated\s+(?:on|at)\b|https?:\/\/)/i;
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -511,8 +511,7 @@ function dateFrom(text: string, dates?: ImportDateContext): string | null {
   const body = nonMetadataText(text);
   return (
     normalizeImportDate(body.match(/\b(20\d{2}-\d{2}-\d{2})\b/)?.[1] ?? null, dates) ??
-    normalizeImportDate(body, dates) ??
-    normalizeImportDate(text, dates)
+    normalizeImportDate(body, dates)
   );
 }
 

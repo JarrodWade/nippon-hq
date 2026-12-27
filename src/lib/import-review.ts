@@ -1,4 +1,4 @@
-import type { Bootstrap, ImportItem } from "./contract";
+import type { Bootstrap, ImportItem, TripFolderDocument } from "./contract";
 import { isCalendarDate } from "./dates";
 import { parseFlightPlace, parseFlightWhen } from "./flight-display";
 import { knownEndpoint } from "./journey";
@@ -6,6 +6,17 @@ import { directions } from "./journey-places";
 import { isClockTime, stationCityName } from "./train-display";
 
 export type ReviewEntry = { key: string; docId: string; item: ImportItem };
+
+/** A sibling may have left the waiting folder since this email was extracted. */
+export function reviewAttachment(source: TripFolderDocument | undefined, selectedId: string | null | undefined,
+  waiting: TripFolderDocument[]) {
+  const choices = source?.kind === "email" && source.sourceInboundId
+    ? waiting.filter(doc => doc.kind === "file" && doc.status === "waiting" &&
+      doc.sourceInboundId === source.sourceInboundId && doc.extractionStatus === "ready")
+    : [];
+  return { choices, unavailable: Boolean(selectedId && !choices.some(doc => doc.id === selectedId)) };
+}
+
 type Context = Pick<Bootstrap, "flights" | "trains" | "stays" | "ideas" | "cities">;
 type Fact = {
   kind: ImportItem["kind"];

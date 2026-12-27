@@ -4,6 +4,34 @@ import { stripForwardedEmailHeaders } from "./email-text";
 import { parseFlightPlace } from "./flight-display";
 import { hasExplicitRailSignal, looksLikeEventTicket, parseTrainTicket, trainTimeFromWhen } from "./train-import";
 
+export function blankImportItem(partial: Partial<ImportItem> & Pick<ImportItem, "kind" | "title">): ImportItem {
+  return {
+    city: null,
+    notes: "",
+    url: null,
+    checkIn: null,
+    checkOut: null,
+    checkInTime: null,
+    checkOutTime: null,
+    startTime: null,
+    category: null,
+    area: null,
+    airline: null,
+    flightNumber: null,
+    fromPlace: null,
+    toPlace: null,
+    departAt: null,
+    arriveAt: null,
+    confirmation: null,
+    travelers: null,
+    seat: null,
+    trainName: null,
+    trainNumber: null,
+    car: null,
+    ...partial,
+  };
+}
+
 const ARTIST = /(?:ASIAN\s+KUNG[\s‐‑–-]*FU\s+GENERATION|アジアン[・\s]*カンフー[・\s]*ジェネレーション|アジカン|\bAKG\b)/i;
 const ADMIN_DATE = /(?:issued?|order(?:ed)?|purchase|payment|pickup|deadline|sale|booking date|sent:|購入日|申込|受付|入金|発券|引換|期限|販売|支払)/i;
 
@@ -12,12 +40,16 @@ export function stayDatesFromEvidence(text: string, dates: ImportDateContext) {
   const body = stripForwardedEmailHeaders(text).normalize("NFKC")
     .replace(/チェックイン[：:]?/g, "Check-in: ").replace(/チェックアウト[：:]?/g, "Check-out: ")
     .replace(/\s+(?=check[ -]*out\b)/gi, "\n");
-  const labeled = parseLabeledStayDates(body, dates);
+  const labeled = {
+    ...parseLabeledStayDates(body, dates),
+    checkInTime: trainTimeFromWhen(body.match(/^check[ -]*in\b(.*)$/im)?.[1]),
+    checkOutTime: trainTimeFromWhen(body.match(/^check[ -]*out\b(.*)$/im)?.[1]),
+  };
   if (labeled.checkIn || labeled.checkOut) return labeled;
   const ranges = body.split("\n").filter(line => !ADMIN_DATE.test(line)).flatMap(line =>
     [...line.matchAll(/\b(20\d{2}-\d{2}-\d{2})\s*(?:to|through|[-–—~〜])\s*(20\d{2}-\d{2}-\d{2})\b/gi)]);
   if (ranges.length !== 1) return labeled;
-  return { checkIn: normalizeImportDate(ranges[0]![1], dates), checkOut: normalizeImportDate(ranges[0]![2], dates) };
+  return { ...labeled, checkIn: normalizeImportDate(ranges[0]![1], dates), checkOut: normalizeImportDate(ranges[0]![2], dates) };
 }
 
 /** Prefer a performance label over issue/pickup dates and doors-open times. */

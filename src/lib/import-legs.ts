@@ -33,10 +33,15 @@ function stripVisitSuffix(name: string): string {
   return name.trim().replace(/\s*\(\d+\)\s*$/, "").trim();
 }
 
-function itemDates(item: ImportItem): string[] {
-  return [item.checkIn, item.checkOut, item.departAt?.slice(0, 10), item.arriveAt?.slice(0, 10)]
-    .filter((date): date is string => typeof date === "string" && isCalendarDate(date))
-    .sort();
+/** Only include dates shown for this type. Discard stray fields from other booking types. */
+export function bookingDates(item: ImportItem): string[] {
+  const depart = item.departAt?.slice(0, 10);
+  const arrive = item.arriveAt?.slice(0, 10);
+  const dates = item.kind === "hotel" ? [item.checkIn, item.checkOut]
+    : item.kind === "idea" ? [item.checkIn || depart]
+    : item.kind === "train" ? [depart && isCalendarDate(depart) ? depart : item.checkIn, arrive]
+    : [depart, arrive];
+  return dates.filter((date): date is string => !!date && isCalendarDate(date)).sort();
 }
 
 function canonicalCityName(raw: string, existingCities: City[]): string {
@@ -310,9 +315,9 @@ export function planImportStops(
       if (item.kind === "hotel") missing.push(index);
       return;
     }
-    const when = { start: item.checkIn, end: item.checkOut };
+    const when = { start: item.checkIn, end: item.kind === "hotel" ? item.checkOut : null };
     const matched = findCity(cities, rawName, when);
-    const dates = itemDates(item);
+    const dates = bookingDates(item);
 
     if (matched) {
       const key = matched.id;

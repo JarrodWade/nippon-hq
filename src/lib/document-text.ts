@@ -146,6 +146,8 @@ export function prepareBookingDocumentText(raw: string, maxChars = BOOKING_TEXT_
 /** Minimize contact and ID details on the model copy only. */
 export function modelBookingText(text: string) {
   return text
+    .replace(/(?:https?:\/\/|www\.)[^\s<>]+/gi, "[link]")
+    .replace(/^[^\n]{0,16}(?:パスポート|旅券|電話|携帯電話|護照|护照|電話號碼|电话号码|手機|手机)(?:番号|號碼|号码|號|号)?[ \t]*[:：#].*$/gm, "")
     .replace(/^(?:from|to|cc|bcc|reply-to|sent|message-id):[^\n]*@[^\n]*$/gim, "")
     .replace(/^[^\n]{0,20}\b(?:passport|credit card|phone|mobile|billing address|membership ID)\b\s*(?:number|no\.?)?\s*[:#：].*$/gim, "")
     .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, "[email]");
