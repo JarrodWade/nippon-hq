@@ -8,7 +8,7 @@ export const EVENT_TICKET_RE =
   /\[?\s*ローチケ\s*\]?|ローソンチケット|\blawson\s+ticket\b|\bl-tike\b|イープラス|\beplus\b|チケットぴあ|\bticket\s+pia\b|公演日|公演日時|公演名|公演|会場名|会場|開演|開場|購入完了のお知らせ|当選のお知らせ|抽選結果|引換票番号|整理番号|ライブ|コンサート|ツアー|\bloppi\b|電子チケット|\bconcert\b|\blive\s+tour\b|\bdoors\s+open\b|\bstart\b.*(?:hall|arena|dome|stadium|theater|theatre)|\bkanamoto\s+hall\b|カナモトホール|\bbudokan\b|武道館|\bzepp\s+\w+\b|\bteamlab\b/i;
 
 const STRONG_RAIL_HINT =
-  /smart\s*ex|smartex|expy\.jp|ex\s*app|eki-?net|shinkansen|jr[\s-]*(?:east|central|west|kyushu|hokkaido|shikoku)|jr(?:東日本|東海|西日本|九州|北海道|四国)|新幹線|スマート\s*EX|えきねっと|乗車券|特急券|新幹線eチケット|みどりの窓口|(?:tokaido|sanyo|kyushu)\s+shinkansen/i;
+  /smart\s*ex|smartex|expy\.jp|ex\s*app|eki-?net|shinkansen|west\s*qr|jr[\s-]*(?:east|central|west|kyushu|hokkaido|shikoku)|jr(?:東日本|東海|西日本|九州|北海道|四国)|新幹線|スマート\s*EX|えきねっと|乗車券|特急券|新幹線eチケット|みどりの窓口|関空特急|はるか|haruka|narita\s*express|n'ex|skyliner|スカイライナー|(?:tokaido|sanyo|kyushu)\s+shinkansen/i;
 
 const NAMED_TRAIN_HINT =
   /(?:\b(?:nozomi|hikari|kodama|mizuho|sakura|hayabusa|hayate|yamabiko|nasuno|komachi|tsubasa|tsubame|kamome|kagayaki|hakutaka|asama|tsurugi|toki|tanigawa|haruka|narita\s*express|thunderbird|romancecar|skyliner)\s*(?:no\.?\s*)?\d{1,4}\b|(?:のぞみ|ひかり|こだま|みずほ|さくら|はやぶさ|やまびこ|こまち|つばさ|つばめ|かもめ|かがやき|はくたか|あさま|とき|はるか)\s*\d{1,4}\s*号?)/i;
@@ -36,7 +36,10 @@ const NON_AIRPORT_THREE_LETTER = new Set([
 const EXPLICIT_AIRLINE_FLIGHT =
   /\b(?:IT|NH|JL|BR|CI|JX|MM|GK|ZG|TR|JQ|UA|DL|AA|AC|CX|SQ|KE|OZ|CA|MU|CZ|HX|UO|7C|LJ|TW|BX|BC|HD|7G|FW|NU)\s?-?\d{1,4}\b/;
 
-const RAIL_BOOKING_OPERATOR = /smart\s*ex|smartex|expy\.jp|eki-?net|スマート\s*EX|えきねっと/i;
+const RAIL_BOOKING_OPERATOR = /smart\s*ex|smartex|expy\.jp|eki-?net|west\s*qr|jr[\s-]*west|jr西日本|スマート\s*EX|えきねっと/i;
+
+const CARRIER_KEYWORD_RE =
+  /\b(?:airlines?|airways|tigerair|eva\s*air|china\s*airlines|starlux|peach\s*aviation|zipair|scoot|jetstar|cathay\s*pacific|singapore\s*airlines|korean\s*air|asiana|boarding\s*(?:pass|gate)|e-?ticket|flight\s*(?:no\.?|number|#))\b|航空券|搭乗券|フライト|航空|航班/i;
 
 export function looksLikeEventTicket(text: string): boolean {
   return EVENT_TICKET_RE.test(text);
@@ -72,13 +75,21 @@ export function looksLikeFlightConfirmation(text: string): boolean {
 }
 
 const STATIONS = [
+  "Kansai International Airport",
   "Shin-Hakodate-Hokuto",
+  "New Chitose Airport",
+  "Kansai-Airport",
+  "Kansai Airport",
+  "Narita Airport",
+  "Haneda Airport",
   "Kagoshima-Chuo",
   "Shin-Yamaguchi",
   "Shin-Shirakawa",
   "Shin-Yokohama",
   "Shin-Hanamaki",
   "Hakone-Yumoto",
+  "Shin-Imamiya",
+  "Shin-Chitose",
   "Tokyo Station",
   "Kyoto Station",
   "Hakata Station",
@@ -132,8 +143,10 @@ const STATIONS = [
   "Aomori",
   "Hakone",
   "Atami",
+  "Tennoji",
   "Kyoto",
   "Osaka",
+  "Namba",
   "Omiya",
   "Fukui",
   "Akita",
@@ -142,14 +155,21 @@ const STATIONS = [
   "Ueno",
   "Kobe",
   "Nara",
+  "関西国際空港",
+  "新千歳空港",
   "新函館北斗",
   "鹿児島中央",
+  "関西空港",
+  "成田空港",
+  "羽田空港",
   "新大阪",
   "新横浜",
   "新神戸",
+  "新今宮",
   "軽井沢",
   "名古屋",
   "小田原",
+  "天王寺",
   "東京",
   "京都",
   "博多",
@@ -168,6 +188,7 @@ const STATIONS = [
   "三島",
   "静岡",
   "浜松",
+  "難波",
 ];
 
 const TRAIN_NAMES = [
@@ -285,8 +306,23 @@ function cleanStationName(value: string): string {
     .trim();
 }
 
+const STATION_JP_TO_EN: Record<string, string> = {
+  関西国際空港: "Kansai Airport",
+  関西空港: "Kansai Airport",
+  新千歳空港: "New Chitose Airport",
+  成田空港: "Narita Airport",
+  羽田空港: "Haneda Airport",
+  天王寺: "Tennoji",
+  難波: "Namba",
+  新今宮: "Shin-Imamiya",
+};
+
 function canonicalStation(value: string): string {
   const cleaned = cleanStationName(value);
+  if (STATION_JP_TO_EN[cleaned]) return STATION_JP_TO_EN[cleaned]!;
+  if (cleaned.toLowerCase() === "kansai-airport" || cleaned.toLowerCase() === "kansai international airport") {
+    return "Kansai Airport";
+  }
   const exact = STATIONS.find((name) => cleanStationName(name).toLowerCase() === cleaned.toLowerCase());
   return exact ? cleanStationName(exact) : cleaned;
 }
@@ -615,7 +651,13 @@ export function looksLikeTrainTicket(text: string): boolean {
   if (looksLikeEventTicket(cleaned) && !STRONG_RAIL_HINT.test(text)) return false;
   if (looksLikeFlightConfirmation(cleaned)) {
     const named = trainNameAndNumber(cleaned);
-    return Boolean(named.trainName && named.trainNumber) || RAIL_BOOKING_OPERATOR.test(text);
+    if (named.trainName && named.trainNumber) return true;
+    if (RAIL_BOOKING_OPERATOR.test(text)) return true;
+    // Airport express rail tickets mention "Kansai Airport" / "関西国際空港" / "KIX" without any airline flight.
+    if (hasExplicitRailSignal(text) && !EXPLICIT_AIRLINE_FLIGHT.test(cleaned) && !CARRIER_KEYWORD_RE.test(cleaned)) {
+      return true;
+    }
+    return false;
   }
   if (STRONG_RAIL_HINT.test(text)) return true;
   if (NAMED_TRAIN_HINT.test(cleaned) && !looksLikeEventTicket(cleaned)) return true;

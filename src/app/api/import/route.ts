@@ -8,7 +8,7 @@ import { extractTripDocuments, scanDocumentSignals, verifyDocumentExtraction } f
 import { error, json, withTrip } from "@/lib/http";
 import { IMPORT_FILE_MAX } from "@/lib/import-itinerary";
 import { previewImport } from "@/lib/import-plan";
-import { extractPdfText } from "@/lib/pdf-text";
+import { extractPdfTextAsync } from "@/lib/pdf-text";
 import { assertDocument, assertImage } from "@/lib/photos";
 import { llmConfigured } from "@/lib/store";
 import { currentTrip } from "@/lib/trip-context";
@@ -119,7 +119,7 @@ export async function POST(request: Request) {
       const name = file.name?.trim() || (mime === "application/pdf" ? "Document.pdf" : "Photo");
       pendingFiles.push({ bytes, mime, name });
       if (mime === "application/pdf") {
-        const extracted = extractPdfText(bytes);
+        const extracted = await extractPdfTextAsync(bytes);
         if (extracted) pdfTexts.push(extracted);
       } else {
         assertImage(bytes);

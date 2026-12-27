@@ -5,11 +5,13 @@ import type { TripFolderDocument } from "@/lib/contract";
 import { apiJson } from "./api";
 import {
   documentBadgeInfo,
+  downloadUrlFor,
   getCachedDocumentText,
   isCsvDocument,
   isEmailDocument,
   isIosWebKit,
   isPdfDocument,
+  isStandalonePwa,
   isTextFileDocument,
   setCachedDocumentText,
   shouldFetchEmailBody,
@@ -43,6 +45,322 @@ async function copyPlainText(text: string): Promise<boolean> {
   }
 }
 
+async function shareOrDownloadFile(url: string, filename: string, mime: string): Promise<void> {
+  try {
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      const response = await fetch(url, { credentials: "same-origin" });
+      if (response.ok) {
+        const blob = await response.blob();
+        const file = new File([blob], filename || "document", { type: blob.type || mime });
+        const canShareFiles =
+          typeof navigator.canShare === "function" && navigator.canShare({ files: [file] });
+        if (canShareFiles) {
+          await navigator.share({ files: [file], title: filename });
+          return;
+        }
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") return;
+    // Fall through to attachment download.
+  }
+  const link = document.createElement("a");
+  link.href = downloadUrlFor(url);
+  link.download = filename || "";
+  link.rel = "noopener noreferrer";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+const PDF_MAX_RENDER_PAGES = 30;
+
+function PdfLightbox({
+  doc,
+  index,
+  total,
+  onPrev,
+  onNext,
+  opener,
+  onClose,
+}: {
+  doc: ViewableDocument;
+  index: number;
+  total: number;
+  onPrev: () => void;
+  onNext: () => void;
+  opener?: HTMLElement | null;
+  onClose: () => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+  const pagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [pageCount, setPageCount] = useState(0);
+  const [renderedCount, setRenderedCount] = useState(0);
+  const [zoomed, setZoomed] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
+  const [saving, setSaving] = useState(false);
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    if (!dialog.open && typeof dialog.showModal === "function") dialog.showModal();
+    closeRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (dialog.open) dialog.close();
+      document.body.style.overflow = previousOverflow;
+      if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [opener]);
+
+  useEffect(() => {
+    const container = pagesContainerRef.current;
+    if (!container || !doc.url) return;
+
+    const controller = new AbortController();
+    let cancelled = false;
+    let destroyPdf: (() => Promise<void> | void) | null = null;
+
+    setLoading(true);
+    setError(null);
+    setPageCount(0);
+    setRenderedCount(0);
+    container.innerHTML = "";
+
+    void (async () => {
+      try {
+        const res = await fetch(doc.url!, {
+          credentials: "same-origin",
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error("Could not load PDF");
+        const data = new Uint8Array(await res.arrayBuffer());
+        if (cancelled) return;
+
+        const pdfjs = await import("pdfjs-dist");
+        pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+
+        const loadingTask = pdfjs.getDocument({
+          data,
+          cMapPacked: true,
+        });
+        destroyPdf = () => loadingTask.destroy();
+        const pdfDoc = await loadingTask.promise;
+        if (cancelled) return;
+
+        const totalPages = Math.min(pdfDoc.numPages, PDF_MAX_RENDER_PAGES);
+        setPageCount(pdfDoc.numPages);
+
+        const availableWidth = Math.max(260, container.clientWidth - 24);
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const zoomFactor = zoomed ? 1.75 : 1;
+
+        for (let pageNum = 1; pageNum <= totalPages; pageNum += 1) {
+          if (cancelled) break;
+          const page = await pdfDoc.getPage(pageNum);
+          if (cancelled) break;
+          const baseViewport = page.getViewport({ scale: 1 });
+          const cssScale = (availableWidth / baseViewport.width) * zoomFactor;
+          const renderViewport = page.getViewport({ scale: cssScale * dpr });
+
+          const wrapper = document.createElement("div");
+          wrapper.className = "mx-auto overflow-hidden rounded-xl bg-white shadow-md";
+          wrapper.style.width = `${Math.round(baseViewport.width * cssScale)}px`;
+
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.ceil(renderViewport.width);
+          canvas.height = Math.ceil(renderViewport.height);
+          canvas.style.width = `${Math.round(baseViewport.width * cssScale)}px`;
+          canvas.style.height = `${Math.round(baseViewport.height * cssScale)}px`;
+          canvas.style.display = "block";
+          canvas.setAttribute("aria-label", `Page ${pageNum} of ${pdfDoc.numPages}`);
+
+          const ctx = canvas.getContext("2d");
+          if (!ctx) continue;
+          wrapper.appendChild(canvas);
+          container.appendChild(wrapper);
+
+          await page.render({ canvas, canvasContext: ctx, viewport: renderViewport }).promise;
+          if (!cancelled) setRenderedCount(pageNum);
+        }
+
+        if (!cancelled) setLoading(false);
+      } catch (err) {
+        if (cancelled || (err instanceof Error && err.name === "AbortError")) return;
+        setError("Could not render this PDF in-app. You can save it to open in Files or another app.");
+        setLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (destroyPdf) void Promise.resolve(destroyPdf()).catch(() => undefined);
+    };
+  }, [doc.id, doc.url, retryTick, zoomed]);
+
+  const handleSave = async () => {
+    if (!doc.url || saving) return;
+    setSaving(true);
+    try {
+      await shareOrDownloadFile(doc.url, doc.name || "document.pdf", "application/pdf");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const statusText = error
+    ? "Preview unavailable"
+    : pageCount > 0
+      ? loading
+        ? `Rendering ${renderedCount}/${Math.min(pageCount, PDF_MAX_RENDER_PAGES)}…`
+        : `${pageCount} ${pageCount === 1 ? "page" : "pages"}`
+      : "Loading…";
+
+  return (
+    <dialog
+      ref={dialogRef}
+      open
+      aria-label={doc.name || "PDF viewer"}
+      className="fixed inset-0 z-50 m-0 flex h-dvh max-h-none w-screen max-w-none flex-col overflow-hidden bg-black/95 p-0 text-white backdrop:bg-black"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      {/* Safe-area top bar with unmistakable Done close button */}
+      <header
+        className="z-20 flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-black/85 px-3.5 pb-2.5 backdrop-blur-md"
+        style={{ paddingTop: "calc(0.75rem + var(--app-safe-top))" }}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="inline-flex shrink-0 items-center rounded-md border border-white/20 bg-white/10 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white/90">
+            PDF
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-bold text-white">{doc.name}</p>
+            <p className="truncate text-[11px] tabular-nums text-white/65">
+              {[total > 1 ? `${index + 1} of ${total}` : null, statusText].filter(Boolean).join(" · ")}
+            </p>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {doc.url ? (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleSave()}
+              className="inline-flex min-h-[44px] items-center rounded-full border border-white/25 bg-white/10 px-3.5 text-xs font-semibold text-white transition active:scale-95 disabled:opacity-50"
+            >
+              {saving ? "Saving…" : "Save"}
+            </button>
+          ) : null}
+          <button
+            ref={closeRef}
+            type="button"
+            onClick={onClose}
+            aria-label="Close viewer"
+            className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-white px-4 text-xs font-bold text-black shadow-md transition active:scale-95"
+          >
+            <span aria-hidden="true">×</span>
+            <span>Done</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Scrollable multi-page canvas viewport */}
+      <div className="relative flex-1 overflow-auto p-3">
+        {error ? (
+          <div className="mx-auto mt-10 max-w-xs rounded-2xl border border-white/15 bg-white/10 p-5 text-center">
+            <p className="text-sm font-bold text-white">Could not load PDF</p>
+            <p className="mt-1 text-xs leading-relaxed text-white/75">{error}</p>
+            <div className="mt-4 flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setRetryTick((n) => n + 1)}
+                className="min-h-[44px] rounded-xl bg-white px-4 text-xs font-bold text-black"
+              >
+                Retry
+              </button>
+              {doc.url ? (
+                <button
+                  type="button"
+                  onClick={() => void handleSave()}
+                  className="inline-flex min-h-[44px] items-center rounded-xl border border-white/25 px-3.5 text-xs font-semibold text-white"
+                >
+                  Save PDF
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+        {loading && pageCount === 0 && !error ? (
+          <div
+            role="status"
+            aria-busy="true"
+            className="flex flex-col items-center justify-center gap-2 py-16 text-center"
+          >
+            <div className="h-6 w-6 animate-spin rounded-full border-2 border-white/25 border-t-white" />
+            <p className="text-xs font-medium text-white/75">Loading PDF…</p>
+          </div>
+        ) : null}
+        <div ref={pagesContainerRef} className="space-y-3 pb-4" />
+        {pageCount > PDF_MAX_RENDER_PAGES ? (
+          <p className="pb-4 text-center text-xs text-white/65">
+            Showing first {PDF_MAX_RENDER_PAGES} of {pageCount} pages. Tap Save to view all pages.
+          </p>
+        ) : null}
+      </div>
+
+      {/* Safe-area bottom bar */}
+      <footer
+        className="z-20 flex shrink-0 items-center justify-between gap-2 border-t border-white/10 bg-black/85 px-4 pt-2.5 backdrop-blur-md"
+        style={{ paddingBottom: "calc(0.75rem + var(--app-safe-bottom))" }}
+      >
+        <div className="flex items-center gap-2">
+          {total > 1 ? (
+            <>
+              <button
+                type="button"
+                onClick={onPrev}
+                aria-label="Previous attachment"
+                className="inline-flex min-h-[40px] items-center rounded-full border border-white/20 bg-white/10 px-3.5 text-xs font-bold text-white transition active:scale-95"
+              >
+                ← Prev
+              </button>
+              <button
+                type="button"
+                onClick={onNext}
+                aria-label="Next attachment"
+                className="inline-flex min-h-[40px] items-center rounded-full border border-white/20 bg-white/10 px-3.5 text-xs font-bold text-white transition active:scale-95"
+              >
+                Next →
+              </button>
+            </>
+          ) : (
+            <span className="text-xs text-white/60">
+              {zoomed ? "Scroll to pan" : "Scroll for all pages"}
+            </span>
+          )}
+        </div>
+        {!error ? (
+          <button
+            type="button"
+            onClick={() => setZoomed((z) => !z)}
+            className="inline-flex min-h-[40px] items-center rounded-full border border-white/20 bg-white/10 px-3.5 text-xs font-bold tabular-nums text-white transition active:scale-95"
+          >
+            {zoomed ? "Fit 1×" : "Zoom 1.75×"}
+          </button>
+        ) : null}
+      </footer>
+    </dialog>
+  );
+}
+
 function ImageLightbox({
   doc,
   index,
@@ -66,6 +384,7 @@ function ImageLightbox({
   const [failed, setFailed] = useState(false);
   const [zoomed, setZoomed] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
+  const [standalone] = useState(() => isStandalonePwa());
 
   useEffect(() => {
     setLoaded(false);
@@ -143,14 +462,24 @@ function ImageLightbox({
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {doc.url ? (
-            <a
-              href={doc.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-[38px] items-center rounded-full border border-white/20 bg-black/60 px-3 text-xs font-semibold text-white transition active:scale-95"
-            >
-              Original ↗
-            </a>
+            standalone ? (
+              <button
+                type="button"
+                onClick={() => void shareOrDownloadFile(doc.url!, doc.name || "photo", doc.mime)}
+                className="inline-flex min-h-[38px] items-center rounded-full border border-white/20 bg-black/60 px-3 text-xs font-semibold text-white transition active:scale-95"
+              >
+                Save
+              </button>
+            ) : (
+              <a
+                href={doc.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[38px] items-center rounded-full border border-white/20 bg-black/60 px-3 text-xs font-semibold text-white transition active:scale-95"
+              >
+                Original ↗
+              </a>
+            )
           ) : null}
           <button
             ref={closeRef}
@@ -574,6 +903,20 @@ export function DocumentViewer({
   if (current.mime.startsWith("image/")) {
     return (
       <ImageLightbox
+        doc={current}
+        index={index}
+        total={total}
+        onPrev={goPrev}
+        onNext={goNext}
+        opener={opener}
+        onClose={onClose}
+      />
+    );
+  }
+
+  if (isPdfDocument(current) && current.url) {
+    return (
+      <PdfLightbox
         doc={current}
         index={index}
         total={total}
