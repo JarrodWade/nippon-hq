@@ -232,9 +232,10 @@ export const DarumaLoader: React.FC<{
   label?: string;
   size?: number;
   sublabel?: string;
-}> = ({ label = 'Thinking…', size = 26, sublabel }) => (
+  motionRef?: React.Ref<HTMLSpanElement>;
+}> = ({ label = 'Thinking…', size = 26, sublabel, motionRef }) => (
   <span className="inline-flex items-center gap-2.5" aria-live="polite" aria-busy="true">
-    <span className="daruma-wobble">
+    <span ref={motionRef} className="daruma-wobble">
       <DarumaIcon size={size} eyes={1} />
     </span>
     <span className="flex flex-col leading-tight">

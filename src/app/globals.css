@@ -316,22 +316,6 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   animation: daruma-wobble 1.4s ease-in-out infinite;
 }
 
-/* In touch Chat, rotate the drawing inside its own 40×40 viewBox so
-   it doesn't depend on compositing the inline-flex wrapper while scrolling. */
-@media (pointer: coarse) {
-  .chat-layout .daruma-wobble {
-    animation: none;
-  }
-}
-
-@media (pointer: coarse) and (prefers-reduced-motion: no-preference) {
-  .chat-layout .daruma-wobble > svg > g {
-    transform-box: view-box;
-    transform-origin: 50% 88%;
-    animation: daruma-wobble 1.4s ease-in-out infinite;
-  }
-}
-
 .shinkansen-dash {
   animation: shinkansen-dash 1.45s linear infinite;
 }

@@ -150,13 +150,30 @@ try {
       return { min: Math.min(...angles), max: Math.max(...angles), travel: Math.max(...positions) - Math.min(...positions) };
     }, duration);
     const active = await sample(1650);
-    // Simulate a frozen outer layer independently of the OS preference.
+    // Suppress all CSS animation, including inside the SVG. Neither
+    // backgrounding nor Reduce Motion should leave a timer updating it.
     if (surface === "mobile standalone") {
-      const frozen = await view.addStyleTag({ content: ".daruma-wobble { animation: none !important; }" });
-      const frozenWrapper = await sample(1650);
+      const frozen = await view.addStyleTag({ content: "* { animation: none !important; }" });
+      const noCss = await sample(1650);
+      console.log({ engine, noCss });
+      assert.ok(noCss.min < -7 && noCss.max > 7 && noCss.travel > 2);
+      await view.evaluate(() => document.querySelector("main").scrollTo(0, 0));
+      await pause(140);
+      assert.deepEqual(await sample(250), { min: 0, max: 0, travel: 0 });
+      await view.evaluate(() => document.querySelector("main").scrollTo(0, 100000));
+      await pause(140);
+      await view.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      assert.deepEqual(await sample(250), { min: 0, max: 0, travel: 0 });
+      await view.evaluate(() => {
+        delete document.visibilityState;
+        document.dispatchEvent(new Event("visibilitychange"));
+        window.dispatchEvent(new Event("pageshow"));
+      });
+      assert.ok((await sample(1550)).travel > 2);
       await frozen.evaluate(el => el.remove());
-      console.log({ engine, frozenWrapper });
-      assert.ok(frozenWrapper.min < -7 && frozenWrapper.max > 7 && frozenWrapper.travel > 2);
     }
     await view.emulateMedia({ reducedMotion: "reduce" });
     await pause(100);
