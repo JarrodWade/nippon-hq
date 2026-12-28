@@ -1,3 +1,5 @@
+import type { FriendList } from "@/lib/friends";
+import { clearProfilePhoto, saveProfilePhoto } from "@/lib/profile";
 import { parseProfileEmails } from "@/lib/allowlist";
 import { GET as originalPhoto } from "@/app/api/profile-photos/[id]/route";
 import sharp from "sharp";
@@ -67,6 +69,38 @@ it("limits results to public cards for active admitted profiles with viewer-boun
   await sql("update users set auth_email='removed@example.test' where id=$1",[b.id]);
   expect(await search(a,"GuestTwo")).toEqual([]);
   expect((await get(b.cookie)).status).toBe(403);
+});
+
+const picture = (background: string) => sharp({
+  create:{width:160,height:120,channels:3,background},
+}).withMetadata().jpeg().toBuffer();
+
+it("keeps current thumbnails in search, accepted friends and the owner picker without granting original access",async()=>{
+  const a = await user("Jun"), b = await user("Nao"), outsider = await user("Rin");
+  const trip = (await createTrip(a,{name:"Spring"})).id;
+  const photo = async (scope = "") => (await list(a,scope)).friends[0].avatar;
+  const picker = "?trip="+trip;
+  await saveProfilePhoto(b.id,await picture("#008877"));
+  const [match] = await search(a,b.name);
+  expect(match.avatar).toMatch(/^data:image\/webp;base64,/);
+  const pair = await join(a,b);
+  expect(await photo()).toBe(match.avatar);
+  expect(await photo(picker)).toBe(match.avatar);
+  expect((await list(outsider)).friends).toEqual([]);
+  expect((await get(outsider.cookie,picker)).status).toBe(404);
+  expect((await originalPhoto(new Request(api,{headers:readHeaders(a.cookie)}),{params:Promise.resolve({id:b.id})})).status).toBe(404);
+  await saveProfilePhoto(b.id,await picture("#eeaa44"));
+  const changed = await photo();
+  expect(changed).toMatch(/^data:image\/webp;base64,/);
+  expect(changed).not.toBe(match.avatar);
+  expect(await photo(picker)).toBe(changed);
+  await clearProfilePhoto(b.id);
+  expect(await photo()).toBeNull();
+  expect(await photo(picker)).toBeNull();
+  await sql("update users set photo_bytes=$2,photo_mime='image/jpeg' where id=$1",[b.id,Buffer.from("bad image")]);
+  expect(await photo()).toBeNull();
+  await decide(a,"remove",pair);
+  expect((await list(a,picker)).friends).toEqual([]);
 });
 
 it("requires consent even on crossed requests, prevents stale replays and leaves both users tripless",async()=>{
@@ -227,9 +261,30 @@ it("bootstraps only explicitly verified pre-existing identities once, never by n
   await run(true);
   expect(await pairs()).toHaveLength(10);
   vi.stubEnv("ALLOWED_EMAILS",env.ALLOWED_EMAILS);
-  const seeded = await (await get("nhq_test_sub="+env.FRIENDS_JARROD_SUB+"; nhq_test_email="+emails["m-jarrod"])).json();
+  const cookie = "nhq_test_sub="+env.FRIENDS_JARROD_SUB+"; nhq_test_email="+emails["m-jarrod"];
+  const current = async (): Promise<FriendList> => (await get(cookie)).json();
+  const seeded = await current();
   expect(seeded.friends).toHaveLength(4);
   expect(seeded.requests).toEqual([]);
+  // The original slots have bundled portraits even without an uploaded photo.
+  const portraits = seeded.friends.flatMap(card => card.avatar ? [card.avatar] : []);
+  expect(portraits).toHaveLength(3);
+  expect(new Set(portraits).size).toBe(3);
+  expect(JSON.stringify(seeded)).not.toMatch(/avatars\/|profile-photos\/|m-fifth|m-joel/);
+  for (const portrait of portraits) {
+    const meta = await sharp(Buffer.from(portrait.split(",")[1],"base64")).metadata();
+    expect([meta.format,meta.width,meta.height,meta.exif]).toEqual(["webp",80,80,undefined]);
+  }
+  await sql("update users set name='Renamed' where id='m-joel'");
+  await sql("update users set name='Joel' where id='m-fifth'");
+  const byName = async (name:string) => (await current()).friends.find(card => card.name === name)?.avatar;
+  const original = await byName("Renamed");
+  expect(original).toMatch(/^data:image\/webp;base64,/);
+  expect(await byName("Joel")).toBeNull();
+  await saveProfilePhoto("m-joel", await picture("#2277aa"));
+  expect(await byName("Renamed")).not.toBe(original);
+  await clearProfilePhoto("m-joel");
+  expect(await byName("Renamed")).toBe(original);
   expect(await sql("select id from friendships where 'm-guest-extra' in (first_user, second_user)")).toEqual([]);
   await expect(run(true)).rejects.toThrow("already completed");
 });

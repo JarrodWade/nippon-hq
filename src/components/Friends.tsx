@@ -74,12 +74,15 @@ function useFriends<T>(path: string) {
     <button type="button" className="min-h-11 px-2 underline" disabled={busy}
       onClick={() => { setError(""); void refresh(); }}>Refresh</button>
   </div>;
-  return { data, send, busy, problem, clearError: () => setError("") };
+  return { data, send, busy, problem, refresh, clearError: () => setError("") };
 }
 
 function Avatar({ person }: { person: PersonCard }) {
-  return person.avatar
-    ? <img src={person.avatar} width={40} height={40} alt="" className="size-10 shrink-0 rounded-full object-cover" />
+  const [failed, setFailed] = useState<string | null>(null);
+  const src = person.avatar;
+  return src && src !== failed
+    ? <img key={src} src={src} width={40} height={40} alt="" onError={() => setFailed(src)}
+        className="size-10 shrink-0 rounded-full object-cover" />
     : <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-[var(--tokyo)]/15 font-bold text-[var(--ink)]">
         {Array.from(person.name.trim())[0]?.toUpperCase()}
       </span>;
@@ -102,7 +105,7 @@ function Incoming({ request, busy, decide }: {
 }
 
 export function ProfileFriends({ expanded }: { expanded: boolean }) {
-  const { data, send, busy, problem, clearError } = useFriends<FriendList>("/api/friends");
+  const { data, send, busy, problem, refresh, clearError } = useFriends<FriendList>("/api/friends");
   const [open, setOpen] = useState(expanded);
   const [name, setName] = useState("");
   const [matches, setMatches] = useState<PersonCard[]>();
@@ -149,7 +152,11 @@ export function ProfileFriends({ expanded }: { expanded: boolean }) {
     style={{ scrollMarginTop: "calc(6rem + var(--app-safe-top, 0px))" }}
     className="mb-6 rounded-[20px] border border-[var(--border)] bg-[var(--surface)] px-4">
     <button className="flex min-h-14 w-full items-center justify-between gap-2 text-sm font-bold"
-      type="button" aria-expanded={open} aria-controls="friend-list" onClick={() => { reset(); setOpen(!open); }}>
+      type="button" aria-expanded={open} aria-controls="friend-list" onClick={() => {
+        reset();
+        if (!open && !busy) void refresh();
+        setOpen(!open);
+      }}>
       <span>Friends{data ? " · " + data.friends.length : ""}</span>
       <span aria-hidden="true" className="text-[var(--tokyo)]">友 {open ? "▴" : "▾"}</span>
     </button>

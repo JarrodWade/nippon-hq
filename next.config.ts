@@ -22,6 +22,7 @@ const nextConfig: NextConfig = {
     }));
   },
   outputFileTracingIncludes: {
+    "/api/friends": ["./public/avatars/*.jpg"],
     "/api/import": pdfRuntime,
     "/api/import/save": pdfRuntime,
     "/api/inbound": pdfRuntime,
