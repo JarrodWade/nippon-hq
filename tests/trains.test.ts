@@ -374,6 +374,10 @@ describe("trains", () => {
       });
       expect(preview.whatsapp).toBe(false);
       expect(preview.items).toHaveLength(2);
+      // Keep the printed passenger for review. A first-name-only profile
+      // cannot automatically claim a different full passenger identity.
+      const printed = realTigerair.match(/MR [A-Z]+ [A-Z]+ [A-Z]+/)![0];
+      expect(preview.items.map(i => i.participantIds)).toEqual([undefined, undefined]);
       expect(preview.items[0]).toMatchObject({
         kind: "flight",
         airline: "Tigerair Taiwan",
@@ -383,7 +387,7 @@ describe("trains", () => {
         departAt: "2026-03-06T14:40:00",
         arriveAt: "2026-03-06T17:55:00",
         confirmation: "Z7R17Z",
-        travelers: "Jarrod",
+        travelers: printed,
       });
       expect(preview.items[1]).toMatchObject({
         kind: "flight",
@@ -394,7 +398,7 @@ describe("trains", () => {
         departAt: "2026-03-10T11:30:00",
         arriveAt: "2026-03-10T13:50:00",
         confirmation: "Z7R17Z",
-        travelers: "Jarrod",
+        travelers: printed,
       });
 
       // Even if the LLM omits IATA codes, classifyTrain must keep a flight as a flight.
