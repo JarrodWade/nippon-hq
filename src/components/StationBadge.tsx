@@ -166,6 +166,7 @@ export function ModalSheet({
   icon,
   onClose,
   dismissible = true,
+  focusPanel = false,
   children,
 }: {
   open: boolean;
@@ -174,6 +175,7 @@ export function ModalSheet({
   icon?: ReactNode;
   onClose?: () => void;
   dismissible?: boolean;
+  focusPanel?: boolean;
   children: ReactNode;
 }) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -192,6 +194,7 @@ export function ModalSheet({
       const container = dialogRef.current;
       if (!container || !layer.isTop()) return;
       if (container.contains(document.activeElement)) return;
+      if (focusPanel) { container.focus({ preventScroll: true }); return; }
       const focusables = container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
       const firstInput = Array.from(focusables).find(
         (el) => el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT",

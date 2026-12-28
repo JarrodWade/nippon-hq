@@ -42,8 +42,8 @@ type TripContextValue = {
   refreshExpenses: () => Promise<void>;
   namePickerOpen: boolean;
   setNamePickerOpen: (open: boolean) => void;
-  tripEditorOpen: boolean;
-  setTripEditorOpen: (open: boolean) => void;
+  tripEditorOpen: boolean | "cities" | "reminders";
+  setTripEditorOpen: (open: boolean | "cities" | "reminders") => void;
   tripMenuOpen: boolean;
   setTripMenuOpen: (open: boolean) => void;
   historyOpen: boolean;
@@ -124,7 +124,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [expensesError, setExpensesError] = useState<string | null>(null);
   const [namePickerOpen, setNamePickerOpen] = useState(false);
-  const [tripEditorOpen, setTripEditorOpen] = useState(false);
+  const [tripEditorOpen, setTripEditorOpen] = useState<boolean | "cities" | "reminders">(false);
   const [tripMenuOpen, setTripMenuOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [toast, setToast] = useState<ToastItem | null>(null);

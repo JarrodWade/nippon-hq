@@ -217,6 +217,8 @@ export async function removeTripMember(tripId: string, userId: string): Promise<
     const target = await getTripMembership(tripId, userId);
     if (!target) return;
     await q("update invites set revoked_at = now() where trip_id = $1 and revoked_at is null", [tripId]);
+    // Joining through a reusable link must not leave an older direct invite usable after removal.
+    await q("delete from friend_trip_invites where trip_id = $1 and recipient = $2", [tripId, userId]);
     await q("delete from trip_members where trip_id = $1 and user_id = $2", [tripId, userId]);
   });
 }
@@ -229,6 +231,7 @@ export async function deleteTrip(tripId: string, ownerId: string): Promise<void>
   }
   await transaction(async (q) => {
     await q("update trips set deleted_at = now() where id = $1 and deleted_at is null", [tripId]);
+    await q("delete from friend_trip_invites where trip_id = $1", [tripId]);
     await q("update invites set revoked_at = now() where trip_id = $1 and revoked_at is null", [tripId]);
   });
 }

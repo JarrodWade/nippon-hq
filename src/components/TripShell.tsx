@@ -1,5 +1,9 @@
 "use client";
 
+import { CityEditor, type CityEditorState } from "./CityEditor";
+import { CityPhoto } from "./CityPhoto";
+import { DepartureReminders } from "./DepartureReminders";
+import { InviteFriends } from "./Friends";
 import { guideHref } from "../../public/field-guide.js";
 import { DestinationFields } from "./DestinationFields";
 import { destination } from "@/lib/destination";
@@ -16,13 +20,13 @@ import { useJourneyClock } from "./useJourneyClock";
 import type { TripCardSummary } from "@/lib/trips";
 import { apiJson } from "./api";
 import { partitionTripsForChatSwitcher, switchTripHref } from "./chat-switcher";
-import { deriveTripDateRange, formatDateRange, formatWhen, getCityTheme, monthLabel, tripDateLabel } from "./city-theme";
+import { cityPickerLabel, deriveTripDateRange, formatDateRange, formatWhen, getCityTheme, monthLabel, tripDateLabel } from "./city-theme";
 import { FormActions, FormGroup, FormInput, FormRow, iosField } from "./FormBits";
 import { HistorySheet } from "./HistorySheet";
 import { SakuraPetal } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
 import { currentAppPath, profileHref } from "./profile-return";
-import { ModalSheet, NipponLogoBadge } from "./StationBadge";
+import { ModalSheet, NipponLogoBadge, SafeLinkedText } from "./StationBadge";
 import { CalendarIcon, ChatIcon, ReceiptIcon, TrainIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
 import { TripPreferences } from "./TripPreferences";
@@ -240,6 +244,7 @@ function NamePickerModal() {
 
       {role === "owner" ? (
         <div className="mt-5 space-y-3 border-t border-[var(--border)] pt-4">
+          {namePickerOpen && <InviteFriends key={tripId + ":" + me?.id + ":" + members.length} trip={tripId} />}
           <button
             type="button"
             onClick={() => void makeInvite()}
@@ -668,7 +673,10 @@ function TripDropdownMenu() {
 
 function TripEditorModal() {
   const { tripId } = useParams<{ tripId: string }>();
-  const [section, setSection] = useState<"Details" | "Trip Preferences">("Details");
+  const [section, setSection] = useState<"Details" | "Cities" | "Trip Preferences">("Details");
+  const [preference, setPreference] = useState("");
+  const [cityEditor, setCityEditor] = useState<CityEditorState>({open:false});
+  const [cityId, setCityId] = useState<string | null>(null);
   const { bootstrap, tripEditorOpen, setTripEditorOpen, setTripLocal, toastUndo, requireMember } = useTrip();
   const trip = bootstrap?.trip;
   const [name, setName] = useState("");
@@ -678,10 +686,13 @@ function TripEditorModal() {
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const openedRef = useRef(false);
+  const cities = bootstrap?.cities ?? [];
+  const city = cities.find(row => row.id === cityId) ?? cities[0];
 
   useEffect(() => {
     if (tripEditorOpen && trip && !openedRef.current) {
       openedRef.current = true;
+      setSection(tripEditorOpen === "cities" ? "Cities" : "Details");
       setName(trip.name);
       setSettings(destination(trip));
       setWindowNote(trip.windowNote);
@@ -691,6 +702,8 @@ function TripEditorModal() {
     if (!tripEditorOpen) {
       openedRef.current = false;
       setSection("Details");
+      setPreference("");
+      setCityId(null);
     }
   }, [tripEditorOpen, trip]);
 
@@ -716,7 +729,8 @@ function TripEditorModal() {
         }),
       });
       setTripLocal(res.trip);
-      setTripEditorOpen(false);
+      if (preference.trim()) setSection("Trip Preferences");
+      else setTripEditorOpen(false);
       toastUndo("Trip updated", res.changeId);
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Could not save trip details.");
@@ -725,16 +739,26 @@ function TripEditorModal() {
     }
   };
 
-  return (
+  const close = () => {
+    const changed = trip && (name !== trip.name || windowNote !== trip.windowNote ||
+      dates.start !== (trip.startDate ?? "") || dates.end !== (trip.endDate ?? "") ||
+      JSON.stringify(settings) !== JSON.stringify(destination(trip)));
+    if ((changed || preference.trim()) && !window.confirm("Discard unsaved trip details or preference draft?")) return;
+    setTripEditorOpen(false);
+  };
+
+  return <>
     <ModalSheet
-      open={tripEditorOpen}
+      open={!!tripEditorOpen}
+      focusPanel
+      dismissible={!saving}
       title="Trip Settings"
       icon={<NipponLogoBadge size={28} />}
-      onClose={() => setTripEditorOpen(false)}
+      onClose={close}
     >
       <div role="group" aria-label="Trip settings sections"
-        className="mb-4 grid grid-cols-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-input)] p-1">
-        {(["Details", "Trip Preferences"] as const).map(label => (
+        className="mb-4 grid grid-cols-[1fr_1fr_1.6fr] rounded-2xl border border-[var(--border)] bg-[var(--surface-input)] p-1">
+        {(["Details", "Cities", "Trip Preferences"] as const).map(label => (
           <button key={label} type="button" aria-pressed={section === label}
             disabled={saving} onClick={() => setSection(label)}
             className="min-h-11 rounded-xl px-1 text-sm font-semibold text-[var(--ink-muted)] aria-pressed:bg-[var(--surface)] aria-pressed:text-[var(--ink)] aria-pressed:shadow-sm">
@@ -742,7 +766,30 @@ function TripEditorModal() {
           </button>
         ))}
       </div>
-      <TripPreferences key={tripId + ":" + bootstrap?.me?.id} tripId={tripId} active={section === "Trip Preferences"} />
+      <TripPreferences key={tripId + ":" + bootstrap?.me?.id} tripId={tripId} active={section === "Trip Preferences"}
+        draft={preference} setDraft={setPreference} />
+      {section === "Cities" && <section aria-label="Trip cities" className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {cities.map(c => <button key={c.id} type="button"
+            className="flex min-h-11 max-w-full items-center gap-2 rounded-xl border border-[var(--border)] px-2 text-left text-sm aria-pressed:border-[var(--tokyo)]"
+            aria-pressed={c === city} onClick={() => setCityId(c.id)}>
+            <CityPhoto name={c.name} size={24} />
+            <span className="min-w-0 break-words">{cityPickerLabel(c, cities)}</span>
+          </button>)}
+          <button type="button" className="journey-action" onClick={() => requireMember() && setCityEditor({open:true,mode:"create"})}>+ City</button>
+        </div>
+        {city ? <div className="rounded-2xl bg-[var(--surface)] px-4 pb-3 text-sm">
+          <button type="button" className="journey-action max-w-full break-all"
+            onClick={() => requireMember() && setCityEditor({open:true, mode:"edit", city})}>Edit {city.name}</button>
+          <p className="mb-2 break-words text-xs text-[var(--ink-secondary)]">{city.timeZone
+            ? [city.region, city.timeZone].filter(Boolean).join(" · ")
+            : "Local time unverified. Edit this city and select a result for its time zone and weather."}</p>
+          <SafeLinkedText text={city.notes} />
+        </div> : <p className="text-sm text-[var(--ink-secondary)]">Add a city and choose a search result for local time and weather.</p>}
+      </section>}
+      <div hidden={section !== "Details"}>
+        <DepartureReminders key={tripId} tripId={tripId} expanded={tripEditorOpen === "reminders"} />
+      </div>
       <form hidden={section !== "Details"} onSubmit={(e) => void handleSave(e)} className="space-y-4">
         {err ? (
           <div
@@ -787,7 +834,8 @@ function TripEditorModal() {
         <FormActions saving={saving} />
       </form>
     </ModalSheet>
-  );
+    <CityEditor state={cityEditor} onClose={() => setCityEditor({open:false})} onSaved={saved => setCityId(saved.id)} />
+  </>;
 }
 
 export function TripShell({ children }: { children: ReactNode }) {

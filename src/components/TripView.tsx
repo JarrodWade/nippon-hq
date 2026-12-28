@@ -1,7 +1,6 @@
 "use client";
 
 import { includesJapan } from "@/lib/destination";
-import { DepartureReminders } from "./DepartureReminders";
 import Link from "next/link";
 import { bookingLinks } from "../../public/field-guide.js";
 import { useParams, useSearchParams } from "next/navigation";
@@ -11,8 +10,7 @@ import { buildJourney, type Booking } from "@/lib/journey";
 import { journeyChecks } from "@/lib/journey-checks";
 import { addDays } from "@/lib/dates";
 import { apiJson } from "./api";
-import { formatDateWithWeekday, cityPickerLabel } from "./city-theme";
-import { CityEditor, type CityEditorState } from "./CityEditor";
+import { formatDateWithWeekday } from "./city-theme";
 import { CityWeather, DayWeather } from "./CityWeather";
 import { useJourneyWeather } from "./useJourneyWeather";
 import { DateStrip, jumpTo } from "./DateStrip";
@@ -20,14 +18,13 @@ import { DaySection, type Actions } from "./JourneyCards";
 import { JourneyToday, useJourneyToday, type JourneyJump } from "./JourneyToday";
 import { JourneyBacklog } from "./JourneyBacklog";
 import { IdeaEditor, type IdeaEditorState } from "./IdeaEditor";
-import { CityPhoto } from "./CityPhoto";
 import { DocumentsFolder } from "./DocumentsFolder";
 import { FlightEditor, type FlightEditorState } from "./FlightEditor";
 import { TrainEditor, type TrainEditorState } from "./TrainEditor";
 import { MemberAvatar } from "./MemberAvatar";
 import { ImportSheet } from "./ImportSheet";
 import { DarumaIcon, ShinkansenProgressBar } from "./icons/JapanUIElements";
-import { ModalSheet, SafeLinkedText } from "./StationBadge";
+import { ModalSheet } from "./StationBadge";
 import { BedIcon, PinIcon, FlightIcon, FolderIcon, PlusIcon, TrainIcon } from "./TripIcons";
 import { StayEditor, type StayEditorState } from "./StayEditor";
 import type { VisitJapanPassSummary } from "@/lib/visit-japan-prep";
@@ -46,10 +43,6 @@ export function TripView() {
   const { days, review, backlog } = useMemo(() => bootstrap ? buildJourney(bootstrap) : { days: [], review: [], backlog: [] }, [bootstrap]);
   const { cities = [], members = [], documents = [] } = bootstrap ?? {};
   const waitingDocuments = documents.filter(doc => doc.status === "waiting");
-  const [cityId, setCityId] = useState<string | null>(null);
-  const city = cities.find(c => c.id === cityId);
-  const [showCities, setShowCities] = useState(false);
-  const [showTools, setShowTools] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
   const { summary, now } = useJourneyToday(days, cities, bootstrap);
   const weather = useJourneyWeather(tripId, bootstrap, days, now);
@@ -60,7 +53,6 @@ export function TripView() {
   const [journeyJump, setJourneyJump] = useState<JourneyJump | null>(null);
   const [schedule, setSchedule] = useState<Idea | null>(null);
   const [addChoiceOpen, setAddChoiceOpen] = useState(false);
-  const [cityEditor, setCityEditor] = useState<CityEditorState>({ open: false });
   const [stayEditor, setStayEditor] = useState<StayEditorState>({ open: false });
   const [ideaEditor, setIdeaEditor] = useState<IdeaEditorState>({ open: false });
   const [flightEditor, setFlightEditor] = useState<FlightEditorState>({ open: false });
@@ -90,7 +82,7 @@ export function TripView() {
   const reviewPrompted = useRef(false);
   const jump = searchParams.get("jump");
   const requestedPanel = searchParams.get("panel");
-  const panel = requestedPanel && ["history", "settings", "members", "import", "add"].includes(requestedPanel)
+  const panel = requestedPanel && ["history", "settings", "members", "import", "add", "cities", "weather", "reminders"].includes(requestedPanel)
     ? requestedPanel : null;
 
   useEffect(() => {
@@ -133,18 +125,22 @@ export function TripView() {
   }
 
   const ready = !!bootstrap && summary !== undefined;
+  const defaultWeatherCity = (summary && weather.stops.get(summary.today)?.[0]) ?? cities[0];
+  const openWeather = () => weather.open(null, defaultWeatherCity?.id);
   // One navigation hint per arrival, after membership and trip data are loaded.
   const opened = useRef<string | null>(null);
   useEffect(() => {
     if (!panel) { opened.current = null; return; }
-    if (!bootstrap?.me || opened.current === panel) return;
+    if (!bootstrap?.me || opened.current === panel || (panel === "weather" && !now)) return;
     opened.current = panel;
     if (panel === "history") setHistoryOpen(true);
     if (panel === "settings") setTripEditorOpen(true);
+    if (panel === "cities" || panel === "reminders") setTripEditorOpen(panel);
+    if (panel === "weather") openWeather();
     if (panel === "members") setNamePickerOpen(true);
     if (panel === "import") setReviewOpen(true);
     if (panel === "add") setAddChoiceOpen(true);
-  }, [panel, bootstrap?.me, setTripEditorOpen, setNamePickerOpen, setHistoryOpen]);
+  }, [panel, bootstrap?.me, openWeather, now, setTripEditorOpen, setNamePickerOpen, setHistoryOpen]);
 
   const dateParam = searchParams.get("date");
   const earlierTarget = !!(dateParam && summary && dateParam < summary.today);
@@ -229,9 +225,9 @@ export function TripView() {
             </button>
           </div>
           <JourneyToday mode={actions.mode} summary={summary} onJump={goTo} />
-          <div className="journey-tools flex min-h-12 flex-wrap items-center justify-between pr-[84px] min-[360px]:pr-[104px] sm:justify-start sm:gap-x-5">
-            <button className="journey-action" aria-expanded={showTools} aria-controls="journey-tools" aria-label="Trip tools" onClick={() => setShowTools(!showTools)}>
-              Tools {showTools ? "▴" : "▾"}
+          <div className="journey-tools flex min-h-12 flex-wrap items-center justify-between pr-[68px] min-[360px]:pr-[104px] sm:justify-start sm:gap-x-5">
+            <button type="button" className="journey-action" aria-haspopup="dialog" onClick={openWeather}>
+              Weather
             </button>
             {japan && <Link href={`/trips/${tripId}/entry`} className="journey-action relative">
               <svg
@@ -261,7 +257,7 @@ export function TripView() {
             <a className="journey-action" aria-label="Offline essentials" href={`/offline.html?trip=${encodeURIComponent(tripId)}`}>
               Offline
             </a>
-            <button className="journey-action" aria-label="Settings, edit dates and preferences" onClick={() => setTripEditorOpen(true)}>
+            <button className="journey-action" aria-label="Settings, edit dates, cities and preferences" onClick={() => setTripEditorOpen(true)}>
               Settings
             </button>
           </div>
@@ -272,27 +268,6 @@ export function TripView() {
             onReview={() => setReviewOpen(true)}
             onOpenPendingMail={() => setPendingOpen(true)}
           />
-          <div hidden={!showTools} id="journey-tools">
-            {showTools && <DepartureReminders key={tripId} tripId={tripId} />}
-            <button className="mt-2 flex min-h-11 w-full items-center justify-between rounded-2xl bg-[var(--surface)] px-3 text-sm font-bold"
-              onClick={() => { setCityId(cityId ?? cities[0]?.id ?? null); setShowCities(!showCities); }} aria-expanded={showCities}>
-              Cities <span aria-hidden="true">{showCities ? "▴" : "▾"}</span>
-            </button>
-            {showCities && <section className="mt-2 rounded-2xl bg-[var(--surface)] p-3">
-              <div className="flex flex-wrap items-center gap-2">
-                {cities.map(c => <button key={c.id} className="flex min-h-11 items-center gap-1 rounded-xl border border-[var(--border)] px-1.5 text-xs aria-pressed:border-[var(--tokyo)]" aria-pressed={c.id === cityId} onClick={() => setCityId(c.id)}>
-                  <CityPhoto name={c.name} size={24}/>{cityPickerLabel(c, cities)}
-                </button>)}
-                <button className="journey-action" onClick={() => requireMember() && setCityEditor({ open: true, mode: "create" })}>+ City</button>
-              </div>
-              {city && <>
-                <button className="journey-action" onClick={() => requireMember() && setCityEditor({ open: true, mode: "edit", city })}>Edit {city.name}</button>
-                {!city.timeZone && <p className="py-2 text-xs text-[var(--ink-secondary)]">Local time unverified. Edit this city and select a result for its time zone and weather.</p>}
-                <SafeLinkedText text={city.notes} />
-              </>}
-              <button type="button" className="journey-action" aria-haspopup="dialog" onClick={() => weather.open(null, city?.id)}>Weather</button>
-            </section>}
-          </div>
           {review.length > 0 && <details className="mt-2 rounded-xl bg-[var(--amber-bg)] px-3">
             <summary className="cursor-pointer py-3 text-sm font-bold">Review incomplete bookings ({review.length})</summary>
             {review.map(value => <button key={value.id} className="block min-h-11 text-left text-sm" onClick={() => edit(value)}>
@@ -356,11 +331,6 @@ export function TripView() {
             onClick={() => void move(schedule, { scheduledDate: day.date })}>{formatDateWithWeekday(day.date)} · {day.date.slice(0,4)}</button>)}
         </>}
       </ModalSheet>
-      <CityEditor
-        state={cityEditor}
-        onClose={() => setCityEditor({ open: false })}
-        onSaved={(city) => setCityId(city.id)}
-      />
       <StayEditor state={stayEditor} onClose={() => setStayEditor({ open: false })} />
       <IdeaEditor state={ideaEditor} cities={cities} onClose={() => setIdeaEditor({ open: false })} />
       <FlightEditor state={flightEditor} onClose={() => setFlightEditor({ open: false })} />

@@ -13,7 +13,8 @@ async function update(tripId: string, body: unknown) {
   return res.json() as Promise<Status>;
 }
 
-export function DepartureReminders({ tripId }: { tripId: string }) {
+export function DepartureReminders({ tripId, expanded = false }: { tripId: string; expanded?: boolean }) {
+  const [open, setOpen] = useState(expanded);
   const [status, setStatus] = useState<Status>();
   const [registration, setRegistration] = useState<ServiceWorkerRegistration>();
   const [busy, setBusy] = useState(false);
@@ -34,11 +35,14 @@ export function DepartureReminders({ tripId }: { tripId: string }) {
         new Promise<never>((_, reject) => setTimeout(reject, 15000))]);
       if (!cancelled) setRegistration(ready);
     }
-    void check().catch(() => { if (!cancelled) setError("Reopen Trip tools when connected."); });
+    void check().catch(() => { if (!cancelled) setError("Reopen Trip Settings when connected."); });
     return () => { cancelled = true; };
   }, [tripId]);
 
-  if (!status) return null;
+  if (!status) {
+    if (error) return <p role="alert" className="mb-3 text-sm">{error}</p>;
+    return expanded ? <p className="mb-3 text-sm text-[var(--ink-muted)]">Departure reminders require a supported iPhone Home Screen installation and an available notification service.</p> : null;
+  }
   const denied = Notification.permission === "denied";
   async function toggle() {
     if (!registration || !status) return;
@@ -70,14 +74,14 @@ export function DepartureReminders({ tripId }: { tripId: string }) {
       }
     } catch {
       await created?.unsubscribe().catch(() => {});
-      setError("Couldn’t confirm the change. Reopen Trip tools to check.");
+      setError("Couldn’t confirm the change. Reopen Trip Settings to check.");
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <details className="mt-2 rounded-2xl bg-[var(--surface)] px-3 text-sm">
+    <details open={open} onToggle={event => setOpen(event.currentTarget.open)} className="mb-3 rounded-2xl bg-[var(--surface)] px-3 text-sm">
       <summary className="cursor-pointer py-3 font-bold">
         <span lang="ja" className="text-[var(--tokyo)]">旅</span> Departure reminders · {status.enabled ? status.publicKey && !denied ? "On" : "Paused" : "Off"}
       </summary>

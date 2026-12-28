@@ -235,7 +235,7 @@ describe("Map-only UI, generic day-hop train icon, Shinkansen trains tab, and G 
     expect(html).toContain("Sapporo Grand Hotel");
     expect(html).toContain(">01<");
 
-    // The Shinkansen shortcut stays visible outside the collapsed Tools panel.
+    // The Shinkansen shortcut stays visible above the dates.
     const shinkansenImgs = html.match(/<img[^>]+src="\/images\/icon-trains\.png"/g) ?? [];
     expect(shinkansenImgs).toHaveLength(1);
     const shortcuts = html.match(/<nav aria-label="Bookings".*?<\/nav>/)?.[0];
