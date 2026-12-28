@@ -17,6 +17,7 @@ import { DateStrip, jumpTo } from "./DateStrip";
 import { DaySection, type Actions } from "./JourneyCards";
 import { JourneyToday, useJourneyToday, type JourneyJump } from "./JourneyToday";
 import { JourneyBacklog } from "./JourneyBacklog";
+import { ActivityDayPicker } from "./ActivityDayPicker";
 import { IdeaEditor, type IdeaEditorState } from "./IdeaEditor";
 import { DocumentsFolder } from "./DocumentsFolder";
 import { FlightEditor, type FlightEditorState } from "./FlightEditor";
@@ -318,21 +319,11 @@ export function TripView() {
       )}
 
       {weather.selection && now && <CityWeather key={weather.scope} weather={weather} cities={cities} now={now} />}
-      <ModalSheet open={!!schedule} title="Schedule activity" subtitle={schedule?.title} onClose={() => setSchedule(null)}>
-        {schedule && <>
-          <form className="mb-2 flex gap-2" onSubmit={e => {
-            e.preventDefault();
-            void move(schedule, { scheduledDate: String(new FormData(e.currentTarget).get("date")) });
-          }}>
-            <input type="date" aria-label="Activity date" name="date" required className="min-w-0 flex-1 rounded-xl bg-[var(--surface)] px-3" />
-            <button disabled={busy || savingOrder} className="journey-action">Schedule</button>
-          </form>
-          {days.map(day => <button key={day.date} disabled={busy || savingOrder} className="block min-h-12 w-full border-b border-[var(--border)] text-left text-sm font-semibold"
-            onClick={() => void move(schedule, { scheduledDate: day.date })}>{formatDateWithWeekday(day.date)} · {day.date.slice(0,4)}</button>)}
-        </>}
-      </ModalSheet>
+      {schedule && <ActivityDayPicker days={days} cities={cities} subtitle={schedule.title}
+        busy={busy || savingOrder} onClose={() => setSchedule(null)}
+        onPick={date => void move(schedule, { scheduledDate: date })} />}
       <StayEditor state={stayEditor} onClose={() => setStayEditor({ open: false })} />
-      <IdeaEditor state={ideaEditor} cities={cities} onClose={() => setIdeaEditor({ open: false })} />
+      <IdeaEditor state={ideaEditor} days={days} cities={cities} onClose={() => setIdeaEditor({ open: false })} />
       <FlightEditor state={flightEditor} onClose={() => setFlightEditor({ open: false })} />
       <TrainEditor state={trainEditor} onClose={() => setTrainEditor({ open: false })} />
       <PendingMailSheet

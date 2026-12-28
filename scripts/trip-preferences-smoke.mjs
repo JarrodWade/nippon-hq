@@ -49,6 +49,22 @@ const sources = new Map([
     const bootstrap = { trip: ${JSON.stringify(trip)}, me: ${JSON.stringify(me)}, members: ["Emi","Hana","Rin","Kai"].map(name => ({ id:name.toLowerCase(), name })), cities: location.search === "?empty" ? [] : cities,
       weather:{enabled:location.search !== "?hidden", unit: location.search === "?fahrenheit" ? "f" : "c"},
       flights: [], trains: [], stays: [], ideas: [], pendingMail: [] };
+    if (location.search === "?ropeway") {
+      bootstrap.trip.name = "Northern Japan";
+      bootstrap.weather.enabled = false;
+      bootstrap.cities = ["Tokyo","Sapporo","Tokyo"].map((name,i) => ({
+        ...cities[0], name, id:"city"+i, startDate:null, endDate:null,
+      }));
+      bootstrap.stays = ["Asakusa Inn", "Sapporo Snow Lodge", "Ueno Garden Hotel"].map((name,i) => ({
+        id:"stay"+i, cityId:"city"+i, name, documents:[], notes:"",
+        checkIn:["2032-04-01","2032-04-03","2032-04-06"][i],
+        checkOut:["2032-04-03","2032-04-06","2032-04-08"][i],
+      }));
+      bootstrap.ideas = [{id:"ropeway", title:"Mt Moiwa Ropeway", category:"sites", area:"", notes:"", cityId:null,
+        documents:[], scheduledDate:null, startTime:null, sortOrder:1},
+        {id:"old", title:"Old plan", category:"sites", area:"", notes:"", cityId:null,
+        documents:[], scheduledDate:"2032-04-02", startTime:null, sortOrder:2}];
+    }
     export function Fixture({children}) {
       const [historyOpen,setHistoryOpen] = useState(false);
       const [namePickerOpen,setNamePickerOpen] = useState(false);
@@ -112,6 +128,12 @@ try {
       return route.fulfill({ path: resolve("public" + pathname) });
     }
     if (pathname === "/" || /^\/trips\/sample(?:\/(?:flights|trains|stays))?$/.test(pathname) || pathname === "/profile") return route.fulfill({ contentType: "text/html; charset=utf-8", body: html });
+    if (pathname === "/api/ideas/ropeway" || pathname === "/api/ideas/old") {
+      assert.equal(request.method(), "PATCH");
+      assert.equal(request.headers()["x-nippon-trip"], "sample");
+      writes.push(request.postDataJSON());
+      return route.fulfill({json:{idea:{id:pathname.split("/").at(-1)}, changeId:42}});
+    }
     if (pathname === "/api/trip" || pathname === "/api/ideas") {
       writes.push(request.postDataJSON());
       return route.fulfill({json:{trip, idea:{title:"Drive"}}});
@@ -496,6 +518,69 @@ try {
   await tap("Remove friend Aki");
   await page.getByText("Friend removed.").waitFor();
   console.log("Friend codes, owner picker, invite link, zero-trip accept/decline and removal passed.");
+  await page.goto("http://localhost/trips/sample?ropeway");
+  const backlogSchedule = page.locator("#backlog").getByRole("button",{name:"Schedule",exact:true});
+  const scheduleSheet = page.getByRole("dialog",{name:"Schedule activity"});
+  const start = writes.length;
+  await backlogSchedule.tap();
+  await scheduleSheet.getByText("Tokyo → Sapporo").waitFor();
+  for (const [width,height] of [[320,568],[390,844]]) {
+    await page.setViewportSize({width,height});
+    await page.waitForTimeout(300);
+    assert(await scheduleSheet.locator(".sheet-panel").evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.equal(await scheduleSheet.getByText("Night · Sapporo Snow Lodge").count(),2);
+    await capture("schedule-"+width);
+  }
+  await scheduleSheet.getByRole("button",{name:/Day 4,/}).tap();
+  await scheduleSheet.waitFor({state:"hidden"});
+  assert.deepEqual(writes.slice(start), [{scheduledDate:"2032-04-04"}]);
+  await page.locator("#backlog").getByRole("button",{name:/Mt Moiwa/}).tap();
+  await page.fill("#idea-title","Mt Moiwa at sunset");
+  const dateChoice = page.getByRole("button",{name:/^Date /});
+  await dateChoice.tap();
+  const picker = page.getByRole("dialog",{name:"Choose a day"});
+  await picker.getByText("Sapporo → Tokyo").waitFor();
+  await page.keyboard.press("Escape");
+  await picker.waitFor({state:"hidden"});
+  assert.equal(await page.inputValue("#idea-title"),"Mt Moiwa at sunset");
+  await dateChoice.tap();
+  await picker.getByRole("button",{name:/Day 5,/}).tap();
+  assert.equal(writes.length,start+1);
+  assert.equal(await page.inputValue("#idea-city"),"");
+  await capture("edit-activity");
+  await dateChoice.tap();
+  await picker.locator('[aria-current="date"]').getByText(/Apr 5/).waitFor();
+  await page.waitForTimeout(300);
+  await capture("selected-day");
+  await picker.getByRole("button",{name:"Close",exact:true}).tap();
+  await tap("Save");
+  await page.locator("#idea-title").waitFor({state:"hidden"});
+  assert.equal(writes.at(-1).scheduledDate,"2032-04-05");
+  assert.equal(writes.at(-1).cityId,null);
+  assert.equal(writes.at(-1).title,"Mt Moiwa at sunset");
+  await tap("Add activity on 2032-04-04");
+  await page.fill("#idea-title","Park");
+  await dateChoice.getByText("Sapporo").waitFor();
+  await tap("Clear");
+  await dateChoice.tap();
+  await picker.getByLabel("Activity date").fill("2032-04-18");
+  await picker.getByRole("button",{name:"Use date"}).tap();
+  await tap("Save");
+  await page.locator("#idea-title").waitFor({state:"hidden"});
+  assert.equal(writes.at(-1).scheduledDate,"2032-04-18");
+  assert.equal(writes.at(-1).cityId,null);
+  await page.getByRole("button",{name:/Old plan/}).tap();
+  await dateChoice.getByText("Tokyo").waitFor();
+  await tap("Clear");
+  await tap("Save");
+  await page.locator("#idea-title").waitFor({state:"hidden"});
+  assert.equal(writes.at(-1).scheduledDate,null);
+  await page.goto("http://localhost/trips/sample?empty");
+  await tap("Add activity on 2032-04-02");
+  await dateChoice.tap();
+  await picker.getByRole("button",{name:/Day 2,/}).waitFor();
+  assert.equal(await picker.getByText(/Check in|Check out|Night ·/).count(),0);
+  console.log("Trip days, Sapporo transfers, scheduling, editor draft, clear and custom date passed.");
   assert.deepEqual(issues, []);
   console.log("Trip Preferences sharing, attribution, removal, draft retention and private profile placement passed.");
 } finally {
