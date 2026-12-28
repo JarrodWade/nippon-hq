@@ -1,4 +1,5 @@
-import { countries, destination, type Destination, type Mode } from "@/lib/destination";
+import { countries } from "@/lib/countries";
+import { destination, type Destination, type Mode } from "@/lib/destination";
 import { FormRow } from "./FormBits";
 
 const labels = new Intl.DisplayNames("en", { type: "region" });

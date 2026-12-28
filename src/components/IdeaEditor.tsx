@@ -75,7 +75,7 @@ export function IdeaEditor({
     setSaving(false);
     setDeleting(false);
     setTitleEdited(false);
-    const route = idea && travelRoute(idea);
+    const route = idea?.mapUrl?.includes("travelmode=driving") ? travelRoute(idea) : null;
     setOrigin(route?.from ?? "");
     setDestination(route?.to ?? "");
     setRouteEdited(false);

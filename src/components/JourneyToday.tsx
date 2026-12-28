@@ -1,5 +1,6 @@
 "use client";
 
+import type { Viewer } from "@/lib/flight-people";
 import type { Mode } from "@/lib/destination";
 import { useMemo, useState } from "react";
 import type { City } from "@/lib/contract";
@@ -16,11 +17,11 @@ import { safeHttpUrl } from "./safe-url";
 export type JourneyJump = { date: string; itemKey?: string };
 type Summary = NonNullable<ReturnType<typeof journeyToday>>;
 
-export function useJourneyToday(days: JourneyDay[], cities: City[]) {
+export function useJourneyToday(days: JourneyDay[], cities: City[], viewer?: Viewer | null) {
   const { now, zone } = useJourneyClock();
   const summary = useMemo(() => now
-    ? journeyToday(days, cities, now, zone)
-    : undefined, [now, zone, days, cities]);
+    ? journeyToday(days, cities, now, zone, viewer ?? undefined)
+    : undefined, [now, zone, days, cities, viewer]);
   return { summary, now: now?.getTime() };
 }
 

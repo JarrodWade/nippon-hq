@@ -23,6 +23,8 @@ import { newId } from "./ids";
 import { overnightArriveDate } from "./train-display";
 import { currentTripId } from "./trip-context";
 
+import { destination } from "./destination";
+
 type Row = Record<string, unknown>;
 
 export type Changed<T> = { value: T; changeId: number | null };
@@ -228,12 +230,15 @@ export async function getTrip(): Promise<Trip> {
 
 export async function patchTrip(patch: TripPatch, actor: Actor): Promise<Changed<Trip>> {
   const { changeId } = await change(actor, "plan", async (w) => {
+    const changedCountry = patch.destinationCountry &&
+      (await w.read("trip", currentTripId()))?.destination_country !== patch.destinationCountry;
+    const settings = changedCountry ? destination(patch) : patch;
     await w.update("trip", currentTripId(), {
       name: patch.name,
       window_note: patch.windowNote,
       destination_country: patch.destinationCountry,
-      transport_mode: patch.transportMode,
-      currency: patch.currency,
+      transport_mode: settings.transportMode,
+      currency: settings.currency,
       start_date: patch.startDate,
       end_date: patch.endDate,
       month: patch.startDate ? Number(patch.startDate.slice(5, 7)) : patch.startDate === null ? null : patch.month,

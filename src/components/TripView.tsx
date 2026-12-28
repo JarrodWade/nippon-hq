@@ -50,7 +50,7 @@ export function TripView() {
   const [showCities, setShowCities] = useState(false);
   const [showTools, setShowTools] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
-  const { summary, now } = useJourneyToday(days, cities);
+  const { summary, now } = useJourneyToday(days, cities, bootstrap);
   const checks = useMemo(() => bootstrap?.me ? journeyChecks(days, bootstrap) : undefined, [days, bootstrap]);
   const earlier = summary ? days.findIndex(day => day.date === summary.today) : 0;
   const foldEarlier = earlier >= 2 && !showEarlier;
@@ -66,7 +66,7 @@ export function TripView() {
   const pendingMail = bootstrap?.pendingMail ?? [];
   const [hasEntryQr, setHasEntryQr] = useState(false);
 
-  const japan = !!bootstrap && includesJapan(bootstrap.trip, cities);
+  const japan = !!bootstrap && includesJapan(bootstrap.trip, cities, bootstrap.flights);
   useEffect(() => {
     if (!japan) return;
     let active = true;
@@ -281,8 +281,9 @@ export function TripView() {
               </div>
               {city && <>
                 <button className="journey-action" onClick={() => requireMember() && setCityEditor({ open: true, mode: "edit", city })}>Edit {city.name}</button>
+                {!city.timeZone && <p className="py-2 text-xs text-[var(--ink-secondary)]">Local time unverified. Edit this city and select a result for its time zone and weather.</p>}
                 <SafeLinkedText text={city.notes} />
-                <CityWeather cityId={city.id} cities={cities} />
+                <CityWeather key={JSON.stringify([city.id, city.latitude, city.longitude, city.timeZone])} cityId={city.id} cities={cities} />
               </>}
             </section>}
           </div>

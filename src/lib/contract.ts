@@ -1,4 +1,4 @@
-import { countries } from "./destination";
+import { countries } from "./countries";
 import { z } from "zod";
 import { isCalendarDate } from "./dates";
 

@@ -1,3 +1,4 @@
+import { countries } from "../countries";
 import { z } from "zod";
 import type { GeocodeResult } from "@/lib/contract";
 import { askOpenMeteo, BoundedMap, within, type Fetch } from "./open-meteo";
@@ -27,6 +28,17 @@ const pending = new Map<string, Promise<Place[]>>();
 export function resetGeocodeForTests(): void {
   cache.clear();
   pending.clear();
+}
+
+// Normalize US postal abbreviations when a booking supplies "City, ST".
+const states = new Map("AL Alabama|AK Alaska|AZ Arizona|AR Arkansas|CA California|CO Colorado|CT Connecticut|DE Delaware|DC District of Columbia|FL Florida|GA Georgia|HI Hawaii|ID Idaho|IL Illinois|IN Indiana|IA Iowa|KS Kansas|KY Kentucky|LA Louisiana|ME Maine|MD Maryland|MA Massachusetts|MI Michigan|MN Minnesota|MS Mississippi|MO Missouri|MT Montana|NE Nebraska|NV Nevada|NH New Hampshire|NJ New Jersey|NM New Mexico|NY New York|NC North Carolina|ND North Dakota|OH Ohio|OK Oklahoma|OR Oregon|PA Pennsylvania|RI Rhode Island|SC South Carolina|SD South Dakota|TN Tennessee|TX Texas|UT Utah|VT Vermont|VA Virginia|WA Washington|WV West Virginia|WI Wisconsin|WY Wyoming".split("|").map(row => [row.slice(0, 2), row.slice(3)]));
+function matchesQualifier(place: Place, part: string) {
+  const q = part.trim().toUpperCase();
+  if (place.country_code === "US") {
+    if (q === "US" || q === "USA") return true;
+    if (states.has(q)) return states.get(q) === place.admin1;
+  }
+  return [place.admin1, place.country, place.country_code].some(v => v && plain(v) === plain(q));
 }
 
 const inJapan = (place: Place) => place.country_code === "JP";
@@ -105,7 +117,7 @@ function toResult(place: Place): GeocodeResult {
     name: place.name,
     region: place.admin1 ?? "",
     country: place.country ?? "",
-    countryCode: place.country_code,
+    countryCode: place.country_code && countries.includes(place.country_code) ? place.country_code : undefined,
     latitude: place.latitude,
     longitude: place.longitude,
     timeZone: place.timezone ?? (inJapan(place) ? "Asia/Tokyo" : ""),
@@ -114,7 +126,10 @@ function toResult(place: Place): GeocodeResult {
 
 /** Up to six places, preferred country first. Throws when the lookup service doesn't answer. */
 export async function geocode(query: string, fetchImpl: Fetch = fetch, country = "JP"): Promise<GeocodeResult[]> {
-  return (await findPlaces(query, fetchImpl, country)).slice(0, MAX_RESULTS).map(toResult);
+  const [name, ...qualifiers] = query.split(",").map(s => s.trim());
+  if (!name) return [];
+  const places = await findPlaces(name, fetchImpl, country);
+  return places.filter(p => qualifiers.every(q => !q || matchesQualifier(p, q))).slice(0, MAX_RESULTS).map(toResult);
 }
 
 /** "Kōyasan", "Koya-san" and "Shibuya City" compare equal to what people type. */
@@ -145,8 +160,7 @@ export async function locateCity(name: string, fetchImpl: Fetch = fetch, country
     const [city, ...qualifiers] = query.split(",").map(s => s.trim());
     const places = await within(findPlaces(city, fetchImpl, country), LOCATE_MS);
     if (!places) return null;
-    const matches = places.filter(p => plain(p.name) === plain(city) && qualifiers.every(q =>
-      [p.admin1, p.country, p.country_code].some(v => v && plain(v) === plain(q))));
+    const matches = places.filter(p => plain(p.name) === plain(city) && qualifiers.every(q => matchesQualifier(p, q)));
     const local = matches.filter(p => p.country_code === country);
     const candidates = local.length ? local : matches;
     const towns = candidates.filter(isSettlement);

@@ -19,14 +19,16 @@ import {
   type ChatAction,
   type City,
   type Idea,
+  type Trip,
   type TripFolderDocument,
 } from "./contract";
 import { cityLabel, findCity, noSuchCity } from "./city-match";
-import { cityHint, ideaLocation, mapText } from "./journey-places";
+import { cityCountry, destination } from "./destination";
+import { cityHint, ideaLocation, mapText, directions, travelRoute } from "./journey-places";
 import { cityHitsFlightPlace } from "./flight-display";
 import { cityMatchesStation } from "./train-display";
 import { buildJourney } from "./journey";
-import { addDays, daysBetween, resolveTimeZone } from "./dates";
+import { addDays, calendarDateInZone, daysBetween, resolveTimeZone } from "./dates";
 import { demoReply } from "./demo";
 import { LLM_LIMIT_MESSAGE, reserveLlmCall } from "./llm-budget";
 import { createFlight, deleteFlight, listFlights, updateFlight } from "./flights";
@@ -122,6 +124,8 @@ const baseFunctionTools: XaiTool[] = [
         url: { type: "string" },
         scheduledDate: { type: "string" },
         startTime: { type: "string" },
+        driveFrom: { type: "string", description: "Origin for an explicitly requested drive only" },
+        driveTo: { type: "string", description: "Destination for this drive only" },
       },
       required: ["title", "category"],
     },
@@ -354,7 +358,7 @@ export function selectDocumentsForAssistant(docs: TripFolderDocument[], query?: 
 }
 
 /** Format current JST date/time (plus speaker's local time when different) for relative-date questions. */
-export function formatCurrentTimeContext(timeZone?: string, now = new Date()): string {
+export function formatCurrentTimeContext(timeZone?: string, now = new Date(), country = "JP", cities: City[] = []): string {
   const fmt = (tz: string) =>
     new Intl.DateTimeFormat("en-US", {
       weekday: "long",
@@ -365,6 +369,12 @@ export function formatCurrentTimeContext(timeZone?: string, now = new Date()): s
       minute: "2-digit",
       timeZone: tz,
     }).format(now);
+  if (country !== "JP") {
+    const device = resolveTimeZone(timeZone);
+    const zones = [...new Set(cities.map(c => c.timeZone).filter(z => z && resolveTimeZone(z) === z && z !== device))];
+    return [timeZone ? `Speaker's local time (${device}): ${fmt(device)}.` : `Device zone unknown. UTC: ${fmt("UTC")}.`,
+      ...zones.slice(0, 5).map(z => `Local time (${z}): ${fmt(z)}.`)].join(" ");
+  }
   const jst = fmt("Asia/Tokyo");
   const speakerTz = timeZone ? resolveTimeZone(timeZone) : "Asia/Tokyo";
   if (speakerTz !== "Asia/Tokyo") {
@@ -373,15 +383,24 @@ export function formatCurrentTimeContext(timeZone?: string, now = new Date()): s
   return `Current time in Japan (Asia/Tokyo): ${jst}.`;
 }
 
-function buildTurnTools(cities: City[]): XaiTool[] {
-  const primary = cities[0];
+export function buildTurnTools(cities: City[], trip: Trip, text: string, now = new Date()): XaiTool[] {
+  const named = cityHint(text, cities);
+  const current = cities.filter(c => {
+    if (!c.startDate || !c.endDate || !c.timeZone) return false;
+    const date = calendarDateInZone(c.timeZone, now);
+    return c.startDate <= date && date <= c.endDate;
+  });
+  const primary = cities.find(c => c.name === named) ?? (current.length === 1 ? current[0] :
+    cities.length === 1 || !trip.destinationCountry || trip.destinationCountry === "JP" ? cities[0] : undefined);
+  const country = trip.destinationCountry ?? "JP";
   const searchLocation = primary
     ? {
         city: primary.name,
         region: primary.region || undefined,
-        timeZone: primary.timeZone || "Asia/Tokyo",
+        country: cityCountry(primary) ?? (primary.timeZone ? undefined : country),
+        timeZone: primary.timeZone || undefined,
       }
-    : { timeZone: "Asia/Tokyo" };
+    : { country, timeZone: country === "JP" ? "Asia/Tokyo" : undefined };
   return [...baseFunctionTools, webSearchTool(searchLocation)];
 }
 
@@ -423,6 +442,7 @@ function tripSnapshot(
       id: row.id,
       name: row.name,
       region: row.region,
+      country: cityCountry(row), timeZone: row.timeZone,
       startDate: row.startDate,
       endDate: row.endDate,
       dayCount: row.dayCount,
@@ -480,6 +500,7 @@ function tripSnapshot(
         afterKey: idea.afterKey,
         sortOrder: idea.sortOrder,
         startTime: idea.startTime,
+        route: travelRoute(idea) ?? undefined,
       })),
   };
 }
@@ -549,7 +570,12 @@ async function runTool(
     const city = cityName ? findCity(cities, cityName, { date: args.scheduledDate }) : null;
     if (cityName && !city && !args.area) args.area = cityName.slice(0, 120);
     if (name === "add_idea") {
-      const created = await createIdea(ideaCreateSchema.parse({ ...args, cityId: city?.id ?? null }), actor(me));
+      const drive = z.object({driveFrom:z.string().trim().min(1).max(160).optional(), driveTo:z.string().trim().min(1).max(160).optional()}).parse(raw);
+      if ((drive.driveFrom || drive.driveTo) && (!drive.driveFrom || !drive.driveTo || args.category !== "travel")) {
+        return { result: { error: "A drive needs both endpoints and the travel category." } };
+      }
+      const mapUrl = drive.driveTo && drive.driveFrom ? directions(drive.driveTo, drive.driveFrom, null, null, "driving") : undefined;
+      const created = await createIdea(ideaCreateSchema.parse({ ...args, mapUrl, cityId: city?.id ?? null }), actor(me));
       return { result: created.value, action: undoAction(created.changeId) };
     }
     if (!id) return { result: { error: "Activity id required" } };
@@ -595,9 +621,13 @@ async function runTool(
       .extend({ city: z.string() }).parse(raw);
     const city = findCity(cities, args.city, { start: args.startDate ?? null });
     if (!city) return { result: { error: noSuchCity(cities, args.city) } };
+    const renamed = args.name && args.name !== city.name;
+    const place = renamed ? await locateCity(args.name!, fetch, (await getTrip()).destinationCountry) : null;
     const updated = await updateCity(
       city.id,
-      { name: args.name, startDate: args.startDate, dayCount: args.dayCount, notes: args.notes },
+      { name: args.name, startDate: args.startDate, dayCount: args.dayCount, notes: args.notes,
+        ...(renamed && { latitude: place?.latitude ?? null, longitude: place?.longitude ?? null,
+          region: place?.region ?? "", countryCode: place?.countryCode ?? null, timeZone: place?.timeZone ?? "" }) },
       actor(me),
     );
     if (!updated) return { result: { error: "City not found" } };
@@ -810,13 +840,15 @@ async function tripBrief(cityList: Promise<City[]>) {
     const city = cities.find((row) => row.id === id);
     return city ? cityLabel(cities, city) : "the whole trip";
   };
+  const settings = destination(trip);
   const lines = [
+    `Main destination ${settings.destinationCountry}. Preferred mode ${settings.transportMode}. Expense currency ${settings.currency ?? "off"}. ${settings.destinationCountry === "US" ? "Use miles and Fahrenheit unless asked otherwise." : ""}`,
     `Trip: ${trip.name}. ${days[0]?.date ?? ""} ${days.at(-1)?.date ?? ""} ${trip.windowNote}`.trim(),
     `Cities: ${
       cities
         .map((city) => {
           const dates = city.startDate ? `${city.startDate} to ${city.endDate}` : "dates not set";
-          return `${cityLabel(cities, city)} (${dates}, ${city.dayCount} days)`;
+          return `${cityLabel(cities, city)} (${[city.region, cityCountry(city), city.timeZone || "unknown time zone", dates].filter(Boolean).join(", ")}, ${city.dayCount} days)`;
         })
         .join("; ") || "none yet"
     }.`,
@@ -836,7 +868,7 @@ async function tripBrief(cityList: Promise<City[]>) {
         .map((flight) => {
           const code = [flight.airline, flight.flightNumber].filter(Boolean).join(" ");
           const when = [flight.departAt, flight.arriveAt].filter(Boolean).join(" → ");
-          return `${code ? `${code} ` : ""}${flight.fromPlace} to ${flight.toPlace} ${when}`;
+          return `${code ? `${code} ` : ""}${flight.fromPlace} to ${flight.toPlace} ${when} · travelers: ${flight.travelers || "everyone"}`;
         })
         .join("; ") || "none yet"
     }.`,
@@ -846,7 +878,7 @@ async function tripBrief(cityList: Promise<City[]>) {
           const when = [train.date, train.departTime, train.arriveDate, train.arriveTime]
             .filter(Boolean)
             .join(" ");
-          return `${train.origin} to ${train.destination}${when ? ` ${when}` : ""}`;
+          return `${train.origin} to ${train.destination}${when ? ` ${when}` : ""} · travelers: ${train.travelers || "everyone"}`;
         })
         .join("; ") || "none yet"
     }.`,
@@ -886,7 +918,8 @@ function systemPrompt(
     "Use read_trip for full item IDs, notes, and confirmations; read_weather for live or typical forecasts; read_documents for uploaded confirmations, emails, and tickets.",
     "A trip can stop in the same city twice. Pick the stretch by dates, or by a label such as Tokyo (2).",
     "Call places, food, coffee, temples, and sites activities. Use scheduledDate for dates anywhere in the trip. Omit city if there is no matching city and use area for place hints. Never invent a time or create a city to schedule an activity.",
-    "There is no tool that deletes a city.",
+    "There is no tool that deletes a city. If a newly saved city has no time zone, tell the speaker to choose its matching result in Tools → Cities → Edit before relying on times.",
+    "Use the relevant local date and stop, not necessarily the first city. Respect named passengers. Never assume another traveler shares a flight, return or road stop. Distinguish saved plans from suggestions. For an explicit drive use a travel activity with driveFrom, driveTo and departure-local date and time if known. Never infer overnight stops. Check time zones and allow for fuel, rest, traffic and boarding. Do not send private itinerary details to search.",
     "Chat is conversational and does not create, draft, or log expenses. If the speaker asks to log an expense, split a bill, or upload a receipt, concisely direct them to the Expenses tab where they can enter a note or upload a receipt photo. Never invent amounts, request tracker tokens, or claim a payment was sent or logged.",
     "The available tools are limited to this turn. Chat can add, reschedule and remove activities on explicit requests, even when this question has read-only tools. Never describe Chat as lookup-only. The app handles exact responses to add offers separately. Never call a write tool for a question or bare yes.",
     "For an explicit request to add a named café, restaurant or place use add_idea. New activities without a date go to the trip backlog. Omit scheduledDate for the backlog. Use the requested local date for a scheduled activity. Never invent calendar dates. If the place is unclear, ask for one name.",
@@ -980,7 +1013,7 @@ export async function assistantTurn(input: {
     const { cities, brief } = plan;
     const here = nearbyRequest(input.text) ? input.here ?? null : null;
     const gap = intents.length ? "" : gapContext({
-      ...plan, text: input.text, now: new Date(), timeZone: input.timeZone,
+      ...plan, viewer: { me: { name: input.me }, members: input.members.map(name => ({ name })) }, text: input.text, now: new Date(), timeZone: input.timeZone,
       facts: memoryList, hasLocation: !!here,
     });
     const start = history.findIndex(m => m.id === through) + 1;
@@ -996,11 +1029,11 @@ export async function assistantTurn(input: {
         return { text: picked.text, expenseId: null, actions: picked.action ? [picked.action] : [], isDemo: false };
       }
     }
-    const turnTools = buildTurnTools(cities).filter(t => t.type !== "function" || !WRITE_TOOLS.has(t.name) ||
+    const turnTools = buildTurnTools(cities, plan.trip, input.text).filter(t => t.type !== "function" || !WRITE_TOOLS.has(t.name) ||
       intents.some(i => matchesTool(i, t.name)));
     const { rules, context } = systemPrompt(
       input.me, input.members, brief, tripMemoryBrief(memoryList), summary,
-      here, formatCurrentTimeContext(input.timeZone), gap,
+      here, formatCurrentTimeContext(input.timeZone, new Date(), plan.trip.destinationCountry, cities), gap,
     );
     const items: XaiInputItem[] = [
       { role: "system", content: rules },

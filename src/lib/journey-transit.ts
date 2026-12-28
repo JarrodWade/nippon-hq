@@ -4,7 +4,7 @@ import type { City } from "./contract";
 import { addDays, isCalendarDate } from "./dates";
 import { parseFlightPlace, parseFlightWhen, zonedLocalToUtcMs } from "./flight-display";
 import type { JourneyItem } from "./journey";
-import { ideaLocation, travelRoute } from "./journey-places";
+import { cityHint, ideaLocation, travelRoute } from "./journey-places";
 import { cityMatchesStation, isClockTime } from "./train-display";
 
 function zoneAt(item: JourneyItem, entering: boolean, cities: City[]) {
@@ -15,7 +15,17 @@ function zoneAt(item: JourneyItem, entering: boolean, cities: City[]) {
     const station = entering ? item.train.origin : item.train.destination;
     return cities.find(city => cityMatchesStation(city, station))?.timeZone;
   }
-  if (item.kind === "idea" && travelRoute(item.idea)) return null;
+  if (item.kind === "idea") {
+    const route = travelRoute(item.idea);
+    if (route) {
+      // Departure time belongs to the origin. No arrival time can be inferred from it.
+      if (!entering) return null;
+      const label = cityHint(route.from, cities);
+      return cities.find(c => c.name === label)?.timeZone;
+    }
+    const saved = cities.find(c => c.id === item.idea.cityId);
+    if (saved) return saved.timeZone;
+  }
   const name = item.kind === "hotel" ? item.city : ideaLocation(item.idea, cities).label;
   return cities.find(city => city.name === name)?.timeZone;
 }
@@ -40,6 +50,7 @@ export function transferWindow(from: JourneyItem, to: JourneyItem, date: string,
     to.kind === "train" ? to.train.departTime : to.idea.startTime;
   if (!target || !isClockTime(target)) return null;
 
+  if (from.kind === "idea" && travelRoute(from.idea) && mode === "driving") return null;
   const earliest = arrivalBound(from);
   if ((from.kind === "flight" || from.kind === "train") && !isClockTime(earliest)) return null;
   const startZone = zoneAt(from, false, cities), endZone = zoneAt(to, true, cities);

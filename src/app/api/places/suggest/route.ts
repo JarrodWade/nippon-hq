@@ -1,6 +1,6 @@
 import { placeSuggestQuerySchema, placeSuggestResponseSchema } from "@/lib/contract";
 import { error, json, withSession } from "@/lib/http";
-import { countries } from "@/lib/destination";
+import { countries } from "@/lib/countries";
 import { suggestPlaces } from "@/lib/places/suggest";
 
 export async function GET(request: Request) {

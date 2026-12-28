@@ -13,12 +13,14 @@ const entry = resolve("scripts/synthetic-preferences-entry.jsx");
 const sources = new Map([
   [entry, `
     import { createRoot } from "react-dom/client";
+    import { IdeaEditor } from "@/components/IdeaEditor";
     import { TripShell } from "@/components/TripShell";
     import { ProfileView } from "@/components/ProfileView";
     import { Fixture } from "./TripProvider";
     import "@/app/globals.css";
     createRoot(document.getElementById("app")).render(location.pathname === "/profile"
-      ? <ProfileView /> : <Fixture><TripShell><p>Trip</p></TripShell></Fixture>);
+      ? <ProfileView /> : <Fixture><TripShell><p>Trip</p>{location.search === "?drive" &&
+        <IdeaEditor state={{open:true, create:true, cityId:null, date:"2032-04-01"}} cities={[]} onClose={()=>{}}/>}</TripShell></Fixture>);
   `],
   ["next/navigation", `
     export const useParams = () => ({tripId:"sample"});
@@ -37,7 +39,9 @@ const sources = new Map([
       const [tripMenuOpen,setTripMenuOpen] = useState(false);
       const [tripEditorOpen,setTripEditorOpen] = useState(false);
       return createElement(context.Provider, {
-        value: {bootstrap, expenses: [], tripMenuOpen, setTripMenuOpen, tripEditorOpen, setTripEditorOpen}
+        value: {bootstrap: {...bootstrap, trip: {...bootstrap.trip, transportMode: location.search === "?drive" ? "driving" : "transit"}},
+          requireMember: () => true, upsertIdeaLocal: () => {}, toastUndo: () => {}, refresh: () => {}, setTripLocal: () => {},
+          expenses: [], tripMenuOpen, setTripMenuOpen, tripEditorOpen, setTripEditorOpen}
       }, children);
     }
   `],
@@ -71,6 +75,10 @@ try {
     if (pathname === "/fixture.js") return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: js });
     if (pathname === "/fixture.css") return route.fulfill({ contentType: "text/css; charset=utf-8", body: css });
     if (pathname === "/trips/sample" || pathname === "/profile") return route.fulfill({ contentType: "text/html; charset=utf-8", body: html });
+    if (pathname === "/api/trip" || pathname === "/api/ideas") {
+      writes.push(request.postDataJSON());
+      return route.fulfill({json:{trip, idea:{title:"Drive"}}});
+    }
     if (pathname === "/api/trips") return route.fulfill({ json: { trips: [trip] } });
     if (pathname === "/api/profile") return route.fulfill({ json: {
       profile: me, emails: [], trips: [trip], pendingMail: [], usage: { used: 7, limit: 80 },
@@ -115,6 +123,34 @@ try {
   assert.equal(await page.getByText("Trip Preferences").count(), 0);
   assert.equal(await page.getByText("Shared by Hana").count(), 0);
   await capture("profile-usage");
+  await page.goto("http://localhost/trips/sample");
+  await page.getByRole("button", { name: "Trip menu for Kyoto in spring" }).click();
+  await page.getByRole("menuitem", { name: "Trip Settings" }).click();
+  await page.selectOption("#trip-country", "US");
+  assert.equal(await page.inputValue("#trip-mode"), "driving");
+  assert.equal(await page.inputValue("#trip-currency"), "USD");
+  await capture("usa");
+  await page.selectOption("#trip-mode", "walking");
+  await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === "/api/trip"),
+    page.getByRole("button", { name: "Save", exact: true }).click(),
+  ]);
+  assert.equal(writes.at(-1).transportMode, "walking");
+  await page.goto("http://localhost/trips/sample?drive");
+  await page.fill("#idea-title", "Drive");
+  await page.getByRole("button", { name: "Travel", exact: true }).click();
+  await page.fill("#drive-origin", "Phoenix, AZ");
+  await page.fill("#drive-destination", "Montgomery, AL");
+  await capture("drive");
+  await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === "/api/ideas"),
+    page.getByRole("button", { name: "Save", exact: true }).click(),
+  ]);
+  const params = new URL(writes.at(-1).mapUrl).searchParams;
+  assert.equal(params.get("travelmode"), "driving");
+  assert.equal(params.get("origin"), "Phoenix, AZ");
+  assert.equal(params.get("destination"), "Montgomery, AL");
+  console.log("US trip settings and drive workflow passed.");
   assert.deepEqual(issues, []);
   console.log("Trip Preferences sharing, attribution, removal, draft retention and private profile placement passed.");
 } finally {

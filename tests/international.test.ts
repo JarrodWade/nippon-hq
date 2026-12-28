@@ -7,6 +7,16 @@ import { destination, includesJapan } from "@/lib/destination";
 import { tripCreateSchema } from "@/lib/contract";
 import { locateCity, geocode } from "@/lib/weather/geocode";
 import { suggestPlaces } from "@/lib/places/suggest";
+import { buildJourney, connection } from "@/lib/journey";
+import { directions, travelRoute } from "@/lib/journey-places";
+import { japanTransfer, leaveBy, transferMinutes, transferWindow } from "@/lib/journey-transit";
+import { distanceLabel } from "@/lib/nearby";
+import type { City, Idea } from "@/lib/contract";
+import { journeyToday } from "@/lib/journey-today";
+import { gapContext } from "@/lib/chat-gap";
+import { buildTurnTools, formatCurrentTimeContext } from "@/lib/assistant";
+import { traveling } from "@/lib/flight-people";
+import type { Flight } from "@/lib/contract";
 
 test("US settings persist, edit and undo independently of old trips", async () => {
   const user = { id:"m-jarrod", name:"Test" }, actor = { name:"Test", via:"app" as const };
@@ -19,9 +29,12 @@ test("US settings persist, edit and undo independently of old trips", async () =
     expect(await getTrip()).toMatchObject({currency:null, transportMode:"walking"});
     await undoChange(changeId!,actor.name);
     expect(await getTrip()).toEqual(original);
+    await patchTrip({destinationCountry:"TW"},actor);
+    expect(await getTrip()).toMatchObject({transportMode:"transit",currency:null});
     const {value} = await createCity({name:"Unknown"},actor);
     expect(value.timeZone).toBe("");
     expect(includesJapan(original,[value])).toBe(false);
+    expect(includesJapan({...original,destinationCountry:"TW"},[],[{toPlace:"KIX Osaka"} as Flight])).toBe(true);
     expect(includesJapan({...original,destinationCountry:"TW"},[{...value,timeZone:"Asia/Tokyo"}])).toBe(true);
   });
   expect(destination({destinationCountry:"TW"}).currency).toBeNull();
@@ -33,6 +46,7 @@ test("worldwide lookup keeps mixed stops and avoids choosing a namesake", async 
   const fake = async () => Response.json({results:[hit,{...hit,id:2,admin1:"Texas"}]});
   expect((await geocode("Montgomery",fake,"US"))[0]).toMatchObject({countryCode:"US",timeZone:"America/Chicago"});
   expect(await locateCity("Montgomery",fake,"US")).toBeNull();
+  expect(await locateCity("Montgomery, AL",fake,"US")).toMatchObject({countryCode:"US",timeZone:"America/Chicago"});
   expect(await locateCity("Montgomery, Alabama",fake,"US")).toMatchObject({countryCode:"US",timeZone:"America/Chicago"});
   const taipei = async () => Response.json({results:[{...hit,name:"Taipei",country_code:"TW",timezone:"Asia/Taipei"}]});
   expect(await locateCity("Taipei",taipei,"JP")).toMatchObject({countryCode:"TW",timeZone:"Asia/Taipei"});
@@ -41,11 +55,6 @@ test("worldwide lookup keeps mixed stops and avoids choosing a namesake", async 
   expect(requests.some(url=>url.includes("countrycodes=us"))).toBe(true);
 });
 
-import { buildJourney, connection } from "@/lib/journey";
-import { directions, travelRoute } from "@/lib/journey-places";
-import { japanTransfer, leaveBy, transferMinutes, transferWindow } from "@/lib/journey-transit";
-import { distanceLabel } from "@/lib/nearby";
-import type { City, Idea } from "@/lib/contract";
 
 const date = "2027-01-07";
 const cities = [
@@ -72,4 +81,36 @@ test("driving preserves both endpoints and evaluates buffers on the origin clock
   expect(leaveBy({...plan, targetDate:"2027-01-08",target:"00:30"},"60","30",false)).toEqual({date,time:"22:00"});
   expect(leaveBy({...plan, targetDate:"2027-03-14"},"60","30",false)).toBe("clock");
   expect(distanceLabel(1609,true)).toBe("~1.0 mi");
+});
+
+
+test("solo flights stay on the group itinerary but do not constrain another traveler", () => {
+  const members = [{name:"Traveler"},{name:"Driver"}];
+  const owner = {me:members[0],members}, driver = {me:members[1],members};
+  const flight = {id:"flight",airline:"Test",flightNumber:"XY123",fromPlace:"MSP Minneapolis",toPlace:"PHX Phoenix",
+    departAt:date+"T09:00:00",arriveAt:date+"T11:30:00",travelers:"Traveler"} as Flight;
+  const data = {...route,flights:[flight],ideas:[stops[1]]};
+  const {days} = buildJourney(data);
+  const now = new Date("2027-01-07T14:00:00Z");
+  const zone = "America/Phoenix";
+  expect(days[0].items).toHaveLength(2);
+  expect(journeyToday(days,cities,now,zone,owner)?.next?.item.kind).toBe("flight");
+  expect(journeyToday(days,cities,now,zone,driver)?.next?.item.kind).toBe("idea");
+  expect(traveling("Everyone",driver)).toBe(true);
+  const opts = {...data,now,timeZone:zone,text:"What can I do before my next flight?",facts:[]};
+  expect(gapContext({...opts,viewer:driver})).not.toContain("XY123");
+  expect(gapContext({...opts,viewer:owner})).toContain("XY123");
+});
+
+test("Chat uses the named city for mixed trips and no automatic Japan clock for US trips",()=>{
+  const us = {...route.trip,...destination({destinationCountry:"US"})};
+  const tools = buildTurnTools(cities,us,"Coffee in Montgomery?");
+  expect(tools.at(-1)).toMatchObject({user_location:{city:"Montgomery",timezone:"America/Chicago"}});
+  expect(buildTurnTools([],us,"what to see?").at(-1)).toMatchObject({user_location:{country:"US"}});
+  const now = new Date("2027-01-08T06:30:00Z");
+  const context = formatCurrentTimeContext("America/Phoenix",now,"US",cities);
+  expect(context).not.toContain("Tokyo");
+  expect(context).toContain("Jan 7");
+  expect(context).toContain("Jan 8");
+  expect(buildTurnTools([{...cities[0],name:"Kyoto",timeZone:"Asia/Tokyo"},{...cities[1],name:"Taipei",timeZone:"Asia/Taipei"}],route.trip,"Coffee in Taipei?").at(-1)).toMatchObject({user_location:{city:"Taipei",country:"TW"}});
 });

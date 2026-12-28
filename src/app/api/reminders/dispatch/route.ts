@@ -2,6 +2,8 @@ import { timingSafeEqual } from "node:crypto";
 import { clerkClient } from "@clerk/nextjs/server";
 import * as webpush from "web-push";
 import { profileIdForAllowlistedEmail } from "@/lib/allowlist";
+import { traveling } from "@/lib/flight-people";
+import { listTripMembers } from "@/lib/trips";
 import { sha256 } from "@/lib/auth";
 import { sql } from "@/lib/db";
 import { json } from "@/lib/http";
@@ -30,13 +32,13 @@ async function dispatch(config: NonNullable<ReturnType<typeof pushConfig>>) {
     (select 1 from departure_reminders r where r.endpoint=d.endpoint)`, [config.publicKey]);
 
   // Only read nearby local dates for trips with opt-ins. No booking details in the payload.
-  const bookings = await sql<Booking & { trip_id: string }>(
+  const bookings = await sql<Booking & { trip_id: string; travelers: string }>(
     `with opted as (select distinct trip_id from departure_reminders)
-     select 'flight' as kind,id,trip_id,from_place as origin,depart_at as local
+     select 'flight' as kind,id,trip_id,from_place as origin,depart_at as local,travelers
        from flights join opted using(trip_id) where deleted_at is null
        and left(depart_at,10) between $1 and $2
      union all
-     select 'train',id,trip_id,origin,ride_date::text || 'T' || depart_time
+     select 'train',id,trip_id,origin,ride_date::text || 'T' || depart_time,travelers
        from trains join opted using(trip_id) where deleted_at is null
        and ride_date::text between $1 and $2`,
     [-1,1].map(n => new Date(Date.now()+n*86400000).toISOString().slice(0,10)));
@@ -51,7 +53,9 @@ async function dispatch(config: NonNullable<ReturnType<typeof pushConfig>>) {
        join reminder_devices d using(endpoint,user_id) join users u on u.id=r.user_id
        join trips t on t.id=r.trip_id where r.trip_id=$1 and r.expires_at>now()
        and t.deleted_at is null and u.profile_ready_at is not null`, [booking.trip_id]);
+    const members = booking.travelers?.trim() ? await listTripMembers(booking.trip_id) : [];
     for (const device of devices) {
+      if (!traveling(booking.travelers, { me: members.find(m => m.id === device.user_id) ?? null, members })) continue;
       const params = [device.id, event];
       const [claim] = await sql<{ attempts: number }>(
         `insert into reminder_attempts(reminder_id,event_key,retry_at)

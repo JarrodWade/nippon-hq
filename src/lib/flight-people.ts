@@ -13,10 +13,13 @@ function words(value: string): string[] {
     .filter((word) => word && !TITLE.test(word));
 }
 
-function memberForPassenger(raw: string, members: Member[]): Member | null {
+type Named = Pick<Member, "name">;
+
+function memberForPassenger(raw: string, members: Named[]): Named | null {
   const parts = words(raw);
-  if (parts.length === 0) return null;
-  const exact = members.find((member) => member.name.toLowerCase() === parts.join(" ").toLowerCase());
+  if (!raw.trim()) return null;
+  const exact = members.find((member) => member.name.toLowerCase() === raw.trim().toLowerCase()) ??
+    members.find((member) => member.name.toLowerCase() === parts.join(" ").toLowerCase());
   if (exact) return exact;
   const hits = members.filter((member) => parts.some((part) => part.toLowerCase() === member.name.toLowerCase()));
   return hits.length === 1 ? hits[0]! : null;
@@ -44,13 +47,25 @@ function passengers(travelers: string): string[] {
  * Names stored on a flight. Empty means the flight is for everyone.
  * Airline last names such as Wade are not treated as a separate person when a trip member matches.
  */
-export function assignedNames(travelers: string, members: Member[]): string[] {
+export function assignedNames(travelers: string, members: Named[]): string[] {
   const names: string[] = [];
   for (const passenger of passengers(travelers)) {
     const member = memberForPassenger(passenger, members);
     if (member && !names.includes(member.name)) names.push(member.name);
   }
   return names;
+}
+
+export type Viewer = { me: Named | null; members: Named[] };
+
+/** Assignment affects personal prompts, never read access to the shared plan. */
+export function traveling(travelers: string | undefined, viewer?: Viewer) {
+  const who = travelers?.trim();
+  if (!viewer || !who || /^everyone$/i.test(who)) return true;
+  const { me, members } = viewer;
+  if (!me) return false;
+  const names = assignedNames(who, members);
+  return names.includes(me.name) && members.filter(m => m.name.toLowerCase() === me.name.toLowerCase()).length === 1;
 }
 
 export function formatTravelers(names: string[]): string {

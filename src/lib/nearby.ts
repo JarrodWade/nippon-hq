@@ -52,7 +52,7 @@ function walkMinutes(metres: number) {
 export type NextStop = { title: string; minutes: number; pin: Coordinates | null };
 
 export function nextStop(trip: Bootstrap, now: Date, zone: string): NextStop | null {
-  const today = journeyToday(buildJourney(trip).days, trip.cities, now, zone);
+  const today = journeyToday(buildJourney(trip).days, trip.cities, now, zone, trip);
   const next = today?.next;
   if (!next || next.date !== today.today || next.arrival) return null;
   const minutes = Math.floor((next.instant - now.getTime()) / 60_000);

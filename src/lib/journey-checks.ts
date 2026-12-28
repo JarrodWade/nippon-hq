@@ -4,7 +4,7 @@ import { addDays, isCalendarDate } from "./dates";
 import { formatDayClock } from "./day-items";
 import { formatDurationMinutes } from "./duration";
 import { parseFlightPlace, parseFlightWhen } from "./flight-display";
-import { assignedNames } from "./flight-people";
+import { traveling } from "./flight-people";
 import { stationFor } from "./japan-transit";
 import { connection, flexible, knownEndpoint, type JourneyDay, type JourneyItem } from "./journey";
 import { ideaLocation, travelRoute } from "./journey-places";
@@ -33,7 +33,7 @@ export function checkId(parts: unknown[]) {
 
 function mine(item: Ride, { me, members }: Context) {
   const who = (item.kind === "flight" ? item.flight : item.train).travelers.trim();
-  return !who || /^everyone$/i.test(who) || !!me && assignedNames(who, members).includes(me.name);
+  return traveling(who, {me, members});
 }
 
 function timed(item: JourneyItem, date: string, source: Context): Timed | null {
