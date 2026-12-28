@@ -123,3 +123,48 @@ it("stops after membership loss without showing a reply or retrying the write", 
   expect(await turn).toEqual(pending);
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
+
+it("interrupts a stalled progress read after EOF without retrying the POST", async () => {
+  vi.useFakeTimers();
+  vi.stubEnv("NEXT_PUBLIC_CHAT_TIMINGS", "1");
+  const log = vi.spyOn(console, "info").mockImplementation(() => {});
+  const start = Date.now();
+  let posts = 0;
+  const reads: number[] = [];
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    if (init.method === "POST") {
+      posts++;
+      return stream(1500);
+    }
+    reads.push(Date.now() - start);
+    if (reads.length === 1) {
+      return new Promise<Response>((_, reject) => {
+        init.signal!.addEventListener("abort", () => reject(new Error("stalled")));
+      });
+    }
+    await sleep(60);
+    return Response.json(completed);
+  });
+  const turn = sendChatTurn(new FormData(), "one");
+  await vi.advanceTimersByTimeAsync(1860);
+  expect(reads).toEqual([1000, 1800]);
+  expect(await turn).toEqual(completed);
+  expect(posts).toBe(1);
+  expect(log.mock.calls).toEqual([["chat.delivery", { ackMs: 0, totalMs: 1860, polls: 2 }]]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("keeps a healthy in-flight read when the signal arrives first", async () => {
+  vi.useFakeTimers();
+  const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+    if (init.method === "POST") return stream(1040);
+    await sleep(160);
+    expect(init.signal!.aborted).toBe(false);
+    return Response.json(completed);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const turn = sendChatTurn(new FormData(), "one");
+  await vi.runAllTimersAsync();
+  expect(await turn).toEqual(completed);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});

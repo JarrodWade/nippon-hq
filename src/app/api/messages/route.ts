@@ -59,7 +59,6 @@ export async function GET(request: Request) {
     const requestId = url.searchParams.get("requestId");
     if (requestId) {
       // A turn poll needs neither the shared notes nor group archive state.
-      await failChatTurn();
       return json(await turnMessages(requestId));
     }
     return json(await chatPayload(url.searchParams.get("after"), null));

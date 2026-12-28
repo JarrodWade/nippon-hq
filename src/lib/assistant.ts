@@ -486,6 +486,12 @@ async function runTool(
   raw: unknown,
   me: string,
 ): Promise<{ result: unknown; action?: ChatAction }> {
+  if (name === "read_documents") {
+    const args = z.object({ query: z.string().optional() }).parse(raw ?? {});
+    const docs = await listTripDocuments();
+    return { result: { documents: selectDocumentsForAssistant(docs, args.query) } };
+  }
+
   const cities = await listCities();
 
   if (name === "read_trip") {
@@ -528,12 +534,6 @@ async function runTool(
     } finally {
       await setWeatherProgress(requestId, false).catch(() => undefined);
     }
-  }
-
-  if (name === "read_documents") {
-    const args = z.object({ query: z.string().optional() }).parse(raw ?? {});
-    const docs = await listTripDocuments();
-    return { result: { documents: selectDocumentsForAssistant(docs, args.query) } };
   }
 
   if (name === "add_idea" || name === "update_idea") {

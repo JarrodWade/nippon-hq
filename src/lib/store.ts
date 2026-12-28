@@ -9,6 +9,7 @@ import { listTripMembers } from "./trips";
 const WELCOME = "Welcome to Nippon HQ. Ask about a city, translate a photo, or update the trip plan.";
 
 const MESSAGE_SELECT = `select m.id, m.request_id, m.turn_status,
+         (m.turn_status = 'pending' and m.reply_deadline <= clock_timestamp()) as expired,
          case when m.progress_stage is not null and m.reply_deadline > clock_timestamp()
            then m.progress_stage end as progress_stage,
          m.tool_results, m.author_id, mem.name as author_name, mem.photo_mime as author_photo_mime, m.role, m.text, m.image_id, m.expense_id, m.actions, m.is_demo, m.created_at::text
@@ -255,12 +256,22 @@ export async function chatPendingState() {
   return pendingState(row);
 }
 
-export async function turnMessages(requestId: string) {
-  const rows = await sql<MessageRow>(
+async function readTurnRows(requestId: string) {
+  return sql<MessageRow & { expired: boolean | null }>(
     `${MESSAGE_SELECT} where m.trip_id = $1 and m.thread_user_id = $2 and m.request_id = $3
      order by m.created_at, m.id`,
     [currentTripId(), currentUser().id, requestId],
   );
+}
+
+export async function turnMessages(requestId: string) {
+  let rows = await readTurnRows(requestId);
+  // Avoid issuing an UPDATE for every foreground poll. The deadline is
+  // evaluated by PostgreSQL. Re-read the winner if completion raced expiry.
+  if (rows.some(row => row.expired)) {
+    await failChatTurn();
+    rows = await readTurnRows(requestId);
+  }
   return {
     messages: rows.map(mapMessage),
     ...pendingState(rows.find((row) => row.turn_status === "pending")),

@@ -173,3 +173,17 @@ it("finishes once after the mobile reader disconnects during a tool loop", async
   expect((await (await send()).json()).messages).toHaveLength(2);
   expect(model).toHaveBeenCalledTimes(2);
 });
+
+it("uses a single read for fresh status and reconciles expired receipts on demand", async () => {
+  const user = await begin("expiry-read");
+  const action = { kind: "undo-change" as const, label: "Saved", itemId: "42" };
+  await runTurnWrite("expiry-read", async () => ({ action }));
+  const query = "requestId=expiry-read";
+  expect((await poll(query)).pending).toBe(true);
+  await sql("update chat_messages set reply_deadline = now() - interval '1 second' where id = $1", [user.id]);
+  const expired = await poll(query);
+  expect(expired.pending).toBe(false);
+  expect(expired.messages[0]).toMatchObject({ turnStatus: "failed", actions: [action] });
+  expect(expired.messages[0]).not.toHaveProperty("expired");
+  expect(await poll(query)).toEqual(expired);
+});
