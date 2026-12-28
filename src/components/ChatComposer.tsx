@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { MESSAGE_TEXT_MAX, type ChatMessage } from "@/lib/contract";
+import type { Preview } from "./chat-stream-reader";
 import { sendChatTurn, type ChatProgress } from "./chat-wait";
 import { tripIdFromPath } from "./api";
 import { nearbyRequest } from "@/lib/chat-location";
@@ -23,6 +24,7 @@ export function ChatComposer({
   onSendStart,
   onAccepted,
   onProgress,
+  onPreview,
   onSent,
   onSendFailed,
 }: {
@@ -31,6 +33,7 @@ export function ChatComposer({
   onSendStart?: (draft: { requestId: string; text: string; imageUrl: string | null }) => void;
   onAccepted?: (messages: ChatMessage[]) => void;
   onProgress?: (progress: ChatProgress | null, startedAt?: number) => void;
+  onPreview?: (id: string, frame: Preview | null) => void;
   onSent?: (messages: ChatMessage[]) => void;
   onSendFailed?: () => void;
 }) {
@@ -42,6 +45,8 @@ export function ChatComposer({
   const [error, setError] = useState<string | null>(null);
   const [failed, setFailed] = useState<FailedDraft | null>(null);
   const [shareLocation, setShareLocation] = useState(false);
+  const delivery = useRef<AbortController | null>(null);
+  useEffect(() => () => delivery.current?.abort(), []);
   const composing = useRef(false);
   const draftVersion = useRef(0);
   const retry = useRef<FailedDraft | null>(null);
@@ -100,6 +105,9 @@ export function ChatComposer({
       return;
     }
 
+    if (delivery.current) return;
+    const controller = new AbortController();
+    delivery.current = controller;
     setSending(true);
     setError(null);
     const version = draftVersion.current;
@@ -142,11 +150,14 @@ export function ChatComposer({
         },
         onProgress,
         tripId,
+        { signal: controller.signal, preview: frame => onPreview?.(requestId, frame) },
       );
+      if (controller.signal.aborted) return;
       if (waited.pending) setError("Message sent. Check chat for the reply before sending again.");
       onSent?.(waited.messages);
       void refresh();
     } catch (err) {
+      if (controller.signal.aborted) return;
       onSendFailed?.();
       if (!resend && draftVersion.current === version && !composing.current) {
         retry.current = draft;
@@ -159,6 +170,7 @@ export function ChatComposer({
       }
       setError(err instanceof Error ? err.message : "Failed to send message. Try again.");
     } finally {
+      delivery.current = null;
       setSending(false);
     }
   };

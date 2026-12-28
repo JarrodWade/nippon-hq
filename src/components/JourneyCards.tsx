@@ -13,6 +13,7 @@ import { directions, ideaLocation, placeQuery, travelRoute } from "@/lib/journey
 import { formatDateWithWeekday, categoryLabel } from "./city-theme";
 import { jumpTo } from "./DateStrip";
 import { beginJourneyDrag } from "./journey-drag";
+import { DayCheck } from "./JourneyCheck";
 import { JourneyTransfer } from "./JourneyTransfer";
 import type { JourneyJump } from "./JourneyToday";
 import { DocumentThumbs } from "./DocumentAttach";
@@ -23,6 +24,7 @@ import { RenderObservation } from "./RenderObservation";
 
 export type Actions = {
   cities: City[];
+  addStay?: (date: string) => void;
   edit: (value: Booking | Idea) => void;
   schedule: (idea: Idea) => void;
   move: (idea: Idea, patch: IdeaPatch) => void;
@@ -245,6 +247,7 @@ export function DaySection({ day, number, actions, add, nextMorning, jump }: {
         </button>
         <button className="journey-action" aria-label={"Add activity on " + day.date} onClick={add}><PlusIcon className="size-4" />Activity</button>
       </div>
+      {!collapsed && <DayCheck date={day.date} actions={actions} />}
       {!collapsed && (
         <div ref={list} className="journey-track">
           {!day.items.length && <button onClick={add} className="min-h-11 w-full rounded-xl border border-dashed border-[var(--border-strong)] text-sm text-[var(--ink-muted)]">Open day · Add an activity</button>}

@@ -3,7 +3,7 @@ import { sql, transaction } from "./db";
 import { currentTripId, currentUser } from "./trip-context";
 
 // A background reply can outlive the request's original membership check.
-const activeThread = `exists (
+export const activeThread = `exists (
   select 1 from trip_members tm join trips t on t.id = tm.trip_id
   where tm.trip_id = $1 and tm.user_id = $2 and t.deleted_at is null
 )`;

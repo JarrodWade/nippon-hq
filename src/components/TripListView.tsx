@@ -180,15 +180,16 @@ function TripCard({ trip, today, zone, clock, featured, matchingPendingCount }: 
       </Link>
       {hero && <ActivePlans key={today + zone} tripId={trip.id} today={today} zone={zone} />}
       {(hero || shared || !!trip.backlogCount) && (
-        <div className="flex min-h-11 flex-wrap items-center gap-x-3 border-t border-[var(--border)] px-4 text-[13px]">
+        <div className="flex min-h-11 flex-wrap items-center gap-x-2 border-t border-[var(--border)] px-3 text-xs min-[360px]:text-[13px]">
           {hero && <Link href={href + "?date=" + today} className="flex min-h-11 items-center gap-1.5 font-bold">
-            <ShinkansenIcon className="h-4 w-6" />Today’s Journey
+            <ShinkansenIcon className="hidden h-4 w-6 min-[360px]:block" />Today’s Journey
           </Link>}
           {shared && <div className="flex min-h-11 min-w-0 items-center gap-2 text-xs text-[var(--ink-secondary)]">
             <span className="flex -space-x-1.5">
               {members.slice(0, 2).map(m => <MemberAvatar key={m.id} id={m.id} name={m.name} photoUrl={m.photoUrl} size={21} />)}
             </span>
-            <span className="truncate">{trip.role === "owner" ? "Owner" : trip.ownerName ? "By " + trip.ownerName : "Shared"}{count > 1 && " · " + count + " members"}</span>
+            {hero && count > 2 && <span aria-hidden>+{count - 2}</span>}
+            <span className={hero ? "sr-only" : "truncate"}>{trip.role === "owner" ? "Owner" : trip.ownerName ? "By " + trip.ownerName : "Shared"}{count > 1 && " · " + count + " members"}</span>
           </div>}
           {!!trip.backlogCount && (
             <Link className="ml-auto flex min-h-11 items-center font-semibold text-[var(--ink-secondary)]" href={href + "?jump=backlog"}>

@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, memo, type ReactNode } from "react";
 
 export type InlineToken =
   | { type: "text"; value: string }
@@ -17,6 +17,7 @@ export type MarkdownBlock =
 export function safeHttpUrl(raw: string): string | null {
   try {
     const url = new URL(raw);
+    if (url.username || url.password || /[\u0000-\u001f\u007f]/.test(raw)) return null;
     return url.protocol === "http:" || url.protocol === "https:" ? url.toString() : null;
   } catch {
     return null;
@@ -232,7 +233,7 @@ export function parseMarkdownBlocks(text: string): MarkdownBlock[] {
   return blocks;
 }
 
-function renderInline(tokens: InlineToken[], keyPrefix: string): ReactNode[] {
+function renderInline(tokens: InlineToken[], keyPrefix: string, preview: boolean): ReactNode[] {
   return tokens.map((token, idx) => {
     const key = `${keyPrefix}-${idx}`;
     switch (token.type) {
@@ -241,13 +242,13 @@ function renderInline(tokens: InlineToken[], keyPrefix: string): ReactNode[] {
       case "bold":
         return (
           <strong key={key} className="font-bold">
-            {renderInline(token.children, key)}
+            {renderInline(token.children, key, preview)}
           </strong>
         );
       case "italic":
         return (
           <em key={key} className="italic">
-            {renderInline(token.children, key)}
+            {renderInline(token.children, key, preview)}
           </em>
         );
       case "code":
@@ -260,6 +261,7 @@ function renderInline(tokens: InlineToken[], keyPrefix: string): ReactNode[] {
           </code>
         );
       case "link":
+        if (preview) return <Fragment key={key}>{token.label}</Fragment>;
         return (
           <a
             key={key}
@@ -275,16 +277,16 @@ function renderInline(tokens: InlineToken[], keyPrefix: string): ReactNode[] {
   });
 }
 
-function renderLines(lines: string[], keyPrefix: string): ReactNode[] {
+function renderLines(lines: string[], keyPrefix: string, preview: boolean): ReactNode[] {
   return lines.map((line, idx) => (
     <Fragment key={`${keyPrefix}-l${idx}`}>
       {idx > 0 ? <br /> : null}
-      {renderInline(parseInlineTokens(line), `${keyPrefix}-l${idx}`)}
+      {renderInline(parseInlineTokens(line), `${keyPrefix}-l${idx}`, preview)}
     </Fragment>
   ));
 }
 
-export function ChatMarkdown({ text }: { text: string }) {
+export const ChatMarkdown = memo(function ChatMarkdown({ text, preview = false }: { text: string; preview?: boolean }) {
   const blocks = parseMarkdownBlocks(text);
   if (blocks.length === 0) return null;
 
@@ -302,18 +304,18 @@ export function ChatMarkdown({ text }: { text: string }) {
                   : "text-[15px] font-bold";
             return (
               <p key={key} className={sizeClass}>
-                {renderInline(parseInlineTokens(block.text), key)}
+                {renderInline(parseInlineTokens(block.text), key, preview)}
               </p>
             );
           }
           case "paragraph":
-            return <p key={key}>{renderLines(block.lines, key)}</p>;
+            return <p key={key}>{renderLines(block.lines, key, preview)}</p>;
           case "ul":
             return (
               <ul key={key} className="list-disc space-y-1 pl-5">
                 {block.items.map((item, i) => (
                   <li key={`${key}-i${i}`}>
-                    {renderInline(parseInlineTokens(item), `${key}-i${i}`)}
+                    {renderInline(parseInlineTokens(item), `${key}-i${i}`, preview)}
                   </li>
                 ))}
               </ul>
@@ -323,7 +325,7 @@ export function ChatMarkdown({ text }: { text: string }) {
               <ol key={key} className="list-decimal space-y-1 pl-5">
                 {block.items.map((item, i) => (
                   <li key={`${key}-i${i}`}>
-                    {renderInline(parseInlineTokens(item), `${key}-i${i}`)}
+                    {renderInline(parseInlineTokens(item), `${key}-i${i}`, preview)}
                   </li>
                 ))}
               </ol>
@@ -334,11 +336,11 @@ export function ChatMarkdown({ text }: { text: string }) {
                 key={key}
                 className="border-l-2 border-current/25 pl-3 opacity-85"
               >
-                {renderLines(block.lines, key)}
+                {renderLines(block.lines, key, preview)}
               </blockquote>
             );
         }
       })}
     </div>
   );
-}
+});

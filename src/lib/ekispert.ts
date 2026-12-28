@@ -44,22 +44,28 @@ function requestSchedule(url: URL): Promise<unknown> {
 const name = z.string().trim().min(1).max(160);
 const datetime = z.string().regex(/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:00\+09:00$/)
   .refine(s => Number.isFinite(Date.parse(s)) && new Date(Date.parse(s) + 32400000).toISOString().startsWith(s.slice(0, 19)));
-const state = z.object({ Datetime: z.object({ text: datetime }) });
+const state = z.object({ no: z.string().optional(), Datetime: z.object({ text: datetime }) });
 const line = z.object({
   Type: z.union([z.string(), z.object({ text: z.string() }).transform(v => v.text)]).optional(),
   TimeReliability: z.string(), Name: name, DepartureState: state, ArrivalState: state,
+  // Line.Comment can warn of service suspensions on specific dates. Do
+  // not silently drop those caveats when presenting a suggested route.
+  Comment: z.never().optional(),
 });
 const course = z.object({
   dataType: z.literal("onTimetable"), searchType: z.enum(["arrival", "departure"]),
   Route: z.object({
     Line: z.union([z.array(line).min(1).max(16), line.transform(v => [v])]),
-    Point: z.array(z.object({ Station: z.object({ Name: name }) })),
+    Point: z.array(z.object({ Station: z.object({ Name: name }) })).min(2).max(17),
   }),
 });
 
 // https://docs.ekispert.com/v1/api/search/course/extreme.html
 export function readSchedule(raw: unknown, query: TimetableQuery, now: number) {
-  const parsed = z.object({ ResultSet: z.object({ Course: z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]) }) }).safeParse(raw);
+  const parsed = z.object({ ResultSet: z.object({
+    Error: z.never().optional(),
+    Course: z.union([z.array(z.unknown()).max(20), z.record(z.string(), z.unknown())]),
+  }) }).safeParse(raw);
   if (!parsed.success) return null;
   const courses = parsed.data.ResultSet.Course;
   for (const option of Array.isArray(courses) ? courses : [courses]) {
@@ -72,16 +78,19 @@ export function readSchedule(raw: unknown, query: TimetableQuery, now: number) {
     let previous = now;
     for (const [i, part] of lines.entries()) {
       const walk = part.Type === "walk" || (!part.Type && part.Name === "徒歩");
-      if (!walk && (part.Type !== "train" || part.TimeReliability !== "onTimetable")) break;
+      if (walk) {
+        if (part.TimeReliability !== "average" && part.TimeReliability !== "onTimetable") break;
+      } else if (part.Type !== "train" || part.TimeReliability !== "onTimetable") break;
       const depart = part.DepartureState.Datetime.text, arrive = part.ArrivalState.Datetime.text;
-      if (Date.parse(depart) < previous || Date.parse(arrive) < Date.parse(depart)) break;
+      if (Date.parse(depart) < previous || Date.parse(arrive) < Date.parse(depart) || (!walk && depart === arrive)) break;
       previous = Date.parse(arrive);
-      legs.push({ from: points[i].Station.Name, to: points[i+1].Station.Name, line: part.Name, depart, arrive, walk });
+      const platform = part.DepartureState.no;
+      legs.push({ ...(!walk && platform && /^\d{1,3}$/.test(platform) ? { platform } : {}), from: points[i].Station.Name, to: points[i+1].Station.Name, line: part.Name, depart, arrive, walk });
     }
     if (legs.length !== lines.length || !legs.some(l => !l.walk)) continue;
     const when = japanInstant(query.date, query.time);
     const gap = query.mode === "arrival" ? when - previous : Date.parse(legs[0].depart) - when;
-    if (gap >= 0 && gap <= 86400000) return legs;
+    if (gap >= 0 && gap < 86400000) return legs;
   }
   return null;
 }

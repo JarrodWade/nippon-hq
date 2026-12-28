@@ -60,7 +60,7 @@ export function TrackerTokenPanel() {
               href={trackerUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-[34px] items-center rounded-full px-2.5 text-xs font-semibold text-[var(--osaka)] transition active:scale-95"
+              className="inline-flex min-h-11 items-center rounded-full px-2.5 text-xs font-semibold text-[var(--osaka)] transition active:scale-95"
             >
               Open ↗
             </a>
@@ -71,7 +71,7 @@ export function TrackerTokenPanel() {
             aria-controls="tracker-settings"
             disabled={!bootstrap || busy}
             onClick={() => { setOpen(!open); setToken(""); setError(null); }}
-            className="min-h-[34px] shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-3 text-xs font-semibold text-[var(--ink)] transition active:scale-95 disabled:opacity-50"
+            className="min-h-11 shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-3 text-xs font-semibold text-[var(--ink)] transition active:scale-95 disabled:opacity-50"
           >
             {open ? "Close" : saved ? "Manage" : "Connect"}
           </button>

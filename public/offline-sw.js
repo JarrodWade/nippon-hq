@@ -1,5 +1,5 @@
 // Bump together with the reader. Never cache navigation or API responses.
-const version = "nhq-reader-2";
+const version = "nhq-reader-3";
 const assets = ["/offline.html", "/reader.js", "/vault.js"];
 self.addEventListener("install", (event) =>
   event.waitUntil(
@@ -51,4 +51,22 @@ self.addEventListener("fetch", (event) => {
       })(),
     );
   }
+});
+
+// Always show a visible, generic alert. Never trust payload text or a target URL.
+self.addEventListener("push", (event) => {
+  let tag;
+  try {
+    const value = event.data.json().tag;
+    if (typeof value === "string" && /^[a-f0-9]{32}$/.test(value)) tag = value;
+  } catch { /* malformed data still receives a private alert */ }
+  event.waitUntil(self.registration.showNotification("Nippon HQ", {
+    body: "A departure is coming up. Open Journey to check your plans.",
+    tag,
+    icon: "/icons/icon-192.png",
+  }));
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(self.clients.openWindow("/"));
 });

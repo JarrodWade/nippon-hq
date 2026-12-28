@@ -1,3 +1,5 @@
+import { answerMessage, readXaiStream, validStreamOutput, type XaiStream } from "./xai-stream";
+
 const DEFAULT_MODEL = "grok-4.7";
 /** Documented xAI API host: https://api.x.ai/v1 */
 const DEFAULT_BASE = "https://api.x.ai/v1";
@@ -101,7 +103,7 @@ type RawResponse = {
   citations?: unknown;
 };
 
-function readOutput(body: RawResponse): XaiResult {
+function readOutput(body: RawResponse, chatStream: boolean): XaiResult {
   const output = (Array.isArray(body.output) ? body.output : []) as XaiOutputItem[];
   const texts: string[] = [];
   const toolCalls: XaiToolCall[] = [];
@@ -115,6 +117,7 @@ function readOutput(body: RawResponse): XaiResult {
       });
     }
     if (item.type !== "message" || !Array.isArray(item.content)) continue;
+    if (chatStream && !answerMessage(item)) continue;
     for (const part of item.content as { type?: string; text?: unknown; annotations?: unknown }[]) {
       if (part.type !== "output_text") continue;
       if (typeof part.text === "string") texts.push(part.text);
@@ -138,6 +141,7 @@ function readOutput(body: RawResponse): XaiResult {
 export async function xaiRespond(input: {
   input: XaiInputItem[];
   tools: XaiTool[];
+  stream?: XaiStream;
   format?: { name: string; schema: Record<string, unknown> };
   fetchImpl?: typeof fetch;
 }): Promise<XaiResult> {
@@ -152,6 +156,7 @@ export async function xaiRespond(input: {
     reasoning: { effort: "low" },
     include: ["reasoning.encrypted_content"],
   };
+  if (input.stream) request.stream = true;
   if (input.tools.some((tool) => tool.type === "web_search")) request.max_turns = MAX_SEARCH_TURNS;
   if (input.format) {
     request.text = {
@@ -177,13 +182,17 @@ export async function xaiRespond(input: {
   if (!response.ok) throw new Error(`xAI returned ${response.status}`);
   let body: RawResponse | null;
   try {
-    body = (await response.json()) as RawResponse | null;
+    const mime = input.stream && response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+    body = input.stream && mime === "text/event-stream" && response.body
+      ? await readXaiStream(response.body, input.stream)
+      : await response.json();
+    if (input.stream && !validStreamOutput(body?.output)) throw new Error("Invalid completion");
   } catch {
     throw new Error("xAI returned an unreadable response");
   }
   if (!body || body.error) throw new Error("xAI reported an error");
   if (body.status !== "completed") throw new Error("xAI did not finish the response");
-  return readOutput(body);
+  return readOutput(body, !!input.stream);
 }
 
 /** Upload a PDF or document to xAI's Files API for `input_file` Responses calls. Returns null on error. */

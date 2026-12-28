@@ -3,6 +3,7 @@ import { sql, transaction } from "@/lib/db";
 import { newId } from "@/lib/ids";
 import { after } from "next/server";
 import { listTripMemory } from "@/lib/chat-memory";
+import type { LiveChat } from "@/lib/chat-stream";
 import { ChatTiming } from "@/lib/chat-timing";
 import { finishAssistantReply } from "@/lib/chat-reply";
 import { coordinatesSchema, messageTextSchema } from "@/lib/contract";
@@ -58,7 +59,7 @@ export async function GET(request: Request) {
     }
     const requestId = url.searchParams.get("requestId");
     if (requestId) {
-      // A turn poll needs neither the shared notes nor group archive state.
+      // A turn poll needs neither trip preferences nor group archive state.
       return json(await turnMessages(requestId));
     }
     return json(await chatPayload(url.searchParams.get("after"), null));
@@ -126,18 +127,25 @@ export async function POST(request: Request) {
     timing.record("accept", start);
     const stream = request.headers.get("accept") === "application/x-ndjson";
     let notify: (() => void) | undefined;
-    // The stream only acknowledges the stored user message. Closing it wakes
-    // a fresh authorized GET. A disconnect must never cancel or replay tools.
+    // Old clients expect one line and EOF. The versioned client additionally
+    // accepts transient text and fixed labels, never actions or raw model events.
+    let publish: LiveChat | undefined;
     const body = stream ? new ReadableStream<Uint8Array>({
       start(controller) {
-        const ack = JSON.stringify({ messages: [user], pending: true });
-        controller.enqueue(new TextEncoder().encode(ack + "\n"));
+        const encoder = new TextEncoder();
+        const send = (value: unknown) => controller.enqueue(encoder.encode(JSON.stringify(value) + "\n"));
+        send({ messages: [user], pending: true });
         notify = () => controller.close();
+        if (request.headers.get("x-chat-stream") === "1") {
+          publish = event => {
+            if (notify) send({ requestId, ...event });
+          };
+        }
       },
       cancel() { notify = undefined; },
     }) : null;
     const scope = currentTrip();
-    const work = runWithTrip(scope, () => finishAssistantReply(turn, timing, () => notify?.())).catch(() => {
+    const work = runWithTrip(scope, () => finishAssistantReply(turn, timing, () => notify?.(), publish)).catch(() => {
       // Reads enforce the deadline if recording completion also failed.
       console.error("Chat background work interrupted");
     });

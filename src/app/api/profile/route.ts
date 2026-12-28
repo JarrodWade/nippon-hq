@@ -12,6 +12,7 @@ import {
   saveTemperatureUnit,
 } from "@/lib/profile";
 import { listPendingMailFor, pullReceivedMailQuietly } from "@/lib/inbound-mail";
+import { personalLlmUsage } from "@/lib/llm-budget";
 import { listTripsForUser } from "@/lib/trips";
 
 export async function GET(request: Request) {
@@ -23,6 +24,7 @@ export async function GET(request: Request) {
       grokName: person.name,
       grokEmail: person.email,
       profile,
+      usage: profile?.ready ? await personalLlmUsage(profile.id) : null,
       canCreate: !profile && await canSetUpFifthProfile(person.email),
       unbound: profile ? [] : await listUnboundProfiles(person.email),
       emails: profile ? await listProfileEmails(profile.id) : [],

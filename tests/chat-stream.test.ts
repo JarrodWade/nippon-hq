@@ -1,0 +1,251 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { POST, GET } from "../src/app/api/messages/route";
+import { sendChatTurn } from "../src/components/chat-wait";
+import { sql } from "../src/lib/db";
+import { departurePreview, directAnswer } from "../src/lib/chat-stream";
+import { clearPrivateChat, turnMessages } from "../src/lib/store";
+import { currentTrip, runWithTrip } from "../src/lib/trip-context";
+import { createTrip } from "../src/lib/trips";
+import { createTrain } from "../src/lib/trains";
+import { shareTripFact } from "../src/lib/chat-memory";
+import { createCity, createIdea, listIdeas } from "../src/lib/plan";
+import { openTestSession } from "./helpers";
+import { completed, functionCall, messageOutput, reasoningItem } from "./stub";
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+const sse = (type: string, fields: object) => new TextEncoder().encode("data: " + JSON.stringify({ type, ...fields }) + "\n\n");
+const delta = (text: string) => sse("response.output_text.delta", { delta: text });
+const finish = (...output: object[]) => sse("response.completed", { response: completed(output) });
+
+async function fixture(text: string, id: string) {
+  const cookie = await openTestSession();
+  vi.stubEnv("XAI_API_KEY", "synthetic");
+  vi.stubEnv("XAI_BASE_URL", "http://127.0.0.1:1/v1");
+  const calls: { stream: boolean; input: unknown[]; tools: { type: string; name?: string }[] }[] = [];
+  const feeds: ReadableStreamDefaultController<Uint8Array>[] = [];
+  const frames: unknown[] = [];
+  const controller = new AbortController();
+  const trip = currentTrip().tripId;
+  let posts = 0;
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url === "http://127.0.0.1:1/v1/responses") {
+      calls.push(JSON.parse(String(init.body)));
+      return new Response(new ReadableStream({ start(c) { feeds.push(c); } }),
+        { headers: { "content-type": "text/event-stream" } });
+    }
+    if (!url.startsWith("/api/messages")) throw new Error("External fetch disabled");
+    const headers = new Headers(init.headers);
+    headers.set("cookie", cookie);
+    headers.set("sec-fetch-site", "same-origin");
+    const request = new Request("http://local" + url, { ...init, headers });
+    if (init.method !== "POST") return GET(request);
+    posts++;
+    return POST(request);
+  });
+  const send = () => {
+    const form = new FormData();
+    form.set("text", text);
+    form.set("timeZone", "Asia/Tokyo");
+    return sendChatTurn(form, id, undefined, undefined, trip, {
+      signal: controller.signal, preview: frame => frames.push(frame),
+    });
+  };
+  const turn = send();
+  await vi.waitFor(() => expect(feeds).toHaveLength(1));
+  expect(calls[0].stream).toBe(true);
+  return { turn, calls, feeds, frames, controller, send, posts: () => posts };
+}
+
+it("passes real unphased answer deltas through the HTTP route and client before authoritative completion", async () => {
+  const f = await fixture("Translate 鴨川 into English.", "live-text");
+  expect(f.calls[0].tools).toEqual([]);
+  const feed = f.feeds[0];
+  feed.enqueue(sse("response.reasoning_summary_text.delta", { delta: "hidden" }));
+  feed.enqueue(delta("**鴨川** "));
+  await vi.waitFor(() => expect(f.frames).toContainEqual({ text: "**鴨川** ", label: null }));
+  expect((await turnMessages("live-text")).messages).toHaveLength(1);
+  feed.enqueue(delta("means Kamo River. "));
+  await vi.waitFor(() => expect(f.frames).toHaveLength(2));
+  feed.enqueue(finish(reasoningItem(), messageOutput("**鴨川** means Kamo River.", [
+    { url: "https://example.test/river" }, { url: "javascript:alert(1)" }, { url: "https://tabelog.com/test" },
+  ])));
+  const result = await f.turn;
+  expect(result.messages[1].text).toBe("**鴨川** means Kamo River.\n\n**Sources**\n- https://example.test/river");
+  expect(JSON.stringify(f.frames)).not.toContain("hidden");
+  expect((await f.send()).messages).toEqual(result.messages);
+  expect(f.calls).toHaveLength(1);
+});
+
+it("shows only verified tool status and never publishes a proposed change as a saved action", async () => {
+  const f = await fixture("Add Riverside stroll", "live-review");
+  const feed = f.feeds[0];
+  feed.enqueue(delta("I saved it."));
+  feed.enqueue(finish(functionCall("review", "add_idea", { title: "Riverside stroll", category: "sites", notes: "Extra" })));
+  const reply = (await f.turn).messages[1];
+  expect(reply.actions[0].kind).toBe("confirm-change");
+  expect(reply.text).toMatch(/Nothing has been changed/);
+  expect(f.frames.filter(Boolean)).toEqual([]);
+  expect((await listIdeas(null)).some(idea => idea.title === "Riverside stroll")).toBe(false);
+});
+
+it("withholds a claimed change when the model skipped the write tool", async () => {
+  const f = await fixture("Add Riverside stroll", "live-claim");
+  f.feeds[0].enqueue(delta("I saved it."));
+  f.feeds[0].enqueue(finish(messageOutput("I saved it.")));
+  const reply = (await f.turn).messages[1];
+  expect(reply.text).toContain("No trip change was made");
+  expect(reply.actions).toEqual([]);
+  expect(f.frames.filter(Boolean)).toEqual([]);
+});
+
+it("resets broken and sensitive previews and never retries inference", async () => {
+  const f = await fixture("Hello", "live-secret");
+  f.feeds[0].enqueue(delta("Good morning! "));
+  f.feeds[0].enqueue(delta("API "));
+  f.feeds[0].enqueue(delta("key: CANARY "));
+  f.feeds[0].enqueue(finish(messageOutput("API key: CANARY")));
+  const reply = (await f.turn).messages[1];
+  expect(JSON.stringify([f.frames, reply])).not.toContain("CANARY");
+  expect(f.frames.at(-1)).toBeNull();
+  const broken = await fixture("Hello", "live-broken");
+  broken.feeds[0].enqueue(delta("Partial text "));
+  broken.feeds[0].close();
+  const failure = await broken.turn;
+  expect(failure.messages[1].text).toContain("couldn't reach Grok");
+  expect(broken.frames.at(-1)).toBeNull();
+  expect(broken.calls).toHaveLength(1);
+});
+
+it("detaches previews on trip switch and never replays the accepted turn", async () => {
+  const f = await fixture("Hello", "live-abort");
+  f.controller.abort();
+  await expect(f.turn).rejects.toMatchObject({ name: "AbortError" });
+  f.feeds[0].enqueue(delta("Private response "));
+  f.feeds[0].enqueue(finish(messageOutput("Saved after disconnect")));
+  await vi.waitFor(async () => expect((await turnMessages("live-abort")).messages).toHaveLength(2));
+  expect(f.frames).toHaveLength(0);
+  expect(f.posts()).toBe(1);
+});
+
+it("blocks late previews and persistence when trip access is revoked", async () => {
+  const scope = currentTrip();
+  const date = "2031-04-04";
+  const trip = await createTrip(scope.user, { name: "Revocation", startDate: date, endDate: date });
+  await runWithTrip({ ...scope, tripId: trip.id }, async () => {
+    const f = await fixture("Hello", "live-revoked");
+    const { tripId, user } = currentTrip();
+    await sql("delete from trip_members where trip_id = $1 and user_id = $2", [tripId, user.id]);
+    f.feeds[0].enqueue(delta("Private response "));
+    f.feeds[0].enqueue(finish(messageOutput("Private response")));
+    const result = await f.turn;
+    expect(JSON.stringify([result, f.frames])).not.toContain("Private response");
+    expect(await sql("select id from chat_messages where request_id = $1 and role = 'assistant'", ["live-revoked"])).toHaveLength(0);
+  });
+});
+
+it("never revives a cleared chat on a delayed provider response", async () => {
+  const f = await fixture("Hello", "live-clear");
+  await clearPrivateChat();
+  f.feeds[0].enqueue(delta("No longer visible "));
+  f.feeds[0].enqueue(finish(messageOutput("This should not return")));
+  expect((await f.turn).messages).toEqual([]);
+  expect(f.frames.filter(Boolean)).toHaveLength(0);
+  expect((await turnMessages("live-clear")).messages).toEqual([]);
+});
+
+it("keeps search and records available for fresh, personal and recommendation questions", () => {
+  for (const text of ["Tell me about restaurants in Osaka", "What is the best sushi in Kyoto?", "When is our flight?",
+    "What can we do before our next train?", "Tell me about nearby shrines", "What is a good coffee shop?"]) {
+    expect(directAnswer(text)).toBe(false);
+  }
+});
+
+it("compares local departures across zones and skips assignments, ambiguity and edits", () => {
+  const now = Date.parse("2031-04-04T00:00Z");
+  const flight = {
+    id: "f", airline: "Test", flightNumber: "XX1", fromPlace: "TPE", toPlace: "KIX",
+    departAt: "2031-04-04T10:00+08:00", arriveAt: null, travelers: "", confirmation: "private",
+    notes: "", confirmationUrl: null, documents: [], updatedBy: null,
+  };
+  const earlier = { ...flight, id: "g", fromPlace: "HND", departAt: "2031-04-04T10:30+09:00" };
+  const preview = (flights: typeof flight[], text = "When is my next flight?") =>
+    departurePreview(text, { flights, trains: [] }, now);
+  expect(preview([flight, earlier])).toBe("Journey · Next flight departure\n\n**10:30** · 2031-04-04 · Asia/Tokyo");
+  expect(preview([flight, { ...earlier, departAt: "2031-04-04T11:00+09:00" }])).toBeUndefined();
+  expect(preview([{ ...flight, travelers: "Aki" }])).toBeUndefined();
+  expect(preview([{ ...flight, departAt: "2031-04-04T10:00+09:00" }])).toBeUndefined();
+  expect(preview([flight], "When is my next flight? Move it.")).toBeUndefined();
+});
+
+it("previews a saved departure before inference finishes without exposing draft text or dropping tools", async () => {
+  const scope = currentTrip();
+  const date = "2031-04-04";
+  const trip = await createTrip(scope.user, { name: "Rail", startDate: date, endDate: date });
+  await runWithTrip({ ...scope, tripId: trip.id }, async () => {
+    const actor = { name: "Traveler", via: "app" as const };
+    await createTrain({ origin: "Kyoto Station", destination: "Tokyo", trainName: "private details", date, departTime: "12:00" }, actor);
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2031-04-04T00:59:30Z") });
+    const f = await fixture("What time is my next train?", "live-departure");
+    await vi.waitFor(() => expect(f.frames).toContainEqual({ text: "Journey · Next train departure\n\n**12:00** · 2031-04-04 · Asia/Tokyo", label: null }));
+    expect(f.calls[0].tools.some(t => t.name === "read_trip")).toBe(true);
+    expect(f.calls[0].tools.some(t => t.type === "web_search")).toBe(true);
+    f.feeds[0].enqueue(delta("Unverified draft "));
+    f.feeds[0].enqueue(sse("response.output_item.added", { item: { id: "answer", type: "message", phase: "final_answer" } }));
+    f.feeds[0].enqueue(sse("response.output_text.delta", { item_id: "answer", delta: "At noon. " }));
+    await vi.waitFor(() => expect(f.frames.at(-1)).toEqual({ text: "At noon. ", label: null }));
+    expect(JSON.stringify(f.frames)).not.toMatch(/private details|Unverified/);
+    f.feeds[0].enqueue(finish(messageOutput("At noon.")));
+    expect((await f.turn).messages[1].text).toBe("At noon.");
+    expect(f.calls).toHaveLength(1);
+
+    await createTrain({ origin: "Taipei", destination: "Taoyuan", trainName: "Unknown zone", date, departTime: "11:00" }, actor);
+    const missing = await fixture("When is my next train?", "live-uncertain");
+    missing.feeds[0].enqueue(finish(messageOutput("Which train?")));
+    await missing.turn;
+    expect(missing.frames.filter(Boolean)).toEqual([]);
+  });
+});
+
+it("supplies a preference-ranked local window only on relevant turns and keeps itinerary tools", async () => {
+  const scope = currentTrip();
+  const date = "2031-04-04";
+  const trip = await createTrip(scope.user, { name: "Test", startDate: date, endDate: date });
+  await runWithTrip({ ...scope, tripId: trip.id }, async () => {
+    const actor = { name: "Traveler", via: "app" as const };
+    const { value: city } = await createCity({ name: "Kyoto", timeZone: "Asia/Tokyo", startDate: date, endDate: date }, actor);
+    await createTrain({ origin: "Kyoto Station", destination: "Tokyo", trainName: "Hikari", date, departTime: "12:00" }, actor);
+    await createIdea({ cityId: city.id, category: "coffee", title: "Station café" }, actor);
+    await shareTripFact("We like coffee.");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2031-04-04T00:59:30Z"));
+    const f = await fixture("What can we do before our next train?", "live-gap");
+    const prompt = JSON.stringify(f.calls[0].input);
+    expect(prompt).toMatch(/Schedule window.*12:00 Asia.Tokyo.*120 min maximum.*Station café/);
+    expect(prompt).toContain("Starting point unknown");
+    expect(f.calls[0].tools).toContainEqual(expect.objectContaining({ type: "web_search" }));
+    expect(f.calls[0].tools.some(t => t.name === "add_idea")).toBe(false);
+    f.feeds[0].enqueue(delta("Unverified draft "));
+    f.feeds[0].enqueue(finish(reasoningItem(), functionCall("lookup", "read_trip", {})));
+    await vi.waitFor(() => expect(f.feeds).toHaveLength(2));
+    expect(f.frames).toContainEqual({ text: "", label: "Checking itinerary" });
+    expect(JSON.stringify(f.calls[1].input)).toContain("function_call_output");
+    f.feeds[1].enqueue(sse("response.output_item.added", { item: { id: "search", type: "web_search_call" } }));
+    f.feeds[1].enqueue(sse("response.output_item.done", { item: { id: "search", type: "web_search_call" } }));
+    f.feeds[1].enqueue(sse("response.output_item.added", { item: { id: "answer", type: "message", phase: "final_answer" } }));
+    f.feeds[1].enqueue(sse("response.output_text.delta", { item_id: "answer", delta: "Leave a boarding margin. " }));
+    await vi.waitFor(() => expect(f.frames).toContainEqual({ text: "Leave a boarding margin. ", label: null }));
+    expect(f.frames).toContainEqual({ text: "", label: "Researching" });
+    expect(JSON.stringify(f.frames)).not.toMatch(/Unverified|enc-keep|lookup/);
+    f.feeds[1].enqueue(finish(messageOutput("Leave a boarding margin.")));
+    expect((await f.turn).messages[1].actions).toEqual([]);
+    const ordinary = await fixture("Hello", "ordinary");
+    expect(JSON.stringify(ordinary.calls[0].input)).not.toContain("Schedule window");
+    ordinary.feeds[0].enqueue(finish(messageOutput("Hello")));
+    await ordinary.turn;
+  });
+});

@@ -419,6 +419,11 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   font-size: 12px;
   font-weight: 650;
 }
+.journey-tools .journey-action {
+  min-width: 44px;
+  justify-content: center;
+  padding-inline: 0;
+}
 .journey-order {
   position: absolute;
   display: flex;

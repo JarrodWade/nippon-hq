@@ -17,9 +17,10 @@ type Summary = NonNullable<ReturnType<typeof journeyToday>>;
 
 export function useJourneyToday(days: JourneyDay[], cities: City[]) {
   const { now, zone } = useJourneyClock();
-  return useMemo(() => now
+  const summary = useMemo(() => now
     ? journeyToday(days, cities, now, zone)
     : undefined, [now, zone, days, cities]);
+  return { summary, now: now?.getTime() };
 }
 
 function Shortcuts({ item, arrival = false, open }: {

@@ -154,7 +154,7 @@ export const KabukiYoooPeek: React.FC<{ onClick?: () => void; ariaLabel?: string
     <img
       src="/images/yooo-peek.png"
       alt="Yooooo"
-      className="w-24 h-auto select-none pointer-events-none block"
+      className="w-[76px] min-[360px]:w-24 h-auto select-none pointer-events-none block"
     />
   </button>
 );

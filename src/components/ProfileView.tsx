@@ -23,6 +23,7 @@ import { NipponLogoBadge } from "./StationBadge";
 import { setProfileTemperatureDefault } from "./temperature-unit";
 import { useThemeMode } from "./theme-mode";
 
+type Usage = { used: number; limit: number };
 type EmailRow = { id: string; email: string; verified: boolean };
 type Pending = {
   id: string;
@@ -113,6 +114,7 @@ function SignOutIcon({ className }: { className?: string }) {
 }
 
 export function ProfileView() {
+  const [usage, setUsage] = useState<Usage | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [temperatureUnit, setTemperatureUnit] = useState<TemperatureUnit>("c");
@@ -156,12 +158,14 @@ export function ProfileView() {
   const load = async () => {
     const data = await apiJson<{
       profile: { id: string; name: string; hasPhoto: boolean; temperatureUnit?: unknown } | null;
+      usage: Usage | null;
       emails: EmailRow[];
       pendingMail: Pending[];
       trips: Trip[];
       grokEmail?: string;
     }>("/api/profile");
     setProfileId(data.profile?.id ?? null);
+    setUsage(data.profile ? data.usage : null);
     setName(data.profile?.name ?? "");
     setTemperatureUnit(parseTemperatureUnit(data.profile?.temperatureUnit));
     setPhotoUrl(data.profile?.hasPhoto ? savedPhotoUrl(data.profile.id, Date.now()) : null);
@@ -506,6 +510,25 @@ export function ProfileView() {
             </span>
           </div>
         </section>
+
+        {usage && (
+          <section aria-label="Your Grok usage" className="mb-6">
+            <SectionHeading icon={<DarumaIcon size={15} eyes={2} />}>Your Grok usage</SectionHeading>
+            <div className="rounded-[20px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-[15px] font-semibold text-[var(--ink)]">Last 24 hours</span>
+                <span className="text-sm font-bold tabular-nums text-[var(--ink)]">{usage.used} of {usage.limit} requests</span>
+              </div>
+              <div role="meter" aria-label="Grok requests" aria-valuemin={0} aria-valuemax={usage.limit} aria-valuenow={usage.used}
+                className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--border)]">
+                <div className="h-full rounded-full bg-[var(--tokyo)]" style={{ width: `${Math.min(100, usage.used * 100 / usage.limit)}%` }} />
+              </div>
+              <p className="mt-2 text-[12.5px] leading-relaxed text-[var(--ink-muted)]">
+                Only your requests across trips and imports count here. One reply can use several requests.
+              </p>
+            </div>
+          </section>
+        )}
 
         {/* Preferences + Daily Omikuji */}
         <section className="mb-6">

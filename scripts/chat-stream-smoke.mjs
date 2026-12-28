@@ -1,0 +1,219 @@
+// Run from the repo root with playwright-core available via NODE_PATH.
+// node scripts/chat-stream-smoke.mjs [--webkit]  (optional SHOTS directory)
+// Only synthetic HTTP on loopback. Nothing imports server credentials or calls a provider.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
+import { build } from "vite";
+import { readXaiStream } from "../src/lib/xai-stream.ts";
+
+const { chromium, webkit } = createRequire(import.meta.url)("playwright-core");
+const safari = process.argv.includes("--webkit");
+const engine = safari ? "webkit" : "chrome";
+const me = { id: "synthetic", name: "Emi" };
+const trip = { name: "Spring in Kyoto", startDate: "2032-04-01", endDate: "2032-04-04" };
+const bootstrap = { trip, me, members: [me], cities: [], stays: [], flights: [], trains: [], ideas: [], status: { llm: "live" } };
+
+// Render the app's components and CSS with a fixture trip and no Next router.
+const entry = resolve("scripts/synthetic-chat-entry.jsx");
+const sources = new Map([
+  [entry, `
+    import { createRoot } from "react-dom/client";
+    import { ChatView } from "@/components/ChatView";
+    import "@/app/globals.css";
+    createRoot(document.getElementById("app-scroll")).render(<ChatView />);
+  `],
+  ["next/navigation", 'export const useParams = () => ({tripId: "synthetic"});'],
+  ["next/link", 'export default "a";'],
+  ["./DocumentViewer", 'export const DocumentViewer = () => null;'],
+  ["./TripProvider", `
+    const state = {bootstrap: ${JSON.stringify(bootstrap)}, expenses: [], requireMember: () => true,
+      refresh: async () => {}, showToast: () => {}, undoChange: async () => true};
+    export const useTrip = () => state;
+  `],
+]);
+const bundle = await build({
+  configFile: false,
+  envFile: false,
+  logLevel: "error",
+  resolve: { alias: { "@": resolve("src") } },
+  define: { "process.env.NODE_ENV": '"production"', "process.env.NEXT_PUBLIC_CHAT_TIMINGS": '"0"' },
+  plugins: [{
+    name: "chat-fixtures",
+    enforce: "pre",
+    resolveId(id) { return sources.has(id) ? id : null; },
+    load(id) { return sources.get(id); },
+  }],
+  build: { write: false, lib: { entry, formats: ["iife"], name: "Fixture" } },
+});
+const { output } = Array.isArray(bundle) ? bundle[0] : bundle;
+const js = output.find(file => file.type === "chunk").code;
+const css = output.find(file => file.fileName.endsWith(".css")).source;
+const html = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="stylesheet" href="/chat.css"><body class="trip-shell" style="--app-header-h:0px;--trip-tabs-offset:0px">
+  <div id="app-scroll"></div><script src="/chat.js"></script></body>`;
+
+const message = (id, text, n) => ({
+  id, text, role: "assistant", author: null, actions: [], expenseId: null, imageUrl: null, isDemo: false,
+  createdAt: new Date(Date.UTC(2032, 3, 1, 0, n)).toISOString(),
+});
+const history = [
+  "Can we spend the afternoon outside?", "Yes. Your afternoon in Kyoto is free after lunch.",
+  "What is the Japanese word for river?", "川 (kawa) means river.",
+  "How do I ask for directions?", "道を教えてください。\nCould you give me directions?",
+  "What is the kanji for bridge?", "橋 (hashi) means bridge.",
+  "Can we do a short walk?", "A short walk would fit between lunch and dinner.",
+].map((text, i) => ({ ...message("old-" + i, text, i), ...(i % 2 ? {} : { role: "user", author: me }) }));
+const request = "Where can we see the river in Kyoto?";
+const first = "**鴨川** is a peaceful choice.";
+const second = "\n\n- Start at Sanjō Bridge.\n- Follow the east bank. [Map](https://example.test/river)";
+const done = "Check the forecast before setting out.";
+const ready = Promise.withResolvers();
+const errors = [];
+let posts = 0;
+let saved = [];
+let pending = false;
+const server = createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, "http://localhost");
+    const send = (type, body) => res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" }).end(body);
+    if (url.pathname === "/trips/synthetic/chat") return send("text/html; charset=utf-8", html);
+    if (url.pathname === "/chat.js") return send("text/javascript; charset=utf-8", js);
+    if (url.pathname === "/chat.css") return send("text/css", css);
+    if (url.pathname === "/images/yooo-avatar.jpg") return send("image/jpeg", readFileSync("public/images/yooo-avatar.jpg"));
+    if (url.pathname === "/api/trips") return send("application/json", '{"trips":[]}');
+    if (url.pathname !== "/api/messages") return res.writeHead(404).end();
+    assert.equal(req.headers["x-nippon-trip"], "synthetic");
+    if (req.method === "GET") {
+      const messages = url.searchParams.has("requestId") ? saved : [...history, ...saved];
+      return send("application/json", JSON.stringify({ messages, pending }));
+    }
+    assert.equal(req.method, "POST");
+    assert.equal(++posts, 1);
+    assert.equal(req.headers.accept, "application/x-ndjson");
+    assert.equal(req.headers["x-chat-stream"], "1");
+    const form = await new Request(url, { method: "POST", headers: req.headers, body: req, duplex: "half" }).formData();
+    assert.equal(form.get("text"), request);
+    const requestId = form.get("requestId");
+    assert.ok(requestId);
+    pending = true;
+    saved = [{ ...message("question", request, 20), requestId, role: "user", author: me }];
+    res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
+    res.write(JSON.stringify({ messages: saved, pending }) + "\n");
+    ready.resolve({ res, requestId });
+  } catch (error) {
+    errors.push(error);
+    res.destroy();
+  }
+});
+const browser = safari ? await webkit.launch() : await chromium.launch({
+  channel: "chrome", args: ["--disable-background-networking"],
+});
+try {
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 }, timezoneId: "Asia/Tokyo", isMobile: true, hasTouch: true, reducedMotion: "reduce",
+  });
+  page.setDefaultTimeout(5000);
+  page.on("pageerror", e => errors.push(e));
+  await page.route("**/*", route => route.request().url().startsWith(origin + "/") ? route.continue() : route.abort());
+  await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
+  const shot = name => process.env.SHOTS && page.screenshot({ path: process.env.SHOTS + "/" + engine + "-" + name + ".png" });
+  await page.goto(origin + "/trips/synthetic/chat");
+  await page.getByText(history.at(-1).text).waitFor();
+  assert.doesNotMatch(await page.locator("body").innerText(), /shared notes|grok usage/i);
+  await page.getByLabel("Chat message").fill(request);
+  const start = performance.now();
+  await page.getByRole("button", { name: "Send message" }).click();
+  const { res, requestId } = await Promise.race([
+    ready.promise, pause(5000, null, { ref: false }).then(() => { throw errors[0] ?? Error("No acknowledgement"); }),
+  ]);
+  const line = data => JSON.stringify({ requestId, ...data }) + "\n";
+  res.write(line({ type: "status", label: "Checking itinerary" }));
+  await page.getByText("Checking itinerary", { exact: true }).waitFor();
+  await shot("status");
+  res.write(line({ type: "status", label: null }));
+  // Gate the upstream SSE stream on what the browser actually paints.
+  // The transport parser is real. The trip, tool status and DB are fixtures.
+  const upstream = new TransformStream();
+  const writer = upstream.writable.getWriter();
+  const event = data => Buffer.from("data: " + JSON.stringify(data) + "\n\n");
+  const delta = text => event({ type: "response.output_text.delta", item_id: "answer", delta: text });
+  const parsed = readXaiStream(upstream.readable, {
+    requireFinalPhase: true,
+    onSearch() {},
+    async onText(text) {
+      const bytes = Buffer.from(line({ type: "delta", text }));
+      const split = bytes.indexOf("鴨") + 1;
+      if (split) {
+        res.write(bytes.subarray(0, split));
+        await pause(40);
+      }
+      res.write(bytes.subarray(split));
+    },
+  });
+  await writer.write(event({ type: "response.reasoning_text.delta", delta: "HIDDEN_FIXTURE" }));
+  await writer.write(event({ type: "response.output_item.added",
+    item: { id: "answer", type: "message", role: "assistant", phase: "final_answer" } }));
+  const bytes = delta(first);
+  const split = bytes.indexOf("鴨") + 1;
+  await writer.write(bytes.subarray(0, split));
+  await pause(40);
+  await writer.write(bytes.subarray(split));
+  const preview = page.locator("[data-chat-preview]");
+  await preview.locator("strong", { hasText: "鴨川" }).waitFor();
+  const firstMs = Math.round(performance.now() - start);
+  assert.equal(await page.getByText("Checking itinerary", { exact: true }).count(), 0);
+  assert.equal(await preview.locator("li").count(), 0);
+  await shot("first");
+  await pause(200);
+  await writer.write(delta(second));
+  await preview.locator("li").nth(1).waitFor();
+  assert.equal(await preview.locator("a").count(), 0);
+  assert.doesNotMatch(await preview.innerText(), /HIDDEN_FIXTURE/);
+  assert.equal(await page.getByRole("button", { name: "Undo" }).count(), 0);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.waitForFunction(() => document.querySelector("[data-chat-preview]").getBoundingClientRect().bottom <= document.querySelector(".chat-composer").getBoundingClientRect().top);
+  await shot("preview");
+  // The server cannot end the response until both intermediate renders pass.
+  assert.ok(await page.evaluate(() => scrollY > 150), "The synthetic history must scroll");
+  await page.evaluate(() => scrollTo(0, 0));
+  await pause(120);
+  await writer.write(Buffer.concat([delta("\n\n[Unsafe](javascript:alert)"), delta("\n\n" + done)]));
+  await preview.getByText(done).waitFor();
+  assert.equal(await preview.locator("a").count(), 0);
+  assert.equal(await page.evaluate(() => scrollY), 0);
+  await pause(300);
+  const completeMs = Math.round(performance.now() - start);
+  await writer.write(event({ type: "response.completed", response: { status: "completed",
+    output: [{ type: "message", content: [{ type: "output_text", text: first + second + "\n\n" + done }] }] } }));
+  const result = await parsed;
+  saved.push({ ...message("reply", result.output[0].content[0].text, 21), requestId,
+    actions: [{ kind: "undo-change", itemId: "42", label: "Undo" }] });
+  pending = false;
+  res.end();
+  await page.getByRole("button", { name: "Undo" }).waitFor();
+  const reconciledMs = Math.round(performance.now() - start);
+  await pause(160);
+  assert.equal(await page.evaluate(() => scrollY), 0);
+  assert.equal(await preview.count(), 0);
+  assert.equal(await page.getByText(request).count(), 1);
+  assert.equal(await page.locator("strong", { hasText: "鴨川" }).count(), 1);
+  assert.equal(await page.getByRole("link", { name: "Map" }).getAttribute("href"), "https://example.test/river");
+  assert.doesNotMatch(await page.locator("body").innerText(), /Unsafe/);
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  await shot("final");
+  assert.equal(posts, 1);
+  assert.deepEqual(errors, []);
+  console.log({ engine, firstMs, completeMs, reconciledMs, posts });
+} catch (error) {
+  throw errors[0] ?? error;
+} finally {
+  server.closeAllConnections();
+  server.close();
+  await browser.close();
+}

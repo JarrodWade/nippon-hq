@@ -21,6 +21,7 @@ import { currentAppPath, profileHref } from "./profile-return";
 import { ModalSheet, NipponLogoBadge } from "./StationBadge";
 import { CalendarIcon, ChatIcon, ReceiptIcon, TrainIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
+import { TripPreferences } from "./TripPreferences";
 
 function navTabs(tripId: string) {
   const base = `/trips/${tripId}`;
@@ -570,7 +571,7 @@ function TripDropdownMenu() {
                     <path d="M12 20h9" />
                     <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
                   </svg>
-                  <span>Edit trip</span>
+                  <span>Trip Settings</span>
                 </button>
                 <button
                   type="button"
@@ -657,6 +658,8 @@ function TripDropdownMenu() {
 }
 
 function TripEditorModal() {
+  const { tripId } = useParams<{ tripId: string }>();
+  const [section, setSection] = useState<"Details" | "Trip Preferences">("Details");
   const { bootstrap, tripEditorOpen, setTripEditorOpen, setTripLocal, toastUndo, requireMember } = useTrip();
   const trip = bootstrap?.trip;
   const [name, setName] = useState("");
@@ -674,7 +677,10 @@ function TripEditorModal() {
       setDates({ start: trip.startDate ?? "", end: trip.endDate ?? "" });
       setErr(null);
     }
-    if (!tripEditorOpen) openedRef.current = false;
+    if (!tripEditorOpen) {
+      openedRef.current = false;
+      setSection("Details");
+    }
   }, [tripEditorOpen, trip]);
 
   const handleSave = async (e: FormEvent) => {
@@ -710,11 +716,22 @@ function TripEditorModal() {
   return (
     <ModalSheet
       open={tripEditorOpen}
-      title="Trip details"
+      title="Trip Settings"
       icon={<NipponLogoBadge size={28} />}
       onClose={() => setTripEditorOpen(false)}
     >
-      <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
+      <div role="group" aria-label="Trip settings sections"
+        className="mb-4 grid grid-cols-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-input)] p-1">
+        {(["Details", "Trip Preferences"] as const).map(label => (
+          <button key={label} type="button" aria-pressed={section === label}
+            disabled={saving} onClick={() => setSection(label)}
+            className="min-h-11 rounded-xl px-1 text-sm font-semibold text-[var(--ink-muted)] aria-pressed:bg-[var(--surface)] aria-pressed:text-[var(--ink)] aria-pressed:shadow-sm">
+            {label}
+          </button>
+        ))}
+      </div>
+      <TripPreferences key={tripId + ":" + bootstrap?.me?.id} tripId={tripId} active={section === "Trip Preferences"} />
+      <form hidden={section !== "Details"} onSubmit={(e) => void handleSave(e)} className="space-y-4">
         {err ? (
           <div
             role="alert"
@@ -797,8 +814,8 @@ export function TripShell({ children }: { children: ReactNode }) {
     };
     apply();
     const observer = new ResizeObserver(apply);
-    if (headerRef.current) observer.observe(headerRef.current);
-    if (toastRef.current) observer.observe(toastRef.current);
+    if (headerRef.current) observer.observe(headerRef.current, { box: "border-box" });
+    if (toastRef.current) observer.observe(toastRef.current, { box: "border-box" });
     return () => {
       observer.disconnect();
       root.style.removeProperty("--app-header-h");

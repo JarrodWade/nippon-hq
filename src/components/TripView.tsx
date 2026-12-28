@@ -1,10 +1,12 @@
 "use client";
 
+import { DepartureReminders } from "./DepartureReminders";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Idea, IdeaPatch } from "@/lib/contract";
 import { buildJourney, type Booking } from "@/lib/journey";
+import { journeyChecks } from "@/lib/journey-checks";
 import { addDays } from "@/lib/dates";
 import { apiJson } from "./api";
 import { formatDateWithWeekday, cityPickerLabel } from "./city-theme";
@@ -47,7 +49,8 @@ export function TripView() {
   const [showCities, setShowCities] = useState(false);
   const [showTools, setShowTools] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
-  const summary = useJourneyToday(days, cities);
+  const { summary, now } = useJourneyToday(days, cities);
+  const checks = useMemo(() => bootstrap?.me ? journeyChecks(days, bootstrap) : undefined, [days, bootstrap]);
   const earlier = summary ? days.findIndex(day => day.date === summary.today) : 0;
   const foldEarlier = earlier >= 2 && !showEarlier;
   const [busy, setBusy] = useState(false);
@@ -172,6 +175,7 @@ export function TripView() {
   };
   const actions: Actions = {
     cities, edit, move, busy, savingOrder, schedule: setSchedule,
+    addStay: night => requireMember() && setStayEditor({ open: true, mode: "create", night }),
     reorder: (day, id, index) => {
       if (busy || !requireMember()) return;
       // Retire the prior Undo before this slot starts changing again.
@@ -200,8 +204,8 @@ export function TripView() {
         </div>
       ) : (
         <>
-          <div className="flex items-center gap-2">
-            <h1 tabIndex={-1} className="flex flex-1 items-center gap-1.5 text-2xl font-extrabold tracking-tight"><DarumaIcon size={34} />Journey</h1>
+          <div className="flex items-center gap-1 min-[360px]:gap-2">
+            <h1 tabIndex={-1} className="flex flex-1 items-center gap-1.5 text-xl min-[360px]:text-2xl font-extrabold tracking-tight"><DarumaIcon size={34} />Journey</h1>
             <button className="flex min-h-11 items-center -space-x-1" aria-label="Trip members" onClick={() => setNamePickerOpen(true)}>
               {members.slice(0,3).map(m => <MemberAvatar key={m.id} id={m.id} name={m.name} photoUrl={m.photoUrl} size={26} />)}
               {members.length > 3 && <span className="text-xs">+{members.length-3}</span>}
@@ -211,17 +215,14 @@ export function TripView() {
             </button>
           </div>
           <JourneyToday summary={summary} onJump={goTo} />
-          <a className="journey-action" href={`/offline.html?trip=${encodeURIComponent(tripId)}`}>
-            <span lang="ja" className="text-[var(--tokyo)]">旅</span> Offline essentials ↓
-          </a>
-          <div className="relative flex min-h-11 flex-wrap items-center gap-x-1 pr-24 sm:gap-x-3">
+          <div className="journey-tools flex min-h-12 flex-wrap items-center justify-between pr-[84px] min-[360px]:pr-[104px] sm:justify-start sm:gap-x-5">
             <button className="journey-action" aria-expanded={showTools} aria-controls="journey-tools" aria-label="Trip tools" onClick={() => setShowTools(!showTools)}>
-              <span className="min-[361px]:hidden">Tools</span><span className="max-[361px]:hidden">Trip tools</span> {showTools ? "▴" : "▾"}
+              Tools {showTools ? "▴" : "▾"}
             </button>
-            <Link href={`/trips/${tripId}/entry`} className="journey-action">
+            <Link href={`/trips/${tripId}/entry`} className="journey-action relative">
               <svg
                 viewBox="0 0 24 24"
-                className="h-4 w-4 shrink-0 text-[var(--ink-secondary)]"
+                className="hidden min-[390px]:block h-4 w-4 shrink-0 text-[var(--ink-secondary)]"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="2"
@@ -238,16 +239,17 @@ export function TripView() {
               <span>Entry QR</span>
               {hasEntryQr ? (
                 <span
-                  className="h-2 w-2 shrink-0 rounded-full bg-[var(--rail-green)]"
+                  className="absolute right-0 top-1 h-2 w-2 rounded-full bg-[var(--rail-green)]"
                   aria-hidden="true"
                 />
               ) : null}
             </Link>
-            {days.length > 0 && (
-              <button className="journey-action" aria-label={`Edit dates, ${days.length} days`} onClick={() => setTripEditorOpen(true)}>
-                <span className="min-[361px]:hidden">Dates</span><span className="max-[361px]:hidden">Edit dates</span>
-              </button>
-            )}
+            <a className="journey-action" aria-label="Offline essentials" href={`/offline.html?trip=${encodeURIComponent(tripId)}`}>
+              Offline
+            </a>
+            <button className="journey-action" aria-label="Settings, edit dates and preferences" onClick={() => setTripEditorOpen(true)}>
+              Settings
+            </button>
           </div>
           <DocumentsFolder
             compact
@@ -257,6 +259,7 @@ export function TripView() {
             onOpenPendingMail={() => setPendingOpen(true)}
           />
           <div hidden={!showTools} id="journey-tools">
+            {showTools && <DepartureReminders key={tripId} tripId={tripId} />}
             <div className="mt-2 flex justify-between gap-1 rounded-2xl bg-[var(--surface)] px-2 text-xs font-bold text-[var(--ink-secondary)]">
               {(["flights", "trains", "stays"] as const).map(kind => (
                 <Link className="flex min-h-11 items-center gap-1 capitalize" key={kind} href={`/trips/${tripId}/${kind}`}>
@@ -292,7 +295,7 @@ export function TripView() {
               setShowEarlier(!showEarlier);
             }}>{showEarlier ? "Hide" : "Show"} {earlier} earlier days {showEarlier ? "▴" : "▾"}</button>}
             <TransitContext.Provider value={bootstrap?.me && bootstrap.transit ? {
-              scope: JSON.stringify([tripId, bootstrap.me.id]), ...bootstrap.transit,
+              scope: JSON.stringify([tripId, bootstrap.me.id]), ...bootstrap.transit, now, checks,
               saved: (key, value) => {
                 setEstimateLocal(key, value);
                 showToast(value ? "Estimate saved for you" : "Estimate reset");
