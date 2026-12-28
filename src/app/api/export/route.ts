@@ -1,3 +1,6 @@
+import { listFlights } from "@/lib/flights";
+import { listTrains } from "@/lib/trains";
+import { listIdeas, listStays } from "@/lib/plan";
 import { sql } from "@/lib/db";
 import { withTrip } from "@/lib/http";
 import { currentTripId } from "@/lib/trip-context";
@@ -19,7 +22,7 @@ export async function GET(request: Request) {
         [tripId],
       )
     ).map((r) => r.row);
-    for (const table of ["cities", "stays", "ideas", "flights", "trains", "expenses", "change_sets"] as const) {
+    for (const table of ["cities", "expenses", "change_sets"] as const) {
       copy[table] = (
         await sql<{ row: unknown }>(`select to_jsonb(t) as row from ${table} t where t.trip_id = $1 order by t.id`, [tripId])
       ).map((r) => r.row);
@@ -30,12 +33,13 @@ export async function GET(request: Request) {
         [tripId],
       )
     ).map((r) => r.row);
-    copy.change_rows = (
-      await sql<{ row: unknown }>(
-        `select to_jsonb(r) as row from change_rows r join change_sets s on s.id = r.set_id where s.trip_id = $1 order by r.id`,
-        [tripId],
-      )
-    ).map((r) => r.row);
+    // History snapshots include previous ticket grants and removed documents.
+    // Export the same live projections the caller can see on screen.
+    copy.flights = await listFlights();
+    copy.trains = await listTrains();
+    copy.stays = await listStays();
+    copy.ideas = await listIdeas(null);
+    copy.change_rows = [];
     return new Response(JSON.stringify(copy, null, 2), {
       headers: {
         "content-type": "application/json",

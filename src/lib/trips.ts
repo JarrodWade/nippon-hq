@@ -1,5 +1,6 @@
 import type { Member, Trip, TripCreate } from "./contract";
 import { sql, transaction } from "./db";
+import { revokeReservationAccess } from "./bookings";
 import { traveling } from "./flight-people";
 import { journeyRange } from "./journey-range";
 import { destination } from "./destination";
@@ -221,6 +222,7 @@ export async function removeTripMember(tripId: string, userId: string): Promise<
     await q("update invites set revoked_at = now() where trip_id = $1 and revoked_at is null", [tripId]);
     // Joining through a reusable link must not leave an older direct invite usable after removal.
     await q("delete from friend_trip_invites where trip_id = $1 and recipient = $2", [tripId, userId]);
+    await revokeReservationAccess(q, tripId, userId);
     await q("delete from trip_members where trip_id = $1 and user_id = $2", [tripId, userId]);
   });
 }

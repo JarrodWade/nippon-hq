@@ -61,7 +61,7 @@ const DOCUMENT_SELECT = `d.id, d.image_id, d.name, d.mime, d.kind, d.body, d.sta
   d.extraction_error, d.extraction_attempts, d.extraction_started_at::text, d.extracted_at::text,
   exists (
     select 1 from trip_documents other
-    where other.trip_id = d.trip_id
+    where other.trip_id = d.trip_id and other.created_by = d.created_by
       and other.deleted_at is null
       and other.id <> d.id
       and other.content_hash is not null
@@ -172,9 +172,9 @@ export async function listTripDocuments(): Promise<TripFolderDocument[]> {
   const rows = await sql<DocumentRow>(
     `select ${DOCUMENT_SELECT}
      from trip_documents d
-     where d.trip_id = $1 and d.deleted_at is null
+     where d.trip_id = $1 and d.created_by=$2 and d.deleted_at is null
      order by d.created_at desc, d.id desc`,
-    [currentTripId()],
+    [currentTripId(),currentUser().id],
   );
   return rows.map((row) => folderDocumentFromRow(row));
 }
@@ -183,8 +183,8 @@ export async function getTripDocument(id: string): Promise<TripFolderDocument | 
   const rows = await sql<DocumentRow>(
     `select ${DOCUMENT_SELECT}
      from trip_documents d
-     where d.id = $1 and d.trip_id = $2 and d.deleted_at is null`,
-    [id, currentTripId()],
+     where d.id = $1 and d.trip_id = $2 and d.created_by=$3 and d.deleted_at is null`,
+    [id, currentTripId(), currentUser().id],
   );
   return rows[0] ? folderDocumentFromRow(rows[0], true) : null;
 }
@@ -202,7 +202,7 @@ export async function addTripFile(input: {
   return transaction(async () => {
     const status = input.status ?? "waiting";
     await assertRoom(status === "waiting");
-    const imageId = await saveImage(input.mime, input.bytes, input.name);
+    const imageId = await saveImage(input.mime, input.bytes, input.name, "original");
     return insertDocument({
       imageId,
       name: input.name,
@@ -293,9 +293,9 @@ export async function updateTripDocument(
            attached_label = $7,
            extraction_status = $8,
            extraction_error = $9
-       where id = $1 and trip_id = $2 and deleted_at is null
+       where id = $1 and trip_id = $2 and created_by=$10 and deleted_at is null
        returning ${DOCUMENT_RETURNING}`,
-      [id, currentTripId(), status, category, attachedKind, attachedId, attachedLabel, extractionStatus, extractionError],
+      [id, currentTripId(), status, category, attachedKind, attachedId, attachedLabel, extractionStatus, extractionError, currentUser().id],
     );
     if (!rows[0]) return null;
     await audit(id, patch.attachedId ? "attached" : "updated", {
@@ -328,12 +328,12 @@ export async function claimDocumentForExtraction(
          extraction_attempts = extraction_attempts + 1,
          extraction_error = null
      where id = $1
-       and trip_id = $2
+       and trip_id = $2 and created_by=$3
        and status = 'waiting'
        and deleted_at is null
        and ${predicate}
      returning ${DOCUMENT_RETURNING}`,
-    [id, tripId],
+    [id, tripId,currentUser().id],
   );
   if (!rows[0]) return null;
   return { ...folderDocumentFromRow(rows[0], true), attempt: Number(rows[0].extraction_attempts) };
@@ -364,7 +364,7 @@ export async function saveDocumentExtraction(
            extraction_error = $6,
            extracted_at = now(),
            category = coalesce($7, category)
-       where id = $1 and trip_id = $2 and deleted_at is null and status = 'waiting'
+       where id = $1 and trip_id = $2 and created_by=$9 and deleted_at is null and status = 'waiting'
          and ($8::integer is null or (extraction_status = 'reading' and extraction_attempts = $8))
        returning ${DOCUMENT_RETURNING}`,
       [
@@ -376,6 +376,7 @@ export async function saveDocumentExtraction(
         result.extractionError ?? null,
         result.category ?? null,
         "attempt" in result ? result.attempt : null,
+        currentUser().id,
       ],
     );
     if (!rows[0]) return null;
@@ -403,11 +404,11 @@ export async function requeueDocumentForExtraction(id: string): Promise<TripFold
            extraction_error = null,
            extraction_started_at = null,
            extracted_at = null
-       where id = $1 and trip_id = $2 and deleted_at is null
+       where id = $1 and trip_id = $2 and created_by=$3 and deleted_at is null
         and (extraction_status <> 'reading' or extraction_started_at is null
           or extraction_started_at < now() - interval '${EXTRACTION_STALE_SECONDS} seconds')
        returning ${DOCUMENT_RETURNING}`,
-      [id, currentTripId()],
+      [id, currentTripId(), currentUser().id],
     );
     if (!rows[0]) throw Object.assign(new Error("Already reading this document."), { status: 409 });
     await audit(id, "requeued");
@@ -418,16 +419,16 @@ export async function requeueDocumentForExtraction(id: string): Promise<TripFold
 /** List waiting documents that still need extraction (queued, idle, failed, or stale reading). */
 export async function listDocumentsNeedingExtraction(documentIds?: string[]): Promise<TripFolderDocument[]> {
   const tripId = currentTripId();
-  const params: unknown[] = [tripId];
+  const params: unknown[] = [tripId,currentUser().id];
   let idFilter = "";
   if (documentIds && documentIds.length > 0) {
     params.push(documentIds);
-    idFilter = `and d.id = any($2::text[])`;
+    idFilter = `and d.id = any($3::text[])`;
   }
   const rows = await sql<DocumentRow>(
     `select ${DOCUMENT_SELECT}
      from trip_documents d
-     where d.trip_id = $1
+     where d.trip_id = $1 and d.created_by=$2
        and d.deleted_at is null
        and d.status = 'waiting'
        ${idFilter}
@@ -447,9 +448,9 @@ export async function deleteTripDocument(id: string): Promise<boolean> {
     await lockFolder();
     const [removed] = await sql<{ image_id: string | null }>(
       `update trip_documents set deleted_at = now()
-       where id = $1 and trip_id = $2 and deleted_at is null
+       where id = $1 and trip_id = $2 and created_by=$3 and deleted_at is null
        returning image_id`,
-      [id, currentTripId()],
+      [id, currentTripId(), currentUser().id],
     );
     if (!removed) return false;
     await audit(id, "removed");

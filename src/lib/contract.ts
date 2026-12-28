@@ -76,7 +76,7 @@ export const reservationInputSchema = z.object({
 export type ReservationInput = z.infer<typeof reservationInputSchema>;
 export const reservationSchema = reservationInputSchema.extend({
   id: memberKey, revision: memberKey, bookerId: memberKey,
-  canManage: z.boolean(), canView: z.boolean(),
+  canManage: z.boolean(), canView: z.boolean(), originals: tripDocumentsSchema.optional(),
 });
 export type Reservation = z.infer<typeof reservationSchema>;
 const bookingInput = {

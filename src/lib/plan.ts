@@ -1,3 +1,4 @@
+import { projectBooking, withOriginals } from "./bookings";
 import { change, detachCityDependents, type Actor, type ChangeWriter } from "./changes";
 import {
   CITY_DAYS_MAX,
@@ -89,6 +90,7 @@ export async function getCity(id: string): Promise<City | null> {
 }
 
 type StayRow = {
+  booking_data: unknown;
   id: string;
   city_id: string | null;
   name: string;
@@ -105,7 +107,7 @@ type StayRow = {
   updated_by: string | null;
 };
 
-const STAYS = `select s.id, s.city_id, s.name, s.check_in::text, s.check_out::text, s.check_in_time, s.check_out_time, s.url, s.map_url,
+const STAYS = `select s.booking_data, s.id, s.city_id, s.name, s.check_in::text, s.check_out::text, s.check_in_time, s.check_out_time, s.url, s.map_url,
     s.confirmation_url, s.confirmation_image_id, s.documents, s.notes, s.updated_by
   from stays s left join cities c on c.id = s.city_id
   where s.deleted_at is null and s.trip_id = $1 and (s.city_id is null or c.deleted_at is null)`;
@@ -119,26 +121,23 @@ function mapStay(row: StayRow): Stay {
     checkOut: row.check_out,
     checkInTime: row.check_in_time,
     checkOutTime: row.check_out_time,
-    url: row.url,
     mapUrl: row.map_url,
-    confirmationUrl: row.confirmation_url,
-    confirmationImageId: row.confirmation_image_id,
-    documents: parseDocuments(row.documents, row.confirmation_image_id),
-    notes: row.notes,
     updatedBy: row.updated_by,
+    ...projectBooking(row),
   };
 }
 
 export async function listStays(): Promise<Stay[]> {
-  return (await sql<StayRow>(`${STAYS} order by s.check_in nulls last, s.created_at, s.id`, [currentTripId()])).map(mapStay);
+  return withOriginals("stay", (await sql<StayRow>(`${STAYS} order by s.check_in nulls last, s.created_at, s.id`, [currentTripId()])).map(mapStay));
 }
 
 async function getStay(id: string): Promise<Stay | null> {
   const rows = await sql<StayRow>(`${STAYS} and s.id = $2`, [currentTripId(), id]);
-  return rows[0] ? mapStay(rows[0]) : null;
+  return rows[0] ? (await withOriginals("stay", [mapStay(rows[0])]))[0] : null;
 }
 
 type IdeaRow = {
+  booking_data: unknown;
   id: string;
   city_id: string | null;
   category: string;
@@ -165,7 +164,7 @@ type IdeaRow = {
 };
 
 // Legacy day-only writes and pre-Journey history can still supply a city-relative placement.
-const IDEAS = `select i.id, i.city_id, i.category, i.needs_type_review, i.title, i.area, i.notes, i.url, i.map_url, i.reservation_url,
+const IDEAS = `select i.booking_data, i.id, i.city_id, i.category, i.needs_type_review, i.title, i.area, i.notes, i.url, i.map_url, i.reservation_url,
     i.ticket_url, i.confirmation_image_id, i.documents, case when i.day <= c.day_count then i.day end as day, i.start_time, i.sort_order, i.is_sample,
     coalesce(i.scheduled_date, case when i.day <= c.day_count then c.start_date + (i.day - 1) end)::text as scheduled_date, i.after_key,
     i.created_by, i.updated_by,
@@ -201,6 +200,7 @@ function mapIdea(row: IdeaRow): Idea {
     updatedBy: row.updated_by,
     isSample: row.is_sample,
     needsTypeReview: Boolean(row.needs_type_review) || mapped.needsTypeReview,
+    ...(mapped.category === "travel" ? projectBooking(row) : {}),
   };
 }
 
@@ -211,12 +211,12 @@ export async function listIdeas(memberId: string | null): Promise<Idea[]> {
      order by scheduled_date nulls last, day nulls last, start_time nulls last, sort_order, score desc, title, id`,
     [memberId, currentTripId()],
   );
-  return rows.map(mapIdea);
+  return withOriginals("idea", rows.map(mapIdea));
 }
 
 export async function getIdea(id: string, memberId: string | null = null): Promise<Idea | null> {
   const rows = await sql<IdeaRow>(`${IDEAS} and i.id = $3`, [memberId, currentTripId(), id]);
-  return rows[0] ? mapIdea(rows[0]) : null;
+  return rows[0] ? (await withOriginals("idea", [mapIdea(rows[0])]))[0] : null;
 }
 
 export async function getTrip(): Promise<Trip> {
@@ -505,7 +505,7 @@ export async function createStay(input: StayCreate, actor: Actor): Promise<Chang
       documents: attached.documents,
       notes: input.notes ?? "",
       updated_by: actor.name,
-    });
+    }, input);
     return { summary: `Added hotel ${input.name}${city ? ` to ${cityName(city)}` : ""}`, result: null };
   });
   return { value: (await getStay(id))!, changeId };
@@ -559,7 +559,7 @@ export async function updateStay(id: string, patch: StayPatch, actor: Actor): Pr
       documents: attached?.documents,
       notes: patch.notes,
       updated_by: actor.name,
-    });
+    }, patch);
     const moved = cityId !== before.city_id;
     const hotelName = patch.name ?? String(before.name);
     const city = moved ? cities.find((entry) => entry.id === cityId) : null;
@@ -628,7 +628,7 @@ export async function createIdea(input: IdeaCreate, actor: Actor): Promise<Chang
       needs_type_review: false,
       created_by: actor.name,
       updated_by: actor.name,
-    });
+    }, input);
     const place = city ? cityName(city) : "the whole trip";
     return { summary: `Added ${input.title} to ${date ?? place}${!date && day ? `, Day ${day}` : ""}`, result: null };
   });
@@ -761,7 +761,7 @@ export async function updateIdea(
       is_sample: false,
       needs_type_review: patch.category !== undefined ? false : Boolean(before.needs_type_review),
       updated_by: actor.name,
-    });
+    }, patch);
     const title = patch.title ?? String(before.title);
     const movedDay = day !== oldDay;
     let summary = `Edited ${title}`;

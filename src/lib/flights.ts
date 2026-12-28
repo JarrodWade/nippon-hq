@@ -1,3 +1,4 @@
+import { projectBooking, withOriginals } from "./bookings";
 import { change, type Actor } from "./changes";
 import type { Flight, FlightCreate, FlightPatch } from "./contract";
 import { sql } from "./db";
@@ -8,6 +9,7 @@ import type { Changed } from "./plan";
 import { currentTripId } from "./trip-context";
 
 type FlightRow = {
+  booking_data: unknown;
   id: string;
   airline: string;
   flight_number: string;
@@ -23,7 +25,7 @@ type FlightRow = {
   updated_by: string | null;
 };
 
-const FLIGHTS = `select id, airline, flight_number, from_place, to_place, depart_at, arrive_at, confirmation,
+const FLIGHTS = `select booking_data, id, airline, flight_number, from_place, to_place, depart_at, arrive_at, confirmation,
   confirmation_url, documents, notes, travelers, updated_by from flights where deleted_at is null and trip_id = $1`;
 
 function mapFlight(row: FlightRow): Flight {
@@ -35,23 +37,20 @@ function mapFlight(row: FlightRow): Flight {
     toPlace: row.to_place,
     departAt: row.depart_at,
     arriveAt: row.arrive_at,
-    confirmation: row.confirmation,
-    confirmationUrl: row.confirmation_url,
-    documents: parseDocuments(row.documents),
-    notes: row.notes,
     travelers: row.travelers,
     updatedBy: row.updated_by,
+    ...projectBooking(row),
   };
 }
 
 export async function listFlights(): Promise<Flight[]> {
   const rows = await sql<FlightRow>(`${FLIGHTS} order by depart_at nulls last, created_at, id`, [currentTripId()]);
-  return rows.map(mapFlight).sort(compareFlightsByDeparture);
+  return withOriginals("flight", rows.map(mapFlight).sort(compareFlightsByDeparture));
 }
 
 async function getFlight(id: string): Promise<Flight | null> {
   const rows = await sql<FlightRow>(`${FLIGHTS} and id = $2`, [currentTripId(), id]);
-  return rows[0] ? mapFlight(rows[0]) : null;
+  return rows[0] ? (await withOriginals("flight", [mapFlight(rows[0])]))[0] : null;
 }
 
 function label(flight: { airline?: string; flightNumber?: string; fromPlace: string; toPlace: string }): string {
@@ -76,7 +75,7 @@ export async function createFlight(input: FlightCreate, actor: Actor): Promise<C
       notes: input.notes ?? "",
       travelers: input.travelers ?? "",
       updated_by: actor.name,
-    });
+    }, input);
     return {
       summary: `Added flight ${label({
         airline: input.airline,
@@ -107,7 +106,7 @@ export async function updateFlight(id: string, patch: FlightPatch, actor: Actor)
       notes: patch.notes,
       travelers: patch.travelers,
       updated_by: actor.name,
-    });
+    }, patch);
     return { summary: `Edited flight ${String(before.from_place)} to ${String(before.to_place)}`, result: true };
   });
   if (!result) return null;

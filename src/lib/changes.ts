@@ -1,3 +1,4 @@
+import { prepareBooking, bookingRow, privateColumns, type BookingInput } from "./bookings";
 import { assertShareableImages } from "./chat-images";
 import { auditFileChanges } from "./document-audit";
 import { parseDocuments } from "./documents";
@@ -25,14 +26,14 @@ const TABLES: Record<Entity, { table: string; columns: string[] }> = {
     table: "stays",
     columns: [
       "trip_id", "city_id", "name", "check_in", "check_out", "check_in_time", "check_out_time", "url", "map_url",
-      "confirmation_url", "confirmation_image_id", "documents", "notes", ...COMMON,
+      "confirmation_url", "confirmation_image_id", "booking_data", "documents", "notes", ...COMMON,
     ],
   },
   idea: {
     table: "ideas",
     columns: [
       "trip_id", "city_id", "category", "title", "area", "notes", "url", "map_url", "reservation_url", "ticket_url",
-      "confirmation_image_id", "documents", "day", "scheduled_date", "after_key", "start_time", "sort_order",
+      "confirmation_image_id", "booking_data", "documents", "day", "scheduled_date", "after_key", "start_time", "sort_order",
       "is_sample", "needs_type_review", "created_by", ...COMMON,
     ],
   },
@@ -40,14 +41,14 @@ const TABLES: Record<Entity, { table: string; columns: string[] }> = {
     table: "flights",
     columns: [
       "trip_id", "airline", "flight_number", "from_place", "to_place", "depart_at", "arrive_at", "confirmation",
-      "confirmation_url", "documents", "notes", "travelers", ...COMMON,
+      "confirmation_url", "booking_data", "documents", "notes", "travelers", ...COMMON,
     ],
   },
   train: {
     table: "trains",
     columns: [
       "trip_id", "origin", "destination", "ride_date", "depart_time", "arrive_time", "arrive_date", "seat",
-      "train_name", "train_number", "car", "confirmation", "confirmation_url", "documents", "notes", "travelers",
+      "train_name", "train_number", "car", "confirmation", "confirmation_url", "booking_data", "documents", "notes", "travelers",
       ...COMMON,
     ],
   },
@@ -131,7 +132,8 @@ export class ChangeWriter {
     return readRow(this.q, entity, id);
   }
 
-  async insert(entity: Entity, id: string, values: Row): Promise<Row> {
+  async insert(entity: Entity, id: string, values: Row, input: BookingInput = {}): Promise<Row> {
+    await prepareBooking(this.q, entity, null, values, input, this.actor.via);
     const { table, columns } = TABLES[entity];
     await assertShareableImages(this.q, values);
     const used = columns.filter((c) => values[c] !== undefined);
@@ -145,9 +147,10 @@ export class ChangeWriter {
     return after;
   }
 
-  async update(entity: Entity, id: string, patch: Row): Promise<Row | null> {
+  async update(entity: Entity, id: string, patch: Row, input: BookingInput = {}): Promise<Row | null> {
     const before = await this.read(entity, id);
     if (!before) return null;
+    await prepareBooking(this.q, entity, before, patch, input, this.actor.via);
     const { table, columns } = TABLES[entity];
     const used = columns.filter((c) => patch[c] !== undefined && !same(patch[c], before[c]));
     if (!used.some((c) => !IGNORED_IN_DIFF.has(c))) return before;
@@ -273,6 +276,7 @@ function detailsOf(rows: { entity: Entity; before: Row | null; after: Row }[]): 
     if (!row.before || !same(row.before.deleted_at, row.after.deleted_at)) continue;
     const prefix = rows.length > 1 ? `${labelOf(row.entity, row.after)}: ` : "";
     for (const [key, label] of Object.entries(LABELS)) {
+      if (privateColumns.has(key) && (bookingRow(row.entity,row.after) || bookingRow(row.entity,row.before))) continue;
       if (!(key in row.after) || same(row.before[key], row.after[key])) continue;
       if (key === "day" && (row.before.scheduled_date || row.after.scheduled_date)) continue;
       const placement = key === "day" || key === "scheduled_date";

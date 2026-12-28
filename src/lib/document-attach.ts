@@ -2,21 +2,22 @@ import { hasPlanOutline } from "./import-outline";
 import { officeMime } from "./office";
 import { audit } from "./document-audit";
 import type { Actor } from "./changes";
-import type { TripDocument, TripFolderDocument } from "./contract";
-import { DOCUMENT_MAX } from "./documents";
+import type { TripFolderDocument } from "./contract";
+import { sql } from "./db";
 import { matchTripDocument, isItemMatch, type DocumentMatch } from "./document-match";
 import { extractPdfTextAsync } from "./pdf-text";
-import { listFlights, updateFlight } from "./flights";
-import { getTrip, listCities, listIdeas, listStays, updateIdea, updateStay } from "./plan";
+import { listFlights } from "./flights";
+import { getTrip, listCities, listIdeas, listStays } from "./plan";
 import { getImage } from "./store";
-import { listTrains, updateTrain } from "./trains";
-import { currentTripId } from "./trip-context";
+import { listTrains } from "./trains";
+import { currentTripId, currentUser } from "./trip-context";
 import { getTripDocument, updateTripDocument } from "./trip-documents";
 
 export type CreatedAttachmentTarget = {
   kind: "stay" | "flight" | "train" | "idea";
   id: string;
   label: string;
+  reservationId?: string;
   confirmation?: string;
 };
 
@@ -32,36 +33,11 @@ async function documentText(doc: TripFolderDocument): Promise<string> {
   return parts.filter(Boolean).join("\n");
 }
 
-function withFile(documents: TripDocument[], file: TripDocument): TripDocument[] {
-  if (documents.some((doc) => doc.id === file.id)) return documents;
-  if (documents.length >= DOCUMENT_MAX) return documents;
-  return [...documents, file];
-}
-
-async function attachFileToItem(match: { kind: "stay" | "flight" | "train" | "idea"; id: string }, file: TripDocument, actor: Actor): Promise<void> {
-  if (match.kind === "stay") {
-    const stay = (await listStays()).find((row) => row.id === match.id);
-    if (!stay) return;
-    await updateStay(stay.id, { documents: withFile(stay.documents, file) }, actor);
-    return;
-  }
-  if (match.kind === "flight") {
-    const flight = (await listFlights()).find((row) => row.id === match.id);
-    if (!flight) return;
-    await updateFlight(flight.id, { documents: withFile(flight.documents, file) }, actor);
-    return;
-  }
-  if (match.kind === "train") {
-    const train = (await listTrains()).find((row) => row.id === match.id);
-    if (!train) return;
-    await updateTrain(train.id, { documents: withFile(train.documents, file) }, actor);
-    return;
-  }
-  if (match.kind === "idea") {
-    const idea = (await listIdeas(null)).find((row) => row.id === match.id);
-    if (!idea) return;
-    await updateIdea(idea.id, { documents: withFile(idea.documents, file) }, actor);
-  }
+async function linkOriginal(id: string, targets: CreatedAttachmentTarget[]) {
+  const refs = targets.map(({kind,id,reservationId}) => ({kind,id,reservationId}));
+  await sql(`update trip_documents set attachment_targets=$4::jsonb
+             where id=$1 and trip_id=$2 and created_by=$3 and deleted_at is null`,
+    [id,currentTripId(),currentUser().id,JSON.stringify(refs)]);
 }
 
 /**
@@ -76,13 +52,7 @@ export async function attachDocumentToCreatedTargets(
   const doc = await getTripDocument(id);
   if (!doc || targets.length === 0) return doc;
 
-  // Attach file bytes/reference to every created item when the document has an image/PDF id.
-  if (doc.imageId) {
-    const file: TripDocument = { id: doc.imageId, name: doc.name, mime: doc.mime };
-    for (const target of targets) {
-      await attachFileToItem(target, file, actor);
-    }
-  }
+  await linkOriginal(id,targets);
 
   const first = targets[0]!;
   let attachedKind: TripFolderDocument["attachedKind"] = first.kind;
@@ -132,9 +102,7 @@ export async function attachTripDocumentIfClear(id: string, actor: Actor): Promi
     return doc;
   }
 
-  if (isItemMatch(match) && doc.imageId) {
-    await attachFileToItem(match, { id: doc.imageId, name: doc.name, mime: doc.mime }, actor);
-  }
+  if (isItemMatch(match)) await linkOriginal(id,[match]);
 
   const kept = isItemMatch(match);
   return updateTripDocument(id, {

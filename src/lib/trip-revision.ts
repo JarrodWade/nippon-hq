@@ -11,7 +11,7 @@ export async function tripRevision(): Promise<string> {
     `select
       (select max(id) from change_sets where trip_id=$1) as plan,
       (select string_agg(d.id || ':' || d.xmin::text, ',' order by d.id)
-       from trip_documents d where d.trip_id=$1 and d.deleted_at is null) as docs,
+       from trip_documents d where d.trip_id=$1 and d.created_by=$2 and d.deleted_at is null) as docs,
       (select string_agg(u.id || ':' || u.xmin::text || ':' || m.xmin::text, ',' order by u.id)
        from trip_members m join users u on m.user_id=u.id where m.trip_id=$1) as people,
       (select string_agg(id, ',' order by id) from inbound_mail
