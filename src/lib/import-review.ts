@@ -55,7 +55,7 @@ function facts(trip: Context, entries: ReviewEntry[]): Fact[] {
       kind: "hotel" as const, title: s.name, date: s.checkIn, end: s.checkOut,
       city: trip.cities.find(c => c.id === s.cityId)?.name,
     })),
-    ...trip.ideas.map(i => ({ kind: "idea" as const, title: i.title, date: i.scheduledDate, time: i.startTime })),
+    ...trip.ideas.map(i => ({ kind: "idea" as const, title: i.title, city: trip.cities.find(c => c.id === i.cityId)?.name, date: i.scheduledDate, time: i.startTime })),
     ...trip.flights.map(f => ({
       kind: "flight" as const, title: f.flightNumber, from: f.fromPlace, to: f.toPlace,
       date: parseFlightWhen(f.departAt).date, time: parseFlightWhen(f.departAt).time,
@@ -85,12 +85,18 @@ function routePoint(place: string | null | undefined, kind: Fact["kind"]) {
   return (kind === "flight" && parseFlightPlace(place).code) || stationCityName(place);
 }
 
+function normalized(value: string) {
+  return value.normalize("NFKC").toLowerCase().replace(/[\p{P}\s]+/gu, " ").trim();
+}
+
 function similar(a: Fact, b: Fact) {
-  if (!a.date || a.date !== b.date || a.kind !== b.kind) return false;
-  if (a.kind === "hotel" || a.kind === "idea") {
-    return a.title.trim().toLowerCase() === b.title.trim().toLowerCase() &&
-      (a.kind === "hotel" ? a.end === b.end : (a.time || "") === (b.time || ""));
+  if (a.kind === "idea" && b.kind === "idea") {
+    if (a.city && b.city && normalized(a.city) !== normalized(b.city)) return false;
+    return (!a.date || !b.date || a.date === b.date) && (!a.time || !b.time || a.time === b.time) &&
+      !!normalized(a.title) && normalized(a.title) === normalized(b.title);
   }
+  if (!a.date || a.date !== b.date || a.kind !== b.kind) return false;
+  if (a.kind === "hotel") return normalized(a.title) === normalized(b.title) && a.end === b.end;
   return !!a.from && !!a.to && (!a.time || !b.time || a.time === b.time) &&
     routePoint(a.from, a.kind) === routePoint(b.from, b.kind) &&
     routePoint(a.to, a.kind) === routePoint(b.to, b.kind);
@@ -103,6 +109,7 @@ export function reviewWarnings(trip: Context, entries: ReviewEntry[]) {
     if (!fact.entry) continue;
     const { item, key, docId } = fact.entry;
     const issues: string[] = [];
+    if (item.notes.startsWith("Check original:")) issues.push(item.notes);
     if (!docId) issues.push("Choose the original source before saving.");
     const duplicate = all.slice(0, index).find(other => similar(fact, other));
     if (duplicate) issues.push(duplicate.entry ? "Possible duplicate in this review." : "Similar plan already on Journey.");

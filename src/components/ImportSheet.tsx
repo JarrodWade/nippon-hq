@@ -11,6 +11,7 @@ import { daysBetween } from "@/lib/dates";
 import { categoryForImportItems } from "@/lib/document-category";
 import {
   IMPORT_FILE_MAX,
+  IMPORT_ITEM_MAX,
   bookingDates,
   expandedDates,
   importStops,
@@ -20,12 +21,13 @@ import { parseFlightWhen } from "@/lib/flight-display";
 import { apiJson } from "./api";
 import { categoryLabel, tripDateLabel } from "./city-theme";
 import { documentBadgeInfo, formatFileSize } from "./document-viewer-helpers";
+import { EXCEL, WORD, officeMime, legacyOffice, OFFICE_HELP } from "@/lib/office";
 import { isPdfFile, prepareReceiptPhoto } from "./photo";
 import { ModalSheet } from "./StationBadge";
 import { BedIcon, FlightIcon, PinIcon, TrainIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
 
-const IMPORT_ACCEPT = "image/*,application/pdf,.pdf";
+const IMPORT_ACCEPT = `image/*,application/pdf,.pdf,.docx,.xlsx,${WORD},${EXCEL}`;
 
 function extractionBadge(doc: TripFolderDocument): { label: string; className: string } {
   const status = doc.extractionStatus ?? "idle";
@@ -294,7 +296,10 @@ export function ImportSheet({
     try {
       const prepared: File[] = [];
       for (const file of incoming) {
-        prepared.push(isPdfFile(file) ? file : await prepareReceiptPhoto(file));
+        if (legacyOffice(file.name, file.type)) throw new Error(OFFICE_HELP);
+        const mime = officeMime(file.name, file.type);
+        prepared.push(mime ? new File([file], file.name, { type: mime }) :
+          isPdfFile(file) ? file : await prepareReceiptPhoto(file));
       }
       if (version !== draftVersion.current) return;
       setManualSourceDocs([]);
@@ -358,7 +363,7 @@ export function ImportSheet({
       return;
     }
     if (!text.trim() && files.length === 0 && !exportFile) {
-      setErr("Paste a confirmation, add a WhatsApp export, or add photos or PDFs.");
+      setErr("Paste a plan or add photos, PDFs, Word, Excel or a WhatsApp export.");
       return;
     }
     setBusy(true);
@@ -385,10 +390,13 @@ export function ImportSheet({
       setOriginal(null);
       setApproved({});
       setManualItems(res.items);
-      setPickedByKey(res.whatsapp || res.incomplete ? Object.fromEntries(res.items.map((_, i) => [`manual:${i}`, false])) : {});
+      const chooseManually = res.whatsapp || res.incomplete || res.truncated || res.items.length >= IMPORT_ITEM_MAX;
+      setPickedByKey(chooseManually ? Object.fromEntries(res.items.map((_, i) => [`manual:${i}`, false])) : {});
       setManualSourceDocs(res.documents ?? []);
-      if (res.incomplete) {
-        setNote("Some booking details or sources could not be verified. Compare each item with the originals and select only the plans you want to share.");
+      if (res.items.length >= IMPORT_ITEM_MAX) {
+        setNote(`Review covers up to ${IMPORT_ITEM_MAX} plans. Check the originals for more.`);
+      } else if (res.incomplete) {
+        setNote("Some details or sources could not be verified. Compare each item with the originals and select only the plans you want to share.");
       } else if (res.whatsapp && res.truncated) {
         setNote("This chat was long, so import read the latest messages.");
       } else if (res.whatsapp) {
@@ -584,7 +592,9 @@ export function ImportSheet({
             </span>
           </span>
         </label>
-        {issues.map(issue => <p key={issue} className="mt-1 text-xs text-[var(--amber-ink)]">{issue}</p>)}
+        {item.kind === "idea" && item.notes && !issues.includes(item.notes) &&
+          <p className="mt-1 whitespace-pre-wrap text-xs text-[var(--ink-secondary)] [overflow-wrap:anywhere]">{item.notes}</p>}
+        {issues.map(issue => <p key={issue} className="mt-1 [overflow-wrap:anywhere] text-xs text-[var(--amber-ink)]">{issue}</p>)}
         {!reviewingFolder && <>
           {docs.length > 1 && <label className="mt-2 block text-xs font-semibold">Source
             <select className="mt-1 block min-h-11 w-full rounded-lg bg-[var(--surface)] px-2 text-base"
@@ -621,6 +631,7 @@ export function ImportSheet({
   const renderProposalsAndFooter = () => (
     <div className="space-y-3 pt-1">
       <datalist id="import-cities">{cities.map(city => <option key={city.id} value={cityLabel(cities, city)} />)}</datalist>
+      {effectiveSelectedEntries.length > IMPORT_ITEM_MAX && <p role="alert" className="text-sm text-[var(--danger)]">Select up to {IMPORT_ITEM_MAX} plans per save. Review remaining documents separately.</p>}
       {activeEntries.length > 0 && !effectiveSelectedEntries.length && <p className="text-xs text-[var(--ink-secondary)]">Select an item to save it to Journey.</p>}
       {proposals.map((proposal) => {
         const showRow = !proposal.city || Boolean(proposal.range) || proposal.tooLong;
@@ -693,6 +704,9 @@ export function ImportSheet({
                   onChange={e => setShare(current => ({ ...current, [doc.id]: e.target.checked }))} />
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   {doc.name}{doc.isDuplicate && " · Duplicate"}
+                  {officeMime(doc.name, doc.mime) && <span className="block text-xs font-normal text-[var(--amber-ink)]">
+                    Shares the entire file, including hidden content.
+                  </span>}
                   {doc.kind === "email" && <span className="block text-xs font-normal text-[var(--amber-ink)]">
                     Shares the full text, including any names, messages and timestamps.
                   </span>}
@@ -707,7 +721,7 @@ export function ImportSheet({
       {effectiveSelectedEntries.length > 0 || shared.length > 0 ? (
         <button
           type="button"
-          disabled={busy || !!retryingDocId || !!leavingDocId}
+          disabled={busy || !!retryingDocId || !!leavingDocId || effectiveSelectedEntries.length > IMPORT_ITEM_MAX}
           onClick={() => void save(false)}
           className="min-h-[44px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-black disabled:opacity-50"
         >
@@ -921,7 +935,7 @@ export function ImportSheet({
             }}
             rows={6}
             aria-label="Booking or activity text"
-            placeholder="Hotel confirmation, flight, train ticket, activities, email, or a WhatsApp export"
+            placeholder="Paste a booking, day-by-day itinerary, travel notes or a group chat"
             className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base"
           />
           <input
@@ -974,7 +988,7 @@ export function ImportSheet({
               }}
             />
           </label>
-          <p className="text-xs text-[var(--ink-muted)]">Select several photos or PDFs at once.</p>
+          <p className="text-xs text-[var(--ink-muted)]">Add bookings or plans together. Use photos of printed or handwritten pages, PDFs, Word (.docx) or Excel (.xlsx). Export older files as PDF.</p>
           {exportFile ? (
             <p className="text-xs text-[var(--ink-muted)]">
               {exportFile === "chat-text"
@@ -997,7 +1011,7 @@ export function ImportSheet({
                     key={`${file.name}-${file.size}-${index}`}
                     className="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2"
                   >
-                    {previewUrl && !isPdfFile(file) ? (
+                    {previewUrl && file.type.startsWith("image/") ? (
                       <div className="overflow-hidden rounded-lg bg-[var(--surface-elevated)]">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img

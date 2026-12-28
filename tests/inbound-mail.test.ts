@@ -1,3 +1,5 @@
+import { word, excel } from "./office-fixtures";
+import { WORD, EXCEL } from "../src/lib/office";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as bootstrap } from "../src/app/api/bootstrap/route";
@@ -204,6 +206,9 @@ describe("inbound booking mail", () => {
         if (url.includes("/emails/receiving/email-wait/attachments")) {
           return Response.json({
             data: [
+              ...["plan.docx", "meal.xlsx", "fake.docx"].map(filename => ({
+                filename, content_type: "application/octet-stream", download_url: "https://cdn.resend.app/" + filename,
+              })),
               {
                 filename: "宿泊確認.pdf",
                 content_type: "application/pdf",
@@ -236,6 +241,9 @@ describe("inbound booking mail", () => {
             '<p>Check-in</p><img src="https://tracker.example/pixel.gif">',
           );
         }
+        if (url.includes("plan.docx")) return new Response(new Uint8Array(word));
+        if (url.includes("meal.xlsx")) return new Response(new Uint8Array(excel));
+        if (url.includes("fake.docx")) return new Response("broken");
         if (url.includes("folio.pdf")) return new Response(new Uint8Array(pdf));
         if (url.includes("ticket.jpg")) return new Response(new Uint8Array(JPEG));
         if (url.includes("broken.jpg")) return new Response(new Uint8Array(BROKEN_JPEG));
@@ -283,7 +291,7 @@ describe("inbound booking mail", () => {
     const uploads = await db.sql(
       "select document_id from document_audit where event='uploaded' and trace_id in (select trace_id from document_audit where event='inbound_approved')",
     );
-    expect(uploads).toHaveLength(3);
+    expect(uploads).toHaveLength(5);
     const after = await bootstrap(new Request("http://local/api/bootstrap", { headers: readHeaders(cookie) }));
     const folder = (await after.json()) as {
       documents: { name: string; kind: string; status: string; body: string; mime: string; imageId: string | null }[];
@@ -315,6 +323,9 @@ describe("inbound booking mail", () => {
     expect(Buffer.from(await image.arrayBuffer()).equals(JPEG)).toBe(true);
     expect(folder.documents.some((doc) => doc.name === "broken.jpg")).toBe(false);
     expect(folder.documents.some((doc) => doc.name === "notes.zip")).toBe(false);
+    expect(folder.documents.some(doc => doc.name === "fake.docx")).toBe(false);
+    expect(folder.documents.find(doc => doc.name === "plan.docx")?.mime).toBe(WORD);
+    expect(folder.documents.find(doc => doc.name === "meal.xlsx")?.mime).toBe(EXCEL);
     expect(folder.stays.some((stay) => stay.name === "Park Hyatt Tokyo")).toBe(false);
     expect(folder.unmatchedMail).toEqual([]);
   });

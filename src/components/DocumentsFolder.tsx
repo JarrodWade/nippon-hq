@@ -16,7 +16,7 @@ import { FolderIcon, PlusIcon, SectionLabel } from "./TripIcons";
 import { useTrip } from "./TripProvider";
 
 const DOCUMENT_ACCEPT =
-  "image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf,.pdf,.docx,.doc,.rtf,.odt,.xlsx,.csv,.eml,.txt,text/plain,text/csv,message/rfc822,application/msword,application/rtf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.oasis.opendocument.text";
+  "image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf,.pdf,.docx,.rtf,.odt,.xlsx,.csv,.eml,.txt,text/plain,text/csv,message/rfc822,application/rtf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.oasis.opendocument.text";
 
 function keptDocuments(documents: TripFolderDocument[]): TripFolderDocument[] {
   return documents.filter((doc) => doc.status === "kept" || doc.status === "placed");
@@ -425,7 +425,7 @@ function AddDocumentsSheet({
     <ModalSheet
       open
       title="Add documents"
-      subtitle="Photos, PDFs, or booking emails. Clear matches attach automatically."
+      subtitle="Add bookings or plans as photos, PDFs, .docx or .xlsx. Export older files as PDF. Clear matches attach automatically."
       onClose={onClose}
     >
       <div className="space-y-3">
@@ -510,7 +510,7 @@ function AddDocumentsSheet({
           value={emailText}
           onChange={(e) => setEmailText(e.target.value)}
           rows={4}
-          placeholder="Paste a booking email"
+          placeholder="Paste a booking email or itinerary"
           className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base"
         />
         <button

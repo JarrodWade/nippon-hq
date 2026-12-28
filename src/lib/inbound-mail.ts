@@ -1,3 +1,5 @@
+import { officeMime } from "./office";
+import { extractOfficeText } from "./office-text";
 import { audit } from "./document-audit";
 import { lookupAirport } from "./airports";
 import type { Member } from "./contract";
@@ -227,7 +229,7 @@ async function receiveBooking(address: string, emailId: string, webhookFrom: str
   const returnPath = extractEmailAddress(email.returnPath);
   const attachments = await fetchReceivedAttachments(emailId);
   const parsed = emailBody(email.subject || webhookSubject, email.text, email.html);
-  const files = keptAttachments(attachments);
+  const files = await keptAttachments(attachments);
   const status = await rememberInbound({
     resendEmailId: emailId,
     receivedAt: email.receivedAt,
@@ -432,10 +434,18 @@ function emailBody(subject: string, text: string, html: string): { name: string;
   return { name: subject.slice(0, 160), body };
 }
 
-function keptAttachments(attachments: ReceivedAttachment[]): { name: string; mime: string; bytes: Buffer }[] {
+async function keptAttachments(attachments: ReceivedAttachment[]) {
   const kept: { name: string; mime: string; bytes: Buffer }[] = [];
   for (const attachment of attachments.slice(0, ATTACHMENT_MAX)) {
-    const mime = acceptedAttachment(attachment.bytes);
+    const office = officeMime(attachment.name, attachment.mime);
+    if (office) {
+      try {
+        await extractOfficeText(attachment.bytes, office);
+      } catch {
+        continue; // Ignore malformed attachments without losing the other files.
+      }
+    }
+    const mime = office ?? acceptedAttachment(attachment.bytes);
     if (!mime) continue;
     kept.push({
       name: attachment.name.trim().slice(0, 160) || (mime === "application/pdf" ? "Document.pdf" : "Photo"),
