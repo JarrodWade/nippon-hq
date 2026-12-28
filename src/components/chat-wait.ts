@@ -111,6 +111,24 @@ function waitForCheck(delay: number, deadline: number, wake?: AbortSignal): Prom
   });
 }
 
+// A progress GET may still be hanging when EOF arrives. Give a healthy
+// response time to finish, then cancel only that read. The next iteration
+// consumes the wake signal and fetches the saved reply with fresh permission.
+async function readProgress(url: string, headers: HeadersInit | undefined, wake?: AbortSignal) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10_000);
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  const onClose = () => { grace = setTimeout(() => controller.abort(), 300); };
+  wake?.addEventListener("abort", onClose, { once: true });
+  try {
+    return await apiJson<ChatApiResult>(url, { headers, signal: controller.signal });
+  } finally {
+    wake?.removeEventListener("abort", onClose);
+    clearTimeout(grace);
+    clearTimeout(timeout);
+  }
+}
+
 /** An uncertain POST may already have run tools. Only this request's stored
  * user message acknowledges it. After that, read failures never restore a draft. */
 export async function sendChatTurn(
@@ -167,7 +185,7 @@ export async function sendChatTurn(
     polls++;
     const pollStartedAt = Date.now();
     try {
-      const result = await apiJson<ChatApiResult>(url, { headers, signal: AbortSignal.timeout(10_000) });
+      const result = await readProgress(url, headers, streamed ? wake.signal : undefined);
       // A different tab may have cleared this private turn after acceptance.
       if (!result.pending && result.messages.length === 0) return result;
       const matched = matching(result);
