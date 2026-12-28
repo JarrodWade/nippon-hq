@@ -4,12 +4,13 @@ import { displayTrip } from "@/lib/journey-range";
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChatAction, ChatMessage, Expense } from "@/lib/contract";
 import { useJourneyClock } from "./useJourneyClock";
 import type { TripCardSummary } from "@/lib/trips";
 import { apiJson } from "./api";
 import type { Preview } from "./chat-stream-reader";
+import { useChatViewport } from "./useChatViewport";
 import { ChatComposer } from "./ChatComposer";
 import { ChatMarkdown } from "./ChatMarkdown";
 import {
@@ -59,10 +60,6 @@ function mergeMessages(prev: ChatMessage[], incoming: ChatMessage[]): ChatMessag
   return Array.from(byId.values()).sort(
     (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
   );
-}
-
-function scrollToLatest(behavior: ScrollBehavior) {
-  window.scrollTo({ top: document.documentElement.scrollHeight, behavior });
 }
 
 function legacyChipTone(status?: Expense["status"]): {
@@ -146,14 +143,12 @@ function ChatThread({
   const [error, setError] = useState<string | null>(null);
   const [doneActions, setDoneActions] = useState<Record<string, string>>({});
   const [photoPreview, setPhotoPreview] = useState<{ url: string; opener: HTMLElement } | null>(null);
-  const [keyboardOffset, setKeyboardOffset] = useState(0);
-  const [composerHeight, setComposerHeight] = useState(65);
+  const { historyRef, composerRef, followReply, scrollToLatest } = useChatViewport();
   const [awaitingReply, setAwaitingReply] = useState(initialPending);
   const [progress, setProgress] = useState<ChatProgress | null>(() =>
     initialPending ? normalizeChatProgress(initialProgress) : null,
   );
   const [preview, setPreview] = useState<Preview | null>(null);
-  const followReply = useRef(false);
   const frame = useRef<number | null>(null);
   const nextPreview = useRef<Preview | null>(null);
   const [hasArchive, setHasArchive] = useState(false);
@@ -169,9 +164,7 @@ function ChatThread({
   const loadingRef = useRef(false);
   const waitLoop = useRef(false);
   const lastIdRef = useRef<string | null>(null);
-  const composerRef = useRef<HTMLDivElement | null>(null);
   const switcherRef = useRef<HTMLDivElement | null>(null);
-  const viewportInsetRef = useRef<number | null>(null);
   const initialScrolledRef = useRef(false);
   const awaitingReplyRef = useRef(initialPending);
   const localSendRef = useRef(false);
@@ -223,59 +216,13 @@ function ChatThread({
     [allTrips, today],
   );
 
-  useLayoutEffect(() => {
-    const composer = composerRef.current;
-    if (!composer) return;
-    const measure = () => setComposerHeight(composer.offsetHeight);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(composer);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const viewport = window.visualViewport;
-    if (!viewport) return;
-    const update = () => {
-      const offset = window.innerHeight - viewport.height - viewport.offsetTop;
-      setKeyboardOffset(viewport.scale === 1 && offset > 40 ? offset : 0);
-    };
-    update();
-    viewport.addEventListener("resize", update);
-    viewport.addEventListener("scroll", update);
-    return () => {
-      viewport.removeEventListener("resize", update);
-      viewport.removeEventListener("scroll", update);
-    };
+  useEffect(() => () => {
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
   }, []);
 
   useLayoutEffect(() => {
-    const composer = composerRef.current;
-    if (!composer) return;
-    const inset = composerHeight + (keyboardOffset || parseFloat(getComputedStyle(composer).bottom));
-    const previousInset = viewportInsetRef.current;
-    viewportInsetRef.current = inset;
-    if (previousInset === null || inset <= previousInset) return;
-
-    const previousScrollEnd = document.documentElement.scrollHeight - window.innerHeight - (inset - previousInset);
-    if (window.scrollY >= previousScrollEnd - 24) scrollToLatest("instant");
-  }, [composerHeight, keyboardOffset]);
-
-  // Follow new text only while the reader stays near the end of the thread.
-  useEffect(() => {
-    function track() {
-      followReply.current = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 64;
-    }
-    window.addEventListener("scroll", track, { passive: true });
-    return () => {
-      window.removeEventListener("scroll", track);
-      if (frame.current !== null) cancelAnimationFrame(frame.current);
-    };
-  }, []);
-
-  useLayoutEffect(() => {
-    if (followReply.current && document.visibilityState === "visible") scrollToLatest("instant");
-  }, [preview, messages]);
+    if (followReply.current && document.visibilityState === "visible") scrollToLatest();
+  }, [preview, messages, progress, awaitingReply, followReply, scrollToLatest]);
 
   const setWaiting = useCallback((pending: boolean) => {
     awaitingReplyRef.current = pending;
@@ -418,9 +365,9 @@ function ChatThread({
   useEffect(() => {
     if (!loading && (messages.length > 0 || archiveMessages.length > 0) && !initialScrolledRef.current) {
       initialScrolledRef.current = true;
-      scrollToLatest("instant");
+      scrollToLatest();
     }
-  }, [loading, messages.length, archiveMessages.length]);
+  }, [loading, messages.length, archiveMessages.length, scrollToLatest]);
 
   const runAction = async (action: ChatAction, messageId: string) => {
     const key = `${action.kind}:${action.itemId}`;
@@ -538,14 +485,7 @@ function ChatThread({
   };
 
   return (
-    <div
-      className="chat-layout flex flex-1 flex-col"
-      data-keyboard-open={keyboardOffset > 0 ? true : undefined}
-      style={{
-        "--chat-composer-h": `${composerHeight}px`,
-        "--chat-keyboard-offset": `${keyboardOffset}px`,
-      } as CSSProperties}
-    >
+    <div className="chat-layout flex flex-1 flex-col">
       {currentTrip ? (
         <div
           ref={switcherRef}
@@ -804,7 +744,7 @@ function ChatThread({
         </div>
       ) : null}
 
-      <main className="chat-content flex flex-1 flex-col safe-x pt-3">
+      <main ref={historyRef} className="chat-content flex flex-1 flex-col safe-x pt-3">
 
         {bootstrap?.status.llm === "demo" ? (
           <p className="mb-2 truncate text-xs text-[var(--ink-muted)]">

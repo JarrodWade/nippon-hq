@@ -92,14 +92,6 @@ html:has(.trip-shell) {
   --trip-tabs-offset: calc(3.25rem + 1px + var(--app-safe-bottom));
 }
 
-.trip-shell:has(.chat-layout[data-keyboard-open]) {
-  --trip-tabs-offset: 0px;
-}
-
-.trip-shell:has(.chat-layout[data-keyboard-open]) .trip-bottom-tabs {
-  visibility: hidden;
-}
-
 #app-scroll {
   padding-bottom: var(--trip-tabs-offset);
 }
@@ -111,15 +103,67 @@ html:has(.trip-shell) {
 }
 
 .chat-content {
-  padding-bottom: calc(var(--chat-composer-h) + var(--chat-keyboard-offset) + 0.75rem);
+  padding-bottom: calc(var(--chat-composer-h, 65px) + 0.75rem);
 }
 
 .chat-composer {
-  bottom: max(var(--trip-tabs-offset), var(--chat-keyboard-offset));
+  bottom: var(--trip-tabs-offset);
 }
 
-.chat-layout[data-keyboard-open] .chat-composer {
-  padding-bottom: 0;
+/* Keep the transcript as the only vertical scroll surface in mobile Chat.
+   The keyboard changes available height, never the document scroll range. */
+@media (pointer: coarse) {
+  html:has(.trip-shell .chat-layout),
+  body:has(.trip-shell .chat-layout) {
+    overflow: hidden;
+  }
+
+  /* Even the reduced-motion override can defer a geometry change one frame. */
+  .trip-shell:has(.chat-layout),
+  .trip-shell:has(.chat-layout) .trip-bottom-tabs,
+  #app-scroll:has(.chat-layout) {
+    transition-property: none;
+  }
+
+  .trip-shell:has(.chat-layout) {
+    position: fixed;
+    inset-inline: 0;
+    top: var(--chat-visible-top, 0px);
+    height: var(--chat-visible-h, 100dvh);
+    min-height: 0;
+  }
+
+  .trip-shell[data-chat-keyboard] {
+    --trip-tabs-offset: 0px;
+  }
+
+  .trip-shell[data-chat-keyboard] .trip-bottom-tabs {
+    visibility: hidden;
+  }
+
+  #app-scroll:has(.chat-layout),
+  #app-scroll > div:has(.chat-layout),
+  .chat-layout {
+    min-height: 0;
+  }
+
+  .chat-layout > .sticky,
+  .chat-composer,
+  .chat-content > * {
+    flex-shrink: 0;
+  }
+
+  .chat-content {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding-bottom: 0.75rem;
+  }
+
+  .chat-composer {
+    position: relative;
+    bottom: auto;
+  }
 }
 
 button,
