@@ -16,17 +16,18 @@ export function ParticipantPicker({
   fixed?: boolean;
 }) {
   const all = members.map(m => m.id);
-  const selected = value ?? all;
+  const selected = value?.filter(id => all.includes(id)) ?? all;
   const me = members.find(m => m.id === meId);
   const button = "inline-flex min-h-11 max-w-full items-center justify-center gap-1.5 rounded-full border px-3 text-sm font-semibold";
+  const allSelected = fixed ? all.length > 0 && all.every(id => selected.includes(id)) : value === null;
   const style = (pressed: boolean) => button + (pressed
-    ? " border-transparent bg-[var(--ink)] text-[var(--bg)]"
+    ? " border-[var(--tokyo)] bg-[var(--tokyo)]/10 text-[var(--ink)]"
     : " border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)]");
   return <fieldset className="min-w-0">
     <legend className="mb-1 text-sm font-bold text-[var(--ink)]">{label}</legend>
     <div className="mb-1.5 flex flex-wrap items-center gap-2">
-      <button type="button" className={style(fixed ? all.every(id => selected.includes(id)) : value === null)}
-        aria-pressed={fixed ? all.every(id => selected.includes(id)) : value === null}
+      <button type="button" className={style(allSelected)}
+        aria-pressed={allSelected}
         onClick={() => onChange(fixed ? all : null)}>{fixed ? "All now" : "Everyone"}</button>
       {me && <button type="button" className={button + " border-[var(--border-strong)] text-[var(--ink)]"}
         onClick={() => onChange([me.id])}>You only</button>}
@@ -45,5 +46,9 @@ export function ParticipantPicker({
         </button>;
       })}
     </div>
+    {value && selected.length < value.length && <p className="mt-1 text-sm text-[var(--amber-ink)]">
+      A traveler left the trip. <button type="button" className="min-h-11 underline"
+        onClick={() => onChange(selected)}>Remove former travelers</button>
+    </p>}
   </fieldset>;
 }

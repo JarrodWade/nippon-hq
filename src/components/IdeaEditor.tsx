@@ -3,12 +3,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { City, Idea, IdeaCategory, TripDocument } from "@/lib/contract";
 import { googleMapsSearchUrl } from "@/lib/places/links";
+import { BookingFields, SchedulePicker } from "./BookingFields";
+import { useBooking } from "./booking-form";
 import { apiJson } from "./api";
 import type { JourneyDay } from "@/lib/journey";
 import { activityDayContext } from "@/lib/activity-day";
 import { ActivityDayPicker } from "./ActivityDayPicker";
 import { IDEA_CATEGORIES, cityPickerLabel, formatDateWithWeekday } from "./city-theme";
-import { DocumentAttach, firstImageId } from "./DocumentAttach";
+import { DocumentAttach, DocumentThumbs, firstImageId } from "./DocumentAttach";
 import { FormActions, FormGroup, FormInput, FormRow, FormSelect, FormStack, FormTextarea, iosField } from "./FormBits";
 import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
@@ -48,9 +50,13 @@ export function IdeaEditor({
   const { bootstrap, requireMember, upsertIdeaLocal, removeIdeaLocal, toastUndo, refresh } = useTrip();
   const idea = state.open && "idea" in state ? state.idea : null;
   const creating = isCreate(state);
+  // Imported originals are an uploader-only overlay, never shared attachments.
+  const originals = idea && bootstrap?.ideas.find(row => row.id === idea.id)?.documents?.filter(d => d.original);
   const [title, setTitle] = useState("");
   const [titleEdited, setTitleEdited] = useState(false);
   const [category, setCategory] = useState<IdeaCategory>("food");
+  const transport = category === "travel";
+  const booking = useBooking("travel", state.open, idea);
   const [cityId, setCityId] = useState<string | null>(null);
   const [area, setArea] = useState("");
   const [notes, setNotes] = useState("");
@@ -92,12 +98,12 @@ export function IdeaEditor({
       setCategory(idea.category);
       setCityId(idea.cityId);
       setArea(idea.area);
-      setNotes(idea.notes);
-      setUrl(idea.url ?? "");
+      setNotes(idea.category === "travel" ? "" : idea.notes);
+      setUrl(idea.category === "travel" ? "" : idea.url ?? "");
       setMapUrl(idea.mapUrl ?? "");
-      setReservationUrl(idea.reservationUrl ?? "");
-      setTicketUrl(idea.ticketUrl ?? "");
-      setDocuments(idea.documents ?? []);
+      setReservationUrl(idea.category === "travel" ? "" : idea.reservationUrl ?? "");
+      setTicketUrl(idea.category === "travel" ? "" : idea.ticketUrl ?? "");
+      setDocuments(idea.category === "travel" ? [] : idea.documents?.filter(d => !d.original) ?? []);
       setStartTime(idea.startTime ?? "");
       setDate(idea.scheduledDate ?? "");
     } else {
@@ -125,7 +131,7 @@ export function IdeaEditor({
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
-    if (!requireMember()) return;
+    if (!requireMember() || saving || booking.uploading) return;
     const trimmed = title.trim();
     if (!trimmed) {
       setErr("Title is required.");
@@ -161,21 +167,20 @@ export function IdeaEditor({
     setSaving(true);
     setErr(null);
     try {
-      const body = {
+      const plan = {
         title: trimmed,
         category,
         cityId,
         area: area.trim(),
-        notes: notes.trim(),
-        url: safeLink,
-        mapUrl: safeMap,
-        reservationUrl: safeRes,
-        ticketUrl: safeTicket,
-        confirmationImageId: firstImageId(documents),
-        documents,
+        mapUrl: transport && idea && !routeEdited && mapUrl === (idea.mapUrl ?? "") ? idea.mapUrl : safeMap,
         startTime: time || null,
         // Preserve an undated legacy day when editing unrelated fields.
         scheduledDate: !date && idea?.day && !idea.scheduledDate ? undefined : date || null,
+      };
+      const sharedDocuments = documents.filter(d => !d.original);
+      const body = transport ? booking.payload(plan) : {
+        ...plan, notes: notes.trim(), url: safeLink, reservationUrl: safeRes, ticketUrl: safeTicket,
+        confirmationImageId: firstImageId(sharedDocuments), documents: sharedDocuments,
       };
       if (idea) {
         const res = await apiJson<{ idea: Idea; changeId: number | null }>(
@@ -183,14 +188,14 @@ export function IdeaEditor({
           { method: "PATCH", body: JSON.stringify(body) },
         );
         upsertIdeaLocal(res.idea);
-        toastUndo("Activity updated", res.changeId);
+        toastUndo("Activity updated", booking.privateEdit ? null : res.changeId);
       } else {
         const res = await apiJson<{ idea: Idea; changeId: number | null }>("/api/ideas", {
           method: "POST",
           body: JSON.stringify(body),
         });
         upsertIdeaLocal(res.idea);
-        toastUndo(`Added ${res.idea.title}`, res.changeId);
+        toastUndo(`Added ${res.idea.title}`, booking.privateEdit ? null : res.changeId);
       }
       onClose();
       void refresh();
@@ -202,7 +207,7 @@ export function IdeaEditor({
   };
 
   const handleDelete = async () => {
-    if (!idea || deleting) return;
+    if (!idea || deleting || (idea.category === "travel" && !booking.confirmDelete())) return;
     setDeleting(true);
     try {
       const res = await apiJson<{ ok: boolean; changeId: number | null }>(
@@ -232,14 +237,10 @@ export function IdeaEditor({
           <PinIcon className="h-5 w-5 text-[var(--ink)]" />
         )
       }
-      onClose={onClose}
+      dismissible={!saving && !booking.uploading}
+      onClose={() => { if (booking.allowClose()) onClose(); }}
     >
       <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
-        {err ? (
-          <div role="alert" className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]">
-            {err}
-          </div>
-        ) : null}
 
         <FormGroup
           title="Activity"
@@ -327,7 +328,20 @@ export function IdeaEditor({
               <button
                 key={cat.value}
                 type="button"
-                onClick={() => setCategory(cat.value)}
+                aria-pressed={category === cat.value}
+                onClick={() => {
+                  if (cat.value === category) return;
+                  if (transport && (booking.draft || booking.reservations.length || booking.uploading)) {
+                    setErr("Keep this plan in Travel while it has reservations.");
+                    return;
+                  }
+                  if (cat.value === "travel" && (booking.uploading || url || notes || documents.length || reservationUrl || ticketUrl)) {
+                    setErr("Move shared links, notes and files out of this activity before changing it to Travel.");
+                    return;
+                  }
+                  setErr(null);
+                  setCategory(cat.value);
+                }}
                 className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold ${
                   category === cat.value
                     ? "border-transparent bg-[var(--ink)] text-[var(--bg)]"
@@ -341,6 +355,7 @@ export function IdeaEditor({
           </div>
         </div>
 
+        {transport && <SchedulePicker form={booking} />}
         {category === "travel" && (bootstrap?.trip.transportMode === "driving" || mapUrl.includes("travelmode=driving")) &&
           <FormGroup title="Drive · optional">
             <FormRow label="From" htmlFor="drive-origin">
@@ -354,12 +369,13 @@ export function IdeaEditor({
             <p className="px-3.5 py-2 text-xs text-[var(--ink-muted)]">Use the departure city and its local date and time above. Each driving day can have its own activity. Editing endpoints replaces the Map link.</p>
           </FormGroup>}
         <FormGroup title="Links" icon={<PinIcon className="h-3.5 w-3.5" />}>
-          <FormRow label="Link" htmlFor="idea-url">
+          {!transport && <FormRow label="Link" htmlFor="idea-url">
             <FormInput id="idea-url" {...iosField.url} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />
-          </FormRow>
+          </FormRow>}
           <FormRow label="Map" htmlFor="idea-map">
             <FormInput id="idea-map" {...iosField.url} disabled={category === "travel" && routeEdited} value={category === "travel" && routeEdited ? (origin.trim() && destination.trim() ? directions(destination.trim(), origin.trim(), null, null, "driving") : "") : mapUrl} onChange={(e) => setMapUrl(e.target.value)} placeholder="https://" />
           </FormRow>
+          {!transport && <>
           <FormRow label="Reserve" htmlFor="idea-res">
             <FormInput
               id="idea-res"
@@ -375,13 +391,26 @@ export function IdeaEditor({
           <FormStack label="Notes" htmlFor="idea-notes">
             <FormTextarea id="idea-notes" {...iosField.sentences} rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
           </FormStack>
+          </>}
         </FormGroup>
-        <DocumentAttach documents={documents} onChange={setDocuments} onError={setErr} linkFieldId="idea-res" />
+        {transport ? <BookingFields form={booking} /> : <>
+          <DocumentAttach documents={documents} onChange={setDocuments} onError={setErr}
+            onUploading={booking.setUploading} linkFieldId="idea-res" />
+          {!!originals?.length && <div>
+            <p className="text-xs text-[var(--ink-secondary)]">Original files · Only you · Manage in Documents</p>
+            <DocumentThumbs documents={originals} compact />
+          </div>}
+        </>}
 
+        {err ? (
+          <div role="alert" className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]">
+            {err}
+          </div>
+        ) : null}
         <FormActions
-          saving={saving}
+          saving={saving || booking.uploading}
           deleting={deleting}
-          onDelete={idea ? () => void handleDelete() : undefined}
+          onDelete={idea && (idea.category !== "travel" || (booking.canDelete && !booking.draft)) ? () => void handleDelete() : undefined}
         />
       </form>
     </ModalSheet>

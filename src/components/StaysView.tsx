@@ -8,7 +8,7 @@ import { formatDayClock } from "@/lib/day-items";
 import { googleMapsSearchUrl } from "@/lib/places/links";
 import { BackButton } from "./BackButton";
 import { cityPickerLabel, formatDateWithWeekday } from "./city-theme";
-import { DocumentThumbs } from "./DocumentAttach";
+import { ReservationList } from "./BookingFields";
 import { ShinkansenProgressBar } from "./icons/JapanUIElements";
 import { safeHttpUrl } from "./safe-url";
 import { StayEditor, type StayEditorState } from "./StayEditor";
@@ -100,18 +100,22 @@ export function StaysView() {
                     </span>
                   </span>
                 </button>
-                <div className="mt-1 flex items-center justify-end gap-2">
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <button type="button" className="min-h-11 text-sm font-semibold text-[var(--ink-secondary)]"
+                    onClick={() => {
+                      if (requireMember()) setStayEditor({ open:true, mode:"edit", city:city ?? null, stay });
+                    }}>Edit · Reservations</button>
                   <a
                     href={mapsHref}
                     target="_blank"
                     rel="noopener noreferrer"
                     aria-label={`Open ${stay.name} in Maps`}
-                    className="inline-flex min-h-[36px] min-w-[44px] items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-3.5 text-xs font-bold text-[var(--osaka)]"
+                    className="inline-flex min-h-11 min-w-[44px] items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-3.5 text-xs font-bold text-[var(--osaka)]"
                   >
                     Map
                   </a>
                 </div>
-                <DocumentThumbs documents={stay.documents ?? []} compact />
+                <ReservationList item={stay} members={bootstrap?.members ?? []} />
               </div>
             );
           })}

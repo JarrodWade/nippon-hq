@@ -2,11 +2,10 @@
 
 import { RenderObservation } from "./RenderObservation";
 import type { Flight, Member } from "@/lib/contract";
-import { assignedNames } from "@/lib/flight-people";
+import { scheduleIds } from "./booking-form";
 import { flagForAirportPlace } from "@/lib/flags";
 import { flightRouteTitle, parseFlightPlace, parseFlightWhen } from "@/lib/flight-display";
-import { DocumentThumbs } from "./DocumentAttach";
-import { safeHttpUrl } from "./safe-url";
+import { ReservationList } from "./BookingFields";
 import { FlightIcon } from "./TripIcons";
 
 export function flightCode(flight: Flight): string {
@@ -57,8 +56,8 @@ export function FlightCard({
   checkTravelers?: boolean;
   onEdit: () => void;
 }) {
-  const confirmHref = safeHttpUrl(flight.confirmationUrl);
-  const people = checkTravelers ? [] : assignedNames(flight.travelers, members);
+  const ids = scheduleIds(flight, members);
+  const people = members.filter(m => ids?.includes(m.id)).map(m => m.name);
   return (
     <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3">
       <RenderObservation surface="flight" id={flight.id} />
@@ -79,34 +78,21 @@ export function FlightCard({
         </div>
         <PlaceColumn place={flight.toPlace} when={flight.arriveAt} align="right" />
       </div>
-      {flight.confirmation && (
-        <p className="mt-1.5 break-words text-xs text-[var(--ink-muted)]">Confirmation {flight.confirmation}</p>
-      )}
       <div className="mt-0.5 flex flex-wrap items-center gap-3">
         <button
           type="button"
           onClick={onEdit}
           className="inline-flex min-h-[44px] min-w-[44px] items-center text-xs font-semibold text-[var(--osaka)]"
         >
-          Edit
+          Edit<span className="ml-1 text-[var(--ink-secondary)]" aria-hidden="true">· Reservations</span>
         </button>
-        {confirmHref ? (
-          <a
-            href={confirmHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex min-h-[44px] min-w-[44px] items-center text-xs font-semibold text-[var(--osaka)]"
-          >
-            Confirm
-          </a>
-        ) : null}
         {(checkTravelers || people.length > 1) && (
           <span className="ml-auto min-w-0 break-words text-right text-xs font-semibold text-[var(--ink-secondary)]">
-            {checkTravelers ? flight.travelers : "Shared · " + people.join(", ")}
+            {checkTravelers ? flight.travelers || "Choose travelers" : "Shared · " + people.join(", ")}
           </span>
         )}
       </div>
-      <DocumentThumbs documents={flight.documents ?? []} />
+      <ReservationList item={flight} members={members} showSchedule={false} />
     </div>
   );
 }
