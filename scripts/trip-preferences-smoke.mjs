@@ -1,14 +1,14 @@
 // From the repo root with playwright-core on NODE_PATH. Optional --webkit and SHOTS.
 // Requests are intercepted in the browser. No account, server or API credentials.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { build } from "vite";
 
 const { chromium, webkit } = createRequire(import.meta.url)("playwright-core");
 const safari = process.argv.includes("--webkit");
-const trip = { id: "sample", name: "Kyoto in spring", startDate: "2032-04-01", endDate: "2032-04-05", windowNote: "" };
+const trip = { id: "sample", name: "Kyoto in spring", startDate: "2032-04-01", endDate: "2032-04-12", windowNote: "" };
 const me = { id: "emi", name: "Emi", hasPhoto: false };
 const entry = resolve("scripts/synthetic-preferences-entry.jsx");
 const sources = new Map([
@@ -16,13 +16,17 @@ const sources = new Map([
     import { createRoot } from "react-dom/client";
     import { IdeaEditor } from "@/components/IdeaEditor";
     import { TripView } from "@/components/TripView";
+    import { FlightsView } from "@/components/FlightsView";
+    import { TrainsView } from "@/components/TrainsView";
+    import { StaysView } from "@/components/StaysView";
     import { TripListView } from "@/components/TripListView";
     import { TripShell } from "@/components/TripShell";
     import { ProfileView } from "@/components/ProfileView";
     import { Fixture } from "./TripProvider";
     import "@/app/globals.css";
+    const View = {flights:FlightsView, trains:TrainsView, stays:StaysView}[location.pathname.split("/")[3]] ?? TripView;
     createRoot(document.getElementById("app")).render(location.pathname === "/" ? <TripListView/> : location.pathname === "/profile"
-      ? <ProfileView /> : <Fixture><TripShell>{location.search !== "?drive" && <TripView />}{location.search === "?drive" &&
+      ? <ProfileView /> : <Fixture><TripShell>{location.search !== "?drive" && <View />}{location.search === "?drive" &&
         <IdeaEditor state={{open:true, create:true, cityId:null, date:"2032-04-01"}} cities={[]} onClose={()=>{}}/>}</TripShell></Fixture>);
   `],
   ["next/navigation", `
@@ -36,7 +40,14 @@ const sources = new Map([
     import { createContext, createElement, useContext, useState } from "react";
     const context = createContext(null);
     export const useTrip = () => useContext(context);
-    const bootstrap = { trip: ${JSON.stringify(trip)}, me: ${JSON.stringify(me)}, members: [], cities: [],
+    const us = location.search === "?us";
+    const cities = (us ? ["Phoenix", "Montgomery"] : ["Kyoto", "Osaka"]).map((name,i) => ({
+      id: "c"+i, name, region:"", notes:"", timeZone:us ? (i ? "America/Chicago" : "America/Phoenix") : "Asia/Tokyo",
+      latitude:us ? 33 : 35, longitude:us ? -112 : 135, countryCode:us ? "US" : "JP",
+      startDate:i ? "2032-04-02" : "2032-04-01", endDate:i ? "2032-04-12" : "2032-04-02",
+    }));
+    const bootstrap = { trip: ${JSON.stringify(trip)}, me: ${JSON.stringify(me)}, members: ["Emi","Hana","Rin","Kai"].map(name => ({ id:name.toLowerCase(), name })), cities: location.search === "?empty" ? [] : cities,
+      weather:{enabled:location.search !== "?hidden", unit: location.search === "?fahrenheit" ? "f" : "c"},
       flights: [], trains: [], stays: [], ideas: [], pendingMail: [] };
     export function Fixture({children}) {
       const [historyOpen,setHistoryOpen] = useState(false);
@@ -44,7 +55,7 @@ const sources = new Map([
       const [tripMenuOpen,setTripMenuOpen] = useState(false);
       const [tripEditorOpen,setTripEditorOpen] = useState(false);
       return createElement(context.Provider, {
-        value: {historyOpen,setHistoryOpen,namePickerOpen,setNamePickerOpen, bootstrap: {...bootstrap, documents: [], status:{llm:"demo"}, estimates: [], trip: {...bootstrap.trip, destinationCountry: location.search === "?us" ? "US" : "JP", transportMode: location.search === "?drive" ? "driving" : "transit"}},
+        value: {historyOpen,setHistoryOpen,namePickerOpen,setNamePickerOpen, bootstrap: {...bootstrap, documents: [], status:{llm:"demo"}, estimates: [], trip: {...bootstrap.trip, name: location.search === "?us" ? "Phoenix to Montgomery" : bootstrap.trip.name, destinationCountry: location.search === "?us" ? "US" : "JP", transportMode: location.search === "?drive" ? "driving" : "transit"}},
           requireMember: () => true, upsertIdeaLocal: () => {}, toastUndo: () => {}, refresh: () => {}, setTripLocal: () => {},
           expenses: [], tripMenuOpen, setTripMenuOpen, tripEditorOpen, setTripEditorOpen}
       }, children);
@@ -71,6 +82,19 @@ try {
   page.setDefaultTimeout(5000);
   const issues = [];
   const writes = [];
+  const batches = [];
+  const lookups = [];
+  let showWeather = true;
+  const today = "2032-03-31";
+  function forecast(cityId) {
+    return {
+      cityId, city: cityId || "Current location", timeZone:page.url().endsWith("?us") ? "America/Phoenix" : "Asia/Tokyo",
+      fetchedAt:"2032-03-31T09:00:00Z", isStale:false, current:{tempC:18, weatherCode:1},
+      days: Array.from({length:7},(_,i)=>({date:i?"2032-04-0"+i:today,
+        weatherCode:i===1?61:0,highC:21+i,lowC:6+i,precipitationChance:i===1?80:5})),
+      typical:{monthLabel:"April",highC:18,lowC:10,fromYear:2022,toYear:2031},
+    };
+  }
   const old = { fact: "Breakfast before 8 am", id: "old", saidBy: "Hana", canRemove: false };
   let memory = [old];
   page.on("pageerror", e => { console.error(e.message); issues.push(e.message); });
@@ -82,15 +106,34 @@ try {
     if (["/field-guide.html", "/field-guide.js", "/guide-reader.js"].includes(pathname)) return route.fulfill({
       contentType: (pathname.endsWith(".js") ? "text/javascript" : "text/html") + "; charset=utf-8", body: readFileSync("public" + pathname),
     });
-    if (pathname === "/" || pathname === "/trips/sample" || pathname === "/profile") return route.fulfill({ contentType: "text/html; charset=utf-8", body: html });
+    if (/^\/images\/[\w.-]+\.(?:png|webp|jpg)$/.test(pathname) && existsSync("public" + pathname)) {
+      return route.fulfill({ path: resolve("public" + pathname) });
+    }
+    if (pathname === "/" || /^\/trips\/sample(?:\/(?:flights|trains|stays))?$/.test(pathname) || pathname === "/profile") return route.fulfill({ contentType: "text/html; charset=utf-8", body: html });
     if (pathname === "/api/trip" || pathname === "/api/ideas") {
       writes.push(request.postDataJSON());
       return route.fulfill({json:{trip, idea:{title:"Drive"}}});
     }
     if (pathname === "/api/changes") return route.fulfill({json:{changes:[],nextBefore:null}});
     if (pathname === "/api/trips") return route.fulfill({ json: { trips: page.url() === "http://localhost/" ? [] : [trip], me } });
+    if (pathname === "/api/weather") {
+      assert.equal(request.headers()["x-nippon-trip"],trip.id);
+      const stops = request.postDataJSON();
+      batches.push(stops);
+      return route.fulfill({json:{cities:stops.map(({id}) => forecast(id))}});
+    }
+    if (pathname === "/api/weather/here") {
+      lookups.push(request.postDataJSON());
+      return route.fulfill({json:{here:forecast(null)}});
+    }
+    if (pathname === "/api/profile" && request.method() === "POST") {
+      const data = request.postDataJSON();
+      assert.equal(data.action,"journeyWeather");
+      showWeather = data.journeyWeather;
+      return route.fulfill({json:{profile:{...me, journeyWeather:showWeather}}});
+    }
     if (pathname === "/api/profile") return route.fulfill({ json: {
-      profile: me, emails: [], trips: [trip], pendingMail: [], usage: { used: 7, limit: 80 },
+      profile: {...me, journeyWeather: showWeather}, emails: [], trips: [trip], pendingMail: [], usage: { used: 7, limit: 80 },
     } });
     if (pathname === "/api/messages/memory") {
       assert.equal(request.headers()["x-nippon-trip"], trip.id);
@@ -160,7 +203,12 @@ try {
   assert.equal(params.get("origin"), "Phoenix, AZ");
   assert.equal(params.get("destination"), "Montgomery, AL");
   console.log("US trip settings and drive workflow passed.");
+  await page.clock.setFixedTime(new Date("2032-03-31T09:05:00Z"));
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, "geolocation", {value: {getCurrentPosition(ok) {
+      window.locationReads = (window.locationReads ?? 0) + 1;
+      ok({coords:{latitude:35.0153,longitude:135.8234}});
+    }}});
     Object.defineProperty(navigator, "standalone", { value: true });
     // The offline smoke script exercises a real worker. Keep this fixture fully intercepted.
     Object.defineProperty(navigator.serviceWorker, "register", { value: async () => ({}) });
@@ -173,11 +221,58 @@ try {
   await capture("first-guide");
   await page.getByRole("link", {name:/Back/}).click();
   await page.getByText("No trips yet").waitFor();
+  const shortcuts = page.getByRole("navigation", { name: "Bookings" });
+  const tools = page.getByRole("button", { name: "Trip tools" });
+  const labels = ["Flights", "Trains", "Stays"];
+  async function checkShortcuts() {
+    await shortcuts.waitFor();
+    assert.equal(await tools.getAttribute("aria-expanded"), "false");
+    assert.deepEqual(await shortcuts.getByRole("link").allTextContents(), labels);
+    const rect = await shortcuts.boundingBox();
+    assert.equal(rect.height, 44);
+    for (const name of labels) {
+      const link = shortcuts.getByRole("link", { name });
+      assert.equal(await link.getAttribute("href"), "/trips/sample/" + name.toLowerCase());
+      const box = await link.boundingBox();
+      assert(box.width >= 44 && box.height >= 44 && box.y === rect.y);
+    }
+    const dates = await page.locator("#date-strip").boundingBox();
+    assert.equal(dates.y - rect.y, 52);
+  }
+  const firstWeather = page.locator("#day-2032-04-01").getByRole("button",{name:/Weather for/});
+  const sheet = page.getByRole("dialog");
   for (const suffix of ["", "?us"]) {
+    const before = batches.length;
     await page.goto("http://localhost/trips/sample" + suffix);
     await page.getByRole("button", {name:"Trip tools"}).waitFor();
     assert.equal(await page.getByRole("link", {name:/Entry QR/}).count(), suffix ? 0 : 1);
+    await checkShortcuts();
+    await firstWeather.getByText("22°/7°").waitFor();
+    assert((await firstWeather.boundingBox()).height >= 44);
+    assert.equal(batches.length,before+1);
     await capture(suffix ? "us-journey" : "jp-journey");
+    await firstWeather.tap();
+    await sheet.getByText("80%").waitFor();
+    await page.waitForTimeout(350);
+    await capture(suffix ? "us-weather" : "jp-weather");
+    assert.equal(await page.evaluate(() => window.locationReads ?? 0),0);
+    await sheet.getByRole("button",{name:"Show Fahrenheit"}).tap();
+    await sheet.getByText("72°/45°").waitFor();
+    await sheet.getByRole("button",{name:"Show Celsius"}).tap();
+    await sheet.getByLabel("Weather city").selectOption("c1");
+    assert.equal(batches.length,before+1);
+    await sheet.getByRole("button",{name:"Close",exact:true}).tap();
+    await page.locator("#day-2032-04-09").getByRole("button",{name:/historical average/}).tap();
+    await sheet.getByText(/Historical highs/).waitFor();
+    await page.waitForTimeout(350);
+    await capture(suffix ? "us-average" : "jp-average");
+    await sheet.getByRole("button",{name:"Close",exact:true}).tap();
+    await page.evaluate(() => window.scrollTo({top:0,behavior:"instant"}));
+    await tools.tap();
+    assert.equal(await page.locator("#journey-tools a").count(), 0);
+    await page.getByRole("button", { name: "Cities", exact: true }).tap();
+    await page.getByRole("button", { name: "+ City" }).waitFor();
+    await tools.tap();
     await page.getByRole("button", {name:/Trip menu for/}).click();
     await page.getByRole("menuitem", {name:"Field Guide"}).click();
     await page.getByRole("searchbox").fill("forward");
@@ -190,6 +285,41 @@ try {
     await page.getByRole("button",{ name:"Back",exact:true }).click();
     await page.getByRole("searchbox").waitFor();
   }
+  await page.goto("http://localhost/trips/sample");
+  for (const name of labels) {
+    await shortcuts.getByRole("link", { name }).tap();
+    await page.getByRole("heading", { name, exact: true }).waitFor();
+    await page.goBack();
+    await shortcuts.waitFor();
+  }
+  for (const [width, height] of [[320, 640], [390, 844], [1280, 820]]) {
+    await page.setViewportSize({ width, height });
+    await checkShortcuts();
+    await capture("journey-" + width);
+    if (width === 390) {
+      await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+      await capture("journey-light");
+      await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    }
+    await page.evaluate(() => window.scrollTo(0, 510));
+    await page.waitForFunction(() => {
+      const dates = document.querySelector("#date-strip");
+      return document.querySelector('nav[aria-label="Bookings"]').getBoundingClientRect().bottom < 0 &&
+        Math.abs(dates.getBoundingClientRect().top - parseFloat(getComputedStyle(dates).top)) < 1;
+    });
+    await page.evaluate(() => window.scrollTo({top:0, behavior:"instant"}));
+  }
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("http://localhost/field-guide.html#trip=sample&topic=bookings");
+  const guide = page.locator("details[open]");
+  await guide.getByRole("link", { name: "Flights" }).waitFor();
+  for (const name of labels) {
+    assert.equal(await guide.getByRole("link", { name }).getAttribute("href"), "/trips/sample/" + name.toLowerCase());
+  }
+  await capture("bookings-guide");
+  await guide.getByRole("link", { name: "Stays" }).tap();
+  await page.getByRole("heading", { name: "Stays", exact: true }).waitFor();
+  console.log("Booking links, Tools and sticky dates passed at phone and desktop widths.");
   await page.goto("http://localhost/trips/sample?panel=import");
   await page.getByRole("heading", {name:"Add documents"}).waitFor();
   for (const [panel, name] of [["settings","Trip Settings"],["members","Trip members"],["add","Add"],["history","History"]]) {
@@ -197,6 +327,46 @@ try {
     await page.getByRole("heading", {name,exact:true}).waitFor();
   }
   console.log("First-time, Japan and US Field Guide links, forwarding and import destinations passed.");
+  await page.goto("http://localhost/profile");
+  const toggle = page.getByRole("switch",{name:"Show weather in Journey"});
+  await toggle.tap();
+  await page.waitForSelector('[role=switch][aria-checked=false]');
+  await page.reload();
+  await page.waitForSelector('[role=switch][aria-checked=false]');
+  assert.equal(await toggle.getAttribute("aria-checked"),"false");
+  await toggle.scrollIntoViewIfNeeded();
+  await capture("weather-profile");
+  const motionHint = page.getByText(/Reduced motion is active/);
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await motionHint.waitFor({state:"hidden"});
+  const daruma = page.getByRole("button", { name: /Daruma wish charm/ });
+  const wobble = () => daruma.locator(".daruma-wobble").evaluate(el => getComputedStyle(el).animationIterationCount);
+  await daruma.click();
+  assert.equal(await wobble(), "infinite");
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await motionHint.waitFor();
+  await daruma.click();
+  assert.equal(await wobble(), "1");
+  await motionHint.scrollIntoViewIfNeeded();
+  await capture("motion-profile");
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await motionHint.waitFor({state:"hidden"});
+  const before = batches.length;
+  await page.goto("http://localhost/trips/sample?hidden");
+  await checkShortcuts();
+  assert.equal(await page.getByRole("button",{name:/Weather for/}).count(),0);
+  assert.equal(batches.length,before);
+  await page.goto("http://localhost/trips/sample?empty");
+  await firstWeather.tap();
+  await sheet.getByText(/Add a city in Tools/).waitFor();
+  assert.equal(batches.length,before);
+  assert.deepEqual(lookups,[]);
+  await sheet.getByRole("button",{name:"Use my location for weather"}).tap();
+  await sheet.getByText("80%").waitFor();
+  assert.deepEqual(lookups,[{latitude:35.02,longitude:135.82}]);
+  await page.goto("http://localhost/trips/sample?fahrenheit");
+  await firstWeather.getByText("72°/45°").waitFor();
+  console.log("Weather batch, local forecast, city switch, profile, units, averages and opt-in location passed.");
   assert.deepEqual(issues, []);
   console.log("Trip Preferences sharing, attribution, removal, draft retention and private profile placement passed.");
 } finally {

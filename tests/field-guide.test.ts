@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { destination, guideHref, searchTopics, topics } from "../public/field-guide.js";
+import { bookingLinks, destination, guideHref, searchTopics, topics } from "../public/field-guide.js";
 import { guideAnswer, guideTopic } from "@/lib/field-guide";
 import { POST } from "@/app/api/messages/route";
 import { openTestSession, TEST_TRIP } from "./helpers";
@@ -18,6 +18,8 @@ it("uses the same guide for searchable instructions and Chat", () => {
     ["How do I share this trip?", "invite"],
     ["Where is Trip Settings?", "settings"],
     ["How do I add a flight?", "bookings"],
+    ["How do I hide weather in Journey?", "weather"],
+    ["How do I see the Daruma animations?", "motion"],
     ["How can I save an idea?", "backlog"],
     ["How do I add a drive?", "drive"],
     ["How do I upload a receipt?", "expenses"],
@@ -37,7 +39,7 @@ it("uses the same guide for searchable instructions and Chat", () => {
 it("leaves edits, ambiguity and travel questions to existing Chat", () => {
   for (const text of [
     "How do I get to my hotel?", "How do I get to a cafe in my backlog?",
-    "How can I save money on my flight?", "Can I add a bag to my flight?",
+    "How is the weather in Kyoto?", "Where can I see snow in Japan?", "How can I save money on my flight?", "Can I add a bag to my flight?",
     "How do I drive from Phoenix to Montgomery?", "How do I book a train?",
     "Where is my hotel?", "Can I invite my friend to dinner?",
     "Can you add a flight?", "Can you save sushi to my backlog?", "Yes", "Add it to Friday",
@@ -45,6 +47,21 @@ it("leaves edits, ambiguity and travel questions to existing Chat", () => {
     "How do I forward this email to https://example.test", "What can you do?",
   ]) expect(guideAnswer(text), text).toBeUndefined();
   expect(guideTopic("Open the Field Guide")).toBe("index");
+});
+
+it("finds the visible Journey shortcuts and limits list links to a safe trip", () => {
+  for (const term of ["motion", "animations", "Daruma", "train windows"]) {
+    expect(searchTopics(term).map(t => t.id)).toContain("motion");
+  }
+  expect(searchTopics("shortcuts")[0].id).toBe("bookings");
+  expect(guideAnswer("How do I add a flight?")?.text).toContain("just above the dates in Journey");
+  expect(destination("bookings", "trip_42")?.href).toBe("/trips/trip_42?panel=add");
+  expect(bookingLinks("trip_42").map(link => link.href)).toEqual([
+    "/trips/trip_42/flights", "/trips/trip_42/trains", "/trips/trip_42/stays",
+  ]);
+  for (const invalid of [undefined, "", "../other", "bad?panel=import", "//evil"]) {
+    expect(bookingLinks(invalid)).toEqual([]);
+  }
 });
 
 it("never uses an external destination, an injected path or arbitrary panel", () => {

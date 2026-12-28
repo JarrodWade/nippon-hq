@@ -1,13 +1,13 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as geocodeRoute } from "../src/app/api/geocode/route";
-import { GET as weatherRoute } from "../src/app/api/weather/route";
+import { GET as weatherRoute, POST as batch } from "../src/app/api/weather/route";
 import { POST as hereRoute } from "../src/app/api/weather/here/route";
 import { weatherResponseSchema } from "../src/lib/contract";
 import { calendarDateInZone } from "../src/lib/dates";
 import { createCity } from "../src/lib/plan";
 import { resetGeocodeForTests } from "../src/lib/weather/geocode";
 import { getTripWeather, resetWeatherCachesForTests } from "../src/lib/weather/get-weather";
-import { mutateHeaders, TEST_PASSWORD } from "./helpers";
+import { mutateHeaders, openTestSession, TEST_PASSWORD } from "./helpers";
 
 const joel = { name: "Joel", via: "app" as const };
 
@@ -126,6 +126,38 @@ describe("trip weather", () => {
 });
 
 describe("weather routes", () => {
+  it("accepts only scoped saved stops, bounds history and never forwards names or unknown stops", async () => {
+    const cookie = await openTestSession();
+    const { value } = await createCity({ name:"Private place", latitude:35.0123, longitude:135.003, timeZone:"Asia/Tokyo" }, joel);
+    const fetcher = weatherFetch();
+    vi.stubGlobal("fetch", fetcher);
+    const request = (body: unknown, headers = mutateHeaders(cookie)) => batch(new Request("http://local/api/weather", {
+      method:"POST", headers, body: JSON.stringify(body),
+    }));
+    const valid = [{ id:value.id, months:[4,5] }];
+    expect((await request(valid, mutateHeaders())).status).toBe(401);
+    expect((await request(valid, mutateHeaders(cookie,"not-my-trip"))).status).toBe(404);
+    expect((await request(valid, {...mutateHeaders(cookie),"sec-fetch-site":"cross-site"})).status).toBe(403);
+    expect((await request([{...valid[0], latitude:50}])).status).toBe(400);
+    expect((await request([{id:value.id,months:[4,5,6]}])).status).toBe(400);
+    expect((await request([{id:"other-trip-city",months:[]}])).status).toBe(200);
+    expect(fetcher).not.toHaveBeenCalled();
+    const response = await request(valid);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toContain("private");
+    const body = weatherResponseSchema.parse(await response.json());
+    expect(body.cities.map(c=>c.cityId)).toEqual([value.id]);
+    expect(body.cities[0].averages?.map(a=>a.monthLabel)).toEqual(["April","May"]);
+    expect(body.cities[0].days[1].precipitationChance).toBe(80);
+    await request(valid);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    for (const [url] of fetcher.mock.calls) {
+      expect(String(url)).not.toContain(value.id);
+      expect(String(url)).not.toContain("Private");
+      expect(String(url)).not.toContain("35.0123");
+    }
+  });
+
   it("returns 401 without a session", async () => {
     expect((await weatherRoute(new Request("http://local/api/weather"))).status).toBe(401);
     expect((await geocodeRoute(new Request("http://local/api/geocode?q=Sapporo"))).status).toBe(401);

@@ -34,11 +34,11 @@ export const topics = [
     ],
   },
   {
-    id: "bookings", title: "Enter a flight, train or hotel", tags: "manual tickets airline stations arrival overnight stay reservation passengers solo",
+    id: "bookings", title: "Find or add flights, trains and stays", tags: "shortcuts booking lists hotel manual tickets airline stations arrival overnight stay reservation passengers solo",
     steps: [
       "In Journey, tap Add and choose Flight, Train or Hotel. Use local dates and times at each end. Check the arrival date on overnight trips.",
       "For a solo flight or train, select the traveler. Everyone can still see it on the shared plan.",
-      "Find the booking again in Journey → Tools → Flights, Trains or Stays.",
+      "To see saved bookings, tap Flights, Trains or Stays just above the dates in Journey.",
     ],
   },
   {
@@ -54,6 +54,14 @@ export const topics = [
       "In Journey → Settings, set Travel to Driving and save.",
       "Tap Add → Activity and choose Travel. Enter a title, From and To. Use the departure city’s local date and time.",
       "Save one activity per driving day as stops become known. Open the map for directions and allow time for breaks.",
+    ],
+  },
+  {
+    id: "weather", title: "See weather in Journey", tags: "rain forecast city high low Celsius Fahrenheit units climate conditions",
+    steps: [
+      "Tap weather beside a Journey date. Choose a city to see the next seven local dates and rain chances. On transfer days, +1 means there’s another stop.",
+      "A month marked avg shows historical averages. Stale readings are older forecasts. Use my location sends a rounded position only when tapped.",
+      "In Profile, change Temperature or turn Show weather in Journey on or off for yourself. You can still open Tools → Cities → Weather.",
     ],
   },
   {
@@ -102,6 +110,14 @@ export const topics = [
     ],
   },
   {
+    id: "motion", title: "See optional animations", tags: "motion animation reduced Daruma cat train windows scenery petals iPhone Safari accessibility",
+    steps: [
+      "Nippon HQ respects your device’s reduced motion preference. You can use everything with motion reduced.",
+      "If you’re comfortable with animations on iPhone, open Settings → Accessibility → Motion and turn off Reduce Motion.",
+      "Tap the Daruma in Profile to see it wobble. Look for passing scenery in the train windows the next time you sign in.",
+    ],
+  },
+  {
     id: "phone", title: "Install on iPhone or fix a stale view", tags: "Safari home screen PWA app refresh reload update missing stuck sign in trouble troubleshooting",
     steps: [
       "In Safari, open Nippon HQ and tap Share → Add to Home Screen. Open the icon and sign in there too.",
@@ -130,6 +146,14 @@ export function safeTrip(id) {
   return typeof id === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(id) ? id : "";
 }
 
+export function bookingLinks(trip) {
+  if (!safeTrip(trip)) return [];
+  return ["Flights", "Trains", "Stays"].map(label => {
+    const kind = label.toLowerCase();
+    return { kind, label, href: "/trips/" + trip + "/" + kind };
+  });
+}
+
 export function guideHref(trip, topic) {
   const params = new URLSearchParams();
   if (safeTrip(trip)) params.set("trip", trip);
@@ -141,6 +165,7 @@ export function guideHref(trip, topic) {
 export function destination(id, trip, fromChat = false) {
   if (!findTopic(id)) return null;
   const base = safeTrip(trip) ? "/trips/" + trip : "";
+  if (id === "weather" || id === "motion") return { label: "My profile", href: "/profile" };
   if (id === "forward") return { label: "Forwarding Emails", href: "/profile?section=forwarding" +
     (base && fromChat ? "&return=" + encodeURIComponent(base + "/chat") : "") };
   if (id === "offline") return { label: "Offline essentials", href: "/offline.html" + (base ? "?trip=" + trip : "") };

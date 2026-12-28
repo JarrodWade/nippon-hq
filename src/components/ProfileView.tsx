@@ -20,7 +20,7 @@ import { defaultTripIdForMail, type ApprovedMailNotice } from "./PendingMailShee
 import { prepareTripPhoto } from "./photo";
 import { safeReturnPath } from "./profile-return";
 import { NipponLogoBadge } from "./StationBadge";
-import { setProfileTemperatureDefault } from "./temperature-unit";
+import { clearTemperatureOverride } from "./temperature-unit";
 import { useThemeMode } from "./theme-mode";
 
 type Usage = { used: number; limit: number };
@@ -117,6 +117,7 @@ export function ProfileView() {
   const [usage, setUsage] = useState<Usage | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
   const [name, setName] = useState("");
+  const [journeyWeather, setJourneyWeather] = useState(true);
   const [temperatureUnit, setTemperatureUnit] = useState<TemperatureUnit>("c");
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [pendingPhoto, setPendingPhoto] = useState<File | null>(null);
@@ -164,7 +165,7 @@ export function ProfileView() {
 
   const load = async () => {
     const data = await apiJson<{
-      profile: { id: string; name: string; hasPhoto: boolean; temperatureUnit?: unknown } | null;
+      profile: { id: string; name: string; hasPhoto: boolean; journeyWeather?: boolean; temperatureUnit?: unknown } | null;
       usage: Usage | null;
       emails: EmailRow[];
       pendingMail: Pending[];
@@ -174,6 +175,7 @@ export function ProfileView() {
     setProfileId(data.profile?.id ?? null);
     setUsage(data.profile ? data.usage : null);
     setName(data.profile?.name ?? "");
+    setJourneyWeather(data.profile?.journeyWeather ?? true);
     setTemperatureUnit(parseTemperatureUnit(data.profile?.temperatureUnit));
     setPhotoUrl(data.profile?.hasPhoto ? savedPhotoUrl(data.profile.id, Date.now()) : null);
     setEmails(data.emails);
@@ -576,6 +578,32 @@ export function ProfileView() {
               </div>
             </div>
 
+            <p className="hidden px-4 py-3 text-[13px] leading-relaxed text-[var(--ink-secondary)] motion-reduce:block">
+              Reduced motion is active. Animations are optional. If you’d like to see them and feel comfortable doing so, turn off Reduce Motion in iPhone Settings → Accessibility → Motion.
+            </p>
+            <button type="button" role="switch" aria-checked={journeyWeather}
+              disabled={busy || !profileId}
+              className="flex min-h-[60px] w-full items-center justify-between gap-3 px-4 py-3 text-left text-[15px] font-semibold disabled:opacity-60"
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                setNotice(null);
+                try {
+                  const data = await apiJson<{ profile: { journeyWeather: boolean } }>("/api/profile", {
+                    method: "POST", body: JSON.stringify({ action: "journeyWeather", journeyWeather: !journeyWeather }),
+                  });
+                  setJourneyWeather(data.profile.journeyWeather);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Could not save the weather setting.");
+                } finally {
+                  setBusy(false);
+                }
+              }}>
+              Show weather in Journey
+              <span aria-hidden="true" className={`flex h-7 w-12 shrink-0 items-center rounded-full p-1 ${journeyWeather ? "justify-end bg-[var(--tokyo)]" : "bg-[var(--ink-muted)]"}`}>
+                <span className="size-5 rounded-full bg-white shadow" />
+              </span>
+            </button>
             <div className="flex min-h-[60px] items-center justify-between gap-3 px-4 py-3">
               <div className="min-w-0">
                 <p className="text-[15px] font-semibold text-[var(--ink)]">Temperature</p>
@@ -604,13 +632,13 @@ export function ProfileView() {
                         .then((data) => {
                           const next = parseTemperatureUnit(data.profile.temperatureUnit, unit);
                           setTemperatureUnit(next);
-                          setProfileTemperatureDefault(next);
+                          if (profileId) clearTemperatureOverride(profileId);
                           setNotice(`Default set to ${next === "f" ? "°F" : "°C"}.`);
                         })
                         .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not save that temperature unit."))
                         .finally(() => setBusy(false));
                     }}
-                    className={`min-h-[32px] min-w-[42px] rounded-[7px] px-2.5 text-[13.5px] font-bold transition-colors disabled:opacity-60 ${
+                    className={`min-h-11 min-w-11 rounded-[7px] px-2.5 text-[13.5px] font-bold transition-colors disabled:opacity-60 ${
                       temperatureUnit === unit
                         ? "bg-[var(--tokyo)] text-white"
                         : "text-[var(--ink-muted)] hover:text-[var(--ink)]"

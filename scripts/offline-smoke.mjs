@@ -124,10 +124,10 @@ try {
   });
   for (const protectedMode of [true, false]) {
     await prepare(protectedMode);
-    assert.deepEqual(await p.evaluate(async () => (await caches.keys()).sort()), ["nhq-reader-4", "other-app"]);
+    assert.deepEqual(await p.evaluate(async () => (await caches.keys()).sort()), ["nhq-reader-5", "other-app"]);
     assert.deepEqual(
       await p.evaluate(async () =>
-        (await (await caches.open("nhq-reader-4")).keys()).map((r) => new URL(r.url).pathname).sort(),
+        (await (await caches.open("nhq-reader-5")).keys()).map((r) => new URL(r.url).pathname).sort(),
       ),
       ["/field-guide.html", "/field-guide.js", "/guide-reader.js", "/offline.html", "/reader.js", "/vault.js"],
     );
@@ -149,6 +149,14 @@ try {
     await seen("Export Google Docs");
     assert.equal(await p.locator("main a:visible").count(), 0);
     assert.equal(await p.locator("body").innerText().then(text => text.includes("Saved trip")), false);
+    await search.fill("shortcuts");
+    await p.locator("summary").click();
+    await seen("just above the dates in Journey");
+    assert.equal(await p.locator("main a:visible").count(), 0);
+    await search.fill("train windows");
+    await p.locator("summary").click();
+    await seen("turn off Reduce Motion");
+    assert.equal(await p.locator("main a:visible").count(), 0);
     await search.fill("nonsense");
     await seen("No results");
     await search.fill("");

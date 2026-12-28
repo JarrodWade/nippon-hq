@@ -14,6 +14,7 @@ export type Profile = Member & {
   ready: boolean;
   hasPhoto: boolean;
   temperatureUnit: TemperatureUnit;
+  journeyWeather: boolean;
 };
 
 export type ProfileEmail = {
@@ -33,10 +34,11 @@ function asProfile(row: ProfileRow): Profile {
     ready: Boolean(row.profile_ready_at),
     hasPhoto: Boolean(row.photo_mime),
     temperatureUnit: parseTemperatureUnit(row.temperature_unit),
+    journeyWeather: row.journey_weather,
   };
 }
 
-const PROFILE_SELECT = `id, name, grok_sub, grok_email, auth_sub, auth_email, profile_ready_at::text, photo_mime, temperature_unit`;
+const PROFILE_SELECT = `id, name, grok_sub, grok_email, auth_sub, auth_email, profile_ready_at::text, photo_mime, temperature_unit, journey_weather`;
 
 type ProfileRow = {
   id: string;
@@ -48,6 +50,7 @@ type ProfileRow = {
   profile_ready_at: string | null;
   photo_mime: string | null;
   temperature_unit: string | null;
+  journey_weather: boolean;
 };
 
 function closed(): never {
@@ -146,6 +149,16 @@ export async function createProfileForSub({ sub, email, name }: Identity & { nam
     if (!created) throw Object.assign(new Error("That name or profile is already in use"), { status: 409 });
     return asProfile(created);
   });
+}
+
+export async function saveJourneyWeather(userId: string, enabled: unknown): Promise<Profile> {
+  if (typeof enabled !== "boolean") throw badRequest("Choose whether to show weather");
+  const [row] = await sql<ProfileRow>(
+    `update users set journey_weather = $2 where id = $1 returning ${PROFILE_SELECT}`,
+    [userId, enabled],
+  );
+  if (!row) throw Object.assign(new Error("Unknown profile"), { status: 404 });
+  return asProfile(row);
 }
 
 export async function saveTemperatureUnit(userId: string, unit: unknown): Promise<Profile> {

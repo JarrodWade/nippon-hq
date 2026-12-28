@@ -1,244 +1,166 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState } from "react";
-import type { City, WeatherCity, WeatherResponse } from "@/lib/contract";
+import { useEffect, useRef, useState } from "react";
+import type { City, WeatherCity } from "@/lib/contract";
+import { addDays } from "@/lib/dates";
 import { formatTemp, temperatureUnitLabel, type TemperatureUnit } from "@/lib/temperature";
-import { nearestCity } from "@/lib/trip-day";
+import { averageFor, located, readingFor } from "@/lib/weather/journey";
 import { apiJson } from "./api";
-import { requestRoundedLocationWhenPossible } from "./location";
-import { cityCountry } from "@/lib/destination";
-import { useTemperatureUnit } from "./temperature-unit";
+import { cityPickerLabel, formatDateWithWeekday, formatShortDate } from "./city-theme";
+import { requestRoundedLocation } from "./location";
+import { ModalSheet } from "./StationBadge";
+import type { JourneyWeather } from "./useJourneyWeather";
 
-/** Weather payloads should always include `days`, but a missing array must not take down the trip page. */
-export function weatherDays(entry: { days?: WeatherCity["days"] | null } | null | undefined): WeatherCity["days"] {
-  return Array.isArray(entry?.days) ? entry.days : [];
-}
-
-function withWeatherDays(entry: WeatherCity | null | undefined): WeatherCity | null {
-  if (!entry) return null;
-  return { ...entry, days: weatherDays(entry) };
-}
-
-export function describeWmoCode(code: number): string {
+function condition(code: number, short = false) {
   if (code === 0) return "Clear";
-  if (code === 1 || code === 2) return "Partly cloudy";
-  if (code === 3) return "Overcast";
+  if (code === 1 || code === 2) return short ? "Clouds" : "Partly cloudy";
+  if (code === 3) return short ? "Clouds" : "Overcast";
   if (code === 45 || code === 48) return "Fog";
   if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return "Rain";
   if ((code >= 71 && code <= 77) || code === 85 || code === 86) return "Snow";
-  if (code >= 95) return "Thunderstorm";
-  return "Cloudy";
+  if (code >= 95 && code <= 99) return short ? "Storm" : "Thunderstorm";
+  return "";
 }
 
-function formatShortDay(isoDate: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate);
-  if (!match) return isoDate;
-  const d = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
-  if (Number.isNaN(d.getTime())) return isoDate;
-  return new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" }).format(d);
+function temps(value: { highC: number; lowC: number }, unit: TemperatureUnit) {
+  return formatTemp(value.highC, unit) + "/" + formatTemp(value.lowC, unit);
 }
 
-export function dayForecastLabel(
-  entry: WeatherCity | null,
-  date: string | null,
-  unit: TemperatureUnit = "c",
-): string | null {
-  if (!entry) return null;
-  const days = weatherDays(entry);
-  const day = date ? days.find((row) => row.date === date) : days[0];
-  if (day) return `${describeWmoCode(day.weatherCode)} · ${formatTemp(day.highC, unit)}/${formatTemp(day.lowC, unit)}`;
-  if (entry.typical) {
-    return `Typical ${entry.typical.monthLabel}: ${formatTemp(entry.typical.highC, unit)}/${formatTemp(entry.typical.lowC, unit)}`;
-  }
-  return null;
-}
-
-export function useCityForecast(cityId: string) {
-  const [entry, setEntry] = useState<WeatherCity | null>(null);
-  const [ready, setReady] = useState(false);
-
-  const load = useCallback(async () => {
-    try {
-      const data = await apiJson<WeatherResponse>("/api/weather");
-      const match = Array.isArray(data.cities) ? data.cities.find((city) => city.cityId === cityId) : undefined;
-      setEntry(withWeatherDays(match ?? null));
-    } catch {
-      setEntry((prev) => prev);
-    } finally {
-      setReady(true);
-    }
-  }, [cityId]);
-
-  useEffect(() => {
-    setEntry(null);
-    setReady(false);
-    void load();
-  }, [load]);
-
-  return { entry, ready };
-}
-
-export function CityWeather({
-  cityId,
-  cities,
-  accentVar,
-}: {
-  cityId: string;
-  cities: City[];
-  accentVar?: string;
-}) {
-  const { entry, ready } = useCityForecast(cityId);
-  const { unit, toggle } = useTemperatureUnit(cityCountry(cities.find(c => c.id === cityId)) === "US");
-  const [local, setLocal] = useState(false);
-  const [here, setHere] = useState<WeatherCity | null>(null);
-  const [hereLabel, setHereLabel] = useState<string | null>(null);
-  const [openDays, setOpenDays] = useState(false);
-  const forecastId = useId();
-
-  useEffect(() => {
-    setHere(null);
-    setHereLabel(null);
-    setOpenDays(false);
-  }, [cityId]);
-
-  useEffect(() => {
-    if (!local) return;
-    const request = new AbortController();
-    void (async () => {
-      try {
-        const coords = await requestRoundedLocationWhenPossible({ signal: request.signal });
-        if (request.signal.aborted) return;
-        const near = nearestCity(cities, coords);
-        if (near?.id !== cityId) return;
-        const data = await apiJson<{ here: WeatherCity }>("/api/weather/here", {
-          method: "POST",
-          body: JSON.stringify(coords),
-        });
-        if (request.signal.aborted) return;
-        setHere(withWeatherDays(data.here));
-        setHereLabel(near.name);
-      } catch {
-        // Keep the selected city's forecast when location is off or unavailable.
-      }
-    })();
-    return () => request.abort();
-  }, [cities, cityId, local]);
-
-  const shown = here ?? entry;
-  const days = weatherDays(shown);
-  const today = days[0] ?? null;
-  const place = here ? hereLabel : cities.find((city) => city.id === cityId)?.name ?? null;
-
+export function DayWeather({ date, weather, now }: { date: string; weather: JourneyWeather; now: number }) {
+  const cities = weather.stops.get(date) ?? [];
+  const city = cities[0];
+  const entry = city && weather.entries?.get(city.id);
+  const reading = entry && readingFor(entry, now);
+  const day = reading?.days.find(d => d.date === date);
+  const avg = entry && reading && averageFor(entry, date, reading.today);
+  const value = day ?? avg;
+  const detail = day ? (reading?.stale ? "Stale" : condition(day.weatherCode, true)) :
+    avg ? avg.monthLabel.slice(0, 3) + " avg" : "";
+  const more = cities.length > 1 ? " +" + (cities.length - 1) : "";
   return (
-    <section
-      aria-label="Weather"
-      className="relative mt-3 min-h-20 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 tabular-nums"
-      style={
-        accentVar
-          ? {
-              borderTopWidth: 2,
-              borderTopColor: `color-mix(in srgb, ${accentVar} 70%, transparent)`,
-            }
-          : undefined
+    <button type="button" aria-haspopup="dialog"
+      className="flex min-h-11 max-w-[34%] shrink-0 flex-col items-center justify-center rounded-xl bg-[var(--surface)] px-1.5 text-xs font-semibold tabular-nums active:bg-[var(--border)]"
+      aria-label={["Weather for " + formatDateWithWeekday(date), cities.map(c => c.name).join(", "),
+        day && condition(day.weatherCode), day && reading?.stale && "stale", avg && avg.monthLabel + " historical average",
+        value && temps(value, weather.unit) + temperatureUnitLabel(weather.unit).slice(1)].filter(Boolean).join(", ")}
+      onClick={() => weather.open(date, city?.id)}>
+      {city && <span className="flex max-w-full text-[11px] text-[var(--ink-secondary)]">
+        <span className="truncate">{city.name}</span>{more && <span className="shrink-0 whitespace-pre">{more}</span>}
+      </span>}
+      {value ? <span className="flex flex-wrap justify-center gap-x-1">
+        <span>{detail}</span><span>{temps(value, weather.unit)}</span>
+      </span> : <span>Weather</span>}
+    </button>
+  );
+}
+
+function Forecast({ entry, date, unit, now, retry }: {
+  entry: WeatherCity; date: string | null; unit: TemperatureUnit; now: number; retry: () => void;
+}) {
+  const { today, days, current, stale } = readingFor(entry, now);
+  const avg = date && averageFor(entry, date, today);
+  const selected = days.find(d => d.date === date);
+  const unavailable = !current && !days.length;
+  return (
+    <>
+      {avg && <div className="mb-3 rounded-2xl border border-[var(--border)] p-3">
+        <p className="font-bold">{avg.monthLabel} average · {temps(avg, unit)}</p>
+        <p className="mt-1 text-xs text-[var(--ink-secondary)]">Historical highs and lows, {avg.fromYear}–{avg.toYear}. A forecast for {formatShortDate(date)} isn’t available yet.</p>
+      </div>}
+      {date && !avg && !selected && <p className="mb-3 text-sm">No forecast for {formatShortDate(date)}.</p>}
+      <div className="relative overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3">
+        <img src="/images/icon-fuji.png" alt="" className="dark-asset-blend weather-fuji-art pointer-events-none absolute right-0 bottom-0 w-48" />
+        <div className="relative">
+          {stale && <p role="status" className="mb-2 font-bold text-[var(--rail-amber)]">Stale · last available reading</p>}
+          <p className="text-sm font-bold">{current ? (stale ? "Last reading " : "Now ") + formatTemp(current.tempC, unit) + " " + condition(current.weatherCode) : "Current conditions unavailable"}</p>
+          <p className="text-xs text-[var(--ink-secondary)]">{formatDateWithWeekday(today)} · {entry.timeZone}</p>
+        </div>
+      </div>
+      {days.length > 0 && <div className="mt-3 text-sm tabular-nums">
+        <div className="flex justify-between px-1 py-2 text-xs text-[var(--ink-secondary)]">
+          <span>Next 7 days · local dates</span><span>High / low · Rain</span>
+        </div>
+        {Array.from({length: 7}, (_, i) => {
+          const local = addDays(today, i);
+          const day = days.find(d => d.date === local);
+          return <div key={local} className={"flex min-h-11 items-center justify-between gap-1 border-t border-[var(--border)] px-1 text-xs min-[390px]:text-sm " +
+            (day && local === date ? "bg-[var(--tokyo)]/10 font-bold" : "")}>
+            <span>{formatDateWithWeekday(local)}</span>
+            {day ? <>
+              <span className="min-w-0 flex-1 text-center">{condition(day.weatherCode)}</span>
+              <span className="font-semibold">{temps(day, unit)}</span>
+              <span className="w-10 text-right">{day.precipitationChance == null ? "—" : day.precipitationChance + "%"}</span>
+            </> : <span>Unavailable</span>}
+          </div>;
+        })}
+      </div>}
+      {(stale || unavailable || (date && !selected && !avg)) &&
+        <button type="button" className="journey-action" onClick={retry}>Refresh weather</button>}
+    </>
+  );
+}
+
+export function CityWeather({ weather, cities, now }: { weather: JourneyWeather; cities: City[]; now: number }) {
+  const [here, setHere] = useState<WeatherCity>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function locate() {
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    setError("");
+    try {
+      const coords = await requestRoundedLocation();
+      if (controller.signal.aborted) return;
+      const data = await apiJson<{ here: WeatherCity }>("/api/weather/here", {
+        method: "POST", body: JSON.stringify(coords), signal: controller.signal,
+      });
+      if (!controller.signal.aborted) {
+        if (data.here.current || data.here.days.length) setHere(data.here);
+        else setError("Weather unavailable here. Try again later.");
       }
-    >
-      <img
-        src="/images/icon-fuji.png"
-        alt="Mount Fuji"
-        className="dark-asset-blend weather-fuji-art pointer-events-none absolute right-0 bottom-0 h-auto w-48 select-none"
-      />
-      {!ready && !shown ? (
-        <div className="relative h-11 animate-pulse rounded-xl bg-[var(--surface)]" aria-busy="true" />
-      ) : shown ? (
-        <div className="relative flex items-center justify-between gap-2">
-          <p className="min-w-0 text-sm text-[var(--ink)]">
-            {place ? <span className="font-semibold">{place} · </span> : null}
-            {shown.current ? (
-              <span className="font-semibold tabular-nums">{formatTemp(shown.current.tempC, unit)}</span>
-            ) : (
-              <span className="text-[var(--ink-muted)]">No live reading</span>
-            )}
-            {shown.current ? (
-              <span className="text-[var(--ink-muted)]"> {describeWmoCode(shown.current.weatherCode)}</span>
-            ) : null}
-            {today ? (
-              <span className="text-[var(--ink-muted)]">
-                {" "}
-                · {formatTemp(today.highC, unit)}/{formatTemp(today.lowC, unit)}
-              </span>
-            ) : null}
-            {shown.isStale ? (
-              <span className="ml-1.5 inline-flex items-center rounded-full border border-[var(--amber-border)] bg-[var(--amber-bg)] px-2 py-0.5 align-middle text-[11px] font-semibold text-[var(--amber-ink)]">
-                Stale
-              </span>
-            ) : null}
-          </p>
-          <span className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onClick={toggle}
-              aria-label={unit === "c" ? "Show Fahrenheit" : "Show Celsius"}
-              className="inline-flex min-h-[44px] items-center"
-            >
-              <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)]/85 px-2 py-1 text-xs font-semibold text-[var(--ink)] backdrop-blur-[2px] transition hover:bg-[var(--surface-elevated)]">
-                {temperatureUnitLabel(unit)}
-              </span>
-            </button>
-            <button
-              type="button"
-              aria-expanded={openDays}
-              aria-controls={forecastId}
-              onClick={() => setOpenDays((v) => !v)}
-              className="inline-flex min-h-[44px] items-center"
-            >
-              <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)]/85 px-2.5 py-1 text-xs font-semibold text-[var(--ink)] backdrop-blur-[2px] transition hover:bg-[var(--surface-elevated)]">
-                {openDays ? "Hide" : "Next days"}
-              </span>
-            </button>
-          </span>
-        </div>
-      ) : !here ? (
-        <p className="relative py-5 text-sm text-[var(--ink-muted)]">Weather unavailable</p>
-      ) : null}
+    } catch {
+      if (!controller.signal.aborted) setError("Couldn’t get local weather. Check location permission or choose a city.");
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
 
-      {!local && <button className="journey-action relative" onClick={() => setLocal(true)}>Use my location for weather</button>}
-      {shown ? (
-        <div id={forecastId} inert={!openDays} className="collapse-panel relative" data-open={openDays ? "true" : "false"}>
-          <div>
-            <div className="pt-1 space-y-2">
-              {days.length > 0 ? (
-                <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 no-scrollbar">
-                  {days.slice(0, 7).map((day) => (
-                    <div
-                      key={day.date}
-                      className="flex min-w-[64px] shrink-0 flex-col items-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-2 py-2 text-center"
-                    >
-                      <span className="text-[11px] font-semibold text-[var(--ink-muted)]">{formatShortDay(day.date)}</span>
-                      <span className="mt-1 text-xs font-bold tabular-nums text-[var(--ink)]">
-                        {formatTemp(day.highC, unit)}
-                        <span className="font-normal text-[var(--ink-muted)]">/{formatTemp(day.lowC, unit)}</span>
-                      </span>
-                      <span className="mt-0.5 text-[10px] text-[var(--ink-muted)]">{describeWmoCode(day.weatherCode)}</span>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-              {shown.typical ? (
-                <p className="text-xs text-[var(--ink-muted)]">
-                  Average for {shown.typical.monthLabel}: {formatTemp(shown.typical.highC, unit)} / {formatTemp(shown.typical.lowC, unit)}
-                  {shown.typical.precipitationMm ? ` · ${Math.round(shown.typical.precipitationMm)} mm rain` : ""}
-                </p>
-              ) : null}
-            </div>
-          </div>
+  const { selected, selection, unit } = weather;
+  const date = selection?.date ?? null;
+  const entry = here ?? (selected && weather.entries?.get(selected.id));
+  const choices = [...new Set([...(date ? weather.stops.get(date) ?? [] : []), ...cities])];
+  return (
+    <ModalSheet open title="Weather" subtitle={date ? formatDateWithWeekday(date) ?? undefined : undefined} onClose={weather.close}>
+      <div className="space-y-3 px-4 pb-4">
+        <div className="flex gap-2">
+          <select aria-label="Weather city" value={here ? "here" : selected?.id ?? ""} disabled={busy || !cities.length}
+            onChange={e => { setHere(undefined); setError(""); weather.open(date, e.target.value); }}
+            className="min-h-11 min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2 text-base font-semibold">
+            {here ? <option value="here">Current location</option> : <option disabled value="">Choose a city</option>}
+            {choices.map(c => <option key={c.id} value={c.id}>{cityPickerLabel(c, cities)}</option>)}
+          </select>
+          <button type="button" onClick={weather.toggle} aria-label={unit === "c" ? "Show Fahrenheit" : "Show Celsius"}
+            className="min-h-11 min-w-11 rounded-xl bg-[var(--surface)] text-sm font-bold">{temperatureUnitLabel(unit)}</button>
         </div>
-      ) : null}
-
-      {shown?.typical && !openDays ? (
-        <p className="relative text-xs text-[var(--ink-muted)]">
-          Average for {shown.typical.monthLabel}: {formatTemp(shown.typical.highC, unit)} / {formatTemp(shown.typical.lowC, unit)}
-        </p>
-      ) : null}
-    </section>
+        <div aria-live="polite">
+          {entry ? <Forecast entry={entry} date={date} unit={unit} now={now} retry={here ? locate : weather.refresh} /> :
+           !selected || !located(selected) ? <p className="text-sm">{selected ? "This city has no coordinates. Edit it and select a city result." :
+             cities.length ? "Select a city to see its weather." : "Add a city in Tools → Cities or use your location below."}</p> :
+           weather.loading ? <p>Checking weather…</p> :
+           <button type="button" className="journey-action" onClick={weather.refresh}>Weather unavailable · Retry</button>}
+          {error && <p role="alert" className="mt-2 text-sm">{error}</p>}
+        </div>
+        <div>
+          <button type="button" className="journey-action" disabled={busy} onClick={locate}>
+            {busy ? "Checking location…" : "Use my location for weather"}
+          </button>
+          <p className="text-xs text-[var(--ink-secondary)]">Sends a rounded location to Open-Meteo for this lookup only.</p>
+        </div>
+      </div>
+    </ModalSheet>
   );
 }

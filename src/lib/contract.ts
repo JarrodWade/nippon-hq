@@ -432,6 +432,7 @@ export const manualEstimateSchema = z.object({
 export type ManualEstimate = z.infer<typeof manualEstimateSchema>;
 
 export const bootstrapSchema = z.object({
+  weather: z.object({ enabled: z.boolean(), unit: z.enum(["c", "f"]) }).optional(),
   trip: tripSchema,
   transit: z.object({
     enabled: z.boolean(),
@@ -630,6 +631,7 @@ export const weatherCitySchema = z.object({
   fetchedAt: z.string().nullable(),
   isStale: z.boolean(),
   typical: weatherTypicalSchema.nullable(),
+  averages: z.array(weatherTypicalSchema).optional(),
 });
 export type WeatherCity = z.infer<typeof weatherCitySchema>;
 

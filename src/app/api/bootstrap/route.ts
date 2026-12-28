@@ -25,6 +25,7 @@ export async function GET(request: Request) {
       trip: await getTrip(),
       members: await listMembers(),
       me: session.member,
+      weather: session.weather,
       cities: await listCities(),
       stays: await listStays(),
       ideas: await listIdeas(session.member?.id ?? null),

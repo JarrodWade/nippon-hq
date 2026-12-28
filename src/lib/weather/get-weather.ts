@@ -37,29 +37,34 @@ async function cityWeather(
   at: Coordinates,
   fallbackMonth: number | null,
   fetchImpl: Fetch,
+  requestedMonths?: number[],
 ): Promise<WeatherCity> {
   const timeZone = askableZone(city.timeZone);
   const month = cityMonth(city, fallbackMonth);
-  const typicalPromise = month ? loadTypical(at, timeZone, month, fetchImpl) : Promise.resolve(null);
-  const [forecast, typical] = await Promise.all([loadForecast(at, timeZone, fetchImpl), typicalPromise]);
+  const months = requestedMonths ?? (month ? [month] : []);
+  const [forecast, history] = await Promise.all([
+    loadForecast(at, timeZone, fetchImpl),
+    Promise.all(months.map(m => loadTypical(at, timeZone, m, fetchImpl))),
+  ]);
   return {
     cityId: city.id,
     city: city.name,
     ...reading(forecast, city.timeZone),
-    typical,
+    typical: history[0] ?? null,
+    ...(requestedMonths && { averages: history.filter(avg => avg !== null) }),
   };
 }
 
 /** Weather for the requested stop or every stop with coordinates, in trip order. A city that fails comes back empty. */
-export async function getTripWeather(fetchImpl: Fetch = fetch, cityId?: string): Promise<WeatherResponse> {
-  const [cities, trip] = await Promise.all([listCities(), getTrip()]);
-  const fallbackMonth = trip.month;
+export async function getTripWeather(fetchImpl: Fetch = fetch, cityId?: string, stops?: Map<string, number[]>): Promise<WeatherResponse> {
+  const [cities, trip] = await Promise.all([listCities(), stops ? null : getTrip()]);
+  const fallbackMonth = trip?.month ?? null;
   return {
     cities: await Promise.all(
       cities.flatMap((city) =>
-        (cityId !== undefined && city.id !== cityId) || city.latitude === null || city.longitude === null
+        (stops && !stops.has(city.id)) || (cityId !== undefined && city.id !== cityId) || city.latitude === null || city.longitude === null
           ? []
-          : [cityWeather(city, { latitude: city.latitude, longitude: city.longitude }, fallbackMonth, fetchImpl)],
+          : [cityWeather(city, { latitude: city.latitude, longitude: city.longitude }, fallbackMonth, fetchImpl, stops?.get(city.id))],
       ),
     ),
   };

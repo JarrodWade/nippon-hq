@@ -3,6 +3,7 @@
 import { includesJapan } from "@/lib/destination";
 import { DepartureReminders } from "./DepartureReminders";
 import Link from "next/link";
+import { bookingLinks } from "../../public/field-guide.js";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Idea, IdeaPatch } from "@/lib/contract";
@@ -12,7 +13,8 @@ import { addDays } from "@/lib/dates";
 import { apiJson } from "./api";
 import { formatDateWithWeekday, cityPickerLabel } from "./city-theme";
 import { CityEditor, type CityEditorState } from "./CityEditor";
-import { CityWeather } from "./CityWeather";
+import { CityWeather, DayWeather } from "./CityWeather";
+import { useJourneyWeather } from "./useJourneyWeather";
 import { DateStrip, jumpTo } from "./DateStrip";
 import { DaySection, type Actions } from "./JourneyCards";
 import { JourneyToday, useJourneyToday, type JourneyJump } from "./JourneyToday";
@@ -50,6 +52,7 @@ export function TripView() {
   const [showTools, setShowTools] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
   const { summary, now } = useJourneyToday(days, cities, bootstrap);
+  const weather = useJourneyWeather(tripId, bootstrap, days, now);
   const checks = useMemo(() => bootstrap?.me ? journeyChecks(days, bootstrap) : undefined, [days, bootstrap]);
   const earlier = summary ? days.findIndex(day => day.date === summary.today) : 0;
   const foldEarlier = earlier >= 2 && !showEarlier;
@@ -271,14 +274,10 @@ export function TripView() {
           />
           <div hidden={!showTools} id="journey-tools">
             {showTools && <DepartureReminders key={tripId} tripId={tripId} />}
-            <div className="mt-2 flex justify-between gap-1 rounded-2xl bg-[var(--surface)] px-2 text-xs font-bold text-[var(--ink-secondary)]">
-              {(["flights", "trains", "stays"] as const).map(kind => (
-                <Link className="flex min-h-11 items-center gap-1 capitalize" key={kind} href={`/trips/${tripId}/${kind}`}>
-                  <img src={`/images/icon-${kind}.png`} alt={kind === "trains" ? "Trains" : ""} aria-hidden="true" className="dark-asset-blend size-5 object-contain sm:size-6" />{kind}
-                </Link>
-              ))}
-              <button onClick={() => { setCityId(cityId ?? cities[0]?.id ?? null); setShowCities(!showCities); }} aria-expanded={showCities}>Cities {showCities ? "▴" : "▾"}</button>
-            </div>
+            <button className="mt-2 flex min-h-11 w-full items-center justify-between rounded-2xl bg-[var(--surface)] px-3 text-sm font-bold"
+              onClick={() => { setCityId(cityId ?? cities[0]?.id ?? null); setShowCities(!showCities); }} aria-expanded={showCities}>
+              Cities <span aria-hidden="true">{showCities ? "▴" : "▾"}</span>
+            </button>
             {showCities && <section className="mt-2 rounded-2xl bg-[var(--surface)] p-3">
               <div className="flex flex-wrap items-center gap-2">
                 {cities.map(c => <button key={c.id} className="flex min-h-11 items-center gap-1 rounded-xl border border-[var(--border)] px-1.5 text-xs aria-pressed:border-[var(--tokyo)]" aria-pressed={c.id === cityId} onClick={() => setCityId(c.id)}>
@@ -290,8 +289,8 @@ export function TripView() {
                 <button className="journey-action" onClick={() => requireMember() && setCityEditor({ open: true, mode: "edit", city })}>Edit {city.name}</button>
                 {!city.timeZone && <p className="py-2 text-xs text-[var(--ink-secondary)]">Local time unverified. Edit this city and select a result for its time zone and weather.</p>}
                 <SafeLinkedText text={city.notes} />
-                <CityWeather key={JSON.stringify([city.id, city.latitude, city.longitude, city.timeZone])} cityId={city.id} cities={cities} />
               </>}
+              <button type="button" className="journey-action" aria-haspopup="dialog" onClick={() => weather.open(null, city?.id)}>Weather</button>
             </section>}
           </div>
           {review.length > 0 && <details className="mt-2 rounded-xl bg-[var(--amber-bg)] px-3">
@@ -300,6 +299,19 @@ export function TripView() {
               {"name" in value ? value.name : "origin" in value ? value.origin + " → " + value.destination : value.fromPlace + " → " + value.toPlace} · Edit
             </button>)}
           </details>}
+          <nav aria-label="Bookings" className="mt-2 grid grid-cols-3 rounded-2xl bg-[var(--surface)]">
+            {bookingLinks(tripId).map(({ kind, label, href }) => (
+              <Link key={kind} href={href}
+                className="relative flex min-h-11 items-center justify-center gap-1 rounded-2xl text-xs font-bold text-[var(--ink)] before:absolute before:inset-y-3 before:left-0 before:w-px before:bg-[var(--border)] first:before:hidden active:bg-[var(--border)] focus-visible:outline-2 focus-visible:-outline-offset-2 min-[360px]:gap-1.5 min-[360px]:text-sm">
+                <span className="dark-asset-blend relative flex size-5 items-center overflow-hidden min-[360px]:size-6">
+                  {/* Frame the Shinkansen nose so the long train stays recognizable at icon size. */}
+                  <img src={`/images/icon-${kind}.png`} alt=""
+                    className={kind === "trains" ? "absolute -left-[45%] w-[400%] max-w-none" : "size-full object-contain"} />
+                </span>
+                {label}
+              </Link>
+            ))}
+          </nav>
           <DateStrip days={days} today={summary?.today} count={backlog.length} onJump={goTo} folded={foldEarlier} />
           <div id="days-section">
             {earlier >= 2 && <button className="journey-action" aria-expanded={showEarlier} onClick={() => {
@@ -314,6 +326,8 @@ export function TripView() {
               },
             } : null}>
               {days.map((day, i) => foldEarlier && i < earlier ? null : <DaySection key={day.date} day={day} number={i + 1} actions={actions}
+                weather={weather.enabled && now && (cities.length > 0 || i === (foldEarlier ? earlier : 0)) ?
+                  <DayWeather weather={weather} date={day.date} now={now} /> : null}
                 jump={journeyJump?.date === day.date ? journeyJump : null}
                 nextMorning={days[i + 1]?.date === addDays(day.date, 1) ? days[i + 1].items[0] : undefined}
                 add={() => requireMember() && setIdeaEditor({ open: true, create: true, cityId: null, date: day.date })} />)}
@@ -328,6 +342,7 @@ export function TripView() {
         </>
       )}
 
+      {weather.selection && now && <CityWeather key={weather.scope} weather={weather} cities={cities} now={now} />}
       <ModalSheet open={!!schedule} title="Schedule activity" subtitle={schedule?.title} onClose={() => setSchedule(null)}>
         {schedule && <>
           <form className="mb-2 flex gap-2" onSubmit={e => {

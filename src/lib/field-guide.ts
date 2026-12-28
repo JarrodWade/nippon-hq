@@ -12,6 +12,8 @@ export function guideTopic(text: string) {
   // Booking management with a carrier and route planning are travel questions.
   if (has(/\b(?:save money|save on|luggage|baggage|upgrade|reschedule|boarding group|extra passenger|seat assignment)\b/)) return;
   if (has(/^(?:how (?:do i|can i|to)|can i) (?:get to|travel|walk|drive|fly|book|cancel|change my flight)\b/)) return;
+  if (has(/\b(?:reduced? motion|(?:see|turn on|enable|show|restore) (?:the |app |nippon hq |daruma |train windows? )*animations?|daruma (?:move|animate)|train windows? (?:move|animate))\b/)) return "motion";
+  if (has(/\b(?:show|hide|enable|disable|turn on|turn off|find|see|change)\b.*\b(?:weather in journey|journey weather|weather (?:setting|display)|temperature units?)\b/)) return "weather";
   if (has(/\b(?:undo|trip history)\b/)) return "history";
   if ((has(/\bforward(?:ed|ing)?\b/) && has(/\b(?:address|e?mails?|inbox|confirmations?|tickets?|bookings?|reservations?|hotel|flight|train|documents?)\b/)) ||
       has(/\bverif(?:y|ication)\b.*\b(?:e?mail|sender|address)\b/)) return "forward";

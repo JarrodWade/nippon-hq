@@ -15,6 +15,7 @@ const SIGNIN_KEY = "signin";
 const SESSION_KEY = "session";
 
 export type Session = {
+  weather?: { enabled: boolean; unit: "c" | "f" };
   tokenHash: string;
   member: Member | null;
 };
@@ -205,5 +206,6 @@ export async function requireSession(request: Request): Promise<Session> {
   return {
     tokenHash: person.sub,
     member: memberFromProfile(profile),
+    weather: { enabled: profile.journeyWeather, unit: profile.temperatureUnit },
   };
 }

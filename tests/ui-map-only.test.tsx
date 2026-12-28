@@ -235,10 +235,15 @@ describe("Map-only UI, generic day-hop train icon, Shinkansen trains tab, and G 
     expect(html).toContain("Sapporo Grand Hotel");
     expect(html).toContain(">01<");
 
-    // Shinkansen PNG appears only once in TripView: on the top Trains tab pill under cities
+    // The Shinkansen shortcut stays visible outside the collapsed Tools panel.
     const shinkansenImgs = html.match(/<img[^>]+src="\/images\/icon-trains\.png"/g) ?? [];
     expect(shinkansenImgs).toHaveLength(1);
-    expect(html).toContain('alt="Trains"');
+    const shortcuts = html.match(/<nav aria-label="Bookings".*?<\/nav>/)?.[0];
+    expect(shortcuts).toBeTruthy();
+    expect(html).toContain(shortcuts + '<nav id="date-strip"');
+    for (const kind of ["flights", "trains", "stays"]) {
+      expect(shortcuts).toContain(`href="/trips/trip-japan-feb/${kind}"`);
+    }
   });
 
   it("renders Sapporo days section Maps to Sapporo Grand Hotel with a generic train SVG (not Shinkansen) and no Taxi buttons", () => {
