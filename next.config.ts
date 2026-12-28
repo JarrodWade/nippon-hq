@@ -12,7 +12,7 @@ const pdfRuntime = [
 
 const nextConfig: NextConfig = {
   async headers() {
-    return ["/offline-sw.js", "/field-guide.html", "/field-guide.js", "/guide-reader.js", "/offline.html", "/vault.js", "/reader.js"].map(source => ({
+    return ["/offline-sw.js", "/field-guide.html", "/field-guide.js", "/guide-reader.js", "/offline.html", "/reader-theme.js", "/vault.js", "/reader.js"].map(source => ({
       source,
       headers: [
         { key: "Cache-Control", value: "no-cache, must-revalidate" },

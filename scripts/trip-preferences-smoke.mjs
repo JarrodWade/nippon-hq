@@ -95,7 +95,7 @@ const css = output.find(file => file.fileName.endsWith(".css")).source;
 const html = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><body><div id="app"></div><script src="/fixture.js"></script></body>';
 const browser = safari ? await webkit.launch() : await chromium.launch({ channel: "chrome", args: ["--disable-background-networking"] });
 try {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme:"dark" });
   page.setDefaultTimeout(5000);
   const issues = [];
   const writes = [];
@@ -122,7 +122,7 @@ try {
     const { pathname } = new URL(request.url());
     if (pathname === "/fixture.js") return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: js });
     if (pathname === "/fixture.css") return route.fulfill({ contentType: "text/css; charset=utf-8", body: css });
-    if (["/field-guide.html", "/field-guide.js", "/guide-reader.js"].includes(pathname)) return route.fulfill({
+    if (["/field-guide.html", "/field-guide.js", "/guide-reader.js", "/reader-theme.js"].includes(pathname)) return route.fulfill({
       contentType: (pathname.endsWith(".js") ? "text/javascript" : "text/html") + "; charset=utf-8", body: readFileSync("public" + pathname),
     });
     if (/^\/images\/[\w.-]+\.(?:png|webp|jpg)$/.test(pathname) && existsSync("public" + pathname)) {
@@ -484,6 +484,19 @@ try {
   await page.goto("http://localhost/trips/sample?fahrenheit");
   await firstWeather.getByText("72°/45°").waitFor();
   console.log("Weather batch, local forecast, city switch, profile, units, averages and opt-in location passed.");
+  await page.goto("http://localhost/profile");
+  const appearance = page.getByRole("group",{name:"Appearance theme"});
+  const mode = name => appearance.getByRole("button",{name,exact:true});
+  await mode("Light").waitFor();
+  assert.equal(await mode("Light").getAttribute("aria-pressed"),"true");
+  assert.equal(await page.evaluate(()=>localStorage.getItem("nippon-hq:theme")),null);
+  for (const choice of ["Dark","Light"]) {
+    await mode(choice).tap();
+    await page.reload();
+    await page.waitForFunction(expected=>document.documentElement.dataset.theme===expected, choice.toLowerCase());
+    assert.equal(await mode(choice).getAttribute("aria-pressed"),"true");
+  }
+  console.log("Light default on dark OS and explicit dark/light choices after reload passed.");
   await page.setViewportSize({width:320,height:568});
   await page.goto("http://localhost/profile?section=friends");
   const tap = name => page.getByRole("button",{name,exact:true}).tap();
