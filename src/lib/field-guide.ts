@@ -22,7 +22,8 @@ export function guideTopic(text: string) {
   if (has(/\b(?:import|upload|scan|attach|review)\b/) &&
       has(/\b(?:files?|photos?|images?|plans?|itinerary|itineraries|documents?|bookings?|confirmations?|reservations?|hotels?|flights?|trains?|pdfs?|word|excel|sheets?|docs?|xlsx|docx|notes|screenshots?|boarding pass)\b/)) return "import";
   if (has(/\b(?:create|make|start|set up|add) (?:a |my |our )?(?:new |first )?trip\b/)) return "start";
-  if (has(/\b(?:friend code|friend request|(?:become|be) (?:a )?friends?|unfriend|friends in profile|(?:add|remove) (?:a |my |new )*friend)\b/) &&
+  if (has(/\b(?:find|search for) (?:a |my |new )*friends?(?: by (?:display )?name| in (?:the )?(?:app|profile|nippon hq))?$/)) return "friends";
+  if (has(/\b(?:friend code|friend request|(?:become|be) (?:a )?friends?|unfriend|friends in profile|(?:add|remove) (?:a |my |new )*friends?|friend search)\b/) &&
       !has(/\b(?:to|from) (?:the |my |a |this )?trip\b/)) return "friends";
   if (has(/\b(?:invite link|trip members|join (?:a |the )?trip|share (?:a |my |our |this |the )?trip)\b/) ||
       has(/\binvite\b/) && (has(/\b(?:trip|app|someone|people|member|friend|traveler)\b/) && !has(/\b(?:dinner|lunch|party|drinks)\b/))) return "invite";

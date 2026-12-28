@@ -119,15 +119,15 @@ try {
   // An update retires the old shell without touching unrelated storage.
   await p.goto(base + "/");
   await p.evaluate(async () => {
-    await caches.open("nhq-reader-6");
+    await caches.open("nhq-reader-7");
     await caches.open("other-app");
   });
   for (const protectedMode of [true, false]) {
     await prepare(protectedMode);
-    assert.deepEqual(await p.evaluate(async () => (await caches.keys()).sort()), ["nhq-reader-7", "other-app"]);
+    assert.deepEqual(await p.evaluate(async () => (await caches.keys()).sort()), ["nhq-reader-8", "other-app"]);
     assert.deepEqual(
       await p.evaluate(async () =>
-        (await (await caches.open("nhq-reader-7")).keys()).map((r) => new URL(r.url).pathname).sort(),
+        (await (await caches.open("nhq-reader-8")).keys()).map((r) => new URL(r.url).pathname).sort(),
       ),
       ["/field-guide.html", "/field-guide.js", "/guide-reader.js", "/offline.html", "/reader.js", "/vault.js"],
     );
@@ -156,6 +156,10 @@ try {
     await search.fill("train windows");
     await p.locator("summary").click();
     await seen("turn off Reduce Motion");
+    assert.equal(await p.locator("main a:visible").count(), 0);
+    await search.fill("friend request");
+    await p.locator("summary").click();
+    await seen("Search for their display name");
     assert.equal(await p.locator("main a:visible").count(), 0);
     await search.fill("nonsense");
     await seen("No results");
