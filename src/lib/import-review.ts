@@ -35,7 +35,7 @@ export function reviewAttachment(source: TripFolderDocument | undefined, selecte
   return { choices, unavailable: Boolean(selectedId && !choices.some(doc => doc.id === selectedId)) };
 }
 
-type Context = Pick<Bootstrap, "flights" | "trains" | "stays" | "ideas" | "cities">;
+type Context = Partial<Pick<Bootstrap, "trip">> & Pick<Bootstrap, "flights" | "trains" | "stays" | "ideas" | "cities">;
 type Fact = {
   kind: ImportItem["kind"];
   title: string;
@@ -188,8 +188,8 @@ export function reviewConnections(trip: Context, selected: ReviewEntry[], pendin
     } else if (!all.some(t => t.kind === "train" && !t.date && kansai.test(t.from ?? "")) &&
         !pending.some(({ item }) => item.kind === "train" && (!item.departAt || item.departAt.startsWith(date)))) {
       group.option = {
-        label: kix && city === "Kyoto" ? "Explore Haruka to Kyoto" : "Explore onward transit",
-        href: directions(hotel.city && !hotel.title.includes(hotel.city) ? hotel.title + " " + hotel.city : hotel.title, airport ? airport + " Airport" : flight.to!),
+        label: trip.trip?.transportMode === "driving" ? "Driving directions" : trip.trip?.transportMode === "walking" ? "Walking directions" : kix && city === "Kyoto" ? "Explore Haruka to Kyoto" : "Explore onward transit",
+        href: directions(hotel.city && !hotel.title.includes(hotel.city) ? hotel.title + " " + hotel.city : hotel.title, airport ? airport + " Airport" : flight.to!, null, null, trip.trip?.transportMode),
       };
     }
     steps.push({ label: hotel.title, entry: hotel.entry });

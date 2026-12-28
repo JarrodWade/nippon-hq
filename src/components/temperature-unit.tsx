@@ -35,8 +35,8 @@ function writeSessionOverride(unit: TemperatureUnit | null): void {
   }
 }
 
-function currentUnit(): TemperatureUnit {
-  return sessionOverride ?? profileDefault;
+function currentUnit(us = false): TemperatureUnit {
+  return sessionOverride ?? (us ? "f" : profileDefault);
 }
 
 function notify(): void {
@@ -63,28 +63,28 @@ export function setProfileTemperatureDefault(unit: TemperatureUnit): void {
   notify();
 }
 
-export function useTemperatureUnit(): {
+export function useTemperatureUnit(us = false): {
   unit: TemperatureUnit;
   toggle: () => void;
 } {
-  const [unit, setUnit] = useState<TemperatureUnit>(currentUnit);
+  const [unit, setUnit] = useState<TemperatureUnit>(() => currentUnit(us));
 
   useEffect(() => {
-    const sync = () => setUnit(currentUnit());
+    const sync = () => setUnit(currentUnit(us));
     listeners.add(sync);
     ensureLoaded();
     sync();
     return () => {
       listeners.delete(sync);
     };
-  }, []);
+  }, [us]);
 
   const toggle = useCallback(() => {
-    const next: TemperatureUnit = currentUnit() === "c" ? "f" : "c";
+    const next: TemperatureUnit = currentUnit(us) === "c" ? "f" : "c";
     sessionOverride = next;
     writeSessionOverride(next);
     notify();
-  }, []);
+  }, [us]);
 
   return { unit, toggle };
 }

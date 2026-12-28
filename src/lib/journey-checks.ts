@@ -11,7 +11,7 @@ import { ideaLocation, travelRoute } from "./journey-places";
 import { journeyInstant, transferSignature, transferWindow } from "./journey-transit";
 import { isClockTime, overnightArriveDate } from "./train-display";
 
-type Context = Pick<Bootstrap, "cities" | "me" | "members" | "stays" | "transit">;
+type Context = Partial<Pick<Bootstrap, "trip">> & Pick<Bootstrap, "cities" | "me" | "members" | "stays" | "transit">;
 type Ride = Extract<JourneyItem, { kind: "flight" | "train" }>;
 type Timed = { date: string; item: Ride | Extract<JourneyItem, { kind: "idea" }>; start: number; end: number };
 export type JourneyCheck = {
@@ -125,8 +125,8 @@ export function journeyChecks(days: JourneyDay[], source: Context) {
       if (!haveEstimates) continue;
       if (anchor) {
         const prev = items[index - 1];
-        const link = connection(prev, item);
-        const plan = transferWindow(prev, item, date, false, source.cities);
+        const link = connection(prev, item, source.trip?.transportMode);
+        const plan = transferWindow(prev, item, date, false, source.cities, source.trip?.transportMode);
         const estimate = link && estimates[transferSignature(prev, item, date, false, link, plan)];
         if (!estimate) anchor = null;
         else {

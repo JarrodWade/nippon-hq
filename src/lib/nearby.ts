@@ -1,3 +1,4 @@
+import type { Mode } from "@/lib/destination";
 import type { Bootstrap, Idea } from "./contract";
 import { buildJourney } from "./journey";
 import { journeyToday, planName } from "./journey-today";
@@ -36,7 +37,8 @@ export function measurePins(ideas: Idea[], position: GeolocationPosition, now: n
   return { distances, accuracy: Math.ceil(accuracy / 50) * 50, at: position.timestamp };
 }
 
-export function distanceLabel(metres: number) {
+export function distanceLabel(metres: number, miles = false) {
+  if (miles) return metres <= 100 ? "Within ~330 ft" : metres < 161 ? "~" + Math.round(metres * 3.28084) + " ft" : "~" + (metres / 1609.344).toFixed(1) + " mi";
   if (metres <= 100) return "Within ~100 m";
   return metres < 1000 ? `~${metres} m` : `~${(metres / 1000).toFixed(metres < 10000 ? 1 : 0)} km`;
 }
@@ -64,7 +66,7 @@ export function nextStop(trip: Bootstrap, now: Date, zone: string): NextStop | n
   return { title: planName(item, false), minutes, pin };
 }
 
-export function nearbyPlace(idea: Idea, fix: NearbyFix, next: NextStop | null) {
+export function nearbyPlace(idea: Idea, fix: NearbyFix, next: NextStop | null, mode?: Mode) {
   const url = idea.mapUrl;
   const metres = url && fix.distances.get(url);
   const pin = savedPin(url);
@@ -72,7 +74,7 @@ export function nearbyPlace(idea: Idea, fix: NearbyFix, next: NextStop | null) {
   const walk = walkMinutes(metres + fix.accuracy);
   const onward = next?.pin && walkMinutes(distanceKm(pin, next.pin) * 1000);
   const spare = next && walk && onward ? Math.floor((next.minutes - walk - onward - 10) / 5) * 5 : null;
-  const href = new URL(directions(`${pin.latitude},${pin.longitude}`, undefined, url));
+  const href = new URL(directions(`${pin.latitude},${pin.longitude}`, undefined, url, null, mode));
   if (walk) href.searchParams.set("travelmode", "walking");
   return { metres, walk, spare, href: href.toString() };
 }

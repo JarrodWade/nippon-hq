@@ -1,3 +1,4 @@
+import type { Mode } from "@/lib/destination";
 import type { Bootstrap, City, Flight, Idea, Stay, Train } from "./contract";
 import { addDays, daysBetween, isCalendarDate } from "./dates";
 import { flightDayCode } from "./day-items";
@@ -184,10 +185,10 @@ export function connectionLabel(item: JourneyItem, side: "enter" | "exit") {
   return item[side];
 }
 
-export function connection(a: JourneyItem, b: JourneyItem) {
+export function connection(a: JourneyItem, b: JourneyItem, mode?: Mode) {
   if (!knownEndpoint(a.exit) || !knownEndpoint(b.enter)) return null;
   const from = savedMap(a), to = savedMap(b);
   const start = placeId(from, a.exit), end = placeId(to, b.enter);
   if (start && end ? start === end : a.exit.trim().toLowerCase() === b.enter.trim().toLowerCase()) return null;
-  return directions(b.enter, a.exit, to, from);
+  return directions(b.enter, a.exit, to, from, mode);
 }

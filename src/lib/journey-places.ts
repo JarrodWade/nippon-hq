@@ -1,3 +1,4 @@
+import type { Mode } from "@/lib/destination";
 import type { City, Idea } from "./contract";
 import { distanceKm } from "./trip-day";
 
@@ -68,8 +69,8 @@ export function placeId(mapUrl: string | null | undefined, endpoint: string) {
   return params.get("query_place_id");
 }
 
-export function directions(to: string, from?: string, mapUrl?: string | null, originMapUrl?: string | null) {
-  const params = new URLSearchParams({ api: "1", destination: to, travelmode: "transit" });
+export function directions(to: string, from?: string, mapUrl?: string | null, originMapUrl?: string | null, mode: Mode = "transit") {
+  const params = new URLSearchParams({ api: "1", destination: to, travelmode: mode });
   if (from) params.set("origin", from);
   const originId = from && placeId(originMapUrl, from);
   if (originId) params.set("origin_place_id", originId);

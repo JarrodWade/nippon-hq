@@ -1,5 +1,6 @@
 "use client";
 
+import type { Mode } from "@/lib/destination";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { City, Idea, IdeaPatch } from "@/lib/contract";
 import { airportTimeZone } from "@/lib/airports";
@@ -23,6 +24,8 @@ import { DayStationBadge } from "./StationBadge";
 import { RenderObservation } from "./RenderObservation";
 
 export type Actions = {
+  mode?: Mode;
+  country?: string;
   cities: City[];
   addStay?: (date: string) => void;
   edit: (value: Booking | Idea) => void;
@@ -81,6 +84,7 @@ function Leg({ item, actions }: { item: Extract<JourneyItem, { kind: "train" | "
             <span className="flex min-w-0 flex-1 text-right">{endpoint(to, arrive.date, arrive.time, air)}</span>
           </span>
         )}
+        {booking.travelers?.trim() && <span className="mt-1 block break-words text-xs font-semibold text-[var(--ink-secondary)]">{booking.travelers}</span>}
         {!air && [item.train.car, item.train.seat].some(Boolean) && (
           <span className="mt-2 block text-xs text-[var(--ink-secondary)]">
             {[item.train.car && "Car " + item.train.car, item.train.seat && "Seat " + item.train.seat].filter(Boolean).join(" · ")}
@@ -108,7 +112,7 @@ function Hotel({ item, actions }: { item: Extract<JourneyItem, { kind: "hotel" }
             {[city, phase === "in" && (stay.checkOut ? "Until " + formatDateWithWeekday(stay.checkOut) : "Checkout TBD")].filter(Boolean).join(" · ")}
           </span>
         </button>
-        <a className="journey-action" target="_blank" rel="noopener noreferrer" aria-label={`Open ${stay.name} in Maps`} href={safeHttpUrl(stay.mapUrl) || directions(item.enter, undefined, stay.mapUrl)}>Map ↗</a>
+        <a className="journey-action" target="_blank" rel="noopener noreferrer" aria-label={`Open ${stay.name} in Maps`} href={safeHttpUrl(stay.mapUrl) || directions(item.enter, undefined, stay.mapUrl, null, actions.mode)}>Map ↗</a>
       </div>
       {(phase === "in" || phase === "out") && <DocumentThumbs documents={stay.documents} />}
     </article>
@@ -133,13 +137,14 @@ export function Activity({ idea, actions, backlog = false, distance }: {
           <span className="ml-auto text-[var(--ink-secondary)]">{formatDayClock(idea.startTime) || (!backlog && "Flexible")}</span>
         </span>
         <strong className="mt-1 block text-[15px] leading-snug">{idea.title}</strong>
+        {route?.from && route.to && <span className="block break-words text-sm">{route.from} → {route.to}</span>}
         <span className="block text-xs text-[var(--ink-muted)]">{[subtitle, distance, backlog && idea.day && `Legacy day ${idea.day}`].filter(Boolean).join(" · ")}</span>
       </button>
       <div className="mt-1 -mb-2 flex flex-wrap items-center gap-x-3 text-xs font-semibold">
         {backlog ? <button className="journey-action" onClick={() => actions.schedule(idea)}>Schedule</button>
           : <button disabled={actions.busy || actions.savingOrder} className="journey-action" onClick={() => actions.move(idea, { scheduledDate: null })}>To backlog</button>}
         {knownEndpoint(route?.to ?? query) && <a className="journey-action" target="_blank" rel="noopener noreferrer"
-          href={directions(route?.to ?? query, undefined, idea.mapUrl)}>Directions ↗</a>}
+          href={route && safeHttpUrl(idea.mapUrl) || directions(route?.to ?? query, undefined, idea.mapUrl, null, actions.mode)}>Directions ↗</a>}
         {links.map(([label, url]) => {
           const href = safeHttpUrl(url);
           return href && <a key={label} className="journey-action" target="_blank" rel="noopener noreferrer" href={href}>{label}</a>;
@@ -253,7 +258,7 @@ export function DaySection({ day, number, actions, add, nextMorning, jump }: {
           {!day.items.length && <button onClick={add} className="min-h-11 w-full rounded-xl border border-dashed border-[var(--border-strong)] text-sm text-[var(--ink-muted)]">Open day · Add an activity</button>}
           {day.items.map((item, i) => {
             const next = day.items[i + 1] ?? nextMorning;
-            const link = next && connection(item, next);
+            const link = next && connection(item, next, actions.mode);
             const pos = rows.indexOf(item);
             const color = { flight: "var(--osaka)", train: "var(--rail-teal)", idea: "var(--kyoto)", hotel: "var(--rail-amber)" }[item.kind];
             return (
@@ -286,7 +291,7 @@ export function DaySection({ day, number, actions, add, nextMorning, jump }: {
                       onClick={() => reorder(item.idea, pos+1)}>↓</button>
                   </div>
                 )}
-                {next && link && <JourneyTransfer link={link} from={item} to={next} date={day.date} tomorrow={!day.items[i + 1]} cities={actions.cities} />}
+                {next && link && <JourneyTransfer mode={actions.mode} country={actions.country} link={link} from={item} to={next} date={day.date} tomorrow={!day.items[i + 1]} cities={actions.cities} />}
               </div>
             );
           })}

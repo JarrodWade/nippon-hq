@@ -40,3 +40,36 @@ test("worldwide lookup keeps mixed stops and avoids choosing a namesake", async 
   await suggestPlaces("coffee","Phoenix",async url=>{requests.push(String(url));return Response.json([])},null,"US");
   expect(requests.some(url=>url.includes("countrycodes=us"))).toBe(true);
 });
+
+import { buildJourney, connection } from "@/lib/journey";
+import { directions, travelRoute } from "@/lib/journey-places";
+import { japanTransfer, leaveBy, transferMinutes, transferWindow } from "@/lib/journey-transit";
+import { distanceLabel } from "@/lib/nearby";
+import type { City, Idea } from "@/lib/contract";
+
+const date = "2027-01-07";
+const cities = [
+  {id:"az",name:"Phoenix",timeZone:"America/Phoenix"},
+  {id:"al",name:"Montgomery",timeZone:"America/Chicago"},
+] as City[];
+const stops = cities.map((c,i) => ({id:c.id,cityId:c.id,title:c.name,category:"sites",area:"",scheduledDate:date,
+  startTime:i?"18:00":"09:00",mapUrl:null})) as Idea[];
+const route = {trip:{name:"US",windowNote:"",month:1,startDate:date,endDate:date},cities,ideas:stops,flights:[],trains:[],stays:[]};
+test("driving preserves both endpoints and evaluates buffers on the origin clock", () => {
+  const [a,b] = buildJourney(route).days[0].items;
+  const link = connection(a,b,"driving")!;
+  expect(link).toContain("travelmode=driving");
+  expect(connection(a,b,"walking")).toContain("travelmode=walking");
+  expect(connection(a,b)).toContain("travelmode=transit");
+  const mapUrl = directions("Montgomery, AL","Phoenix, AZ",null,null,"driving");
+  expect(travelRoute({...stops[0],category:"travel",mapUrl})).toEqual({from:"Phoenix, AZ",to:"Montgomery, AL"});
+  expect(japanTransfer(a,b,[],"transit","US")).toBe(false);
+  expect(japanTransfer(a,b,cities)).toBe(false);
+  const plan = transferWindow(a,b,date,false,cities,"driving")!;
+  expect(transferMinutes(plan,false)).toBe(480);
+  expect(leaveBy(plan,"450","30",false)).toEqual({date,time:"09:00"});
+  expect(leaveBy(plan,"450","31",false)).toBe("conflict");
+  expect(leaveBy({...plan, targetDate:"2027-01-08",target:"00:30"},"60","30",false)).toEqual({date,time:"22:00"});
+  expect(leaveBy({...plan, targetDate:"2027-03-14"},"60","30",false)).toBe("clock");
+  expect(distanceLabel(1609,true)).toBe("~1.0 mi");
+});

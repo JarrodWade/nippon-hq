@@ -177,6 +177,7 @@ export function TripView() {
     }
   };
   const actions: Actions = {
+    mode: bootstrap?.trip.transportMode, country: bootstrap?.trip.destinationCountry,
     cities, edit, move, busy, savingOrder, schedule: setSchedule,
     addStay: night => requireMember() && setStayEditor({ open: true, mode: "create", night }),
     reorder: (day, id, index) => {
@@ -217,7 +218,7 @@ export function TripView() {
               <PlusIcon className="size-4" /> Add
             </button>
           </div>
-          <JourneyToday summary={summary} onJump={goTo} />
+          <JourneyToday mode={actions.mode} summary={summary} onJump={goTo} />
           <div className="journey-tools flex min-h-12 flex-wrap items-center justify-between pr-[84px] min-[360px]:pr-[104px] sm:justify-start sm:gap-x-5">
             <button className="journey-action" aria-expanded={showTools} aria-controls="journey-tools" aria-label="Trip tools" onClick={() => setShowTools(!showTools)}>
               Tools {showTools ? "▴" : "▾"}
