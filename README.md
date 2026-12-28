@@ -1,6 +1,6 @@
 # Nippon HQ
 
-A shared Japan itinerary for up to five invited travelers. Clerk authenticates each traveler, and a one-time claim links the account to the existing trip profile. A seeded profile may still require its migration PIN. New profiles cannot be created from the sign-in screen.
+A shared Japan itinerary for up to five invited travelers. Clerk authenticates each traveler. After verification, the app links the invited account to its assigned profile automatically. Old PIN and reset links are retired. New profiles cannot be created from the sign-in screen.
 
 ## Local development
 
@@ -29,6 +29,12 @@ Use this shape for `ALLOWED_EMAILS`, replacing the example addresses privately.
 ```
 
 The previous comma-separated format is accepted in Jarrod, Joel, Robby, Sam order for migration. Preserve that order when converting. Missing, invalid, duplicate or extra entries invalidate the configuration. Addresses ending in `@placeholder.com` cannot sign in or receive invitations. Switching the mapping does not transfer an already claimed profile.
+
+### First sign-in
+
+A friend opens their Clerk invitation, completes verification and signs in using the invited primary address. The first visible setup page sends an authenticated request to link the existing profile. Neither the browser nor a trip invitation selects a profile. Names, photos, historical PIN hashes and existing trip memberships are untouched. A removed traveler stays removed. Trip links require a signed-in profile before preview and an explicit Join to accept.
+
+An existing Clerk binding takes precedence over a historical Grok subject. An incompatible identity, a missing seeded profile or conflicting stored email blocks automatic setup. In that case, sign out, verify the invited primary address and have the owner check the mapping and prior account before any recovery. Changing the allowlist cannot rebind a profile.
 
 ### Optional fifth traveler
 
@@ -69,6 +75,7 @@ For synthetic mobile checks, run from the repo root with Chrome installed. The t
 tmp=$(mktemp -d)
 npm install --prefix "$tmp" playwright-core
 NODE_PATH="$tmp/node_modules" node scripts/offline-smoke.mjs
+NODE_PATH="$tmp/node_modules" node scripts/profile-setup-smoke.mjs
 PLAYWRIGHT_BROWSERS_PATH="$tmp/browsers" "$tmp/node_modules/.bin/playwright-core" install webkit
 PLAYWRIGHT_BROWSERS_PATH="$tmp/browsers" NODE_PATH="$tmp/node_modules" node scripts/offline-smoke.mjs --webkit
 ```

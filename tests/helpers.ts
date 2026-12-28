@@ -1,12 +1,20 @@
 import { MAY_TRIP_ID } from "../src/lib/trip-context";
 import { ALLOWED_EMAILS } from "../src/lib/allowlist";
 import { createReadyTestProfile, markProfilesReadyForTests } from "../src/lib/profile";
-import { hashPin } from "../src/lib/pins";
+import { randomBytes, scryptSync } from "node:crypto";
 import { sql } from "../src/lib/db";
 
 export const TEST_PASSWORD = "throwaway-gate-password";
 export const TEST_PIN = "13572468";
 export const TEST_TRIP = MAY_TRIP_ID;
+
+// Only fixtures still need a historical PIN hash.
+const KEY_LEN = 32;
+export function hashPin(pin: string): string {
+  const salt = randomBytes(16).toString("hex");
+  const hash = scryptSync(pin, salt, KEY_LEN).toString("hex");
+  return `${salt}:${hash}`;
+}
 
 const SEED: Record<string, { id: string; sub: string; email: string }> = {
   Jarrod: { id: "m-jarrod", sub: "user:test-jarrod", email: ALLOWED_EMAILS[0] },

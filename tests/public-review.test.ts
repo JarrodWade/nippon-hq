@@ -30,16 +30,16 @@ describe("public review gates", () => {
     const listed = await readProfile(new Request("http://local/api/profile", { headers: readHeaders(cookie) }));
     expect(listed.status).toBe(200);
     const body = (await listed.json()) as { unbound: { id: string; name: string }[] };
-    expect(body.unbound.map((row) => row.id)).toEqual(["m-joel"]);
+    expect(body.unbound).toEqual([]);
 
     const stolen = await writeProfile(
       new Request("http://local/api/profile", {
         method: "POST",
         headers: mutateHeaders(cookie),
-        body: JSON.stringify({ action: "bind", userId: "m-jarrod" }),
+        body: JSON.stringify({ action: "claim", userId: "m-jarrod" }),
       }),
     );
-    expect(stolen.status).toBe(403);
+    expect(stolen.status).toBe(400);
 
     const created = await writeProfile(
       new Request("http://local/api/profile", {
@@ -54,10 +54,10 @@ describe("public review gates", () => {
       new Request("http://local/api/profile", {
         method: "POST",
         headers: mutateHeaders(cookie),
-        body: JSON.stringify({ action: "bind", userId: "m-joel" }),
+        body: JSON.stringify({ action: "claim" }),
       }),
     );
-    expect(bound.status).toBe(200);
+    expect(await bound.json()).toEqual({ ready: true });
     await openTestSession("Joel");
   });
 });

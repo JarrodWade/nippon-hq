@@ -107,8 +107,13 @@ function assertAllowlisted(person: Person): void {
   if (!emailIsAllowed(person.email)) throw closedError();
 }
 
+export function speculative(request: Request) {
+  return request.headers.has("next-router-prefetch") || request.headers.has("x-middleware-prefetch") ||
+    ["purpose", "sec-purpose"].some(key => /prefetch|prerender/i.test(request.headers.get(key) ?? ""));
+}
+
 export async function requirePerson(request: Request): Promise<Person> {
-  if (process.env.VITEST === "true") {
+  if (process.env.NODE_ENV === "test" && process.env.VITEST === "true") {
     const sub = readCookie(request, TEST_SUB_COOKIE);
     if (!sub) throw Object.assign(new Error("Locked"), { status: 401 });
     const email = readCookie(request, TEST_EMAIL_COOKIE) ?? "";
@@ -122,19 +127,28 @@ export async function requirePerson(request: Request): Promise<Person> {
   const { auth, currentUser } = await import("@clerk/nextjs/server");
   const session = await auth();
   const userId = typeof session.userId === "string" ? session.userId : "";
-  if (!userId) {
+  const sessionId = session.sessionId;
+  if (!userId || !sessionId) {
     throw Object.assign(new Error("Locked"), { status: 401 });
   }
   const user = await currentUser();
   if (user?.id !== userId) throw closedError();
   const primaryEmail = user.primaryEmailAddress ??
-    user.emailAddresses?.find(address => address.id === user.primaryEmailAddressId);
+    (user.primaryEmailAddressId && user.emailAddresses?.find(address => address.id === user.primaryEmailAddressId));
+  if (!primaryEmail || (user.primaryEmailAddressId !== undefined &&
+      (!user.primaryEmailAddressId || primaryEmail.id !== user.primaryEmailAddressId))) throw closedError();
   const email = primaryEmail?.verification?.status === "verified" ? primaryEmail.emailAddress : "";
   const name = [user?.firstName, user?.lastName].filter(Boolean).join(" ").trim();
   const person = { sub: userId, email, name };
   assertAllowlisted(person);
-  const sessionId = typeof session.sessionId === "string" ? session.sessionId : userId;
-  await noteClerkSession(sessionId);
+  // Never let a speculative request consume a session slot or bypass
+  // the first-session limit. A normal navigation can retry when active.
+  if (speculative(request)) {
+    const [seen] = await sql("select 1 from clerk_sessions_seen where session_id = $1", [sessionId]);
+    if (!seen) throw Object.assign(new Error("Locked"), { status: 401 });
+  } else {
+    await noteClerkSession(sessionId);
+  }
   return person;
 }
 

@@ -21,6 +21,7 @@ it("keeps the exact named and CSV assignments and rejects ambiguous additions", 
   expect(parseProfileEmails(JSON.stringify(original))).toEqual(original);
   expect(parseProfileEmails(enabled)).toEqual({ ...original, "m-fifth": fifth });
   expect(parseProfileEmails(csv + "," + fifth)).toBeNull();
+  expect(parseProfileEmails(enabled.replace("{", '{"m-robby":"extra@example.test",'))).toBeNull();
   expect(parseProfileEmails(JSON.stringify({ ...original, "m-unknown": fifth }))).toBeNull();
   expect(parseProfileEmails(JSON.stringify({ ...original, "m-fifth": original["m-sam"] }))).toBeNull();
   expect(parseProfileEmails(JSON.stringify({ ...original, "m-fifth": "" }))).toBeNull();
@@ -35,7 +36,9 @@ it("provisions the configured fifth profile once, with no inherited trips or ide
     method: "POST", headers: mutateHeaders(cookie), body: JSON.stringify(body),
   }));
   expect(await (await get(cookie)).json()).toMatchObject({ canCreate: true, unbound: [] });
-  expect((await post({ action: "bind", userId: "m-sam" })).status).toBe(403);
+  expect((await post({ action: "bind", userId: "m-sam" })).status).toBe(410);
+  expect(await (await post({ action: "claim" })).json()).toEqual({ canCreate: true });
+  expect(await sql("select id from users where id = 'm-fifth'")).toEqual([]);
   expect((await post({ action: "create", name: "Synthetic five" })).status).toBe(200);
   expect((await post({ action: "create", name: "Second name" })).status).toBe(403);
   expect((await get(cookie.replace(fifth, original["m-sam"]))).status).toBe(403);

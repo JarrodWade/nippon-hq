@@ -7,7 +7,7 @@ export async function POST(request: Request) {
     assertSameSite(request);
     const person = await requirePerson(request);
     const profile = await getProfileBySub(person.sub, person.email);
-    if (!profile) return error("Create or bind a profile first", 400);
+    if (!profile?.ready) return error("Finish your profile first", 401);
     const form = await request.formData();
     const file = form.get("file");
     if (!(file instanceof File) || file.size === 0) return error("Photo is required", 400);
@@ -23,7 +23,7 @@ export async function DELETE(request: Request) {
     assertSameSite(request);
     const person = await requirePerson(request);
     const profile = await getProfileBySub(person.sub, person.email);
-    if (!profile) return error("Create or bind a profile first", 400);
+    if (!profile?.ready) return error("Finish your profile first", 401);
     await clearProfilePhoto(profile.id);
     return json({ ok: true });
   } catch (err) {

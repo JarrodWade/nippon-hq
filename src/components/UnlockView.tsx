@@ -2,6 +2,7 @@
 
 import { SignUp, useAuth, useSignIn, useSignUp } from "@clerk/nextjs";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { whenVisible } from "./when-visible";
 import { safeNextPath } from "@/lib/safe-next";
 import { SittingNekoIcon } from "./icons/JapanUIElements";
 import { NipponLogoBadge } from "./StationBadge";
@@ -482,8 +483,8 @@ function ClerkUnlock({ nextPath, ticket }: { nextPath: string; ticket: string })
 
   useEffect(() => {
     if (!ticket || !isLoaded || startedTicket.current) return;
-    startedTicket.current = true;
-    void (async () => {
+    const redeem = async () => {
+      startedTicket.current = true;
       const invited = await signUp.ticket({ ticket });
       if (!invited.error) {
         if (signUp.status === "complete") {
@@ -507,10 +508,11 @@ function ClerkUnlock({ nextPath, ticket }: { nextPath: string; ticket: string })
       }
       setInvitationStatus("failed");
       setError("That invitation could not be opened. Ask for a new invite.");
-    })().catch(() => {
+    };
+    return whenVisible(() => void redeem().catch(() => {
       setInvitationStatus("failed");
       setError("Could not open your invitation. Open your invitation link again to retry.");
-    });
+    }));
     // Ticket handling runs once on arrival.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ticket, isLoaded]);

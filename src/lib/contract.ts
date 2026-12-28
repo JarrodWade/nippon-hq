@@ -442,10 +442,6 @@ export const tripCreateSchema = z.object({
   ...tripDates,
 }).refine(orderedDates, "Choose a valid start and end date");
 export type TripCreate = z.infer<typeof tripCreateSchema>;
-export const pinResetBodySchema = z.object({
-  token: z.string().min(1),
-  pin: z.string().regex(/^\d{8}$/),
-});
 export const tripPatchSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
   windowNote: z.string().max(200).optional(),

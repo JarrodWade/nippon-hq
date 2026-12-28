@@ -19,16 +19,6 @@ export function InviteView({ token }: { token: string }) {
     setBusy(true);
     setError(null);
     try {
-      const session = await fetch("/api/session", { credentials: "same-origin" });
-      if (session.status === 401) {
-        window.location.assign(`/setup?next=${encodeURIComponent(`/invite/${encodeURIComponent(token)}`)}`);
-        return;
-      }
-      if (session.status === 403) {
-        window.location.assign("/closed");
-        return;
-      }
-      if (!session.ok) throw new Error("Could not check your sign-in. Try again.");
       const res = await apiJson<{ tripId: string }>(`/api/invites/${encodeURIComponent(token)}`, { method: "POST" });
       window.location.assign(`/trips/${res.tripId}`);
     } catch (err) {
@@ -49,7 +39,7 @@ export function InviteView({ token }: { token: string }) {
         type="button"
         disabled={busy || !tripName}
         onClick={() => void accept()}
-        className="min-h-[48px] rounded-xl bg-[var(--tokyo)] px-4 text-base font-bold text-white disabled:opacity-60"
+        className="min-h-[48px] rounded-xl bg-[var(--tokyo)] px-4 text-base font-bold text-black disabled:opacity-60"
       >
         {busy ? "Joining..." : "Join this trip"}
       </button>
