@@ -115,7 +115,9 @@ html:has(.trip-shell) {
 @media (pointer: coarse) {
   html:has(.trip-shell .chat-layout),
   body:has(.trip-shell .chat-layout) {
-    overflow: hidden;
+    /* Focusing the textarea must not scroll a second, hidden container. */
+    height: 100%;
+    overflow: clip;
   }
 
   /* Even the reduced-motion override can defer a geometry change one frame. */
@@ -126,8 +128,9 @@ html:has(.trip-shell) {
   }
 
   .trip-shell:has(.chat-layout) {
-    position: fixed;
-    inset-inline: 0;
+    /* Keep Chat in document flow. A fixed shell can be panned separately
+       by WebKit while it brings the focused field into view. */
+    position: relative;
     top: var(--chat-visible-top, 0px);
     height: var(--chat-visible-h, 100dvh);
     min-height: 0;
