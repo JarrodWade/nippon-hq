@@ -40,6 +40,9 @@ export async function openChatStream(response: Response) {
       if (event.type === "reset") {
         text = "";
         receive(null);
+      } else if (event.type === "schedule" && typeof event.text === "string" && event.text.length <= 160) {
+        // Ephemeral Journey fact. The first model token replaces it.
+        receive({ text: event.text, label: null });
       } else if (event.type === "delta" && typeof event.text === "string") {
         text += event.text;
         if (text.length > 100_000) throw new Error("Preview too large");

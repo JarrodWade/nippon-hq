@@ -53,7 +53,7 @@ import { getImage, promptHistory, llmConfigured } from "./store";
 import { locateCity } from "./weather/geocode";
 import { getTripWeather } from "./weather/get-weather";
 import { formatWeatherSummary } from "./weather/summary";
-import { answerText, directAnswer, previewWriter, type LiveChat } from "./chat-stream";
+import { answerText, departurePreview, directAnswer, previewWriter, type LiveChat } from "./chat-stream";
 import { gapContext } from "./chat-gap";
 import { ChatTiming } from "./chat-timing";
 import { webSearchTool, xaiRespond, type XaiInputItem, type XaiTool } from "./xai";
@@ -1003,6 +1003,10 @@ export async function assistantTurn(input: {
         return { text: LLM_LIMIT_MESSAGE, expenseId: null, actions, isDemo: false };
       }
       timing.record("checks", checksStart);
+      if (step === 0 && live && !intents.length && !input.imageId && !input.here) {
+        const text = departurePreview(input.text, plan, Date.now());
+        if (text) live({ type: "schedule", text });
+      }
       // A write, denied operation or tool draft must never appear before
       // validation and commit. Keep all context, search and tools on ambiguous turns.
       const stream = live ? {

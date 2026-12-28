@@ -1,12 +1,47 @@
+import { airportTimeZone } from "./airports";
+import type { Flight, Train } from "./contract";
+import { parseFlightPlace, parseFlightWhen } from "./flight-display";
+import { stationFor } from "./japan-transit";
+import { journeyInstant } from "./journey-transit";
 import { turnStillPending } from "./chat-turn";
 import { isExcludedUrl, type XaiResult } from "./xai";
 
 export type LiveEvent =
+  | { type: "schedule"; text: string }
   | { type: "delta"; text: string }
   | { type: "status"; label: "Checking itinerary" | "Checking weather" | "Reading documents" | "Researching" | null }
   | { type: "reset" };
 
 export type LiveChat = (event: LiveEvent) => void;
+
+// Before the first inference, give an exact departure question a small
+// Journey preview. No free-form booking text, model drafts or extra reads.
+// Skip ambiguous assignments, unsupported origins and incomplete itineraries.
+export function departurePreview(text: string, plan: { trains: Train[]; flights: Flight[] }, now: number) {
+  const match = /^(?:what time is|when is|when['’]s) my next (train|flight)\??$/i.exec(text.trim());
+  if (!match) return;
+  const rail = match[1].toLowerCase() === "train";
+  const rides = rail ? plan.trains : plan.flights;
+  if (!rides.length || rides.length > 100) return;
+  let next: { instant: number; label: string } | undefined;
+  let tied = false;
+  for (const ride of rides) {
+    if (ride.travelers.trim() && !/^everyone$/i.test(ride.travelers.trim())) return;
+    const train = "origin" in ride;
+    const zone = train ? (stationFor(ride.origin) ? "Asia/Tokyo" : undefined)
+      : airportTimeZone(parseFlightPlace(ride.fromPlace).code);
+    const { date, time } = train ? { date: ride.date, time: ride.departTime } : parseFlightWhen(ride.departAt);
+    const instant = journeyInstant(date, time, zone, train ? null : ride.departAt);
+    if (instant == null) return;
+    if (instant <= now) continue;
+    if (next && instant === next.instant) tied = true;
+    if (!next || instant < next.instant) {
+      next = { instant, label: `Journey · Next ${rail ? "train" : "flight"} departure\n\n**${time}** · ${date} · ${zone}` };
+      tied = false;
+    }
+  }
+  return tied ? undefined : next?.label;
+}
 
 // Grok doesn't guarantee a final phase on ordinary deltas. Only take tools
 // out of a turn for self-contained language requests and simple conversation.

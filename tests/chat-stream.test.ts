@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { POST, GET } from "../src/app/api/messages/route";
 import { sendChatTurn } from "../src/components/chat-wait";
 import { sql } from "../src/lib/db";
-import { directAnswer } from "../src/lib/chat-stream";
+import { departurePreview, directAnswer } from "../src/lib/chat-stream";
 import { clearPrivateChat, turnMessages } from "../src/lib/store";
 import { currentTrip, runWithTrip } from "../src/lib/trip-context";
 import { createTrip } from "../src/lib/trips";
@@ -163,6 +163,52 @@ it("keeps search and records available for fresh, personal and recommendation qu
     "What can we do before our next train?", "Tell me about nearby shrines", "What is a good coffee shop?"]) {
     expect(directAnswer(text)).toBe(false);
   }
+});
+
+it("compares local departures across zones and skips assignments, ambiguity and edits", () => {
+  const now = Date.parse("2031-04-04T00:00Z");
+  const flight = {
+    id: "f", airline: "Test", flightNumber: "XX1", fromPlace: "TPE", toPlace: "KIX",
+    departAt: "2031-04-04T10:00+08:00", arriveAt: null, travelers: "", confirmation: "private",
+    notes: "", confirmationUrl: null, documents: [], updatedBy: null,
+  };
+  const earlier = { ...flight, id: "g", fromPlace: "HND", departAt: "2031-04-04T10:30+09:00" };
+  const preview = (flights: typeof flight[], text = "When is my next flight?") =>
+    departurePreview(text, { flights, trains: [] }, now);
+  expect(preview([flight, earlier])).toBe("Journey · Next flight departure\n\n**10:30** · 2031-04-04 · Asia/Tokyo");
+  expect(preview([flight, { ...earlier, departAt: "2031-04-04T11:00+09:00" }])).toBeUndefined();
+  expect(preview([{ ...flight, travelers: "Aki" }])).toBeUndefined();
+  expect(preview([{ ...flight, departAt: "2031-04-04T10:00+09:00" }])).toBeUndefined();
+  expect(preview([flight], "When is my next flight? Move it.")).toBeUndefined();
+});
+
+it("previews a saved departure before inference finishes without exposing draft text or dropping tools", async () => {
+  const scope = currentTrip();
+  const date = "2031-04-04";
+  const trip = await createTrip(scope.user, { name: "Rail", startDate: date, endDate: date });
+  await runWithTrip({ ...scope, tripId: trip.id }, async () => {
+    const actor = { name: "Traveler", via: "app" as const };
+    await createTrain({ origin: "Kyoto Station", destination: "Tokyo", trainName: "private details", date, departTime: "12:00" }, actor);
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2031-04-04T00:59:30Z") });
+    const f = await fixture("What time is my next train?", "live-departure");
+    await vi.waitFor(() => expect(f.frames).toContainEqual({ text: "Journey · Next train departure\n\n**12:00** · 2031-04-04 · Asia/Tokyo", label: null }));
+    expect(f.calls[0].tools.some(t => t.name === "read_trip")).toBe(true);
+    expect(f.calls[0].tools.some(t => t.type === "web_search")).toBe(true);
+    f.feeds[0].enqueue(delta("Unverified draft "));
+    f.feeds[0].enqueue(sse("response.output_item.added", { item: { id: "answer", type: "message", phase: "final_answer" } }));
+    f.feeds[0].enqueue(sse("response.output_text.delta", { item_id: "answer", delta: "At noon. " }));
+    await vi.waitFor(() => expect(f.frames.at(-1)).toEqual({ text: "At noon. ", label: null }));
+    expect(JSON.stringify(f.frames)).not.toMatch(/private details|Unverified/);
+    f.feeds[0].enqueue(finish(messageOutput("At noon.")));
+    expect((await f.turn).messages[1].text).toBe("At noon.");
+    expect(f.calls).toHaveLength(1);
+
+    await createTrain({ origin: "Taipei", destination: "Taoyuan", trainName: "Unknown zone", date, departTime: "11:00" }, actor);
+    const missing = await fixture("When is my next train?", "live-uncertain");
+    missing.feeds[0].enqueue(finish(messageOutput("Which train?")));
+    await missing.turn;
+    expect(missing.frames.filter(Boolean)).toEqual([]);
+  });
 });
 
 it("supplies a preference-ranked local window only on relevant turns and keeps itinerary tools", async () => {

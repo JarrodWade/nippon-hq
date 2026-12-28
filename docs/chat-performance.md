@@ -2,6 +2,8 @@
 
 The composer opts in with `Accept: application/x-ndjson`. The POST sends one line acknowledging the saved user message. Stream closure prompts a fresh, permission-checked GET by request ID. Clients sending `x-chat-stream: 1` can additionally receive request-bound preview text, tool status and reset frames. Only the authorized GET supplies a saved reply, interactive links and actions. A lost connection may also close the stream, so closure alone never means a tool succeeded. The original JSON contract remains available for older clients and duplicate requests.
 
+For exact questions such as “What time is my next train?” or “When is my next flight?”, the server can send an initial Journey time, date and origin zone from the already loaded trip. This temporary schedule preview works even when the provider omits a final phase. It excludes arbitrary booking text, assigned passengers, unresolved times or origins, ties and lists over 100 rides. The first answer token or tool reset replaces it. It adds no lookup or model request. All normal read and research tools remain available. Other tool-enabled replies can show activity alone until completion.
+
 Foreground progress checks run after one second and then every two seconds while connected. After a disconnect or JSON acknowledgement, checks back off to 1.5 seconds. Suspended pages check on return. The acknowledgment has a 30-second timeout. The server expires a turn after 180 seconds. Keep chat endpoints outside offline caches and replay queues.
 
 ## Progressive replies
@@ -16,7 +18,7 @@ Questions about free time before a commitment reuse the loaded itinerary and sha
 
 Both settings default to off. Set `CHAT_TIMINGS=1` on a test server to emit one `chat.timing` record per processed turn. The record includes elapsed milliseconds, model call count and whether a reply committed. A stored failure message also counts as a commit. Stage durations aggregate across rounds. Model time includes provider-side search. The total ends before memory compaction.
 
-Build with `NEXT_PUBLIC_CHAT_TIMINGS=1` to log `chat.delivery` in the browser. It measures from the POST attempt through acknowledgement and the last read, excluding location acquisition, React rendering and subsequent refreshes. Optional `firstTextMs` measures first preview delivery before browser paint. Neither record includes IDs, prompts, coordinates, tool arguments or response text.
+Build with `NEXT_PUBLIC_CHAT_TIMINGS=1` to log `chat.delivery` in the browser. It measures from the POST attempt through acknowledgement and the last read, excluding location acquisition, React rendering and subsequent refreshes. Optional `firstTextMs` measures first preview delivery (including a Journey time) before browser paint. Neither record includes IDs, prompts, coordinates, tool arguments or response text.
 
 ## Reproducing the comparison
 
