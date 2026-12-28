@@ -1,5 +1,6 @@
 import { airportTimeZone } from "./airports";
 import type { writeIntents } from "./chat-intent";
+import { participates, type Viewer } from "./flight-people";
 import type { Flight, Train } from "./contract";
 import { parseFlightPlace, parseFlightWhen } from "./flight-display";
 import { stationFor } from "./japan-transit";
@@ -18,7 +19,7 @@ export type LiveChat = (event: LiveEvent) => void;
 // Before the first inference, give an exact departure question a small
 // Journey preview. No free-form booking text, model drafts or extra reads.
 // Skip ambiguous assignments, unsupported origins and incomplete itineraries.
-export function departurePreview(text: string, plan: { trains: Train[]; flights: Flight[] }, now: number) {
+export function departurePreview(text: string, plan: { trains: Train[]; flights: Flight[]; viewer?: Viewer }, now: number) {
   const match = /^(?:what time is|when is|when['’]s) my next (train|flight)\??$/i.exec(text.trim());
   if (!match) return;
   const rail = match[1].toLowerCase() === "train";
@@ -27,7 +28,8 @@ export function departurePreview(text: string, plan: { trains: Train[]; flights:
   let next: { instant: number; label: string } | undefined;
   let tied = false;
   for (const ride of rides) {
-    if (ride.travelers.trim() && !/^everyone$/i.test(ride.travelers.trim())) return;
+    if (!participates(ride, plan.viewer)) continue;
+    if (!plan.viewer && (ride.participantIds != null || ride.travelers.trim() && !/^everyone$/i.test(ride.travelers.trim()))) return;
     const train = "origin" in ride;
     const zone = train ? (stationFor(ride.origin) ? "Asia/Tokyo" : undefined)
       : airportTimeZone(parseFlightPlace(ride.fromPlace).code);

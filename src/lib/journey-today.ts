@@ -1,9 +1,9 @@
-import { traveling, type Viewer } from "./flight-people";
+import type { Viewer } from "./flight-people";
 import { airportTimeZone } from "./airports";
 import type { City } from "./contract";
 import { calendarDateInZone, resolveTimeZone } from "./dates";
 import { parseFlightPlace, parseFlightWhen, zonedLocalToUtcMs } from "./flight-display";
-import { knownEndpoint, type JourneyDay, type JourneyItem } from "./journey";
+import { onJourney, knownEndpoint, type JourneyDay, type JourneyItem } from "./journey";
 import { cityHint, ideaLocation } from "./journey-places";
 import { cityMatchesStation, isClockTime, overnightArriveDate } from "./train-display";
 
@@ -11,10 +11,10 @@ type Hotel = Extract<JourneyItem, { kind: "hotel" }>;
 type Stop = { instant: number; date: string; item: JourneyItem; time: string; arrival: boolean };
 type Summary = { today: string; next: Stop | null; tonight: Hotel | null };
 
-export function tonightAt(day: JourneyDay) {
+export function tonightAt(day: JourneyDay, viewer?: Viewer) {
   const stays = new Map<string, Hotel>();
   for (const item of day.items) {
-    if (item.kind !== "hotel") continue;
+    if (item.kind !== "hotel" || !onJourney(item, viewer)) continue;
     const { id, checkIn, checkOut } = item.stay;
     if (checkIn && checkOut && checkIn <= day.date && day.date < checkOut) stays.set(id, item);
   }
@@ -39,6 +39,7 @@ export function journeyToday(days: JourneyDay[], cities: City[], now: Date, loca
     if (midnight - maxOffset >= earliest) break;
 
     for (const item of items) {
+      if (!onJourney(item, viewer)) continue;
       function consider(time: string | null, zone?: string, arrival = false) {
         if (!time || !isClockTime(time)) return false;
         let instant;
@@ -60,7 +61,6 @@ export function journeyToday(days: JourneyDay[], cities: City[], now: Date, loca
       // Never interpret a display fallback (arrival in the departure slot) as a departure.
       if (item.kind === "flight") {
         const { flight } = item;
-        if (!traveling(flight.travelers, viewer)) continue;
         const airport = (place: string, when: string | null, arrival: boolean) => {
           const clock = parseFlightWhen(when);
           if (clock.date !== date || !clock.time || !knownEndpoint(place)) return;
@@ -71,7 +71,6 @@ export function journeyToday(days: JourneyDay[], cities: City[], now: Date, loca
         if (!item.arrival && airport(flight.fromPlace, flight.departAt, false)) continue;
         airport(flight.toPlace, flight.arriveAt, true);
       } else if (item.kind === "train") {
-        if (!traveling(item.train.travelers, viewer)) continue;
         const { origin, destination, date: ride, departTime, arriveDate, arriveTime } = item.train;
         const zone = (place: string) => cities.find(c => cityMatchesStation(c, place))?.timeZone;
         if (!item.arrival && ride === date && knownEndpoint(origin) && consider(departTime, zone(origin))) continue;
@@ -86,7 +85,7 @@ export function journeyToday(days: JourneyDay[], cities: City[], now: Date, loca
       }
     }
   }
-  return { today, next, tonight: tonightAt(current) };
+  return { today, next, tonight: tonightAt(current, viewer) };
 }
 
 export function planName(item: JourneyItem, arrival: boolean) {

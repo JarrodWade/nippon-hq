@@ -6,6 +6,7 @@ import { bookingLinks } from "../../public/field-guide.js";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Idea, IdeaPatch } from "@/lib/contract";
+import { participates } from "@/lib/flight-people";
 import { buildJourney, type Booking } from "@/lib/journey";
 import { journeyChecks } from "@/lib/journey-checks";
 import { addDays } from "@/lib/dates";
@@ -61,7 +62,8 @@ export function TripView() {
   const pendingMail = bootstrap?.pendingMail ?? [];
   const [hasEntryQr, setHasEntryQr] = useState(false);
 
-  const japan = !!bootstrap && includesJapan(bootstrap.trip, cities, bootstrap.flights);
+  const transport = bootstrap?.ideas.filter(idea => idea.category === "travel") ?? [];
+  const japan = !!bootstrap && includesJapan(bootstrap.trip, cities, bootstrap.flights.filter(f => participates(f, bootstrap)));
   useEffect(() => {
     if (!japan) return;
     let active = true;
@@ -185,7 +187,7 @@ export function TripView() {
   };
   const actions: Actions = {
     mode: bootstrap?.trip.transportMode, country: bootstrap?.trip.destinationCountry,
-    cities, edit, move, busy, savingOrder, schedule: setSchedule,
+    memberId: bootstrap?.me?.id, cities, edit, move, busy, savingOrder, schedule: setSchedule,
     addStay: night => requireMember() && setStayEditor({ open: true, mode: "create", night }),
     reorder: (day, id, index) => {
       if (busy || !requireMember()) return;
@@ -288,6 +290,14 @@ export function TripView() {
               </Link>
             ))}
           </nav>
+          {transport.length > 0 && <details className="mt-2 rounded-xl bg-[var(--surface)] px-3">
+            <summary className="min-h-11 cursor-pointer py-3 text-sm font-bold">Other transport · All travelers ({transport.length})</summary>
+            {transport.map(ride => <button key={ride.id} className="block min-h-11 w-full break-words text-left text-sm"
+              onClick={() => edit(ride)}>
+              {ride.title} · {ride.scheduledDate ? formatDateWithWeekday(ride.scheduledDate) : "Backlog"}
+              {!participates(ride, bootstrap ?? undefined) && " · Outside your Journey"}
+            </button>)}
+          </details>}
           <DateStrip days={days} today={summary?.today} count={backlog.length} onJump={goTo} folded={foldEarlier} />
           <div id="days-section">
             {earlier >= 2 && <button className="journey-action" aria-expanded={showEarlier} onClick={() => {

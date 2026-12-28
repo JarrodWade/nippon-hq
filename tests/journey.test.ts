@@ -52,7 +52,7 @@ describe("Journey and shared trip summaries", () => {
     const {days, review} = buildJourney(source, viewer);
     expect(days.map(d=>d.date)).toEqual([date,"2032-04-03","2032-04-04"]);
     expect(review).toEqual([]);
-    expect(days[0].items.map(i=>i.kind)).toEqual(["flight","train","idea","hotel"]);
+    expect(days[0].items.map(i=>i.kind)).toEqual(["flight","idea","hotel"]);
     expect(days[0].items[0].label).toBe("NH 2");
     expect(journeyToday(days, [], new Date("2032-04-02T00:00:00+09:00"), "Asia/Tokyo", viewer)?.next?.item.label).toBe("NH 2");
     const [from,to] = days[0].items;
@@ -81,7 +81,8 @@ describe("Journey and shared trip summaries", () => {
       arriveTime: "17:10", confirmation: "TRAIN-ABC" }, actor);
     await createIdea({ title: "Cafe", category: "coffee" }, actor);
     const source = await data();
-    source.stays[0].documents.push({ name: "secret.pdf", id: "image", mime: "application/pdf" });
+    const attachment = { name: "secret.pdf", id: "image", mime: "application/pdf" };
+    source.stays[0].reservations![0].documents = [attachment];
     const { plan, choices } = essentials({ ...source, documents: [] });
     expect(plan.days[1].rows.join(" ")).toContain("AIR-ABC");
     expect(plan.days[2].rows.join(" ")).toContain("TRAIN-ABC");

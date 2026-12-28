@@ -1,9 +1,9 @@
-import { traveling, type Viewer } from "./flight-people";
+import type { Viewer } from "./flight-people";
 import { airportTimeZone, lookupAirport } from "./airports";
 import type { City, Idea } from "./contract";
 import { addDays, calendarDateInZone, resolveTimeZone } from "./dates";
 import { parseFlightPlace, parseFlightWhen, zonedLocalToUtcMs } from "./flight-display";
-import { buildJourney, knownEndpoint, type JourneyDay } from "./journey";
+import { onJourney, buildJourney, knownEndpoint, type JourneyDay } from "./journey";
 import { cityHint, ideaLocation } from "./journey-places";
 import { cityMatchesStation, isClockTime, overnightArriveDate, stationCityName } from "./train-display";
 
@@ -82,7 +82,7 @@ function savedOptions(backlog: readonly Idea[], cities: City[], city: string, fa
 export function gapContext(opts: GapOptions): string {
   const { text, now, cities } = opts;
   if (!gapIntent(text) || !Number.isFinite(now.getTime())) return "";
-  const { days, backlog } = opts.days && opts.backlog ? { days: opts.days, backlog: opts.backlog } : buildJourney(opts);
+  const { days, backlog } = opts.days && opts.backlog ? { days: opts.days, backlog: opts.backlog } : buildJourney(opts, opts.viewer);
   const device = resolveTimeZone(opts.timeZone);
   const trainFallback = (opts.trip.destinationCountry ?? "JP") === "JP" ? "Asia/Tokyo" : device;
   const today = calendarDateInZone(device, now);
@@ -96,6 +96,7 @@ export function gapContext(opts: GapOptions): string {
     // departure merely because its arrival appears in today's journey.
     if (date < past) continue;
     for (const item of items) {
+      if (!onJourney(item, opts.viewer)) continue;
       function stop(kind: Stop["kind"], label: string, time: string | null, city: string, zone?: string) {
         const local = zone || (kind === "train" ? trainFallback : device);
         const instant = localInstant(date, time, local);
@@ -107,7 +108,7 @@ export function gapContext(opts: GapOptions): string {
         return instant;
       }
       if (item.kind === "train" || item.kind === "flight") {
-        if (item.arrival || !traveling(item.kind === "train" ? item.train.travelers : item.flight.travelers, opts.viewer)) continue;
+        if (item.arrival) continue;
         const [from, to, leave, end] = item.kind === "train"
           ? [item.train.origin, item.train.destination, item.train.departTime, {
               date: item.train.arriveDate ?? overnightArriveDate(item.train.date, item.train.departTime, item.train.arriveTime),

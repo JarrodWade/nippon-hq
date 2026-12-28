@@ -13,7 +13,7 @@ function words(value: string): string[] {
     .filter((word) => word && !TITLE.test(word));
 }
 
-type Named = Pick<Member, "name">;
+type Named = Pick<Member, "name"> & Partial<Pick<Member, "id">>;
 
 function memberForPassenger(raw: string, members: Named[]): Named | null {
   const parts = words(raw);
@@ -59,13 +59,31 @@ export function assignedNames(travelers: string, members: Named[]): string[] {
 export type Viewer = { me: Named | null; members: Named[] };
 
 /** Assignment affects personal prompts, never read access to the shared plan. */
-export function traveling(travelers: string | undefined, viewer?: Viewer) {
+export function traveling(travelers: string | undefined, viewer?: Viewer, participantIds?: string[] | null) {
+  if (!viewer || participantIds === null) return true;
+  if (participantIds !== undefined) {
+    const id = viewer.me?.id;
+    return !!id && participantIds.includes(id) && viewer.members.some(member => member.id === id);
+  }
   const who = travelers?.trim();
-  if (!viewer || !who || /^everyone$/i.test(who)) return true;
+  if (!who || /^everyone$/i.test(who)) return true;
   const { me, members } = viewer;
   if (!me) return false;
   const names = assignedNames(who, members);
   return names.includes(me.name) && members.filter(m => m.name.toLowerCase() === me.name.toLowerCase()).length === 1;
+}
+
+export type Participation = {
+  id?: string;
+  participantIds?: string[] | null;
+  travelers?: string | null;
+  category?: string;
+};
+
+// Personal schedule only. Neither this predicate nor a rider's seat is an access grant.
+export function participates(row: Participation, viewer?: Viewer): boolean {
+  if (!viewer || (row.category !== undefined && row.category !== "travel")) return true;
+  return traveling(row.travelers ?? "", viewer, row.participantIds);
 }
 
 export function formatTravelers(names: string[]): string {
@@ -93,8 +111,15 @@ export function groupFlightsByPerson(flights: Flight[], members: Member[], meId?
   }));
   const groups: FlightGroup[] = people.sort((a, b) => Number(b.member.id === meId) - Number(a.member.id === meId));
   for (const flight of flights) {
-    if (wholeGroup(flight.travelers)) {
+    const { participantIds } = flight;
+    if (participantIds === null || (participantIds === undefined && wholeGroup(flight.travelers))) {
       everyone.flights.push(flight);
+      continue;
+    }
+    if (participantIds !== undefined) {
+      const selected = people.filter(person => participantIds.includes(person.member.id));
+      for (const person of selected) person.flights.push(flight);
+      if (!selected.length || selected.length < participantIds.length) unmatched.flights.push(flight);
       continue;
     }
     const names = assignedNames(flight.travelers, members);

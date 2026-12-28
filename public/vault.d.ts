@@ -4,8 +4,9 @@ export function forgetQr(trip: string): Promise<unknown>;
 export function reconcile(owner?: string): Promise<void>;
 export function purgeLegacy(): void;
 export const DAY: number;
-type Access = { user: string; trip: string; pass: { updatedAt: string | null } };
+type Access = { user: string; trip: string; scope?: string[]; pass: { updatedAt: string | null } };
 type Snapshot = {
+  scope?: string[];
   user: string;
   trip: string;
   saved: number;
@@ -21,3 +22,4 @@ export function seal(
   qr: unknown,
 ): Promise<Snapshot>;
 export function unlock(password: string | null, record: Snapshot): Promise<unknown>;
+export function stillAllowed(saved?: string[], current?: string[]): boolean;

@@ -74,22 +74,23 @@ export async function listTripCardsForUser(userId: string): Promise<TripCardSumm
        order by start_date nulls last, sort_order, created_at, id`,
       [ids],
     ),
-    sql<{ tripId: string; start: string | null; end: string | null; activity: boolean; travelers: string | null }>(
+    sql<{ tripId: string; start: string | null; end: string | null; activity: boolean; travelers: string | null; participantIds: string[] | null }>(
       `select i.trip_id as "tripId", coalesce(i.scheduled_date,
           case when i.day <= c.day_count then c.start_date + (i.day - 1) end)::text as start,
-          null::text as "end", true as activity, null::text as travelers
+          null::text as "end", true as activity, null::text as travelers,
+          case when i.category='travel' then i.booking_data->'participantIds' end as "participantIds"
        from ideas i left join cities c on c.id = i.city_id
        where i.trip_id = any($1::text[]) and i.deleted_at is null and c.deleted_at is null
        union all
-       select s.trip_id, s.check_in::text, s.check_out::text, false, null
+       select s.trip_id, s.check_in::text, s.check_out::text, false, null, s.booking_data->'participantIds'
        from stays s left join cities c on c.id = s.city_id
        where s.trip_id = any($1::text[]) and s.deleted_at is null and c.deleted_at is null
        union all
-       select trip_id, left(trim(depart_at),10), left(trim(arrive_at),10), false, travelers
+       select trip_id, left(trim(depart_at),10), left(trim(arrive_at),10), false, travelers, booking_data->'participantIds'
        from flights where trip_id = any($1::text[]) and deleted_at is null
        union all
        select trip_id, ride_date::text, coalesce(arrive_date, ride_date +
-           case when arrive_time < depart_time then 1 else 0 end)::text, false, null
+           case when arrive_time < depart_time then 1 else 0 end)::text, false, travelers, booking_data->'participantIds'
        from trains where trip_id = any($1::text[]) and deleted_at is null`,
       [ids],
     ),
@@ -99,9 +100,9 @@ export async function listTripCardsForUser(userId: string): Promise<TripCardSumm
               (count(*) filter (where extraction_status in ('idle', 'queued', 'reading')))::int as "readingDocCount",
               (count(*) filter (where extraction_status in ('ready', 'needs_attention')))::int as "readyDocCount"
        from trip_documents
-       where trip_id = any($1::text[]) and deleted_at is null and status = 'waiting'
+       where trip_id = any($1::text[]) and deleted_at is null and status = 'waiting' and created_by=$2
        group by trip_id`,
-      [ids],
+      [ids, userId],
     ),
   ]);
 
@@ -127,7 +128,9 @@ export async function listTripCardsForUser(userId: string): Promise<TripCardSumm
     const docInfo = docsByTrip.get(trip.id);
     const stops = cities.filter(c => c.tripId === trip.id);
     const viewer = { me: tripMembers.find(m => m.id === userId) ?? null, members: tripMembers };
-    const items = events.filter(e => e.tripId === trip.id && traveling(e.travelers ?? "", viewer));
+    // Explicit Everyone clears the legacy label. An absent roster keeps name matching.
+    const items = events.filter(e => e.tripId === trip.id &&
+      traveling(e.travelers ?? "", viewer, e.participantIds ?? undefined));
     const span = journeyRange(trip, items.flatMap(e => [e.start, e.end]), stops.flatMap(c => [c.start, c.end]));
     return {
       ...trip,

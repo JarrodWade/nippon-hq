@@ -1,11 +1,17 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { GET } from "@/app/api/offline/route";
 import { openTestSession, readHeaders, registerTestUser, strangerCookie } from "./helpers";
-import { DAY, purgeLegacy, seal, unlock } from "../public/vault.js";
+import { DAY, purgeLegacy, seal, stillAllowed, unlock } from "../public/vault.js";
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("retains offline access on additions, but invalidates legacy and revoked copies on reconnection", () => {
+  expect(stillAllowed(["ticket"], ["other", "ticket"])).toBe(true);
+  expect(stillAllowed(["ticket", "file"], ["ticket"])).toBe(false);
+  expect(stillAllowed(undefined, [])).toBe(false);
 });
 
 it("removes every legacy QR without touching other settings", () => {
@@ -68,6 +74,6 @@ it("requires allowlist and membership, and only returns plan data on preparation
   const response = await get(cookie, "?prepare=1");
   expect(response.headers.get("cache-control")).toContain("no-store");
   const body = await response.json();
-  expect(Object.keys(body).sort()).toEqual(["choices", "pass", "plan", "trip", "user"]);
+  expect(Object.keys(body).sort()).toEqual(["choices", "pass", "plan", "scope", "trip", "user"]);
   expect(body.plan.days).toBeInstanceOf(Array);
 });

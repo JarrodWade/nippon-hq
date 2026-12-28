@@ -1,3 +1,4 @@
+import { participates, type Viewer } from "./flight-people";
 import type { City, Flight, Train } from "./contract";
 import { airportCity, airportTimeZone, looksLikeCityPlace, lookupAirport } from "./airports";
 import { clockMinutes } from "./duration";
@@ -353,6 +354,7 @@ function trainUtcBounds(train: Pick<Train, "date" | "departTime" | "arriveTime" 
  * independent of which city tab is currently selected.
  */
 export function selectNextTransit(input: {
+  viewer?: Viewer;
   flights: Flight[];
   trains?: Train[];
   now?: Date | number | string;
@@ -366,7 +368,7 @@ export function selectNextTransit(input: {
           ? Date.parse(input.now)
           : Date.now();
 
-  const sortedFlights = [...input.flights].sort(compareFlightsByDeparture);
+  const sortedFlights = input.flights.filter(row => participates(row, input.viewer)).sort(compareFlightsByDeparture);
   const flightEntries = sortedFlights.map((flight) => ({
     flight,
     ...flightUtcBounds(flight),
@@ -424,7 +426,7 @@ export function selectNextTransit(input: {
     }
   }
 
-  const trains = [...(input.trains ?? [])].sort((a, b) => {
+  const trains = (input.trains ?? []).filter(row => participates(row, input.viewer)).sort((a, b) => {
     const aKey = `${a.date ?? "9999-99-99"}T${a.departTime ?? "99:99"}`;
     const bKey = `${b.date ?? "9999-99-99"}T${b.departTime ?? "99:99"}`;
     return aKey.localeCompare(bKey) || a.id.localeCompare(b.id);
