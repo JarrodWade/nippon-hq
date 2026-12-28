@@ -1,4 +1,4 @@
-import { ambiguousActivityTitle, reviewChange, writeIntents } from "./chat-intent";
+import { ambiguousActivityTitle, chatGuidance, reviewChange, writeIntents } from "./chat-intent";
 import type { ChatAction, City, Idea } from "./contract";
 import { cityLabel, findCity, mentionedCity, noSuchCity } from "./city-match";
 import { isCalendarDate } from "./dates";
@@ -82,7 +82,7 @@ export async function demoReply(input: {
   }
 
   if (/^(?:please\s+)?(?:add|schedule|move|unschedule|delete|remove)\s+/i.test(text) && writeIntents(text).length !== 1) {
-    return { text: "Please specify one change at a time.", expenseId: null, actions: [] };
+    return { text: chatGuidance(text) ?? "Please specify one change at a time.", expenseId: null, actions: [] };
   }
 
   const schedule = text.match(/^(?:please\s+)?(?:schedule|move)\s+(.+?)\s+(?:to|on)\s+(\d{4}-\d{2}-\d{2})$/i);
@@ -98,6 +98,15 @@ export async function demoReply(input: {
     return updated
       ? { text: `Moved ${updated.value.title} to ${date ?? "the backlog"}.`, expenseId: null, actions: undoAction(updated.changeId) }
       : { text: "Activity unavailable.", expenseId: null, actions: [] };
+  }
+  const addBacklog = text.match(/^(?:please\s+)?(?:add|save|put)\s+(.+?)\s+(?:to|in|into) (?:(?:the|our|my|trip) )?backlog[.!]?$/i);
+  if (addBacklog && writeIntents(text).length === 1 && !ambiguousActivityTitle(addBacklog[1])) {
+    const fields = { title: addBacklog[1].trim(), category: "events" };
+    return {
+      text: "Review this activity before sharing it with the trip. Nothing has been changed yet.",
+      expenseId: null,
+      actions: [await reviewChange("add_idea", fields)],
+    };
   }
   const addDate = text.match(/^(?:please\s+)?add\s+(.+?)\s+(?:to|on)\s+(\d{4}-\d{2}-\d{2})$/i);
   const addDay = text.match(/^(?:please\s+)?add\s+(.+?)\s+to\s+day\s+(\d+)(?:\s+in\s+(.+))?$/i);

@@ -1,4 +1,5 @@
 import { airportTimeZone } from "./airports";
+import type { writeIntents } from "./chat-intent";
 import type { Flight, Train } from "./contract";
 import { parseFlightPlace, parseFlightWhen } from "./flight-display";
 import { stationFor } from "./japan-transit";
@@ -94,10 +95,19 @@ export function previewWriter(requestId: string, emit: LiveChat) {
   };
 }
 
-export function answerText(result: XaiResult, pendingChange: boolean, hasChanges: boolean) {
+export function answerText(result: XaiResult, pending: ReturnType<typeof writeIntents>, hasChanges: boolean, request: string) {
+  const activity = pending.some(i => i.operation === "add") &&
+    !/\b(?:expense|receipt|bill|payment|hotel|city|flight|train)\b/i.test(request);
+  if (activity && /\bi (?:can only|can['’]t|cannot|am unable to|don['’]t have (?:access|the ability))\b.{0,80}\b(?:look|read|search|add|save|edit|modify|change|write)\b/i.test(result.text)) {
+    return hasChanges ? "Only the changes with Undo below were saved." :
+      "No trip change was made. I can add activities to your backlog or a date. Please give one place name, for example “Add Kumo Coffee to the backlog”.";
+  }
   // An unfulfilled write request can end with an ordinary clarification.
   // Replace a success claim if the corresponding tool never committed.
-  if (pendingChange && /(?:^|[.!?]\s+|\n)(?:(?:i|we)(?:['’]ve| have)?\s+)?(?:successfully\s+)?(?:added|saved|updated|deleted|removed|booked|logged|scheduled|changed|confirmed|paid|sent|done)\b|保存しました|変更しました|追加しました|削除しました/i.test(result.text)) {
+  const guard = pending.length || (!hasChanges && /\b(?:add|save|backlog|yes|don't|don’t)\b/i.test(request) &&
+    /\b(?:i|we)(?:['’]ve| have)? (?:added|saved|updated|deleted|removed|scheduled|changed)\b/i.test(result.text) &&
+    !/^(?:translate|how (?:do|would) i say)\b/i.test(request.trim()));
+  if (guard && /(?:^|[.!?]\s+|\n)(?:(?:i|we)(?:['’]ve| have)?\s+)?(?:successfully\s+)?(?:added|saved|updated|deleted|removed|booked|logged|scheduled|changed|confirmed|paid|sent|done)\b|保存しました|変更しました|追加しました|削除しました/i.test(result.text)) {
     return hasChanges ? "Only the changes with Undo below were saved." : "No trip change was made. Please check the details and try again.";
   }
   if (sensitive.test(result.text)) return "I withheld a reply that may contain private credentials.";

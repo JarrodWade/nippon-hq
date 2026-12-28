@@ -15,20 +15,84 @@ const commands = {
   remove: "remove", delete: "remove",
 } as const;
 
-type Intent = { operation: string; verb: string; subject: string };
+type Intent = {
+  operation: string;
+  verb: string;
+  subject: string;
+  reviewOnly: boolean;
+  activityOnly: boolean;
+};
 const normalize = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+
+const backlog = /\s+(?:to|in|into) (?:(?:the|our|my|trip) )?backlog[.!?]?$/;
+const example = 'Try “Add Kumo Coffee to the backlog” or “Add Kumo Coffee on YYYY-MM-DD” with the place and date you want.';
+const clarify = "Please name the activity you want to add, one place at a time. " + example + " Nothing has been changed.";
+
+function addRequest(value: string) {
+  const stripped = value
+    .replace(/^(?:yes|yeah|yep|sure|ok(?:ay)?|great|thanks)[,!]? /, "")
+    .replace(/^please /, "")
+    .replace(/^(?:(?:can|could|would|will) you |i(?:'d| would) like (?:you )?to |i want (?:you )?to |let's |can we )/, "")
+    .replace(/^please /, "");
+  return /^(?:add|put|save) /.test(stripped) ? stripped : value;
+}
+
+function capabilityQuestion(question: string) {
+  const prefix = /^(?:you (?:can(?:not|'t)?|can not)|can(?:'t)? you|are you able to|why can(?:'t|not) you) (?:actually )?(?:add|save|edit|change)\b/;
+  if (!prefix.test(question)) return false;
+  const subject = question.replace(prefix, "")
+    .replace(/,? (?:right|correct)$/, "")
+    .replace(/ (?:to|in) (?:(?:the|our|my|trip) )?(?:backlog|itinerary|trip|journey)$/, "").trim();
+  return !subject || /^(?:anything|things|places|items|activities|food|coffee|coffee shops|cafés|cafes|restaurants|food and coffee|coffee and food|the trip|my itinerary|stuff)$/.test(subject);
+}
+
+// A prior offer may prompt a clarification. It never supplies a command,
+// place, tool or authorization.
+export function afterSaveOffer(text: string, prior: string) {
+  const yes = /^(?:yes|yep|yeah|sure|ok(?:ay)?|please)(?:,? (?:please|do|go ahead))?[.!]*$/;
+  if (yes.test(normalize(text)) && /\b(?:add|save|backlog)\b/i.test(prior)) return clarify;
+}
+
+export function chatGuidance(text: string) {
+  const value = normalize(text).replaceAll("’", "'").replace(/[.!?]+$/, "");
+  const question = value.replace(/^(?:(?:ok(?:ay)?|wait|so|then|well)[, ]+)+/, "");
+  if (/^(?:what (?:all )?can you (?:actually )?do|what are your (?:capabilities|limitations)|what can you help (?:me )?with|how can you help(?: me)?)(?: here| for (?:me|us)| in (?:this )?(?:chat|app))?$/.test(question)) {
+    return "I can check your itinerary, research places, translate, check weather and help change the shared trip. I can add cafés and restaurants to the backlog or a date. I ask before applying inferred details. Use Expenses to log spending. " + example;
+  }
+  if (capabilityQuestion(question)) {
+    return "I can add places to the shared trip. An activity without a date goes to the backlog. " + example + " This question didn’t change the trip.";
+  }
+  const request = addRequest(value);
+  const referent = request.replace(/^(?:add|put|save) (?:all (?:of )?)?/, "").split(/ (?:to|in|into|on|for) /)[0];
+  if (/^(?:add|put|save) /.test(request) &&
+      /^(?:those|these|them|both|that|it|this|the first one|the second one)(?: (?:ones?|places?|spots?|suggestions?|caf[eé]s?|restaurants?|coffee shops?))?$/.test(referent)) {
+    return clarify;
+  }
+}
+
+export function matchesTool(intent: Intent, name: string) {
+  return intent.activityOnly ? name === "add_idea" : name.startsWith(intent.operation + "_");
+}
 
 /** Only direct instructions in the current typed message count. Never infer
  * authorization from a tool, previous turn, document, memory or image. */
 export function writeIntents(text: string): Intent[] {
-  const value = normalize(text).replace(/^(?:(?:can|could|would|will) you )?(?:please )?/, "");
-  if (/\b(?:not|never|don't|don’t|unless|if|maybe|should|without)\b/.test(value)) return [];
+  const raw = normalize(text).replaceAll("’", "'");
+  if (/\b(?:not|never|don't|dont|cannot|can't|no|unless|if|maybe|should|without|instead|except|but)\b/.test(raw) || chatGuidance(raw)) return [];
+  const original = raw.replace(/^(?:(?:can|could|would|will) you )?(?:please )?/, "");
+  const value = addRequest(original);
+  const extended = original !== value;
+  const reviewOnly = extended || raw.includes("?") || /^(?:can|could|would|will) you /.test(raw);
   const clauses = value.split(new RegExp("(?:,? and |; )(?=(?:please )?(?:" + Object.keys(commands).join("|") + ") )"));
   const intents: Intent[] = [];
   for (const clause of clauses) {
     const [, verb, subject] = clause.match(/^(?:please )?(\w+) (.+)$/) ?? [];
     if (!Object.hasOwn(commands, verb)) return [];
-    intents.push({ operation: commands[verb as keyof typeof commands], verb, subject });
+    const operation = commands[verb as keyof typeof commands];
+    // New conversational forms only authorize a preview for a single activity.
+    if (extended && (operation !== "add" || clauses.length !== 1)) return [];
+    const activityOnly = extended || (operation === "add" && backlog.test(subject));
+    intents.push({ operation, verb, subject, reviewOnly, activityOnly });
   }
   return intents;
 }
@@ -45,11 +109,16 @@ type Proposal = ChatAction & { proposal: { tool: string; fields: Fields; revisio
 /** Only exact, fully specified activity commands can bypass the review button.
  * Extra model fields (even notes) always require explicit confirmation. */
 export async function exactActivityCommand(tool: string, fields: Fields, intent: Intent) {
+  if (intent.reviewOnly) return false;
   const subject = intent.subject.replace(/[.!?]$/, "");
   if (tool === "add_idea" && typeof fields.title === "string" && fields.title.trim()) {
     if (Object.keys(fields).some(k => !["title", "category", "scheduledDate", "city"].includes(k))) return false;
     const title = normalize(fields.title);
     if (ambiguousActivityTitle(title)) return false;
+    if (backlog.test(subject)) {
+      if (/\b(?:or|and|them|those|these|both|all)\b|[,;]/.test(title)) return false;
+      return !fields.city && !fields.scheduledDate && subject.replace(backlog, "") === title;
+    }
     if (fields.city && fields.scheduledDate) return false;
     if (fields.city && typeof fields.city === "string") {
       const city = normalize(fields.city);
@@ -106,13 +175,21 @@ async function revision() {
 
 /** Store the server-generated proposal on the private assistant message.
  * Send only a plain-text preview and opaque action ID to the browser. */
-export async function reviewChange(tool: string, fields: Fields): Promise<Proposal> {
+export async function reviewChange(tool: string, fields: Fields, intent?: Intent): Promise<Proposal> {
+  // A model-supplied date cannot redirect an explicit backlog request.
+  // Keep review mandatory and bind the stored fields to the visible preview.
+  if (tool === "add_idea" && intent && backlog.test(intent.subject)) {
+    fields = { ...fields };
+    delete fields.scheduledDate;
+    delete fields.startTime;
+  }
   const rev = await revision();
   const target = await targetLabel(tool, fields);
   const details = Object.entries(fields).filter(([key]) => key !== "id").map(([key, value]) => {
     const field = key.replace(/([A-Z])/g, " $1").toLowerCase();
     return field + " · " + (value === null || value === "" ? "clear" : String(value));
   });
+  if (tool === "add_idea" && !fields.scheduledDate) details.push("destination · Backlog");
   const label = [tool.replace("_", " ").replace("idea", "activity") + (target ? " · " + target : ""), ...details].join("\n");
   return { kind: "confirm-change", label, itemId: newId(), proposal: { tool, fields, revision: rev } };
 }
