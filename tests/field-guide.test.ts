@@ -23,6 +23,9 @@ it("uses the same guide for searchable instructions and Chat", () => {
     ["Where is Trip Settings?", "settings"],
     ["How do I add a flight?", "bookings"],
     ["How do I hide weather in Journey?", "weather"],
+    ["How do I add a city?", "cities"],
+    ["Where can I fix the time zone?", "cities"],
+    ["How do I set departure reminders?", "reminders"],
     ["How do I see the Daruma animations?", "motion"],
     ["How can I save an idea?", "backlog"],
     ["How do I add a drive?", "drive"],
@@ -74,6 +77,8 @@ it("never uses an external destination, an injected path or arbitrary panel", ()
     expect(url.origin).toBe("https://local.test");
     expect(url.pathname).toMatch(/^\/(?:trips\/trip_42(?:\/(?:expenses|chat))?|profile|offline\.html)?$/);
   }
+  for (const id of ["weather","cities","reminders"])
+    expect(destination(id, "sample")?.href).toBe("/trips/sample?panel=" + id);
   expect(destination("forward", "sample")?.href).toBe("/profile?section=forwarding");
   for (const invalid of ["__proto__", "constructor", "//evil", "../../x", "javascript:x", "https://example.test", "delete"]) {
     expect(destination(invalid, "trip")).toBeNull();

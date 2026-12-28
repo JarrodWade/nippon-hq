@@ -13,7 +13,9 @@ export function guideTopic(text: string) {
   if (has(/\b(?:save money|save on|luggage|baggage|upgrade|reschedule|boarding group|extra passenger|seat assignment)\b/)) return;
   if (has(/^(?:how (?:do i|can i|to)|can i) (?:get to|travel|walk|drive|fly|book|cancel|change my flight)\b/)) return;
   if (has(/\b(?:reduced? motion|(?:see|turn on|enable|show|restore) (?:the |app |nippon hq |daruma |train windows? )*animations?|daruma (?:move|animate)|train windows? (?:move|animate))\b/)) return "motion";
-  if (has(/\b(?:show|hide|enable|disable|turn on|turn off|find|see|change)\b.*\b(?:weather in journey|journey weather|weather (?:setting|display)|temperature units?)\b/)) return "weather";
+  if (has(/\b(?:add|edit|correct|remove|delete|reorder|manage) (?:a |my |the |this |new )*(?:city|cities)\b|\b(?:fix|change|correct)\b.*\btime ?zone\b|\bcities (?:in|on) (?:journey|my trip)\b/)) return "cities";
+  if (has(/\b(?:departure reminders?|(?:train|flight) (?:alerts?|reminders?)|trip notifications?)\b/)) return "reminders";
+  if (has(/\b(?:show|hide|enable|disable|turn on|turn off|find|see|change|open)\b.*\b(?:weather in journey|journey weather|weather (?:setting|display)|temperature units?)\b/)) return "weather";
   if (has(/\b(?:undo|trip history)\b/)) return "history";
   if ((has(/\bforward(?:ed|ing)?\b/) && has(/\b(?:address|e?mails?|inbox|confirmations?|tickets?|bookings?|reservations?|hotel|flight|train|documents?)\b/)) ||
       has(/\bverif(?:y|ication)\b.*\b(?:e?mail|sender|address)\b/)) return "forward";

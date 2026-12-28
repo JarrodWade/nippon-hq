@@ -241,7 +241,15 @@ export function CityEditor({
       open={state.open}
       title={state.mode === "edit" ? "Edit city" : "Add a city"}
       icon={name.trim() ? <CityLineMark name={name} size={28} /> : <TrainIcon className="h-5 w-5" />}
-      onClose={onClose}
+      dismissible={!saving && !deleting}
+      onClose={() => {
+        const changed = name !== (city?.name ?? "") || notes !== (city?.notes ?? "") ||
+          startDate !== (city?.startDate ?? "") || endDate !== (city?.endDate ?? "") ||
+          dayCount !== (city?.dayCount ? String(city.dayCount) : "") ||
+          latitude !== (city?.latitude ?? null) || longitude !== (city?.longitude ?? null) ||
+          timeZone !== (city?.timeZone ?? "") || region !== (city?.region ?? "");
+        if (!changed || window.confirm("Discard unsaved city changes?")) onClose();
+      }}
     >
       <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
         {err ? (

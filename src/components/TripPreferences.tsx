@@ -8,9 +8,10 @@ import { iosField } from "./FormBits";
 type Change = { action: "share"; fact: string } | { action: "remove"; id: string };
 type Preferences = { memory: TripMemoryFact[] };
 
-export function TripPreferences({ tripId, active }: { tripId: string; active: boolean }) {
+export function TripPreferences({ tripId, active, draft, setDraft }: {
+  tripId: string; active: boolean; draft: string; setDraft: (text: string) => void;
+}) {
   const [memory, setMemory] = useState<TripMemoryFact[] | null>(null);
-  const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState<Change | null>(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);

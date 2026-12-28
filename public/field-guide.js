@@ -5,7 +5,7 @@ export const topics = [
     steps: [
       "On All Trips, tap New Trip. Give it a name and add dates if you know them.",
       "Choose the destination, travel mode and currency. Check the defaults before saving.",
-      "Open Journey → Tools → Cities → + City. Choose a matching result for local time and weather.",
+      "Open Journey → Settings → Cities → + City. Choose a matching result for local time and weather.",
     ],
   },
   {
@@ -65,11 +65,27 @@ export const topics = [
     ],
   },
   {
+    id: "cities", title: "Add a city or fix its local time", tags: "time zone timezone country location dates reorder notes delete",
+    steps: [
+      "Open Journey → Settings → Cities. Tap + City or pick a city and tap Edit.",
+      "Type the name and choose the correct search result. Check the region and time zone, add dates or notes, then save.",
+      "To remove a city, open Edit and confirm Delete. Bookings and activities stay on the trip.",
+    ],
+  },
+  {
+    id: "reminders", title: "Set departure reminders", tags: "flight train alerts notifications iPhone",
+    steps: [
+      "Open Nippon HQ from the iPhone Home Screen. In Journey → Settings → Details, expand Departure reminders if available.",
+      "Tap Turn on for this trip and allow notifications. Use the same setting to turn them off.",
+      "Alerts cover eligible flights and Japanese train departures for you or everyone. Check the schedule yourself in case an alert is delayed.",
+    ],
+  },
+  {
     id: "weather", title: "See weather in Journey", tags: "rain forecast city high low Celsius Fahrenheit units climate conditions",
     steps: [
-      "Tap weather beside a Journey date. Choose a city to see the next seven local dates and rain chances. On transfer days, +1 means there’s another stop.",
+      "Tap Weather at the top of Journey or beside a date. Choose a city to see the next seven local dates and rain chances. On transfer days, +1 means there’s another stop.",
       "A month marked avg shows historical averages. Stale readings are older forecasts. Use my location sends a rounded position only when tapped.",
-      "In Profile, change Temperature or turn Show weather in Journey on or off for yourself. You can still open Tools → Cities → Weather.",
+      "In Profile, change Temperature or turn Show weather in Journey on or off for yourself. Journey → Weather still works when day forecasts are off.",
     ],
   },
   {
@@ -173,13 +189,16 @@ export function guideHref(trip, topic) {
 export function destination(id, trip, fromChat = false) {
   if (!findTopic(id)) return null;
   const base = safeTrip(trip) ? "/trips/" + trip : "";
-  if (id === "weather" || id === "motion") return { label: "My profile", href: "/profile" };
+  if ((id === "weather" && !base) || id === "motion") return { label: "My profile", href: "/profile" };
   if (id === "friends") return { label: "Friends", href: "/profile?section=friends" };
   if (id === "forward") return { label: "Forwarding Emails", href: "/profile?section=forwarding" +
     (base && fromChat ? "&return=" + encodeURIComponent(base + "/chat") : "") };
   if (id === "offline") return { label: "Offline essentials", href: "/offline.html" + (base ? "?trip=" + trip : "") };
   if (!base || id === "start" || id === "phone") return { label: "All Trips", href: "/" };
   const links = {
+    cities: ["Cities", "?panel=cities"],
+    reminders: ["Departure reminders", "?panel=reminders"],
+    weather: ["Weather", "?panel=weather"],
     history: ["History", "?panel=history"],
     invite: ["Trip members", "?panel=members"],
     import: ["Review imports", "?panel=import"],

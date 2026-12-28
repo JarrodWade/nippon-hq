@@ -148,8 +148,8 @@ export function CityWeather({ weather, cities, now }: { weather: JourneyWeather;
         </div>
         <div aria-live="polite">
           {entry ? <Forecast entry={entry} date={date} unit={unit} now={now} retry={here ? locate : weather.refresh} /> :
-           !selected || !located(selected) ? <p className="text-sm">{selected ? "This city has no coordinates. Edit it and select a city result." :
-             cities.length ? "Select a city to see its weather." : "Add a city in Tools → Cities or use your location below."}</p> :
+           !selected || !located(selected) ? <p className="text-sm">{selected ? "Choose the matching result in Settings → Cities → Edit for this city’s weather." :
+             cities.length ? "Select a city to see its weather." : "Add a city in Settings → Cities or use your location below."}</p> :
            weather.loading ? <p>Checking weather…</p> :
            <button type="button" className="journey-action" onClick={weather.refresh}>Weather unavailable · Retry</button>}
           {error && <p role="alert" className="mt-2 text-sm">{error}</p>}

@@ -54,8 +54,9 @@ const sources = new Map([
       const [namePickerOpen,setNamePickerOpen] = useState(false);
       const [tripMenuOpen,setTripMenuOpen] = useState(false);
       const [tripEditorOpen,setTripEditorOpen] = useState(false);
+      const [stops,setStops] = useState(bootstrap.cities);
       return createElement(context.Provider, {
-        value: {historyOpen,setHistoryOpen,namePickerOpen,setNamePickerOpen, bootstrap: {...bootstrap, documents: [], status:{llm:"demo"}, estimates: [], trip: {...bootstrap.trip, name: location.search === "?us" ? "Phoenix to Montgomery" : bootstrap.trip.name, destinationCountry: location.search === "?us" ? "US" : "JP", transportMode: location.search === "?drive" ? "driving" : "transit"}},
+        value: {historyOpen,setHistoryOpen,namePickerOpen,setNamePickerOpen, upsertCityLocal:c=>setStops(rows=>[...rows.filter(r=>r.id!==c.id),c]), removeCityLocal:id=>setStops(rows=>rows.filter(r=>r.id!==id)), bootstrap: {...bootstrap, cities:stops, documents: [], status:{llm:"demo"}, estimates: [], trip: {...bootstrap.trip, name: location.search === "?us" ? "Phoenix to Montgomery" : bootstrap.trip.name, destinationCountry: location.search === "?us" ? "US" : "JP", transportMode: location.search === "?drive" ? "driving" : "transit"}},
           requireMember: () => true, upsertIdeaLocal: () => {}, toastUndo: () => {}, refresh: () => {}, setTripLocal: () => {},
           expenses: [], tripMenuOpen, setTripMenuOpen, tripEditorOpen, setTripEditorOpen}
       }, children);
@@ -134,6 +135,17 @@ try {
       if (action === "accept" || action === "decline") incoming = incoming.filter(item=>item.id !== id);
       if (action === "remove") friends = [];
       return route.fulfill({json:action === "accept" ? {tripId:"sample"} : {ok:true}});
+    }
+    if (pathname === "/api/reminders") {
+      assert.equal(request.postDataJSON().action,"status");
+      return route.fulfill({json:{publicKey:page.url().endsWith("panel=reminders") ? "fixture" : null,enabled:false}});
+    }
+    if (pathname === "/api/geocode") return route.fulfill({json:{results:[
+      {name:"Tucson",region:"Arizona",countryCode:"US",latitude:32,longitude:-111,timeZone:"America/Phoenix"},
+    ]}});
+    if (pathname.startsWith("/api/cities")) {
+      assert.equal(request.headers()["x-nippon-trip"],trip.id);
+      return route.fulfill({json:request.method() === "DELETE" ? {ok:true} : {city:{id:pathname.split("/")[3] ?? "new", ...request.postDataJSON()}}});
     }
     if (pathname === "/api/changes") return route.fulfill({json:{changes:[],nextBefore:null}});
     if (pathname === "/api/trips") return route.fulfill({ json: { trips: page.url() === "http://localhost/" ? [] : [trip], me } });
@@ -231,6 +243,12 @@ try {
       ok({coords:{latitude:35.0153,longitude:135.8234}});
     }}});
     Object.defineProperty(navigator, "standalone", { value: true });
+    if (location.search === "?panel=reminders") {
+      Object.defineProperty(window, "Notification", {value:{permission:"denied"}});
+      Object.defineProperty(window, "PushManager", {value:{}});
+      Object.defineProperty(navigator.serviceWorker, "getRegistration", {value:async()=>undefined});
+      Object.defineProperty(navigator.serviceWorker, "ready", {value:Promise.resolve({})});
+    }
     // The offline smoke script exercises a real worker. Keep this fixture fully intercepted.
     Object.defineProperty(navigator.serviceWorker, "register", { value: async () => ({}) });
   });
@@ -243,11 +261,12 @@ try {
   await page.getByRole("link", {name:/Back/}).click();
   await page.getByText("No trips yet").waitFor();
   const shortcuts = page.getByRole("navigation", { name: "Bookings" });
-  const tools = page.getByRole("button", { name: "Trip tools" });
+  const weatherButton = page.getByRole("button", { name: "Weather", exact:true });
   const labels = ["Flights", "Trains", "Stays"];
   async function checkShortcuts() {
     await shortcuts.waitFor();
-    assert.equal(await tools.getAttribute("aria-expanded"), "false");
+    await weatherButton.waitFor();
+    assert.equal(await page.getByRole("button",{name:"Trip tools"}).count(),0);
     assert.deepEqual(await shortcuts.getByRole("link").allTextContents(), labels);
     const rect = await shortcuts.boundingBox();
     assert.equal(rect.height, 44);
@@ -265,7 +284,7 @@ try {
   for (const suffix of ["", "?us"]) {
     const before = batches.length;
     await page.goto("http://localhost/trips/sample" + suffix);
-    await page.getByRole("button", {name:"Trip tools"}).waitFor();
+    await weatherButton.waitFor();
     assert.equal(await page.getByRole("link", {name:/Entry QR/}).count(), suffix ? 0 : 1);
     await checkShortcuts();
     await firstWeather.getByText("22°/7°").waitFor();
@@ -289,11 +308,52 @@ try {
     await capture(suffix ? "us-average" : "jp-average");
     await sheet.getByRole("button",{name:"Close",exact:true}).tap();
     await page.evaluate(() => window.scrollTo({top:0,behavior:"instant"}));
-    await tools.tap();
-    assert.equal(await page.locator("#journey-tools a").count(), 0);
-    await page.getByRole("button", { name: "Cities", exact: true }).tap();
-    await page.getByRole("button", { name: "+ City" }).waitFor();
-    await tools.tap();
+    await weatherButton.tap();
+    await sheet.getByLabel("Weather city").waitFor();
+    const close = sheet.getByRole("button",{name:"Close",exact:true});
+    await close.tap();
+    await page.getByRole("button",{name:/Settings, edit dates/}).tap();
+    await page.fill("#trip-name","Draft name");
+    const preference = page.getByRole("textbox",{name:"New trip preference"});
+    await sheet.getByRole("button",{name:"Trip Preferences"}).tap();
+    await preference.fill("Test preference");
+    await sheet.getByRole("button",{name:"Cities",exact:true}).tap();
+    const city = suffix ? "Montgomery" : "Osaka";
+    await sheet.getByRole("button",{name:new RegExp(city)}).tap();
+    await sheet.getByText(suffix ? "America/Chicago" : "Asia/Tokyo").waitFor();
+    await capture(suffix ? "us-cities" : "jp-cities");
+    await sheet.getByRole("button",{name:"Edit "+city}).tap();
+    await page.fill("#city-notes","City note");
+    await page.getByRole("dialog",{name:"Edit city"}).getByRole("button",{name:"Save",exact:true}).tap();
+    await sheet.getByText("City note").waitFor();
+    await sheet.getByRole("button",{name:"+ City"}).tap();
+    await page.fill("#city-name","New stop");
+    const dismiss = page.getByRole("dialog",{name:"Add a city"}).getByRole("button",{name:"Close",exact:true});
+    page.once("dialog",d=>d.dismiss());
+    await dismiss.tap();
+    assert.equal(await page.inputValue("#city-name"),"New stop");
+    page.once("dialog",d=>d.accept());
+    await dismiss.tap();
+    if (suffix) {
+      await sheet.getByRole("button",{name:"+ City"}).tap();
+      await page.fill("#city-name","Tucs");
+      await page.getByRole("button",{name:/Tucson/}).tap();
+      await page.getByRole("button",{name:"Add city",exact:true}).tap();
+      await sheet.getByText(/Arizona · America\/Phoenix/).waitFor();
+      await sheet.getByRole("button",{name:"Edit Tucson"}).tap();
+      const remove = page.getByRole("button",{name:"Delete",exact:true});
+      await remove.tap();
+      await page.getByText(/Remove Tucson/).waitFor();
+      await remove.tap();
+      await page.getByRole("dialog",{name:"Edit city"}).waitFor({state:"detached"});
+      assert.equal(await sheet.getByText(/Tucson/).count(),0);
+    }
+    await sheet.getByRole("button",{name:"Trip Preferences"}).tap();
+    assert.equal(await preference.inputValue(),"Test preference");
+    await sheet.getByRole("button",{name:"Details",exact:true}).tap();
+    assert.equal(await page.inputValue("#trip-name"),"Draft name");
+    page.once("dialog",d=>d.accept());
+    await close.tap();
     await page.getByRole("button", {name:/Trip menu for/}).click();
     await page.getByRole("menuitem", {name:"Field Guide"}).click();
     await page.getByRole("searchbox").fill("forward");
@@ -340,12 +400,21 @@ try {
   await capture("bookings-guide");
   await guide.getByRole("link", { name: "Stays" }).tap();
   await page.getByRole("heading", { name: "Stays", exact: true }).waitFor();
-  console.log("Booking links, Tools and sticky dates passed at phone and desktop widths.");
+  console.log("Booking links, Weather, Cities, drafts and sticky dates passed at phone and desktop widths.");
   await page.goto("http://localhost/trips/sample?panel=import");
   await page.getByRole("heading", {name:"Add documents"}).waitFor();
-  for (const [panel, name] of [["settings","Trip Settings"],["members","Trip members"],["add","Add"],["history","History"]]) {
+  for (const [panel, name] of [["settings","Trip Settings"],["cities","Trip Settings"],["reminders","Trip Settings"],["weather","Weather"],["members","Trip members"],["add","Add"],["history","History"]]) {
     await page.goto("http://localhost/trips/sample?panel=" + panel);
     await page.getByRole("heading", {name,exact:true}).waitFor();
+    if (panel === "cities") await sheet.getByRole("button",{name:"+ City"}).waitFor();
+    if (panel === "reminders") {
+      await sheet.getByText(/Allow notifications for Nippon HQ/).waitFor();
+      assert(await sheet.getByRole("button",{name:"Turn on for this trip"}).isDisabled());
+      await page.waitForTimeout(350);
+      await capture("reminders");
+      await sheet.getByText(/Departure reminders/).tap();
+      await sheet.getByText(/Allow notifications for Nippon HQ/).waitFor({state:"hidden"});
+    }
   }
   console.log("First-time, Japan and US Field Guide links, forwarding and import destinations passed.");
   await page.goto("http://localhost/profile");
@@ -377,10 +446,14 @@ try {
   await checkShortcuts();
   assert.equal(await page.getByRole("button",{name:/Weather for/}).count(),0);
   assert.equal(batches.length,before);
+  await weatherButton.tap();
+  await sheet.getByText("80%").waitFor();
+  assert.equal(batches.length,before+1);
+  await capture("weather-off");
   await page.goto("http://localhost/trips/sample?empty");
   await firstWeather.tap();
-  await sheet.getByText(/Add a city in Tools/).waitFor();
-  assert.equal(batches.length,before);
+  await sheet.getByText(/Add a city in Settings/).waitFor();
+  assert.equal(batches.length,before+1);
   assert.deepEqual(lookups,[]);
   await sheet.getByRole("button",{name:"Use my location for weather"}).tap();
   await sheet.getByText("80%").waitFor();
