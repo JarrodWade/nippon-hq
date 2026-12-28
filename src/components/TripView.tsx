@@ -1,5 +1,6 @@
 "use client";
 
+import { DepartureReminders } from "./DepartureReminders";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -260,6 +261,7 @@ export function TripView() {
             onOpenPendingMail={() => setPendingOpen(true)}
           />
           <div hidden={!showTools} id="journey-tools">
+            {showTools && <DepartureReminders key={tripId} tripId={tripId} />}
             <div className="mt-2 flex justify-between gap-1 rounded-2xl bg-[var(--surface)] px-2 text-xs font-bold text-[var(--ink-secondary)]">
               {(["flights", "trains", "stays"] as const).map(kind => (
                 <Link className="flex min-h-11 items-center gap-1 capitalize" key={kind} href={`/trips/${tripId}/${kind}`}>

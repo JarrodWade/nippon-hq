@@ -5,6 +5,21 @@ import { useEffect } from "react";
 import { clearVault } from "../../public/vault.js";
 import { NipponLogoBadge } from "./StationBadge";
 
+async function clearDevice() {
+  await Promise.allSettled([clearVault(), Promise.race([
+    (async () => {
+      const worker = await navigator.serviceWorker?.getRegistration("/");
+      const sub = await worker?.pushManager?.getSubscription();
+      if (!sub) return;
+      await Promise.allSettled([
+        sub.unsubscribe(),
+        fetch("/api/reminders", { method: "DELETE", keepalive: true }),
+      ]);
+    })(),
+    new Promise(resolve => setTimeout(resolve, 2500)),
+  ])]);
+}
+
 export function SignOutView({ clerkReady }: { clerkReady: boolean }) {
   if (!clerkReady) return <SignOutShell clerkReady={false} />;
   return <ClerkSignOut />;
@@ -13,7 +28,7 @@ export function SignOutView({ clerkReady }: { clerkReady: boolean }) {
 function SignOutShell({ clerkReady }: { clerkReady: boolean }) {
   useEffect(() => {
     if (!clerkReady) {
-      void clearVault().catch(() => {}).then(() => window.location.replace("/unlock"));
+      void clearDevice().then(() => window.location.replace("/unlock"));
     }
   }, [clerkReady]);
 
@@ -32,7 +47,7 @@ function ClerkSignOut() {
   const clerk = useClerk();
 
   useEffect(() => {
-    void clearVault().catch(() => {}).then(() => clerk.signOut({ redirectUrl: "/unlock" }));
+    void clearDevice().then(() => clerk.signOut({ redirectUrl: "/unlock" }));
   }, [clerk]);
 
   return <SignOutShell clerkReady />;
