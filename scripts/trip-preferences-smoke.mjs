@@ -1,6 +1,7 @@
 // From the repo root with playwright-core on NODE_PATH. Optional --webkit and SHOTS.
 // Requests are intercepted in the browser. No account, server or API credentials.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { build } from "vite";
@@ -14,19 +15,21 @@ const sources = new Map([
   [entry, `
     import { createRoot } from "react-dom/client";
     import { IdeaEditor } from "@/components/IdeaEditor";
+    import { TripView } from "@/components/TripView";
+    import { TripListView } from "@/components/TripListView";
     import { TripShell } from "@/components/TripShell";
     import { ProfileView } from "@/components/ProfileView";
     import { Fixture } from "./TripProvider";
     import "@/app/globals.css";
-    createRoot(document.getElementById("app")).render(location.pathname === "/profile"
-      ? <ProfileView /> : <Fixture><TripShell><p>Trip</p>{location.search === "?drive" &&
+    createRoot(document.getElementById("app")).render(location.pathname === "/" ? <TripListView/> : location.pathname === "/profile"
+      ? <ProfileView /> : <Fixture><TripShell>{location.search !== "?drive" && <TripView />}{location.search === "?drive" &&
         <IdeaEditor state={{open:true, create:true, cityId:null, date:"2032-04-01"}} cities={[]} onClose={()=>{}}/>}</TripShell></Fixture>);
   `],
   ["next/navigation", `
     export const useParams = () => ({tripId:"sample"});
     export const useSearchParams = () => new URLSearchParams(location.search);
     export const usePathname = () => location.pathname;
-    export const useRouter = () => ({});
+    export const useRouter = () => ({ back: () => history.back() });
   `],
   ["next/link", 'export default "a";'],
   ["./TripProvider", `
@@ -36,10 +39,12 @@ const sources = new Map([
     const bootstrap = { trip: ${JSON.stringify(trip)}, me: ${JSON.stringify(me)}, members: [], cities: [],
       flights: [], trains: [], stays: [], ideas: [], pendingMail: [] };
     export function Fixture({children}) {
+      const [historyOpen,setHistoryOpen] = useState(false);
+      const [namePickerOpen,setNamePickerOpen] = useState(false);
       const [tripMenuOpen,setTripMenuOpen] = useState(false);
       const [tripEditorOpen,setTripEditorOpen] = useState(false);
       return createElement(context.Provider, {
-        value: {bootstrap: {...bootstrap, trip: {...bootstrap.trip, transportMode: location.search === "?drive" ? "driving" : "transit"}},
+        value: {historyOpen,setHistoryOpen,namePickerOpen,setNamePickerOpen, bootstrap: {...bootstrap, documents: [], status:{llm:"demo"}, estimates: [], trip: {...bootstrap.trip, destinationCountry: location.search === "?us" ? "US" : "JP", transportMode: location.search === "?drive" ? "driving" : "transit"}},
           requireMember: () => true, upsertIdeaLocal: () => {}, toastUndo: () => {}, refresh: () => {}, setTripLocal: () => {},
           expenses: [], tripMenuOpen, setTripMenuOpen, tripEditorOpen, setTripEditorOpen}
       }, children);
@@ -74,12 +79,16 @@ try {
     const { pathname } = new URL(request.url());
     if (pathname === "/fixture.js") return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: js });
     if (pathname === "/fixture.css") return route.fulfill({ contentType: "text/css; charset=utf-8", body: css });
-    if (pathname === "/trips/sample" || pathname === "/profile") return route.fulfill({ contentType: "text/html; charset=utf-8", body: html });
+    if (["/field-guide.html", "/field-guide.js", "/guide-reader.js"].includes(pathname)) return route.fulfill({
+      contentType: (pathname.endsWith(".js") ? "text/javascript" : "text/html") + "; charset=utf-8", body: readFileSync("public" + pathname),
+    });
+    if (pathname === "/" || pathname === "/trips/sample" || pathname === "/profile") return route.fulfill({ contentType: "text/html; charset=utf-8", body: html });
     if (pathname === "/api/trip" || pathname === "/api/ideas") {
       writes.push(request.postDataJSON());
       return route.fulfill({json:{trip, idea:{title:"Drive"}}});
     }
-    if (pathname === "/api/trips") return route.fulfill({ json: { trips: [trip] } });
+    if (pathname === "/api/changes") return route.fulfill({json:{changes:[],nextBefore:null}});
+    if (pathname === "/api/trips") return route.fulfill({ json: { trips: page.url() === "http://localhost/" ? [] : [trip], me } });
     if (pathname === "/api/profile") return route.fulfill({ json: {
       profile: me, emails: [], trips: [trip], pendingMail: [], usage: { used: 7, limit: 80 },
     } });
@@ -151,6 +160,43 @@ try {
   assert.equal(params.get("origin"), "Phoenix, AZ");
   assert.equal(params.get("destination"), "Montgomery, AL");
   console.log("US trip settings and drive workflow passed.");
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "standalone", { value: true });
+    // The offline smoke script exercises a real worker. Keep this fixture fully intercepted.
+    Object.defineProperty(navigator.serviceWorker, "register", { value: async () => ({}) });
+  });
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("http://localhost/");
+  await page.getByText("No trips yet").waitFor();
+  await page.getByRole("link", {name:/Field Guide/}).click();
+  await page.getByText("Create your first trip").waitFor();
+  await capture("first-guide");
+  await page.getByRole("link", {name:/Back/}).click();
+  await page.getByText("No trips yet").waitFor();
+  for (const suffix of ["", "?us"]) {
+    await page.goto("http://localhost/trips/sample" + suffix);
+    await page.getByRole("button", {name:"Trip tools"}).waitFor();
+    assert.equal(await page.getByRole("link", {name:/Entry QR/}).count(), suffix ? 0 : 1);
+    await capture(suffix ? "us-journey" : "jp-journey");
+    await page.getByRole("button", {name:/Trip menu for/}).click();
+    await page.getByRole("menuitem", {name:"Field Guide"}).click();
+    await page.getByRole("searchbox").fill("forward");
+    await page.getByText("Forward a booking email").click();
+    await capture("forward-guide");
+    await page.getByRole("link", {name:/Forwarding Emails/}).click();
+    await page.waitForFunction(() => document.activeElement.id === "forwarding");
+    const rect = await page.locator("#forwarding").boundingBox();
+    assert(rect.y >= 60 && rect.y < 200);
+    await page.getByRole("button",{ name:"Back",exact:true }).click();
+    await page.getByRole("searchbox").waitFor();
+  }
+  await page.goto("http://localhost/trips/sample?panel=import");
+  await page.getByRole("heading", {name:"Add documents"}).waitFor();
+  for (const [panel, name] of [["settings","Trip Settings"],["members","Trip members"],["add","Add"],["history","History"]]) {
+    await page.goto("http://localhost/trips/sample?panel=" + panel);
+    await page.getByRole("heading", {name,exact:true}).waitFor();
+  }
+  console.log("First-time, Japan and US Field Guide links, forwarding and import destinations passed.");
   assert.deepEqual(issues, []);
   console.log("Trip Preferences sharing, attribution, removal, draft retention and private profile placement passed.");
 } finally {

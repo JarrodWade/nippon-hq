@@ -1,5 +1,6 @@
 import { namedGroup, saveSelection } from "./chat-selection";
 import { followup, saveFollowup } from "./chat-offer";
+import { guideAnswer } from "./field-guide";
 import { chatGuidance, confirmChange, exactActivityCommand, matchesTool, reviewChange, writeIntents } from "./chat-intent";
 import { lockPlanChanges } from "./changes";
 import { currentUser } from "./trip-context";
@@ -958,6 +959,8 @@ export async function assistantTurn(input: {
   timeZone?: string;
   here?: { latitude: number; longitude: number } | null;
 }, timing = new ChatTiming(), live?: LiveChat): Promise<{ text: string; expenseId: string | null; actions: ChatAction[]; isDemo: boolean }> {
+  const help = !input.imageId && guideAnswer(input.text);
+  if (help) return help;
   if (!llmConfigured()) {
     const demo = await runTurnWrite(input.requestId, async () => {
       if (askedForChange(input.text)) await lockPlanChanges();

@@ -142,6 +142,13 @@ export function ProfileView() {
   const { theme, setTheme } = useThemeMode();
   const router = useRouter();
   const searchParams = useSearchParams();
+  const forwarding = searchParams.get("section") === "forwarding";
+  useEffect(() => {
+    if (!forwarding || !profileId) return;
+    const section = document.getElementById("forwarding");
+    section?.focus({ preventScroll: true });
+    section?.scrollIntoView();
+  }, [forwarding, profileId]);
   const returnPath = safeReturnPath(searchParams.get("return"));
 
   useEffect(() => {
@@ -652,7 +659,8 @@ export function ProfileView() {
         </section>
 
         {/* Forwarding Emails */}
-        <section className="mb-6">
+        <section id="forwarding" aria-label="Forwarding Emails" tabIndex={-1} className="mb-6"
+          style={{ scrollMarginTop: "calc(6rem + var(--app-safe-top, 0px))" }}>
           <SectionHeading icon={<SakuraIcon className="h-3.5 w-3.5" />}>
             Forwarding Emails
           </SectionHeading>

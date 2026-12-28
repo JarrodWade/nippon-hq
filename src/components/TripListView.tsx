@@ -398,9 +398,14 @@ export function TripListView() {
           paddingBottom: "calc(94px + env(safe-area-inset-bottom, 0px))",
         }}
       >
-        <a href="/offline.html" className="journey-action self-start">
-          <span lang="ja" className="text-[var(--tokyo)]">旅</span> Offline essentials
-        </a>
+        <div className="flex flex-wrap items-center justify-between gap-x-2">
+          <a href="/offline.html" className="journey-action">
+            <span lang="ja" className="text-[var(--tokyo)]">旅</span> Offline essentials
+          </a>
+          <a href="/field-guide.html" className="journey-action">
+            <span lang="ja" className="text-[var(--tokyo)]">案内</span> Field Guide
+          </a>
+        </div>
         {/* Segmented control: My Trips / Past / Shared */}
         <div
           role="tablist"

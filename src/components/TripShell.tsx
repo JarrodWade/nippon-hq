@@ -1,5 +1,6 @@
 "use client";
 
+import { guideHref } from "../../public/field-guide.js";
 import { DestinationFields } from "./DestinationFields";
 import { destination } from "@/lib/destination";
 
@@ -592,6 +593,11 @@ function TripDropdownMenu() {
                   </svg>
                   <span>History</span>
                 </button>
+                <a href={guideHref(tripId)} role="menuitem" onClick={close}
+                  className="flex min-h-11 items-center gap-2.5 px-3 text-sm font-semibold text-[var(--ink)]">
+                  <span lang="ja" aria-hidden="true" className="w-4 text-[var(--tokyo)]">案</span>
+                  Field Guide
+                </a>
                 <a
                   href={`/api/export?trip=${encodeURIComponent(tripId ?? "")}`}
                   role="menuitem"
