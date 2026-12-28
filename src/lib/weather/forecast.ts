@@ -2,9 +2,8 @@ import { z } from "zod";
 import type { WeatherCity } from "@/lib/contract";
 import { calendarDateInZone } from "@/lib/dates";
 import { askOpenMeteo, BoundedMap, round1, roundCoordinate, type Fetch } from "./open-meteo";
+import { FRESH_MS, STALE_MS } from "./limits";
 
-const FRESH_MS = 30 * 60 * 1000;
-const STALE_MS = 24 * 60 * 60 * 1000;
 const TIMEOUT_MS = 6000;
 
 const forecastSchema = z.object({

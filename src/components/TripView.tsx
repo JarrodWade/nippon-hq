@@ -13,7 +13,8 @@ import { addDays } from "@/lib/dates";
 import { apiJson } from "./api";
 import { formatDateWithWeekday, cityPickerLabel } from "./city-theme";
 import { CityEditor, type CityEditorState } from "./CityEditor";
-import { CityWeather } from "./CityWeather";
+import { CityWeather, DayWeather } from "./CityWeather";
+import { useJourneyWeather } from "./useJourneyWeather";
 import { DateStrip, jumpTo } from "./DateStrip";
 import { DaySection, type Actions } from "./JourneyCards";
 import { JourneyToday, useJourneyToday, type JourneyJump } from "./JourneyToday";
@@ -51,6 +52,7 @@ export function TripView() {
   const [showTools, setShowTools] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
   const { summary, now } = useJourneyToday(days, cities, bootstrap);
+  const weather = useJourneyWeather(tripId, bootstrap, days, now);
   const checks = useMemo(() => bootstrap?.me ? journeyChecks(days, bootstrap) : undefined, [days, bootstrap]);
   const earlier = summary ? days.findIndex(day => day.date === summary.today) : 0;
   const foldEarlier = earlier >= 2 && !showEarlier;
@@ -287,8 +289,8 @@ export function TripView() {
                 <button className="journey-action" onClick={() => requireMember() && setCityEditor({ open: true, mode: "edit", city })}>Edit {city.name}</button>
                 {!city.timeZone && <p className="py-2 text-xs text-[var(--ink-secondary)]">Local time unverified. Edit this city and select a result for its time zone and weather.</p>}
                 <SafeLinkedText text={city.notes} />
-                <CityWeather key={JSON.stringify([city.id, city.latitude, city.longitude, city.timeZone])} cityId={city.id} cities={cities} />
               </>}
+              <button type="button" className="journey-action" aria-haspopup="dialog" onClick={() => weather.open(null, city?.id)}>Weather</button>
             </section>}
           </div>
           {review.length > 0 && <details className="mt-2 rounded-xl bg-[var(--amber-bg)] px-3">
@@ -324,6 +326,8 @@ export function TripView() {
               },
             } : null}>
               {days.map((day, i) => foldEarlier && i < earlier ? null : <DaySection key={day.date} day={day} number={i + 1} actions={actions}
+                weather={weather.enabled && now && (cities.length > 0 || i === (foldEarlier ? earlier : 0)) ?
+                  <DayWeather weather={weather} date={day.date} now={now} /> : null}
                 jump={journeyJump?.date === day.date ? journeyJump : null}
                 nextMorning={days[i + 1]?.date === addDays(day.date, 1) ? days[i + 1].items[0] : undefined}
                 add={() => requireMember() && setIdeaEditor({ open: true, create: true, cityId: null, date: day.date })} />)}
@@ -338,6 +342,7 @@ export function TripView() {
         </>
       )}
 
+      {weather.selection && now && <CityWeather key={weather.scope} weather={weather} cities={cities} now={now} />}
       <ModalSheet open={!!schedule} title="Schedule activity" subtitle={schedule?.title} onClose={() => setSchedule(null)}>
         {schedule && <>
           <form className="mb-2 flex gap-2" onSubmit={e => {

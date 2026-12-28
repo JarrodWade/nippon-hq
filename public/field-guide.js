@@ -57,6 +57,14 @@ export const topics = [
     ],
   },
   {
+    id: "weather", title: "See weather in Journey", tags: "rain forecast city high low Celsius Fahrenheit units climate conditions",
+    steps: [
+      "Tap weather beside a Journey date. Choose a city to see the next seven local dates and rain chances. On transfer days, +1 means there’s another stop.",
+      "A month marked avg shows historical averages. Stale readings are older forecasts. Use my location sends a rounded position only when tapped.",
+      "In Profile, change Temperature or turn Show weather in Journey on or off for yourself. You can still open Tools → Cities → Weather.",
+    ],
+  },
+  {
     id: "settings", title: "Change trip settings and preferences", tags: "shared notes dates transport destination currency change walking transit",
     steps: [
       "Open Journey → Settings or tap the trip name → Trip Settings. Check travel mode and currency after changing the destination.",
@@ -99,6 +107,14 @@ export const topics = [
     steps: [
       "Tap the trip name at the top, then History. Check who made the change and which items it affected.",
       "Use Undo when offered. If a later edit prevents undo, check the current itinerary before correcting it manually.",
+    ],
+  },
+  {
+    id: "motion", title: "See optional animations", tags: "motion animation reduced Daruma cat train windows scenery petals iPhone Safari accessibility",
+    steps: [
+      "Nippon HQ respects your device’s reduced motion preference. You can use everything with motion reduced.",
+      "If you’re comfortable with animations on iPhone, open Settings → Accessibility → Motion and turn off Reduce Motion.",
+      "Tap the Daruma in Profile to see it wobble. Look for passing scenery in the train windows the next time you sign in.",
     ],
   },
   {
@@ -149,6 +165,7 @@ export function guideHref(trip, topic) {
 export function destination(id, trip, fromChat = false) {
   if (!findTopic(id)) return null;
   const base = safeTrip(trip) ? "/trips/" + trip : "";
+  if (id === "weather" || id === "motion") return { label: "My profile", href: "/profile" };
   if (id === "forward") return { label: "Forwarding Emails", href: "/profile?section=forwarding" +
     (base && fromChat ? "&return=" + encodeURIComponent(base + "/chat") : "") };
   if (id === "offline") return { label: "Offline essentials", href: "/offline.html" + (base ? "?trip=" + trip : "") };

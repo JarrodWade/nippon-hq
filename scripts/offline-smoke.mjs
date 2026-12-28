@@ -153,6 +153,10 @@ try {
     await p.locator("summary").click();
     await seen("just above the dates in Journey");
     assert.equal(await p.locator("main a:visible").count(), 0);
+    await search.fill("train windows");
+    await p.locator("summary").click();
+    await seen("turn off Reduce Motion");
+    assert.equal(await p.locator("main a:visible").count(), 0);
     await search.fill("nonsense");
     await seen("No results");
     await search.fill("");

@@ -7,6 +7,7 @@ import {
   finishProfile,
   getProfileBySub,
   listProfileEmails,
+  saveJourneyWeather,
   saveTemperatureUnit,
 } from "@/lib/profile";
 import { listPendingMailFor, pullReceivedMailQuietly } from "@/lib/inbound-mail";
@@ -43,6 +44,7 @@ export async function POST(request: Request) {
       action?: unknown;
       name?: unknown;
       temperatureUnit?: unknown;
+      journeyWeather?: unknown;
     };
     const action = typeof body?.action === "string" ? body.action : "";
     if (action === "bind") return error("Reload to finish signing in", 410);
@@ -63,9 +65,10 @@ export async function POST(request: Request) {
       const name = typeof body.name === "string" ? body.name : profile.name;
       return json({ profile: await finishProfile(profile.id, name) });
     }
-    if (action === "temperature") {
+    if (action === "temperature" || action === "journeyWeather") {
       const profile = await getProfileBySub(person.sub, person.email);
       if (!profile?.ready) return error("Finish your profile first", 401);
+      if (action === "journeyWeather") return json({ profile: await saveJourneyWeather(profile.id, body.journeyWeather) });
       return json({ profile: await saveTemperatureUnit(profile.id, body.temperatureUnit) });
     }
     return error("Unknown profile action", 400);

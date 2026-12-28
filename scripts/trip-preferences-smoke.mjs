@@ -40,7 +40,14 @@ const sources = new Map([
     import { createContext, createElement, useContext, useState } from "react";
     const context = createContext(null);
     export const useTrip = () => useContext(context);
-    const bootstrap = { trip: ${JSON.stringify(trip)}, me: ${JSON.stringify(me)}, members: ["Emi","Hana","Rin","Kai"].map(name => ({ id:name.toLowerCase(), name })), cities: [],
+    const us = location.search === "?us";
+    const cities = (us ? ["Phoenix", "Montgomery"] : ["Kyoto", "Osaka"]).map((name,i) => ({
+      id: "c"+i, name, region:"", notes:"", timeZone:us ? (i ? "America/Chicago" : "America/Phoenix") : "Asia/Tokyo",
+      latitude:us ? 33 : 35, longitude:us ? -112 : 135, countryCode:us ? "US" : "JP",
+      startDate:i ? "2032-04-02" : "2032-04-01", endDate:i ? "2032-04-12" : "2032-04-02",
+    }));
+    const bootstrap = { trip: ${JSON.stringify(trip)}, me: ${JSON.stringify(me)}, members: ["Emi","Hana","Rin","Kai"].map(name => ({ id:name.toLowerCase(), name })), cities: location.search === "?empty" ? [] : cities,
+      weather:{enabled:location.search !== "?hidden", unit: location.search === "?fahrenheit" ? "f" : "c"},
       flights: [], trains: [], stays: [], ideas: [], pendingMail: [] };
     export function Fixture({children}) {
       const [historyOpen,setHistoryOpen] = useState(false);
@@ -75,6 +82,19 @@ try {
   page.setDefaultTimeout(5000);
   const issues = [];
   const writes = [];
+  const batches = [];
+  const lookups = [];
+  let showWeather = true;
+  const today = "2032-03-31";
+  function forecast(cityId) {
+    return {
+      cityId, city: cityId || "Current location", timeZone:page.url().endsWith("?us") ? "America/Phoenix" : "Asia/Tokyo",
+      fetchedAt:"2032-03-31T09:00:00Z", isStale:false, current:{tempC:18, weatherCode:1},
+      days: Array.from({length:7},(_,i)=>({date:i?"2032-04-0"+i:today,
+        weatherCode:i===1?61:0,highC:21+i,lowC:6+i,precipitationChance:i===1?80:5})),
+      typical:{monthLabel:"April",highC:18,lowC:10,fromYear:2022,toYear:2031},
+    };
+  }
   const old = { fact: "Breakfast before 8 am", id: "old", saidBy: "Hana", canRemove: false };
   let memory = [old];
   page.on("pageerror", e => { console.error(e.message); issues.push(e.message); });
@@ -96,8 +116,24 @@ try {
     }
     if (pathname === "/api/changes") return route.fulfill({json:{changes:[],nextBefore:null}});
     if (pathname === "/api/trips") return route.fulfill({ json: { trips: page.url() === "http://localhost/" ? [] : [trip], me } });
+    if (pathname === "/api/weather") {
+      assert.equal(request.headers()["x-nippon-trip"],trip.id);
+      const stops = request.postDataJSON();
+      batches.push(stops);
+      return route.fulfill({json:{cities:stops.map(({id}) => forecast(id))}});
+    }
+    if (pathname === "/api/weather/here") {
+      lookups.push(request.postDataJSON());
+      return route.fulfill({json:{here:forecast(null)}});
+    }
+    if (pathname === "/api/profile" && request.method() === "POST") {
+      const data = request.postDataJSON();
+      assert.equal(data.action,"journeyWeather");
+      showWeather = data.journeyWeather;
+      return route.fulfill({json:{profile:{...me, journeyWeather:showWeather}}});
+    }
     if (pathname === "/api/profile") return route.fulfill({ json: {
-      profile: me, emails: [], trips: [trip], pendingMail: [], usage: { used: 7, limit: 80 },
+      profile: {...me, journeyWeather: showWeather}, emails: [], trips: [trip], pendingMail: [], usage: { used: 7, limit: 80 },
     } });
     if (pathname === "/api/messages/memory") {
       assert.equal(request.headers()["x-nippon-trip"], trip.id);
@@ -167,7 +203,12 @@ try {
   assert.equal(params.get("origin"), "Phoenix, AZ");
   assert.equal(params.get("destination"), "Montgomery, AL");
   console.log("US trip settings and drive workflow passed.");
+  await page.clock.setFixedTime(new Date("2032-03-31T09:05:00Z"));
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, "geolocation", {value: {getCurrentPosition(ok) {
+      window.locationReads = (window.locationReads ?? 0) + 1;
+      ok({coords:{latitude:35.0153,longitude:135.8234}});
+    }}});
     Object.defineProperty(navigator, "standalone", { value: true });
     // The offline smoke script exercises a real worker. Keep this fixture fully intercepted.
     Object.defineProperty(navigator.serviceWorker, "register", { value: async () => ({}) });
@@ -198,12 +239,35 @@ try {
     const dates = await page.locator("#date-strip").boundingBox();
     assert.equal(dates.y - rect.y, 52);
   }
+  const firstWeather = page.locator("#day-2032-04-01").getByRole("button",{name:/Weather for/});
+  const sheet = page.getByRole("dialog");
   for (const suffix of ["", "?us"]) {
+    const before = batches.length;
     await page.goto("http://localhost/trips/sample" + suffix);
     await page.getByRole("button", {name:"Trip tools"}).waitFor();
     assert.equal(await page.getByRole("link", {name:/Entry QR/}).count(), suffix ? 0 : 1);
     await checkShortcuts();
+    await firstWeather.getByText("22°/7°").waitFor();
+    assert((await firstWeather.boundingBox()).height >= 44);
+    assert.equal(batches.length,before+1);
     await capture(suffix ? "us-journey" : "jp-journey");
+    await firstWeather.tap();
+    await sheet.getByText("80%").waitFor();
+    await page.waitForTimeout(350);
+    await capture(suffix ? "us-weather" : "jp-weather");
+    assert.equal(await page.evaluate(() => window.locationReads ?? 0),0);
+    await sheet.getByRole("button",{name:"Show Fahrenheit"}).tap();
+    await sheet.getByText("72°/45°").waitFor();
+    await sheet.getByRole("button",{name:"Show Celsius"}).tap();
+    await sheet.getByLabel("Weather city").selectOption("c1");
+    assert.equal(batches.length,before+1);
+    await sheet.getByRole("button",{name:"Close",exact:true}).tap();
+    await page.locator("#day-2032-04-09").getByRole("button",{name:/historical average/}).tap();
+    await sheet.getByText(/Historical highs/).waitFor();
+    await page.waitForTimeout(350);
+    await capture(suffix ? "us-average" : "jp-average");
+    await sheet.getByRole("button",{name:"Close",exact:true}).tap();
+    await page.evaluate(() => window.scrollTo({top:0,behavior:"instant"}));
     await tools.tap();
     assert.equal(await page.locator("#journey-tools a").count(), 0);
     await page.getByRole("button", { name: "Cities", exact: true }).tap();
@@ -263,6 +327,46 @@ try {
     await page.getByRole("heading", {name,exact:true}).waitFor();
   }
   console.log("First-time, Japan and US Field Guide links, forwarding and import destinations passed.");
+  await page.goto("http://localhost/profile");
+  const toggle = page.getByRole("switch",{name:"Show weather in Journey"});
+  await toggle.tap();
+  await page.waitForSelector('[role=switch][aria-checked=false]');
+  await page.reload();
+  await page.waitForSelector('[role=switch][aria-checked=false]');
+  assert.equal(await toggle.getAttribute("aria-checked"),"false");
+  await toggle.scrollIntoViewIfNeeded();
+  await capture("weather-profile");
+  const motionHint = page.getByText(/Reduced motion is active/);
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await motionHint.waitFor({state:"hidden"});
+  const daruma = page.getByRole("button", { name: /Daruma wish charm/ });
+  const wobble = () => daruma.locator(".daruma-wobble").evaluate(el => getComputedStyle(el).animationIterationCount);
+  await daruma.click();
+  assert.equal(await wobble(), "infinite");
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await motionHint.waitFor();
+  await daruma.click();
+  assert.equal(await wobble(), "1");
+  await motionHint.scrollIntoViewIfNeeded();
+  await capture("motion-profile");
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await motionHint.waitFor({state:"hidden"});
+  const before = batches.length;
+  await page.goto("http://localhost/trips/sample?hidden");
+  await checkShortcuts();
+  assert.equal(await page.getByRole("button",{name:/Weather for/}).count(),0);
+  assert.equal(batches.length,before);
+  await page.goto("http://localhost/trips/sample?empty");
+  await firstWeather.tap();
+  await sheet.getByText(/Add a city in Tools/).waitFor();
+  assert.equal(batches.length,before);
+  assert.deepEqual(lookups,[]);
+  await sheet.getByRole("button",{name:"Use my location for weather"}).tap();
+  await sheet.getByText("80%").waitFor();
+  assert.deepEqual(lookups,[{latitude:35.02,longitude:135.82}]);
+  await page.goto("http://localhost/trips/sample?fahrenheit");
+  await firstWeather.getByText("72°/45°").waitFor();
+  console.log("Weather batch, local forecast, city switch, profile, units, averages and opt-in location passed.");
   assert.deepEqual(issues, []);
   console.log("Trip Preferences sharing, attribution, removal, draft retention and private profile placement passed.");
 } finally {

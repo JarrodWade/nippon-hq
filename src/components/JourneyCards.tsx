@@ -168,7 +168,8 @@ function daySummary(day: JourneyDay, rows: JourneyItem[]) {
   ].filter(Boolean).join(" · ");
 }
 
-export function DaySection({ day, number, actions, add, nextMorning, jump }: {
+export function DaySection({ day, number, actions, add, nextMorning, jump, weather }: {
+  weather?: React.ReactNode;
   jump: JourneyJump | null;
   nextMorning?: JourneyItem;
   day: JourneyDay; number: number; actions: Actions; add: () => void;
@@ -245,12 +246,15 @@ export function DaySection({ day, number, actions, add, nextMorning, jump }: {
           <DayStationBadge dayNumber={number} cityCode="DAY" colorVar="var(--tokyo)" size={36} />
           <span className="min-w-0">
             <span className="sr-only">Day {number}, </span>
-            <span className="block text-lg font-extrabold tracking-tight">{formatDateWithWeekday(day.date)}</span>
+            <span className={weather ? "block text-sm font-extrabold tracking-tight min-[375px]:text-base sm:text-lg" : "block text-lg font-extrabold tracking-tight"}>{formatDateWithWeekday(day.date)}</span>
             {summary && <span className="line-clamp-2 text-xs text-[var(--ink-secondary)]">{summary}</span>}
           </span>
           <span aria-hidden className="text-xs text-[var(--ink-muted)]">{collapsed ? "▸" : "▾"}</span>
         </button>
-        <button className="journey-action" aria-label={"Add activity on " + day.date} onClick={add}><PlusIcon className="size-4" />Activity</button>
+        {weather}
+        <button className="journey-action min-w-11 justify-center" aria-label={"Add activity on " + day.date} onClick={add}>
+          <PlusIcon className="size-4" /><span className={weather ? "hidden min-[375px]:inline" : undefined}>Activity</span>
+        </button>
       </div>
       {!collapsed && <DayCheck date={day.date} actions={actions} />}
       {!collapsed && (
