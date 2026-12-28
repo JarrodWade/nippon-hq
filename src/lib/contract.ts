@@ -46,6 +46,7 @@ export const httpUrlSchema = z
   }, "URL must be http or https");
 
 export const tripDocumentSchema = z.object({
+  original: z.literal(true).optional(),
   id: z.string().min(1).max(80),
   name: z.string().trim().min(1).max(160),
   mime: z.string().trim().min(1).max(80),

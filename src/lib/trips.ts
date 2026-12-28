@@ -1,5 +1,6 @@
 import type { Member, Trip, TripCreate } from "./contract";
 import { sql, transaction } from "./db";
+import { lockPlanChanges } from "./changes";
 import { revokeReservationAccess } from "./bookings";
 import { traveling } from "./flight-people";
 import { journeyRange } from "./journey-range";
@@ -210,6 +211,7 @@ export async function addTripMember(tripId: string, userId: string, role: "owner
 
 export async function removeTripMember(tripId: string, userId: string): Promise<void> {
   await transaction(async (q) => {
+    await lockPlanChanges();
     const [trip] = await q<{ owner_id: string }>(
       "select owner_id from trips where id = $1 and deleted_at is null for update", [tripId],
     );

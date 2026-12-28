@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { createFlight, deleteFlight, listFlights, updateFlight } from "../src/lib/flights";
 import { createTrain, listTrains } from "../src/lib/trains";
 import { createIdea, createStay, listIdeas, listStays, updateIdea, updateStay } from "../src/lib/plan";
-import { listChanges, undoChange } from "../src/lib/changes";
+import { groupPlanChanges, listChanges, undoChange } from "../src/lib/changes";
 import { addTripMember, createTrip, deleteTrip, removeTripMember } from "../src/lib/trips";
 import { currentUser, runWithTrip } from "../src/lib/trip-context";
 import { imageVisibleTo, saveImage } from "../src/lib/store";
@@ -119,4 +119,21 @@ it("keeps public rooms and transport editable without authorizing private fields
     expect(JSON.stringify([await listStays(),await listIdeas(null)])).not.toMatch(/door code|car code/);
   });
   expect((await listStays())[0]).toMatchObject({participantIds:[sam],notes:"door code",name:"Inn 2"});
+}));
+
+it("rolls back an appended ticket, grant, roster and image scope if any later group write fails",()=>fixture(async(id,as)=>{
+  const {value} = await createFlight({...leg,reservation:{riders:[],confirmation:"ORIGINAL"}},actor);
+  const first = value.reservations![0];
+  const file = await saveImage("application/pdf",Buffer.from("private"),"confirm.pdf");
+  const before = await listChanges({});
+  await expect(groupPlanChanges(actor,"Test rollback",async()=>{
+    await updateFlight(value.id,{participantIds:null,reservation:{...first,grantIds:[joel]}},actor);
+    await updateFlight(value.id,{reservation:{riders:[rider],documents:[{id:file,name:"confirm.pdf",mime:"application/pdf"}]}},actor);
+    expect((await listFlights())[0].reservations).toHaveLength(2);
+    await updateFlight(value.id,{participantIds:["outsider"]},actor);
+  })).rejects.toMatchObject({status:400});
+  expect((await listFlights())[0]).toEqual(value);
+  expect((await as(joel,listFlights))[0].reservations![0].canView).toBe(false);
+  expect(await imageVisibleTo(file,id,joel)).toBe(false);
+  expect(await listChanges({})).toEqual(before);
 }));

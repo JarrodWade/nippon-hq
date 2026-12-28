@@ -6,7 +6,8 @@ import { currentTripId, currentUser } from "./trip-context";
 import { assertShareableImages } from "./chat-images";
 
 type Row = Record<string, unknown>;
-type Stored = Omit<Reservation, "canManage" | "canView"> & {
+type Stored = Omit<Reservation, "canManage" | "canView" | "originals"> & {
+  compatibility?: boolean;
   url?: string | null; ticketUrl?: string | null; reservationUrl?: string | null;
 };
 type Data = { participantIds?: string[] | null; reservations: Stored[] };
@@ -38,7 +39,7 @@ function dataOf(row: Row): Data {
   if (data?.reservations) return data;
   const old = legacy(row);
   if (!data?.legacyOwner || !Object.values(old).some(nonempty)) return { reservations: [] };
-  return { reservations: [{ ...old, bookerId: data.legacyOwner, id: String(row.id), revision: "legacy", riders: [] }] };
+  return { reservations: [{ ...old, compatibility:true, bookerId: data.legacyOwner, id: String(row.id), revision: "legacy", riders: [] }] };
 }
 export function attachedFileIds(row: Row | null) {
   if (!row) return [];
@@ -87,9 +88,13 @@ async function writeReservation(q: Query, data: Data, input: ReservationInput, m
   if (parsed.id && current?.bookerId !== user) fail("Only the booker can edit this reservation.",403);
   if (parsed.revision !== current?.revision) fail("This reservation changed. Reopen it before saving.",409);
   const next: Stored = {
-    ...current, ...parsed, id: current?.id ?? newId(), bookerId: user, revision: newId(),
+    ...current, ...parsed, compatibility:false, id: current?.id ?? newId(), bookerId: user, revision: newId(),
   };
-  unique(next.riders.map(r => r.memberId), members);
+  // Leaving a trip revokes access, but it must not strand the remaining
+  // booker or silently discard a former passenger's seat on the ticket.
+  const known = new Map(members);
+  for (const old of current?.riders ?? []) known.set(old.memberId, "");
+  unique(next.riders.map(r => r.memberId), known);
   unique(next.holderIds ?? [], members);
   unique(next.grantIds ?? [], members);
   if (next.holderIds?.some(id => !next.riders.some(r => r.memberId === id)))
@@ -137,18 +142,32 @@ export async function prepareBooking(q: Query, entity: string, before: Row | nul
   const hasPrivate = [...privateColumns].some(k => patch[k] !== undefined && (before || nonempty(patch[k])));
   if (input.reservation && hasPrivate) fail("Keep ticket details in one reservation.");
   if (via === "assistant" && (input.reservation || input.participantIds !== undefined)) fail("Edit reservations in the trip editor.",403);
-  if (!before && entity === "flight" && !patch.travelers && !("travelers" in input) && input.participantIds === undefined)
-    input = { ...input, participantIds:[user] };
+  if (!before && !patch.travelers && input.participantIds === undefined) {
+    const personal = entity === "flight" && !("travelers" in input);
+    input = { ...input, participantIds:personal ? [user] : null };
+  }
   if (before && !old && [...privateColumns].some(k => nonempty(before[k])))
     fail("Remove existing links, notes and files before converting this activity to travel.");
-  if (before && !hasPrivate && !input.reservation && input.participantIds === undefined) {
-    if (data.participantIds !== undefined) delete patch.travelers;
+  const legacyRoster = before && data.participantIds !== undefined && input.participantIds === undefined &&
+    typeof patch.travelers === "string" && patch.travelers !== before.travelers;
+  if (before && !legacyRoster && !hasPrivate && !input.reservation && input.participantIds === undefined) {
     return;
   }
   const rows = await q<{id:string; name:string}>(
     "select u.id,u.name from trip_members m join users u on u.id=m.user_id where m.trip_id=$1 for share of m", [currentTripId()]);
   const members = new Map(rows.map(m => [m.id,m.name]));
   if (!members.has(user)) fail("Trip membership required.",403);
+  if (legacyRoster) {
+    // Older editors submit a comma-separated roster. Accept only exact,
+    // unique member names once a service uses stable identities.
+    const names = String(patch.travelers).split(",").map(n => n.trim()).filter(Boolean);
+    const ids = names.map(name => {
+      const matches = rows.filter(m => m.name.toLowerCase() === name.toLowerCase());
+      if (matches.length !== 1) fail("Choose travelers in the booking editor.");
+      return matches[0].id;
+    });
+    input = { ...input, participantIds: ids.length ? ids : null };
+  }
   if (input.participantIds !== undefined) {
     if (input.participantIds) {
       if (!input.participantIds.length) fail("Choose at least one traveler.");
@@ -162,11 +181,11 @@ export async function prepareBooking(q: Query, entity: string, before: Row | nul
   else if (hasPrivate) {
     // Compatibility for old clients. Never choose among several tickets.
     const existing = data.reservations[0];
-    if (existing && (existing.bookerId !== user || data.reservations.length > 1 || via === "assistant"))
+    if (existing && (!existing.compatibility || existing.bookerId !== user || data.reservations.length > 1 || via === "assistant"))
       fail("Open the reservation to edit its private details.",403);
     const fields = legacy(patch);
     const next: Stored = {
-      ...existing, riders: existing?.riders ?? [], bookerId:user, id:existing?.id ?? newId(), revision:newId(),
+      ...existing, compatibility:true, riders: existing?.riders ?? [], bookerId:user, id:existing?.id ?? newId(), revision:newId(),
     };
     if (patch.documents === undefined && patch.confirmation_image_id === undefined) delete fields.documents;
     Object.assign(next,Object.fromEntries(Object.entries(fields).filter(([,v]) => v !== undefined)));
@@ -201,6 +220,24 @@ export async function withOriginals<T extends {id:string; documents:TripDocument
   kind:string, rows:T[],
 ): Promise<T[]> {
   if (!rows.length) return rows;
+  // Pre-upgrade raw document columns can also name a private source or
+  // a ticket copied to an activity. Filter both names and ids before sending.
+  const ids = [...new Set(rows.flatMap(row=>[...row.documents,...(row.reservations ?? []).flatMap(r=>r.documents ?? [])].map(d=>d.id)))];
+  if (ids.length) {
+    const files = await sql<{id:string; file_scope:string}>(
+      "select id,file_scope from images where trip_id=$1 and id=any($2::text[]) and not private_chat",
+      [currentTripId(),ids]);
+    const domains = new Map(files.map(f=>[f.id,f.file_scope]));
+    for (const row of rows) {
+      const domain = row.reservations ? "booking" : "shared";
+      row.documents = row.documents.filter(d=>domains.get(d.id)===domain);
+      if ("confirmationImageId" in row) row.confirmationImageId = firstImageId(row.documents);
+      for (const ticket of row.reservations ?? []) {
+        if (ticket.documents) ticket.documents = ticket.documents.filter(d=>
+          domains.get(d.id)==="booking");
+      }
+    }
+  }
   const files = await sql<TripDocument & {target:string; reservation:string|null}>(
     `select d.image_id as id,d.name,d.mime,t->>'id' as target,t->>'reservationId' as reservation
      from trip_documents d cross join lateral jsonb_array_elements(d.attachment_targets) t
@@ -212,7 +249,8 @@ export async function withOriginals<T extends {id:string; documents:TripDocument
     if (!row) continue;
     const r = row.reservations?.find(r=>r.id===reservation && r.canManage);
     if (r) r.originals = parseDocuments([...(r.originals ?? []),{id,name,mime}]);
-    row.documents = parseDocuments([...row.documents,{id,name,mime}]);
+    if (row.documents.length < 30 && !row.documents.some(d=>d.id===id))
+      row.documents = [...row.documents,{id,name,mime,original:true}];
   }
   return rows;
 }

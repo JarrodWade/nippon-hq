@@ -297,7 +297,16 @@ function mapSet(row: SetRow): Change {
     kind: row.kind,
     summary: row.summary,
     details: detailsOf(rows ?? []),
-    undoable: (rows ?? []).length > 0,
+    // A reservation-only edit has no public schedule change to undo.
+    undoable: (rows ?? []).some(({entity,before,after}) => {
+      if (!before || !(bookingRow(entity,before) || bookingRow(entity,after))) return true;
+      return TABLES[entity].columns.some(key => {
+        if (IGNORED_IN_DIFF.has(key) || privateColumns.has(key)) return false;
+        if (key === "booking_data") return !same((before.booking_data as BookingInput | null)?.participantIds,
+          (after.booking_data as BookingInput | null)?.participantIds);
+        return !same(before[key],after[key]);
+      });
+    }),
     undoneBy: row.undone_by === null ? null : Number(row.undone_by),
   };
 }
