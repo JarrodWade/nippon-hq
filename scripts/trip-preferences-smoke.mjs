@@ -1,14 +1,14 @@
 // From the repo root with playwright-core on NODE_PATH. Optional --webkit and SHOTS.
 // Requests are intercepted in the browser. No account, server or API credentials.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { build } from "vite";
 
 const { chromium, webkit } = createRequire(import.meta.url)("playwright-core");
 const safari = process.argv.includes("--webkit");
-const trip = { id: "sample", name: "Kyoto in spring", startDate: "2032-04-01", endDate: "2032-04-05", windowNote: "" };
+const trip = { id: "sample", name: "Kyoto in spring", startDate: "2032-04-01", endDate: "2032-04-12", windowNote: "" };
 const me = { id: "emi", name: "Emi", hasPhoto: false };
 const entry = resolve("scripts/synthetic-preferences-entry.jsx");
 const sources = new Map([
@@ -16,13 +16,17 @@ const sources = new Map([
     import { createRoot } from "react-dom/client";
     import { IdeaEditor } from "@/components/IdeaEditor";
     import { TripView } from "@/components/TripView";
+    import { FlightsView } from "@/components/FlightsView";
+    import { TrainsView } from "@/components/TrainsView";
+    import { StaysView } from "@/components/StaysView";
     import { TripListView } from "@/components/TripListView";
     import { TripShell } from "@/components/TripShell";
     import { ProfileView } from "@/components/ProfileView";
     import { Fixture } from "./TripProvider";
     import "@/app/globals.css";
+    const View = {flights:FlightsView, trains:TrainsView, stays:StaysView}[location.pathname.split("/")[3]] ?? TripView;
     createRoot(document.getElementById("app")).render(location.pathname === "/" ? <TripListView/> : location.pathname === "/profile"
-      ? <ProfileView /> : <Fixture><TripShell>{location.search !== "?drive" && <TripView />}{location.search === "?drive" &&
+      ? <ProfileView /> : <Fixture><TripShell>{location.search !== "?drive" && <View />}{location.search === "?drive" &&
         <IdeaEditor state={{open:true, create:true, cityId:null, date:"2032-04-01"}} cities={[]} onClose={()=>{}}/>}</TripShell></Fixture>);
   `],
   ["next/navigation", `
@@ -36,7 +40,7 @@ const sources = new Map([
     import { createContext, createElement, useContext, useState } from "react";
     const context = createContext(null);
     export const useTrip = () => useContext(context);
-    const bootstrap = { trip: ${JSON.stringify(trip)}, me: ${JSON.stringify(me)}, members: [], cities: [],
+    const bootstrap = { trip: ${JSON.stringify(trip)}, me: ${JSON.stringify(me)}, members: ["Emi","Hana","Rin","Kai"].map(name => ({ id:name.toLowerCase(), name })), cities: [],
       flights: [], trains: [], stays: [], ideas: [], pendingMail: [] };
     export function Fixture({children}) {
       const [historyOpen,setHistoryOpen] = useState(false);
@@ -44,7 +48,7 @@ const sources = new Map([
       const [tripMenuOpen,setTripMenuOpen] = useState(false);
       const [tripEditorOpen,setTripEditorOpen] = useState(false);
       return createElement(context.Provider, {
-        value: {historyOpen,setHistoryOpen,namePickerOpen,setNamePickerOpen, bootstrap: {...bootstrap, documents: [], status:{llm:"demo"}, estimates: [], trip: {...bootstrap.trip, destinationCountry: location.search === "?us" ? "US" : "JP", transportMode: location.search === "?drive" ? "driving" : "transit"}},
+        value: {historyOpen,setHistoryOpen,namePickerOpen,setNamePickerOpen, bootstrap: {...bootstrap, documents: [], status:{llm:"demo"}, estimates: [], trip: {...bootstrap.trip, name: location.search === "?us" ? "Phoenix to Montgomery" : bootstrap.trip.name, destinationCountry: location.search === "?us" ? "US" : "JP", transportMode: location.search === "?drive" ? "driving" : "transit"}},
           requireMember: () => true, upsertIdeaLocal: () => {}, toastUndo: () => {}, refresh: () => {}, setTripLocal: () => {},
           expenses: [], tripMenuOpen, setTripMenuOpen, tripEditorOpen, setTripEditorOpen}
       }, children);
@@ -82,7 +86,10 @@ try {
     if (["/field-guide.html", "/field-guide.js", "/guide-reader.js"].includes(pathname)) return route.fulfill({
       contentType: (pathname.endsWith(".js") ? "text/javascript" : "text/html") + "; charset=utf-8", body: readFileSync("public" + pathname),
     });
-    if (pathname === "/" || pathname === "/trips/sample" || pathname === "/profile") return route.fulfill({ contentType: "text/html; charset=utf-8", body: html });
+    if (/^\/images\/[\w.-]+\.(?:png|webp|jpg)$/.test(pathname) && existsSync("public" + pathname)) {
+      return route.fulfill({ path: resolve("public" + pathname) });
+    }
+    if (pathname === "/" || /^\/trips\/sample(?:\/(?:flights|trains|stays))?$/.test(pathname) || pathname === "/profile") return route.fulfill({ contentType: "text/html; charset=utf-8", body: html });
     if (pathname === "/api/trip" || pathname === "/api/ideas") {
       writes.push(request.postDataJSON());
       return route.fulfill({json:{trip, idea:{title:"Drive"}}});
@@ -173,11 +180,35 @@ try {
   await capture("first-guide");
   await page.getByRole("link", {name:/Back/}).click();
   await page.getByText("No trips yet").waitFor();
+  const shortcuts = page.getByRole("navigation", { name: "Bookings" });
+  const tools = page.getByRole("button", { name: "Trip tools" });
+  const labels = ["Flights", "Trains", "Stays"];
+  async function checkShortcuts() {
+    await shortcuts.waitFor();
+    assert.equal(await tools.getAttribute("aria-expanded"), "false");
+    assert.deepEqual(await shortcuts.getByRole("link").allTextContents(), labels);
+    const rect = await shortcuts.boundingBox();
+    assert.equal(rect.height, 44);
+    for (const name of labels) {
+      const link = shortcuts.getByRole("link", { name });
+      assert.equal(await link.getAttribute("href"), "/trips/sample/" + name.toLowerCase());
+      const box = await link.boundingBox();
+      assert(box.width >= 44 && box.height >= 44 && box.y === rect.y);
+    }
+    const dates = await page.locator("#date-strip").boundingBox();
+    assert.equal(dates.y - rect.y, 52);
+  }
   for (const suffix of ["", "?us"]) {
     await page.goto("http://localhost/trips/sample" + suffix);
     await page.getByRole("button", {name:"Trip tools"}).waitFor();
     assert.equal(await page.getByRole("link", {name:/Entry QR/}).count(), suffix ? 0 : 1);
+    await checkShortcuts();
     await capture(suffix ? "us-journey" : "jp-journey");
+    await tools.tap();
+    assert.equal(await page.locator("#journey-tools a").count(), 0);
+    await page.getByRole("button", { name: "Cities", exact: true }).tap();
+    await page.getByRole("button", { name: "+ City" }).waitFor();
+    await tools.tap();
     await page.getByRole("button", {name:/Trip menu for/}).click();
     await page.getByRole("menuitem", {name:"Field Guide"}).click();
     await page.getByRole("searchbox").fill("forward");
@@ -190,6 +221,41 @@ try {
     await page.getByRole("button",{ name:"Back",exact:true }).click();
     await page.getByRole("searchbox").waitFor();
   }
+  await page.goto("http://localhost/trips/sample");
+  for (const name of labels) {
+    await shortcuts.getByRole("link", { name }).tap();
+    await page.getByRole("heading", { name, exact: true }).waitFor();
+    await page.goBack();
+    await shortcuts.waitFor();
+  }
+  for (const [width, height] of [[320, 640], [390, 844], [1280, 820]]) {
+    await page.setViewportSize({ width, height });
+    await checkShortcuts();
+    await capture("journey-" + width);
+    if (width === 390) {
+      await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+      await capture("journey-light");
+      await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    }
+    await page.evaluate(() => window.scrollTo(0, 510));
+    await page.waitForFunction(() => {
+      const dates = document.querySelector("#date-strip");
+      return document.querySelector('nav[aria-label="Bookings"]').getBoundingClientRect().bottom < 0 &&
+        Math.abs(dates.getBoundingClientRect().top - parseFloat(getComputedStyle(dates).top)) < 1;
+    });
+    await page.evaluate(() => window.scrollTo({top:0, behavior:"instant"}));
+  }
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("http://localhost/field-guide.html#trip=sample&topic=bookings");
+  const guide = page.locator("details[open]");
+  await guide.getByRole("link", { name: "Flights" }).waitFor();
+  for (const name of labels) {
+    assert.equal(await guide.getByRole("link", { name }).getAttribute("href"), "/trips/sample/" + name.toLowerCase());
+  }
+  await capture("bookings-guide");
+  await guide.getByRole("link", { name: "Stays" }).tap();
+  await page.getByRole("heading", { name: "Stays", exact: true }).waitFor();
+  console.log("Booking links, Tools and sticky dates passed at phone and desktop widths.");
   await page.goto("http://localhost/trips/sample?panel=import");
   await page.getByRole("heading", {name:"Add documents"}).waitFor();
   for (const [panel, name] of [["settings","Trip Settings"],["members","Trip members"],["add","Add"],["history","History"]]) {

@@ -3,6 +3,7 @@
 import { includesJapan } from "@/lib/destination";
 import { DepartureReminders } from "./DepartureReminders";
 import Link from "next/link";
+import { bookingLinks } from "../../public/field-guide.js";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Idea, IdeaPatch } from "@/lib/contract";
@@ -271,14 +272,10 @@ export function TripView() {
           />
           <div hidden={!showTools} id="journey-tools">
             {showTools && <DepartureReminders key={tripId} tripId={tripId} />}
-            <div className="mt-2 flex justify-between gap-1 rounded-2xl bg-[var(--surface)] px-2 text-xs font-bold text-[var(--ink-secondary)]">
-              {(["flights", "trains", "stays"] as const).map(kind => (
-                <Link className="flex min-h-11 items-center gap-1 capitalize" key={kind} href={`/trips/${tripId}/${kind}`}>
-                  <img src={`/images/icon-${kind}.png`} alt={kind === "trains" ? "Trains" : ""} aria-hidden="true" className="dark-asset-blend size-5 object-contain sm:size-6" />{kind}
-                </Link>
-              ))}
-              <button onClick={() => { setCityId(cityId ?? cities[0]?.id ?? null); setShowCities(!showCities); }} aria-expanded={showCities}>Cities {showCities ? "▴" : "▾"}</button>
-            </div>
+            <button className="mt-2 flex min-h-11 w-full items-center justify-between rounded-2xl bg-[var(--surface)] px-3 text-sm font-bold"
+              onClick={() => { setCityId(cityId ?? cities[0]?.id ?? null); setShowCities(!showCities); }} aria-expanded={showCities}>
+              Cities <span aria-hidden="true">{showCities ? "▴" : "▾"}</span>
+            </button>
             {showCities && <section className="mt-2 rounded-2xl bg-[var(--surface)] p-3">
               <div className="flex flex-wrap items-center gap-2">
                 {cities.map(c => <button key={c.id} className="flex min-h-11 items-center gap-1 rounded-xl border border-[var(--border)] px-1.5 text-xs aria-pressed:border-[var(--tokyo)]" aria-pressed={c.id === cityId} onClick={() => setCityId(c.id)}>
@@ -300,6 +297,19 @@ export function TripView() {
               {"name" in value ? value.name : "origin" in value ? value.origin + " → " + value.destination : value.fromPlace + " → " + value.toPlace} · Edit
             </button>)}
           </details>}
+          <nav aria-label="Bookings" className="mt-2 grid grid-cols-3 rounded-2xl bg-[var(--surface)]">
+            {bookingLinks(tripId).map(({ kind, label, href }) => (
+              <Link key={kind} href={href}
+                className="relative flex min-h-11 items-center justify-center gap-1 rounded-2xl text-xs font-bold text-[var(--ink)] before:absolute before:inset-y-3 before:left-0 before:w-px before:bg-[var(--border)] first:before:hidden active:bg-[var(--border)] focus-visible:outline-2 focus-visible:-outline-offset-2 min-[360px]:gap-1.5 min-[360px]:text-sm">
+                <span className="dark-asset-blend relative flex size-5 items-center overflow-hidden min-[360px]:size-6">
+                  {/* Frame the Shinkansen nose so the long train stays recognizable at icon size. */}
+                  <img src={`/images/icon-${kind}.png`} alt=""
+                    className={kind === "trains" ? "absolute -left-[45%] w-[400%] max-w-none" : "size-full object-contain"} />
+                </span>
+                {label}
+              </Link>
+            ))}
+          </nav>
           <DateStrip days={days} today={summary?.today} count={backlog.length} onJump={goTo} folded={foldEarlier} />
           <div id="days-section">
             {earlier >= 2 && <button className="journey-action" aria-expanded={showEarlier} onClick={() => {

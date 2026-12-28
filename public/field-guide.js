@@ -34,11 +34,11 @@ export const topics = [
     ],
   },
   {
-    id: "bookings", title: "Enter a flight, train or hotel", tags: "manual tickets airline stations arrival overnight stay reservation passengers solo",
+    id: "bookings", title: "Find or add flights, trains and stays", tags: "shortcuts booking lists hotel manual tickets airline stations arrival overnight stay reservation passengers solo",
     steps: [
       "In Journey, tap Add and choose Flight, Train or Hotel. Use local dates and times at each end. Check the arrival date on overnight trips.",
       "For a solo flight or train, select the traveler. Everyone can still see it on the shared plan.",
-      "Find the booking again in Journey → Tools → Flights, Trains or Stays.",
+      "To see saved bookings, tap Flights, Trains or Stays just above the dates in Journey.",
     ],
   },
   {
@@ -128,6 +128,14 @@ export function searchTopics(query) {
 // Fragments keep trip context out of HTTP requests and service worker cache keys.
 export function safeTrip(id) {
   return typeof id === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(id) ? id : "";
+}
+
+export function bookingLinks(trip) {
+  if (!safeTrip(trip)) return [];
+  return ["Flights", "Trains", "Stays"].map(label => {
+    const kind = label.toLowerCase();
+    return { kind, label, href: "/trips/" + trip + "/" + kind };
+  });
 }
 
 export function guideHref(trip, topic) {

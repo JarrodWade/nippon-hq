@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { destination, guideHref, searchTopics, topics } from "../public/field-guide.js";
+import { bookingLinks, destination, guideHref, searchTopics, topics } from "../public/field-guide.js";
 import { guideAnswer, guideTopic } from "@/lib/field-guide";
 import { POST } from "@/app/api/messages/route";
 import { openTestSession, TEST_TRIP } from "./helpers";
@@ -45,6 +45,18 @@ it("leaves edits, ambiguity and travel questions to existing Chat", () => {
     "How do I forward this email to https://example.test", "What can you do?",
   ]) expect(guideAnswer(text), text).toBeUndefined();
   expect(guideTopic("Open the Field Guide")).toBe("index");
+});
+
+it("finds the visible Journey shortcuts and limits list links to a safe trip", () => {
+  expect(searchTopics("shortcuts")[0].id).toBe("bookings");
+  expect(guideAnswer("How do I add a flight?")?.text).toContain("just above the dates in Journey");
+  expect(destination("bookings", "trip_42")?.href).toBe("/trips/trip_42?panel=add");
+  expect(bookingLinks("trip_42").map(link => link.href)).toEqual([
+    "/trips/trip_42/flights", "/trips/trip_42/trains", "/trips/trip_42/stays",
+  ]);
+  for (const invalid of [undefined, "", "../other", "bad?panel=import", "//evil"]) {
+    expect(bookingLinks(invalid)).toEqual([]);
+  }
 });
 
 it("never uses an external destination, an injected path or arbitrary panel", () => {

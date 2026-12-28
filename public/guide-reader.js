@@ -1,4 +1,4 @@
-import { destination, safeTrip, searchTopics } from "./field-guide.js";
+import { bookingLinks, destination, safeTrip, searchTopics } from "./field-guide.js";
 
 try {
   if (localStorage.getItem("nippon-hq:theme") === "light") {
@@ -49,6 +49,11 @@ function render(selected) {
     for (const step of topic.steps) append(steps, "li", step);
     const target = destination(topic.id, trip);
     append(card, "a", target.label + " →").href = target.href;
+    if (topic.id === "bookings" && trip) {
+      const links = append(card, "div");
+      links.className = "booking-links";
+      for (const { label, href } of bookingLinks(trip)) append(links, "a", label).href = href;
+    }
     if (topic.id === selected) {
       card.open = true;
       requestAnimationFrame(() => card.scrollIntoView());
