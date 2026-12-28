@@ -10,6 +10,7 @@
     "test": "env -u DATABASE_URL vitest run",
     "lint": "next lint",
     "build:check": "next build",
+    "friends:setup": "node scripts/friends-setup.ts",
     "clerk:invite": "node scripts/clerk-invite-setup.ts"
   },
   "dependencies": {

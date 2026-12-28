@@ -11,9 +11,17 @@ export const topics = [
   {
     id: "invite", title: "Invite someone to a trip", tags: "friend family join share sharing member guest invitation link",
     steps: [
-      "In Journey, tap the traveler pictures beside Add. The owner can tap Create invite link and copy it.",
-      "Send the link privately. Each person needs their own approved Nippon HQ account before joining.",
+      "In Journey, tap the traveler pictures beside Add. The owner can tap Invite beside a friend, or Create invite link and send it privately.",
+      "Friends have 14 days to accept or decline in All Trips. Cancel a pending invite in Trip members. A link works separately. Each traveler needs an approved account.",
       "Trip members can see the plan, documents and expenses. Your Chat stays private. Revoke unused links in Trip members.",
+    ],
+  },
+  {
+    id: "friends", title: "Add or remove a friend", tags: "friend code accept remove unfriend profile",
+    steps: [
+      "Open Profile → Friends → Create friend code. Send the code privately to one approved user. The first person to accept becomes your friend.",
+      "Within 48 hours, they paste it in Profile → Friends, tap Check, verify your name and tap Accept.",
+      "Friends can invite each other to trips. Removing a friend cancels pending direct invitations. To end access to an existing trip, the owner must remove that member separately.",
     ],
   },
   {
@@ -166,6 +174,7 @@ export function destination(id, trip, fromChat = false) {
   if (!findTopic(id)) return null;
   const base = safeTrip(trip) ? "/trips/" + trip : "";
   if (id === "weather" || id === "motion") return { label: "My profile", href: "/profile" };
+  if (id === "friends") return { label: "Friends", href: "/profile?section=friends" };
   if (id === "forward") return { label: "Forwarding Emails", href: "/profile?section=forwarding" +
     (base && fromChat ? "&return=" + encodeURIComponent(base + "/chat") : "") };
   if (id === "offline") return { label: "Offline essentials", href: "/offline.html" + (base ? "?trip=" + trip : "") };

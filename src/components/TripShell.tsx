@@ -1,5 +1,6 @@
 "use client";
 
+import { InviteFriends } from "./Friends";
 import { guideHref } from "../../public/field-guide.js";
 import { DestinationFields } from "./DestinationFields";
 import { destination } from "@/lib/destination";
@@ -240,6 +241,7 @@ function NamePickerModal() {
 
       {role === "owner" ? (
         <div className="mt-5 space-y-3 border-t border-[var(--border)] pt-4">
+          {namePickerOpen && <InviteFriends key={tripId + ":" + me?.id + ":" + members.length} trip={tripId} />}
           <button
             type="button"
             onClick={() => void makeInvite()}

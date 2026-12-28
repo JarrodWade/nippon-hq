@@ -1,5 +1,5 @@
 // Bump together with the reader. Never cache navigation or API responses.
-const version = "nhq-reader-5";
+const version = "nhq-reader-6";
 const assets = ["/field-guide.html", "/field-guide.js", "/guide-reader.js", "/offline.html", "/reader.js", "/vault.js"];
 self.addEventListener("install", (event) =>
   event.waitUntil(

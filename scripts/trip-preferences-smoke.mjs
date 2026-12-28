@@ -97,6 +97,7 @@ try {
   }
   const old = { fact: "Breakfast before 8 am", id: "old", saidBy: "Hana", canRemove: false };
   let memory = [old];
+  let inviteId = null, friends = [], codeId = null, incoming = [];
   page.on("pageerror", e => { console.error(e.message); issues.push(e.message); });
   await page.route("**/*", async route => {
     const request = route.request();
@@ -113,6 +114,26 @@ try {
     if (pathname === "/api/trip" || pathname === "/api/ideas") {
       writes.push(request.postDataJSON());
       return route.fulfill({json:{trip, idea:{title:"Drive"}}});
+    }
+    if (pathname === "/api/trips/sample") return route.fulfill({ json: { members:[{...me,role:"owner"}],role:"owner" } });
+    if (pathname === "/api/trips/sample/invites") return route.fulfill({ json: { invites:[] } });
+    if (pathname === "/api/friends") {
+      if (request.method() === "GET") return route.fulfill({json:{
+        friends:friends.map(name=>({name, id:"pair", inviteId})),codeId,invitations:incoming,
+      }});
+      const {action,id} = request.postDataJSON();
+      if (action === "createCode") {
+        codeId = "generated";
+        return route.fulfill({json:{codeId,code:"test-code-01234567890123"}});
+      }
+      if (action === "cancelCode") codeId = null;
+      if (action === "previewCode") return route.fulfill({json:{name:"Aki"}});
+      if (action === "acceptCode") friends = ["Aki"];
+      if (action === "invite") inviteId = "sent";
+      if (action === "cancel") inviteId = null;
+      if (action === "accept" || action === "decline") incoming = incoming.filter(item=>item.id !== id);
+      if (action === "remove") friends = [];
+      return route.fulfill({json:action === "accept" ? {tripId:"sample"} : {ok:true}});
     }
     if (pathname === "/api/changes") return route.fulfill({json:{changes:[],nextBefore:null}});
     if (pathname === "/api/trips") return route.fulfill({ json: { trips: page.url() === "http://localhost/" ? [] : [trip], me } });
@@ -367,6 +388,41 @@ try {
   await page.goto("http://localhost/trips/sample?fahrenheit");
   await firstWeather.getByText("72°/45°").waitFor();
   console.log("Weather batch, local forecast, city switch, profile, units, averages and opt-in location passed.");
+  await page.setViewportSize({width:320,height:568});
+  await page.goto("http://localhost/profile?section=friends");
+  const tap = name => page.getByRole("button",{name,exact:true}).tap();
+  await tap("Create friend code");
+  await page.getByText("test-code-01234567890123").waitFor();
+  await tap("Cancel code");
+  await page.locator("#friend-code").fill("synthetic-code");
+  await tap("Check");
+  await page.getByText("Become friends with Aki?").waitFor();
+  assert.deepEqual(friends,[]);
+  await tap("Accept");
+  await page.getByRole("button",{name:"Remove friend Aki"}).waitFor();
+  await capture("friends");
+  await page.goto("http://localhost/trips/sample?panel=members");
+  await tap("Invite Aki");
+  await page.getByText("Pending",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Create invite link"}).waitFor();
+  await capture("direct-invite");
+  await tap("Cancel invitation to Aki");
+  await page.getByRole("button",{name:"Invite Aki"}).waitFor();
+  incoming = [{id:"first", sender:"Hana", tripName:"Tokyo weekend"}];
+  await page.goto("http://localhost/");
+  await page.getByText("No trips yet").waitFor();
+  await capture("inbox");
+  await tap("Decline");
+  await page.getByRole("region",{name:"Trip invitation"}).waitFor({state:"detached"});
+  incoming = [{id:"second", sender:"Hana", tripName:"Road trip"}];
+  await page.reload();
+  await tap("Accept");
+  await page.waitForURL("http://localhost/trips/sample");
+  await page.goto("http://localhost/profile?section=friends");
+  page.once("dialog", dialog=>dialog.accept());
+  await tap("Remove friend Aki");
+  await page.getByText("Friend removed.").waitFor();
+  console.log("Friend codes, owner picker, invite link, zero-trip accept/decline and removal passed.");
   assert.deepEqual(issues, []);
   console.log("Trip Preferences sharing, attribution, removal, draft retention and private profile placement passed.");
 } finally {

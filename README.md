@@ -55,13 +55,27 @@ Example private JSON shape with synthetic addresses only
 
 Deploy the code that recognizes guest keys before extending the production allowlist. Check existing users and pending invitations in the correct Clerk instance. Add just the new entry privately, redeploy and verify the build before sending an invitation. Do not store real values in source control. When rolling back to older code, restore the prior compatible mapping first.
 
-A fifth or additional traveler verifies their invited primary email, picks a unique display name and starts with an empty trip list. They can create their own trip. To share an existing trip, its owner sends a separate trip link, which the traveler must accept. A link is reusable until expiry or revocation, so share it privately. Removing an optional mapping and redeploying blocks online access without removing memberships or erasing history. Never reuse a claimed ID or reassign a prior email. For permanent removal also revoke pending invitations and sessions in Clerk and remove trip memberships as appropriate.
+A fifth or additional traveler verifies their invited primary email, picks a unique display name and starts with an empty trip list. They can create their own trip. To share an existing trip, its owner sends a direct friend invite or a separate trip link, which the traveler must accept. A link is reusable until expiry or revocation, so share it privately. Removing an optional mapping and redeploying blocks online access without removing memberships or erasing history. Never reuse a claimed ID or reassign a prior email. For permanent removal also revoke pending invitations and sessions in Clerk and remove trip memberships as appropriate.
 
 ## Inviting travelers
 
 Configure invite-only enrollment and session settings separately in the Clerk dashboard. The invitation command does not modify instance settings. Export `CLERK_SECRET_KEY`, `CLERK_INSTANCE_ID`, and `ALLOWED_EMAILS` in your shell. For development, also set `CLERK_INSTANCE=development` and `NIPPON_APP_ORIGIN` to the development app origin. Production uses `https://nipponhq.app`.
 
 Run `npm run clerk:invite -- m-guest-a6` to validate just that selection locally. A dry run without IDs lists all eligible IDs. To send one approved invitation, run `npm run clerk:invite -- m-guest-a6 --send`. Sending requires explicit profile IDs. The command checks the instance ID and environment first. On partial failure, check pending invitations and existing accounts in Clerk, then retry only the failed profile IDs.
+
+## Friends and direct trip invitations
+
+Migration 042 creates empty private tables. App admission, friendship and trip membership are separate. There is no searchable user directory. Profile → Friends creates a single-use code for one approved person. Only the hash is saved. Share the code privately, since the first signed-in person who accepts it becomes a friend. It expires after 48 hours. Replace or cancel it from the same panel. The recipient pastes the code, taps Check and confirms the sender’s name before accepting. A new traveler can connect just to the person who shared a code.
+
+An owner opens Journey → Trip members and taps Invite beside a friend. The recipient sees only the sender and trip name in All Trips until accepting. Direct invitations expire after 14 days. Owners can cancel a pending invitation. Removing a friendship cancels pending direct invitations in both directions. Existing members and separately shared trip links remain in place. Remove an existing member from Trip members to end their access. Revoke reusable links separately.
+
+### Optional one-time setup for the original group
+
+Skip this step when identity or authorization is uncertain. Friends works without it. There is no automatic setup on build, migration, login or signup.
+
+1. In the intended Clerk instance, independently verify the original five people and their user IDs. Check the corresponding database and private allowlist. The script checks the four named legacy profiles and requires that Sean’s **verified Clerk ID and email** match the already-established fifth account. A display name or position alone is insufficient. If a binding differs or was created after migration 042, use private codes instead.
+2. In a private operator shell only, provide that database’s connection and matching `ALLOWED_EMAILS` along with `FRIENDS_JARROD_SUB`, `FRIENDS_JOEL_SUB`, `FRIENDS_ROBBY_SUB`, `FRIENDS_SAM_SUB` and `FRIENDS_SEAN_SUB`. Use Clerk user IDs, never session tokens. Keep these out of source control, command arguments and deployment settings.
+3. Run `npm run friends:setup` for a read-only dry run. After independent authorization, `npm run friends:setup -- --apply` checks again, creates any missing pairs among those five and marks setup complete in one transaction. It never creates accounts, sends messages or grants trip access. Later runs decline to restore removed friendships. Clear the private shell values after use.
 
 ## Shared information and recovery
 

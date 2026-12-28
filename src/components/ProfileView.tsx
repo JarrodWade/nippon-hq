@@ -1,5 +1,6 @@
 "use client";
 
+import { ProfileFriends } from "./Friends";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
@@ -143,13 +144,13 @@ export function ProfileView() {
   const { theme, setTheme } = useThemeMode();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const forwarding = searchParams.get("section") === "forwarding";
+  const target = searchParams.get("section");
   useEffect(() => {
-    if (!forwarding || !profileId) return;
-    const section = document.getElementById("forwarding");
+    if ((target !== "forwarding" && target !== "friends") || !profileId) return;
+    const section = document.getElementById(target);
     section?.focus({ preventScroll: true });
     section?.scrollIntoView();
-  }, [forwarding, profileId]);
+  }, [target, profileId]);
   const returnPath = safeReturnPath(searchParams.get("return"));
 
   useEffect(() => {
@@ -519,6 +520,8 @@ export function ProfileView() {
             </span>
           </div>
         </section>
+
+        {profileId && <ProfileFriends key={profileId} expanded={target === "friends"} />}
 
         {usage && (
           <section aria-label="Your Grok usage" className="mb-6">

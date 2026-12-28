@@ -1,5 +1,6 @@
 "use client";
 
+import { TripInvitations } from "./Friends";
 import { DestinationFields } from "./DestinationFields";
 import { destination as tripDefaults } from "@/lib/destination";
 
@@ -406,6 +407,7 @@ export function TripListView() {
             <span lang="ja" className="text-[var(--tokyo)]">案内</span> Field Guide
           </a>
         </div>
+        {me && <TripInvitations key={me.id} />}
         {/* Segmented control: My Trips / Past / Shared */}
         <div
           role="tablist"
