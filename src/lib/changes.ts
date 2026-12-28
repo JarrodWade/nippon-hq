@@ -1,4 +1,4 @@
-import { prepareBooking, bookingRow, privateColumns, type BookingInput } from "./bookings";
+import { attachedFileIds, prepareBooking, bookingRow, privateColumns, type BookingInput } from "./bookings";
 import { assertShareableImages } from "./chat-images";
 import { auditFileChanges } from "./document-audit";
 import { parseDocuments } from "./documents";
@@ -224,8 +224,7 @@ async function save(
       [setId, row.entity, row.id, row.before === null ? null : JSON.stringify(row.before), JSON.stringify(row.after)],
     );
     if ("documents" in row.after) {
-      const ids = (state: Row | null) => parseDocuments(state?.documents).map((file) => file.id);
-      await auditFileChanges(row.entity, row.id, setId, ids(row.before), ids(row.after));
+      await auditFileChanges(row.entity, row.id, setId, attachedFileIds(row.before), attachedFileIds(row.after));
     }
   }
   return setId;

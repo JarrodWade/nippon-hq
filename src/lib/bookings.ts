@@ -40,6 +40,12 @@ function dataOf(row: Row): Data {
   if (!data?.legacyOwner || !Object.values(old).some(nonempty)) return { reservations: [] };
   return { reservations: [{ ...old, bookerId: data.legacyOwner, id: String(row.id), revision: "legacy", riders: [] }] };
 }
+export function attachedFileIds(row: Row | null) {
+  if (!row) return [];
+  const documents = row.booking_data ? dataOf(row).reservations.flatMap(r => r.documents ?? []) : parseDocuments(row.documents);
+  return [...new Set(documents.map(d => d.id))];
+}
+
 function canView(r: Stored, user: string) {
   return r.bookerId === user || !!r.holderIds?.includes(user) || !!r.grantIds?.includes(user);
 }
@@ -109,7 +115,7 @@ export async function prepareBooking(q: Query, entity: string, before: Row | nul
     if (input.reservation || input.participantIds !== undefined || patch.booking_data) fail("Choose a transport item first.");
     return;
   }
-  const data = dataOf(before ?? {});
+  const data = structuredClone(dataOf(before ?? {}));
   const user = currentUser().id;
   if (old && !active) {
     if (data.reservations.length) fail("A booked transport item must stay in Travel.");

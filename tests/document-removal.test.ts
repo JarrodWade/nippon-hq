@@ -23,9 +23,11 @@ function quotas() {
 
 describe("folder file removal", () => {
   it("revokes the URL for trip members and releases both image quotas", async () => {
-    const cookie = await openTestSession("Joel");
+    const other = await openTestSession("Joel");
+    const cookie = await openTestSession("Jarrod");
     const before = await quotas();
     const { id, imageId } = await addTripFile(file);
+    expect((await readImage(imageId!, other)).status).toBe(404);
     const opened = await readImage(imageId!, cookie);
     expect(opened.status).toBe(200);
     expect(opened.headers.get("cache-control")).toBe("private, no-store");
