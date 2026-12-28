@@ -29,7 +29,7 @@ import {
 import { categoryForImportItems } from "./document-category";
 import { BOOKING_TEXT_MAX, modelBookingText, prepareBookingDocumentText, type PreparedBookingText } from "./document-text";
 import { parseFlightPlace } from "./flight-display";
-import { assignedNames, formatTravelers } from "./flight-people";
+import { assignmentsProperty, assignmentsSchema, passengerInstructions, withPassengers } from "./import-passengers";
 import { blankImportItem, eventFromEvidence, resolveImportEvidence, stayDatesFromEvidence } from "./import-evidence";
 import { LLM_LIMIT_MESSAGE, reserveLlmCall } from "./llm-budget";
 import { extractPdfTextAsync } from "./pdf-text";
@@ -93,6 +93,7 @@ const BOOKING_KEYWORD_RE =
   /confirmation|reservation|itinerary|e-?ticket|boarding|shinkansen|flight|hotel|check-?in|check-?out|ticket|予約|公演|航空|新幹線|宿泊/i;
 
 const llmItemSchema = z.object({
+  assignments: assignmentsSchema,
   intent: intentSchema,
   // Used only to disambiguate visual tickets. Never saved or copied into the audit.
   bookingEvidence: z.string().nullish(),
@@ -463,8 +464,7 @@ export function placeExtractedItem(
     startTime: normalizeClockTime(item.startTime),
   };
   if (dated.kind === "flight") {
-    const matched = assignedNames(dated.travelers ?? "", members);
-    return matched.length > 0 ? { ...dated, travelers: formatTravelers(matched) } : dated;
+    return withPassengers(dated, members);
   }
   if (dated.kind === "train") return normalizeTrainItem(dated, dates);
 
@@ -491,8 +491,8 @@ export function parseAirlineEticket(text: string, dates: ImportDateContext, memb
   const signals = scanDocumentSignals(text);
   if (signals.airportPairs.length === 0) return [];
   const confirmation = signals.confirmationCodes[0] ?? null;
-  const matchedTravelers = assignedNames(text, members);
-  const travelers = matchedTravelers.length > 0 ? formatTravelers(matchedTravelers) : null;
+  // Never search the entire email for a member name (sender, contacts, footer).
+  const travelers = parseFlightSections(text, dates).travelers;
 
   // A header may summarize a connection. Prefer the individual itinerary rows
   // and keep repeated airport pairs on different dates separate.
@@ -699,6 +699,7 @@ function buildSingleDocumentSchema(): Record<string, unknown> {
           type: "object",
           additionalProperties: false,
           required: [
+            "assignments",
             "intent",
             "bookingEvidence",
             "attachmentIndex",
@@ -729,6 +730,7 @@ function buildSingleDocumentSchema(): Record<string, unknown> {
           ],
           properties: {
             attachmentIndex: { type: ["integer", "null"] },
+            assignments: assignmentsProperty,
             intent: intentProperty,
             bookingEvidence: { type: ["string", "null"] },
             kind: { type: "string", enum: ["hotel", "idea", "flight", "train"] },
@@ -788,6 +790,7 @@ async function callGrokForSingleDocument(input: {
     "Use only evidence visible in this document. Ignore ads, suggested routes, transfer tips, corporate addresses, email headers and payment or issue dates. Never invent tickets, cities, stays, dates, times or prices. Use null for unknowns and an empty items array when unsupported.",
     dateHint,
     planInstructions,
+    passengerInstructions,
     "Preserve each distinct booked leg, including connections and returns, once. A trip summary is not an extra leg. Use each endpoint’s local date and time in departAt/arriveAt, YYYY-MM-DDTHH:MM:00, respecting explicit day changes. Use the date alone if no time is shown.",
     "Flights require flight evidence. Keep IATA codes in fromPlace/toPlace. Airport arrival alone does not imply lodging, train travel or a city visit.",
     "Rail bookings require explicit train evidence. Use actual station endpoints, service, trainNumber, car and seat. Haruka, N’EX and Skyliner airport trains are rail. Keep separate tickets in separate PDFs.",
@@ -838,7 +841,7 @@ async function callGrokForSingleDocument(input: {
     return {
       failedUploads,
       original: parsed.data.items,
-      items: parsed.data.items.filter(item => !failedUploads.has(item.attachmentIndex ?? 0)).map(({ intent, bookingEvidence, attachmentIndex, ...fields }) => {
+      items: parsed.data.items.filter(item => !failedUploads.has(item.attachmentIndex ?? 0)).map(({ assignments, intent, bookingEvidence, attachmentIndex, ...fields }) => {
         const index = attachmentIndex ?? 0;
         const item = prepareProposal({ ...fields, sourceIndex: index }, intent);
         const visual = visuals.has(index);
@@ -850,7 +853,8 @@ async function callGrokForSingleDocument(input: {
           !looksLikeEventTicket([item.title, item.area, item.notes].join(" "))) return item;
         const excerpt = visual ? bookingEvidence?.slice(0, 400) : null;
         const evidence = excerpt ? `${excerpt}\n${localText}` : localText;
-        return placeExtractedItem(item, input.cities, input.members, input.dates, intent === "planned" || intent === "tentative" ? "" : evidence);
+        const placed = placeExtractedItem(item, input.cities, input.members, input.dates, intent === "planned" || intent === "tentative" ? "" : evidence);
+        return assignments?.length ? withPassengers(placed, input.members, assignments) : placed;
       }),
     };
   } finally {

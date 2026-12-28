@@ -3,7 +3,7 @@ import { sql } from "./db";
 import { categoryForImportItems } from "./document-category";
 import { parseSavedEmail } from "./email-text";
 import { readImportFile } from "./import-file";
-import { currentTripId } from "./trip-context";
+import { currentTripId, currentUser } from "./trip-context";
 import { addTripEmail, addTripFile, hashEmailDocument, hashFileDocument } from "./trip-documents";
 import { IMPORT_RAW_TEXT_MAX } from "./whatsapp-export";
 
@@ -19,8 +19,8 @@ export async function previewSources(traceId: string, files: FileSource[], text:
   const hashes = sources.map(source => "bytes" in source ? hashFileDocument(source.bytes)
     : hashEmailDocument(source.name, parseSavedEmail(source.text).body));
   const matches = await sql<{ content_hash: string }>(
-    "select content_hash from trip_documents where trip_id = $1 and deleted_at is null and content_hash = any($2::text[])",
-    [currentTripId(), hashes],
+    "select content_hash from trip_documents where trip_id = $1 and deleted_at is null and content_hash = any($2::text[]) and created_by = $3",
+    [currentTripId(), hashes, currentUser().id],
   );
   const seen = new Set(matches.map(row => row.content_hash));
   return sources.map((source, i): TripFolderDocument => {

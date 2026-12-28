@@ -25,7 +25,7 @@ const show = [
 ].join("\n");
 
 const flight = blankImportItem({
-  kind: "flight", title: "IT212", flightNumber: "IT212", confirmation: "SHARED",
+  kind: "flight", participantIds: ["m-jarrod"], title: "IT212", flightNumber: "IT212", confirmation: "SHARED",
   fromPlace: "TPE Taipei", toPlace: "KIX Osaka", departAt: "2028-02-14T11:00:00", arriveAt: "2028-02-14T14:20:00",
 });
 const train = blankImportItem({

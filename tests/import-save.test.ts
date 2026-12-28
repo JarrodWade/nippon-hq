@@ -9,8 +9,8 @@ import { mutateHeaders, openTestSession, TEST_TRIP } from "./helpers";
 let cookie: string;
 beforeAll(async () => {
   cookie = await openTestSession();
-  await sql(`insert into trip_documents(id, trip_id, name, mime, kind, status, body)
-             select 'source-' || i, $1, 'Confirmation', 'text/plain', 'email', 'waiting', 'Yamanashi booking'
+  await sql(`insert into trip_documents(id, trip_id, name, mime, kind, status, body, created_by)
+             select 'source-' || i, $1, 'Confirmation', 'text/plain', 'email', 'waiting', 'Yamanashi booking', 'm-jarrod'
              from generate_series(1, 10) i`, [TEST_TRIP]);
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -43,7 +43,7 @@ it("rolls back the entire review on a late failure, replays a success once and u
   expect(await trip()).toEqual(before);
   expect(await sql("select status from trip_documents where id = 'source-10'")).toEqual([{ status: "waiting" }]);
   expect(await sql("select seq from document_audit where document_id='source-10'")).toEqual([]);
-  const flight = { ...hotel, kind: "flight", flightNumber: "NH9876", fromPlace: "HND", toPlace: "CTS" };
+  const flight = { ...hotel, kind: "flight", participantIds: ["m-jarrod"], flightNumber: "NH9876", fromPlace: "HND", toPlace: "CTS" };
   const train = { ...hotel, kind: "train", trainNumber: "9876", fromPlace: "Tokyo", toPlace: "Osaka" };
   const send = () => submit(ids, [hotel, idea, flight, train, flight, train]);
   const [first, concurrent] = await Promise.all([send(), send()]);

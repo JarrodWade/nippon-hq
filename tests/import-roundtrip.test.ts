@@ -50,6 +50,7 @@ it("keeps each original through mixed PDF and text upload, save, retry and undo"
   expect(reviewConnections(before, entries)[0]?.option?.label).toContain("Haruka");
 
   expect((await loadTrip()).documents).toEqual(before.documents);
+  items[1]!.participantIds = ["m-jarrod"]; // Explicit review for unnamed passengers.
   const approval = new FormData();
   approval.set("review", JSON.stringify({ items, documentIds, waiting: false, approved: [], shareOriginals: documentIds }));
   for (const [i, file] of form.getAll("file").entries()) approval.set("source:" + documentIds[i], file);
@@ -180,6 +181,7 @@ it("shares only approved sources, rolls back invalid approval and safely retries
   form.set("file", file);
   const response = await upload(new Request("http://local/api/import", { method: "POST", headers, body: form }));
   const { documents, items } = await response.json();
+  items[0].participantIds = ["m-jarrod"];
   const documentIds = documents.map((doc: TripFolderDocument) => doc.id);
   const data = new FormData();
   data.set("review", JSON.stringify({ documentIds, items, waiting: false, approved: [], shareOriginals: [documentIds[0]] }));
