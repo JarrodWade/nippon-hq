@@ -1,8 +1,12 @@
 const LEGACY_PROFILE_IDS = ["m-jarrod", "m-joel", "m-robby", "m-sam"] as const;
 export const OPTIONAL_PROFILE = "m-fifth";
-export const ALLOWED_PROFILE_IDS = [...LEGACY_PROFILE_IDS, OPTIONAL_PROFILE] as const;
-type ProfileId = (typeof ALLOWED_PROFILE_IDS)[number];
-type ProfileEmails = Record<(typeof LEGACY_PROFILE_IDS)[number], string> & { [OPTIONAL_PROFILE]?: string };
+type ProfileEmails = Record<string, string>;
+
+// Only these explicitly named slots can create new rows. Keep them disjoint
+// from legacy people, generated IDs and arbitrary keys in JSON.
+export function isSelfSetupId(id: string | null): id is typeof OPTIONAL_PROFILE | `m-guest-${string}` {
+  return id !== null && (id === OPTIONAL_PROFILE || /^m-guest-[a-z0-9][a-z0-9-]{0,31}$/.test(id));
+}
 
 export function normalizeAllowlistEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -12,7 +16,7 @@ export function normalizeAllowlistEmail(email: string): string {
 // from four CSV fields without shifting anyone into an empty profile slot.
 export function parseProfileEmails(raw: string | undefined): ProfileEmails | null {
   if (!raw?.trim()) return null;
-  let ids: readonly ProfileId[] = LEGACY_PROFILE_IDS;
+  let ids: readonly string[] = LEGACY_PROFILE_IDS;
   let values: unknown[];
   if (raw.trimStart().startsWith("{")) {
     try {
@@ -20,8 +24,9 @@ export function parseProfileEmails(raw: string | undefined): ProfileEmails | nul
       // JSON.parse silently keeps the last repeated key. This is a flat
       // string map, so the number of key tokens must match its own keys.
       if (raw.match(/"(?:\\.|[^"\\])*"\s*:/g)?.length !== Object.keys(parsed).length) return null;
-      if (Object.hasOwn(parsed, OPTIONAL_PROFILE)) ids = ALLOWED_PROFILE_IDS;
-      if (Object.keys(parsed).length !== ids.length) return null;
+      const extra = Object.keys(parsed).filter(id => !ids.includes(id));
+      if (!extra.every(isSelfSetupId) || !ids.every(id => Object.hasOwn(parsed, id))) return null;
+      ids = [...ids, ...extra];
       values = ids.map(id => parsed[id]);
     } catch {
       return null;
@@ -53,11 +58,11 @@ export function isPlaceholderAllowlistEmail(email: string): boolean {
   return normalizeAllowlistEmail(email).endsWith("@placeholder.com");
 }
 
-export function profileIdForAllowlistedEmail(email: string): ProfileId | null {
+export function profileIdForAllowlistedEmail(email: string): string | null {
   const profiles = parseProfileEmails(process.env.ALLOWED_EMAILS);
   const next = normalizeAllowlistEmail(email);
   if (!profiles || !next || isPlaceholderAllowlistEmail(next)) return null;
-  return ALLOWED_PROFILE_IDS.find(id => profiles[id] === next) ?? null;
+  return Object.keys(profiles).find(id => profiles[id] === next) ?? null;
 }
 
 export function emailIsAllowed(email: string): boolean {

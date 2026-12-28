@@ -1,5 +1,7 @@
 "use client";
 
+import type { Viewer } from "@/lib/flight-people";
+import type { Mode } from "@/lib/destination";
 import { useMemo, useState } from "react";
 import type { City } from "@/lib/contract";
 import { formatDayClock } from "@/lib/day-items";
@@ -15,15 +17,16 @@ import { safeHttpUrl } from "./safe-url";
 export type JourneyJump = { date: string; itemKey?: string };
 type Summary = NonNullable<ReturnType<typeof journeyToday>>;
 
-export function useJourneyToday(days: JourneyDay[], cities: City[]) {
+export function useJourneyToday(days: JourneyDay[], cities: City[], viewer?: Viewer | null) {
   const { now, zone } = useJourneyClock();
   const summary = useMemo(() => now
-    ? journeyToday(days, cities, now, zone)
-    : undefined, [now, zone, days, cities]);
+    ? journeyToday(days, cities, now, zone, viewer ?? undefined)
+    : undefined, [now, zone, days, cities, viewer]);
   return { summary, now: now?.getTime() };
 }
 
-function Shortcuts({ item, arrival = false, open }: {
+function Shortcuts({ item, arrival = false, open, mode }: {
+  mode?: Mode;
   item: JourneyItem;
   arrival?: boolean;
   open: (documents: ViewableDocument[], opener: HTMLElement) => void;
@@ -40,7 +43,7 @@ function Shortcuts({ item, arrival = false, open }: {
       {!!plan.documents.length && <button type="button" className="journey-shortcut" title="Documents" aria-label={"Documents for " + label}
         onClick={event => open(plan.documents.map(tripDocToViewable), event.currentTarget)}><FolderIcon className="size-5" /></button>}
       {knownEndpoint(target) && <a className="journey-shortcut" title="Directions" aria-label={"Directions to " + target}
-        target="_blank" rel="noopener noreferrer" href={directions(target, undefined, "mapUrl" in plan ? plan.mapUrl : null)}>
+        target="_blank" rel="noopener noreferrer" href={directions(target, undefined, "mapUrl" in plan ? plan.mapUrl : null, null, mode)}>
         <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden>
           <path d="M21 3 14 21 11 13 3 10Z" />
         </svg>
@@ -49,7 +52,8 @@ function Shortcuts({ item, arrival = false, open }: {
   );
 }
 
-export function JourneyToday({ summary, onJump }: {
+export function JourneyToday({ summary, onJump, mode }: {
+  mode?: Mode;
   summary: Summary | null | undefined;
   onJump: (target: JourneyJump) => void;
 }) {
@@ -79,7 +83,7 @@ export function JourneyToday({ summary, onJump }: {
                 </span>
                 <span className="line-clamp-2 text-sm font-semibold [overflow-wrap:anywhere]">{checkingIn ? "Tonight · " : ""}{planName(next.item, next.arrival)}</span>
               </button>
-              <Shortcuts item={next.item} arrival={next.arrival} open={open} />
+              <Shortcuts mode={mode} item={next.item} arrival={next.arrival} open={open} />
             </> : <span className="text-[var(--ink-secondary)]">No upcoming timed plans</span>}
           </div>
           {tonight && !checkingIn && <div className="flex items-center">
@@ -89,7 +93,7 @@ export function JourneyToday({ summary, onJump }: {
               <span className="text-[var(--ink-secondary)]">Tonight</span>
               <strong className="line-clamp-2 [overflow-wrap:anywhere]">{tonight.label}</strong>
             </button>
-            <Shortcuts item={tonight} open={open} />
+            <Shortcuts mode={mode} item={tonight} open={open} />
           </div>}
         </div>
       </section>}

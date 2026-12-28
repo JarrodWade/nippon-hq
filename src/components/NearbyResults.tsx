@@ -30,11 +30,13 @@ export function NearbyResults({ entries, actions, near }: {
     };
   }, []);
   const { fix, limit } = near;
+  const [useMiles, setUseMiles] = useState<boolean | null>(null);
+  const miles = useMiles ?? bootstrap?.trip.destinationCountry === "US";
   const stale = offline || !!error;
   const next = useMemo(() => bootstrap && now && !stale ? nextStop(bootstrap, now, zone) : null,
     [bootstrap, now, zone, stale]);
   if (!fix) return null;
-  const rows = entries.map(({ idea, label }) => ({ idea, label, place: nearbyPlace(idea, fix, next) }));
+  const rows = entries.map(({ idea, label }) => ({ idea, label, place: nearbyPlace(idea, fix, next, actions.mode) }));
   const ranked = rows.flatMap(({ idea, label, place }) =>
     place && (!limit || (place.walk && place.walk <= limit)) ? [{ idea, label, place }] : []
   ).sort((a, b) => a.place.metres - b.place.metres);
@@ -46,6 +48,7 @@ export function NearbyResults({ entries, actions, near }: {
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3 pb-3 text-xs leading-relaxed">
         <div className="flex flex-wrap items-center justify-between gap-x-2">
           <strong role="status" className="text-sm">Nearest first · {ranked.length}</strong>
+          <button type="button" className="journey-action" aria-label={miles ? "Show kilometres" : "Show miles"} onClick={() => setUseMiles(!miles)}>{miles ? "mi" : "km"}</button>
           <button type="button" className="journey-action" onClick={near.locate}>Update location</button>
         </div>
         <label className="flex items-center justify-between gap-2 font-semibold">
@@ -57,7 +60,7 @@ export function NearbyResults({ entries, actions, near }: {
           </select>
         </label>
         <p className="mt-2 text-[var(--ink-secondary)]">
-          Location at {new Date(fix.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ±{fix.accuracy} m.
+          Location at {new Date(fix.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ±{miles ? Math.ceil(fix.accuracy * 3.28084) + " ft" : fix.accuracy + " m"}.
           {" "}Walks use straight-line estimates. Check routes and hours in Maps.
         </p>
         {stale ? <p className="mt-2">Plans may be out of date. Reconnect to check the next stop.</p>
@@ -75,7 +78,7 @@ export function NearbyResults({ entries, actions, near }: {
               <CategoryIcon category={idea.category} className="size-4" />
               {categoryLabel(idea.category)}{idea.isSample && " · Sample"}
               <span className="ml-auto text-xs tabular-nums text-[var(--ink-secondary)]">
-                {distanceLabel(place.metres)}{place.walk && ` · ~${place.walk} min walk`}
+                {distanceLabel(place.metres, miles)}{place.walk && ` · ~${place.walk} min walk`}
               </span>
             </span>
             <strong className="mt-1 block text-base">{idea.title}</strong>

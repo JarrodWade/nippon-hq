@@ -1,11 +1,14 @@
 import type { Bootstrap, Idea, Stay } from "./contract";
 import { buildJourney, type JourneyItem } from "./journey";
-import { mapText } from "./journey-places";
+import { mapText, travelRoute } from "./journey-places";
 
 type Source = Pick<Bootstrap, "trip" | "cities" | "stays" | "ideas" | "flights" | "trains" | "documents">;
 const lines = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join("\n");
 const hotel = (stay: Stay) => lines(stay.name, mapText(stay.mapUrl), stay.notes || "No hotel notes saved");
-const idea = (row: Idea) => lines(row.title, row.area, mapText(row.mapUrl), row.notes);
+const idea = (row: Idea) => {
+  const route = travelRoute(row);
+  return lines(row.title, row.area, route ? [route.from, route.to].filter(Boolean).join(" → ") : mapText(row.mapUrl), row.notes);
+};
 
 function describe(item: JourneyItem) {
   const time = item.time ? item.time + "  " : "";

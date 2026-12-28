@@ -1,5 +1,6 @@
 "use client";
 
+import { includesJapan } from "@/lib/destination";
 import { DepartureReminders } from "./DepartureReminders";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
@@ -19,7 +20,6 @@ import { JourneyBacklog } from "./JourneyBacklog";
 import { IdeaEditor, type IdeaEditorState } from "./IdeaEditor";
 import { CityPhoto } from "./CityPhoto";
 import { DocumentsFolder } from "./DocumentsFolder";
-import { UnmatchedMailSheet } from "./UnmatchedMailSheet";
 import { FlightEditor, type FlightEditorState } from "./FlightEditor";
 import { TrainEditor, type TrainEditorState } from "./TrainEditor";
 import { MemberAvatar } from "./MemberAvatar";
@@ -42,14 +42,14 @@ export function TripView() {
     toastUndo, showToast, dismissToast, setNamePickerOpen, setTripEditorOpen,
   } = useTrip();
   const { days, review, backlog } = useMemo(() => bootstrap ? buildJourney(bootstrap) : { days: [], review: [], backlog: [] }, [bootstrap]);
-  const { cities = [], members = [], documents = [], unmatchedMail = [] } = bootstrap ?? {};
+  const { cities = [], members = [], documents = [] } = bootstrap ?? {};
   const waitingDocuments = documents.filter(doc => doc.status === "waiting");
   const [cityId, setCityId] = useState<string | null>(null);
   const city = cities.find(c => c.id === cityId);
   const [showCities, setShowCities] = useState(false);
   const [showTools, setShowTools] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
-  const { summary, now } = useJourneyToday(days, cities);
+  const { summary, now } = useJourneyToday(days, cities, bootstrap);
   const checks = useMemo(() => bootstrap?.me ? journeyChecks(days, bootstrap) : undefined, [days, bootstrap]);
   const earlier = summary ? days.findIndex(day => day.date === summary.today) : 0;
   const foldEarlier = earlier >= 2 && !showEarlier;
@@ -65,7 +65,9 @@ export function TripView() {
   const pendingMail = bootstrap?.pendingMail ?? [];
   const [hasEntryQr, setHasEntryQr] = useState(false);
 
+  const japan = !!bootstrap && includesJapan(bootstrap.trip, cities, bootstrap.flights);
   useEffect(() => {
+    if (!japan) return;
     let active = true;
     apiJson<VisitJapanPassSummary>("/api/visit-japan")
       .then((summary) => {
@@ -77,27 +79,19 @@ export function TripView() {
     return () => {
       active = false;
     };
-  }, [tripId]);
+  }, [tripId, japan]);
   const [pendingOpen, setPendingOpen] = useState(false);
   const [tripChoices, setTripChoices] = useState<PendingMailTripChoice[]>([]);
   const extractionKickRef = useRef<string>("");
   const [reviewOpen, setReviewOpen] = useState(false);
-  const [unmatchedOpen, setUnmatchedOpen] = useState(false);
   const reviewPrompted = useRef(false);
-  const unmatchedPrompted = useRef(false);
   const jump = searchParams.get("jump");
 
   useEffect(() => {
-    if (!bootstrap || unmatchedPrompted.current || unmatchedMail.length === 0) return;
-    unmatchedPrompted.current = true;
-    setUnmatchedOpen(true);
-  }, [bootstrap, unmatchedMail.length]);
-
-  useEffect(() => {
-    if (!bootstrap || reviewPrompted.current || unmatchedMail.length > 0 || waitingDocuments.length === 0) return;
+    if (!bootstrap || reviewPrompted.current || waitingDocuments.length === 0) return;
     reviewPrompted.current = true;
     setReviewOpen(true);
-  }, [bootstrap, unmatchedMail.length, waitingDocuments.length]);
+  }, [bootstrap, waitingDocuments.length]);
 
   // Recover any queued/idle waiting documents in the background when opening the trip.
   useEffect(() => {
@@ -174,6 +168,7 @@ export function TripView() {
     }
   };
   const actions: Actions = {
+    mode: bootstrap?.trip.transportMode, country: bootstrap?.trip.destinationCountry,
     cities, edit, move, busy, savingOrder, schedule: setSchedule,
     addStay: night => requireMember() && setStayEditor({ open: true, mode: "create", night }),
     reorder: (day, id, index) => {
@@ -214,12 +209,12 @@ export function TripView() {
               <PlusIcon className="size-4" /> Add
             </button>
           </div>
-          <JourneyToday summary={summary} onJump={goTo} />
+          <JourneyToday mode={actions.mode} summary={summary} onJump={goTo} />
           <div className="journey-tools flex min-h-12 flex-wrap items-center justify-between pr-[84px] min-[360px]:pr-[104px] sm:justify-start sm:gap-x-5">
             <button className="journey-action" aria-expanded={showTools} aria-controls="journey-tools" aria-label="Trip tools" onClick={() => setShowTools(!showTools)}>
               Tools {showTools ? "▴" : "▾"}
             </button>
-            <Link href={`/trips/${tripId}/entry`} className="journey-action relative">
+            {japan && <Link href={`/trips/${tripId}/entry`} className="journey-action relative">
               <svg
                 viewBox="0 0 24 24"
                 className="hidden min-[390px]:block h-4 w-4 shrink-0 text-[var(--ink-secondary)]"
@@ -243,7 +238,7 @@ export function TripView() {
                   aria-hidden="true"
                 />
               ) : null}
-            </Link>
+            </Link>}
             <a className="journey-action" aria-label="Offline essentials" href={`/offline.html?trip=${encodeURIComponent(tripId)}`}>
               Offline
             </a>
@@ -277,8 +272,9 @@ export function TripView() {
               </div>
               {city && <>
                 <button className="journey-action" onClick={() => requireMember() && setCityEditor({ open: true, mode: "edit", city })}>Edit {city.name}</button>
+                {!city.timeZone && <p className="py-2 text-xs text-[var(--ink-secondary)]">Local time unverified. Edit this city and select a result for its time zone and weather.</p>}
                 <SafeLinkedText text={city.notes} />
-                <CityWeather cityId={city.id} cities={cities} />
+                <CityWeather key={JSON.stringify([city.id, city.latitude, city.longitude, city.timeZone])} cityId={city.id} cities={cities} />
               </>}
             </section>}
           </div>
@@ -338,18 +334,6 @@ export function TripView() {
       <IdeaEditor state={ideaEditor} cities={cities} onClose={() => setIdeaEditor({ open: false })} />
       <FlightEditor state={flightEditor} onClose={() => setFlightEditor({ open: false })} />
       <TrainEditor state={trainEditor} onClose={() => setTrainEditor({ open: false })} />
-      <UnmatchedMailSheet
-        open={unmatchedOpen}
-        mail={unmatchedMail}
-        currentTripId={tripId}
-        onClose={() => setUnmatchedOpen(false)}
-        onAssigned={() => {
-          if (unmatchedMail.length <= 1) {
-            setUnmatchedOpen(false);
-            reviewPrompted.current = false;
-          }
-        }}
-      />
       <PendingMailSheet
         open={pendingOpen}
         pendingMail={pendingMail}

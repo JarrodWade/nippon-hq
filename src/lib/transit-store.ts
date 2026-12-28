@@ -17,13 +17,13 @@ function* transfers(source: Parameters<typeof buildJourney>[0]) {
       const tomorrow = i + 1 === items.length;
       const to = tomorrow ? next?.date === addDays(date, 1) && next.items[0] : items[i + 1];
       if (!to) continue;
-      const link = connection(from, to);
+      const link = connection(from, to, source.trip.transportMode);
       if (!link) continue;
-      const plan = transferWindow(from, to, date, tomorrow, source.cities);
+      const plan = transferWindow(from, to, date, tomorrow, source.cities, source.trip.transportMode);
       const key = transferSignature(from, to, date, tomorrow, link, plan);
       const signature = createHash("sha256").update(key).digest("hex");
       yield { key, signature, date, fromKey: from.key, plan, tomorrow,
-        japan: japanTransfer(from, to, source.cities) };
+        japan: japanTransfer(from, to, source.cities, source.trip.transportMode, source.trip.destinationCountry) };
     }
   }
 }

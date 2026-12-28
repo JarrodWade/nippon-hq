@@ -39,6 +39,7 @@ async function googleSuggest(
   city: string | undefined,
   fetchImpl: Fetch,
   userId?: string | null,
+  country = "JP",
 ): Promise<PlaceSuggestHit[] | null> {
   if (!googleConfigured()) return null;
   if (!(await reserveGoogleSuggestCall(userId))) return null;
@@ -54,7 +55,7 @@ async function googleSuggest(
       },
       body: JSON.stringify({
         input: queryWithCity(query, city),
-        includedRegionCodes: ["jp"],
+        includedRegionCodes: [country.toLowerCase()],
         languageCode: "en",
       }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -75,7 +76,7 @@ async function googleSuggest(
       const area = textOf(structured?.secondaryText);
       const mapsUrl = placeId
         ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(name)}&query_place_id=${encodeURIComponent(placeId)}`
-        : googleMapsSearchUrl(name, area || "Japan");
+        : googleMapsSearchUrl(name, area || country);
       hits.push({ name, area, mapsUrl });
       if (hits.length >= LIMIT) break;
     }
@@ -85,10 +86,10 @@ async function googleSuggest(
   }
 }
 
-async function osmSuggest(query: string, city: string | undefined, fetchImpl: Fetch): Promise<PlaceSuggestHit[]> {
+async function osmSuggest(query: string, city: string | undefined, fetchImpl: Fetch, country: string): Promise<PlaceSuggestHit[]> {
   const url = new URL(nominatimUrl());
   url.searchParams.set("q", queryWithCity(query, city));
-  url.searchParams.set("countrycodes", "jp");
+  url.searchParams.set("countrycodes", country.toLowerCase());
   url.searchParams.set("format", "jsonv2");
   url.searchParams.set("limit", String(LIMIT));
   url.searchParams.set("addressdetails", "1");
@@ -113,21 +114,22 @@ async function osmSuggest(query: string, city: string | undefined, fetchImpl: Fe
       .join(", ");
     const lat = Number(item.lat), lon = Number(item.lon);
     const pinned = item.lat != null && item.lon != null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
-    const mapsUrl = pinned ? googleMapsSearchUrl(`${lat},${lon}`, "") : googleMapsSearchUrl(name, area || "Japan");
+    const mapsUrl = pinned ? googleMapsSearchUrl(`${lat},${lon}`, "") : googleMapsSearchUrl(name, area || country);
     hits.push({ name, area, mapsUrl });
     if (hits.length >= LIMIT) break;
   }
   return hits;
 }
 
-/** Japan place names for typeahead. Results are shown, not stored. */
+/** Destination place names for typeahead. Results are shown, not stored. */
 export async function suggestPlaces(
   query: string,
   city?: string,
   fetchImpl: Fetch = fetch,
   userId?: string | null,
+  country = "JP",
 ): Promise<PlaceSuggestResponse> {
-  const google = await googleSuggest(query, city, fetchImpl, userId);
+  const google = await googleSuggest(query, city, fetchImpl, userId, country);
   if (google) return { results: google, source: "google" };
-  return { results: await osmSuggest(query, city, fetchImpl), source: "openstreetmap" };
+  return { results: await osmSuggest(query, city, fetchImpl, country), source: "openstreetmap" };
 }

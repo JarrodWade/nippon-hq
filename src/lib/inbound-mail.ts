@@ -1,3 +1,5 @@
+import { officeMime } from "./office";
+import { extractOfficeText } from "./office-text";
 import { audit } from "./document-audit";
 import { lookupAirport } from "./airports";
 import type { Member } from "./contract";
@@ -9,11 +11,11 @@ import { newId } from "./ids";
 import { sniffImage, sniffPdf } from "./photos";
 import { findVerifiedEmailOwner } from "./profile";
 import { fetchReceivedAttachments, fetchReceivedEmail, listReceivedEmails, type ReceivedAttachment } from "./resend-receiving";
-import { MAY_TRIP_ID, runWithTrip } from "./trip-context";
+import { runWithTrip } from "./trip-context";
 import { addTripEmail, addTripFile } from "./trip-documents";
-import { getTripMembership, listTripCardsForUser, type TripCardSummary } from "./trips";
+import { listTripCardsForUser, type TripCardSummary, type TripMembership } from "./trips";
 
-export const UNMATCHED_MAIL_MAX = 100;
+const PENDING_PER_PERSON = 100;
 const PULL_PAGE_MAX = 3;
 const EMAIL_BODY_MAX = 200_000;
 const IMAGE_MAX_BYTES = 3 * 1024 * 1024;
@@ -210,7 +212,7 @@ export async function receiveResendEmail(emailId: string, webhookFrom: string, w
 }
 
 async function receiveBooking(address: string, emailId: string, webhookFrom: string, webhookSubject: string,
-  to: unknown): Promise<{ status: "pending" | "unmatched" | "duplicate" | "ignored" }> {
+  to: unknown): Promise<{ status: "pending" | "duplicate" | "ignored" }> {
   // Verify the signed event (or listing) before reading any message. Verify
   // again against the fetched envelope before downloading or storing files.
   if (!intendedMailbox(to, address)) return { status: "ignored" };
@@ -220,27 +222,26 @@ async function receiveBooking(address: string, emailId: string, webhookFrom: str
   const email = await fetchReceivedEmail(emailId);
   if (email.id !== emailId) throw Object.assign(new Error("Could not verify received email"), { status: 502 });
   if (!intendedMailbox(email.to, address)) return { status: "ignored" };
-  const attachments = await fetchReceivedAttachments(emailId);
-  const fromEmail = extractEmailAddress(email.from || email.headerFrom || webhookFrom);
-  const headerFrom = extractEmailAddress(email.headerFrom || email.from || webhookFrom);
+  const owner = await matchVerifiedSender(email.from, email.headerFrom, email.returnPath, webhookFrom, email.receivedAt);
+  if (!owner) return { status: await ignoreDelivery(emailId) };
+  const fromEmail = extractEmailAddress(email.from);
+  const headerFrom = extractEmailAddress(email.headerFrom);
   const returnPath = extractEmailAddress(email.returnPath);
+  const attachments = await fetchReceivedAttachments(emailId);
   const parsed = emailBody(email.subject || webhookSubject, email.text, email.html);
-  const files = keptAttachments(attachments);
-  const owner = await matchVerifiedSender(fromEmail, headerFrom, returnPath);
-  const saved = await rememberInbound({
+  const files = await keptAttachments(attachments);
+  const status = await rememberInbound({
     resendEmailId: emailId,
+    receivedAt: email.receivedAt,
     fromEmail: headerFrom || fromEmail,
     returnPath,
     headerFrom,
     subject: parsed.name,
     body: parsed.body,
-    tripId: null,
-    ownerUserId: owner?.id ?? null,
-    status: owner ? "pending" : "unmatched",
+    ownerUserId: owner.id,
     files,
   });
-  if (!saved) return { status: "duplicate" };
-  return { status: owner ? "pending" : "unmatched" };
+  return { status };
 }
 
 export async function pullReceivedMail(): Promise<{ pulled: number }> {
@@ -253,7 +254,7 @@ export async function pullReceivedMail(): Promise<{ pulled: number }> {
     for (const email of listed.emails) {
       try {
         const result = await receiveBooking(address, email.id, email.from, email.subject, email.to);
-        if (result.status === "pending" || result.status === "unmatched") pulled += 1;
+        if (result.status === "pending") pulled += 1;
       } catch (error) {
         const status = typeof error === "object" && error && "status" in error ? Number((error as { status: number }).status) : 500;
         if (status === 429) return { pulled };
@@ -271,34 +272,6 @@ export async function pullReceivedMailQuietly(): Promise<void> {
   } catch {
     // Opening the app should still work if Resend is unavailable.
   }
-}
-
-export async function canSeeUnmatchedMail(tripId: string, userId: string): Promise<boolean> {
-  // One household inbox. Only the original trip owner may triage unknown
-  // senders, and only while viewing an active trip that they also own.
-  const rows = await sql<{ ok: number }>(
-    `select 1 as ok from trips t
-     join trip_members m on m.trip_id = t.id and m.user_id = t.owner_id and m.role = 'owner'
-     where t.id = $1 and t.deleted_at is null and t.owner_id = $2
-       and exists (select 1 from trips home where home.id = $3 and home.owner_id = $2)`,
-    [tripId, userId, MAY_TRIP_ID],
-  );
-  return Boolean(rows[0]);
-}
-
-async function listUnmatchedMail(): Promise<UnmatchedMail[]> {
-  const rows = await sql<InboundRow>(
-    `select id, from_email, subject, created_at::text
-     from inbound_mail
-     where status = 'unmatched'
-     order by created_at, id`,
-  );
-  return rows.map((row) => ({
-    id: row.id,
-    subject: stripForwardPrefix(row.subject) || "Forwarded email",
-    fromEmail: row.from_email,
-    createdAt: row.created_at,
-  }));
 }
 
 export async function listPendingMailFor(userId: string): Promise<PendingMail[]> {
@@ -347,38 +320,31 @@ export async function listPendingMailFor(userId: string): Promise<PendingMail[]>
   });
 }
 
-export async function listUnmatchedMailFor(tripId: string, userId: string): Promise<UnmatchedMail[]> {
-  if (!(await canSeeUnmatchedMail(tripId, userId))) return [];
-  return listUnmatchedMail();
-}
-
-async function requireUnmatchedMailAccess(tripId: string, userId: string): Promise<void> {
-  if (!(await canSeeUnmatchedMail(tripId, userId))) {
-    throw Object.assign(new Error("That email is not waiting"), { status: 404 });
-  }
-}
-
 async function placeOnTrip(
   id: string,
   tripId: string,
   member: Member,
-  status: "unmatched" | "pending",
 ): Promise<PlacedMailResult> {
   return transaction(async (q) => {
-    const membership = await getTripMembership(tripId, member.id);
-    if (!membership || (status === "unmatched" && membership.role !== "owner")) throw Object.assign(new Error("Trip not found"), { status: 404 });
+    // Keep membership and the destination live through document creation.
+    const [membership] = await q<Pick<TripMembership, "role">>(
+      `select m.role from trip_members m join trips t on t.id = m.trip_id
+       where t.id = $1 and m.user_id = $2 and t.deleted_at is null for share of t, m`,
+      [tripId, member.id],
+    );
+    if (!membership) throw Object.assign(new Error("Trip not found"), { status: 404 });
     // Claim once. A competing placement or discard rechecks the predicate after this transaction finishes.
     const [mail] = await q<InboundRow>(
       `update inbound_mail set status = 'placed', trip_id = $2
-       where id = $1 and status = $3 and (status = 'unmatched' or owner_user_id = $4)
+       where id = $1 and status = 'pending' and owner_user_id = $3
        returning subject, body`,
-      [id, tripId, status, member.id],
+      [id, tripId, member.id],
     );
     if (!mail) throw Object.assign(new Error("That email is not waiting"), { status: 404 });
     const files = await q<InboundFileRow>("select name, mime, bytes from inbound_files where inbound_id = $1", [id]);
     const documentIds: string[] = [];
     await runWithTrip({ tripId, user: member, role: membership.role }, async () => {
-      await audit(null, status === "pending" ? "inbound_approved" : "inbound_assigned", {
+      await audit(null, "inbound_approved", {
         traceId: id, inboundId: id,
       });
       const emailDoc = await addTripEmail({
@@ -404,21 +370,8 @@ async function placeOnTrip(
   });
 }
 
-export async function assignUnmatchedMailFor(
-  id: string,
-  tripId: string,
-  member: Member,
-  viewingTripId: string,
-): Promise<PlacedMailResult> {
-  return transaction(async () => {
-    await requireUnmatchedMailAccess(viewingTripId, member.id);
-    if (tripId !== viewingTripId) await requireUnmatchedMailAccess(tripId, member.id);
-    return placeOnTrip(id, tripId, member, "unmatched");
-  });
-}
-
 export async function approvePendingMail(id: string, tripId: string, member: Member): Promise<PlacedMailResult> {
-  return placeOnTrip(id, tripId, member, "pending");
+  return placeOnTrip(id, tripId, member);
 }
 
 export async function approvePendingMailBatch(
@@ -432,7 +385,7 @@ export async function approvePendingMailBatch(
     const documentIds: string[] = [];
     let role: "owner" | "member" = "member";
     for (const id of uniqueIds) {
-      const placed = await placeOnTrip(id, tripId, member, "pending");
+      const placed = await placeOnTrip(id, tripId, member);
       role = placed.role;
       documentIds.push(...placed.documentIds);
     }
@@ -440,35 +393,33 @@ export async function approvePendingMailBatch(
   });
 }
 
-async function discardMail(id: string, status: "pending" | "unmatched", userId: string | null): Promise<void> {
+export async function discardPendingMail(id: string, userId: string): Promise<void> {
   await transaction(async (q) => {
     const rows = await q(
       `update inbound_mail set status = 'discarded'
-       where id = $1 and status = $2 and (status = 'unmatched' or owner_user_id = $3) returning id`,
-      [id, status, userId],
+       where id = $1 and status = 'pending' and owner_user_id = $2 returning id`,
+      [id, userId],
     );
     if (!rows[0]) throw Object.assign(new Error("That email is not waiting"), { status: 404 });
     await q("delete from inbound_files where inbound_id = $1", [id]);
   });
 }
 
-export async function discardPendingMail(id: string, userId: string): Promise<void> {
-  await discardMail(id, "pending", userId);
+function singleMailbox(value: string) {
+  // Reject ambiguous lists and malformed headers instead of using the first
+  // address embedded anywhere in the sender's display text.
+  if (/[\r\n]/.test(value) || !/^(?:[^@<>]*<[^<>@,\s]+@[^<>@,\s]+>|[^<>@,\s]+@[^<>@,\s]+)$/.test(value.trim())) return "";
+  return extractEmailAddress(value);
 }
 
-export async function discardUnmatchedMailFor(id: string, tripId: string, userId: string): Promise<void> {
-  await requireUnmatchedMailAccess(tripId, userId);
-  await discardMail(id, "unmatched", null);
-}
-
-export async function matchVerifiedSender(fromEmail: string, headerFrom: string, returnPath: string): Promise<Member | null> {
-  const from = extractEmailAddress(fromEmail);
-  const header = extractEmailAddress(headerFrom);
-  const envelope = extractEmailAddress(returnPath);
-  if (!from || !envelope) return null;
-  if (from !== envelope) return null;
-  if (header && header !== envelope) return null;
-  return findVerifiedEmailOwner(envelope);
+export async function matchVerifiedSender(
+  fromEmail: string, headerFrom: string, returnPath: string, eventFrom = "", receivedAt = "",
+): Promise<Member | null> {
+  const from = singleMailbox(fromEmail);
+  if (!from || singleMailbox(returnPath) !== from) return null;
+  if (headerFrom && singleMailbox(headerFrom) !== from) return null;
+  if (eventFrom && singleMailbox(eventFrom) !== from) return null;
+  return findVerifiedEmailOwner(from, receivedAt);
 }
 
 function emailBody(subject: string, text: string, html: string): { name: string; body: string } {
@@ -483,10 +434,18 @@ function emailBody(subject: string, text: string, html: string): { name: string;
   return { name: subject.slice(0, 160), body };
 }
 
-function keptAttachments(attachments: ReceivedAttachment[]): { name: string; mime: string; bytes: Buffer }[] {
+async function keptAttachments(attachments: ReceivedAttachment[]) {
   const kept: { name: string; mime: string; bytes: Buffer }[] = [];
   for (const attachment of attachments.slice(0, ATTACHMENT_MAX)) {
-    const mime = acceptedAttachment(attachment.bytes);
+    const office = officeMime(attachment.name, attachment.mime);
+    if (office) {
+      try {
+        await extractOfficeText(attachment.bytes, office);
+      } catch {
+        continue; // Ignore malformed attachments without losing the other files.
+      }
+    }
+    const mime = office ?? acceptedAttachment(attachment.bytes);
     if (!mime) continue;
     kept.push({
       name: attachment.name.trim().slice(0, 160) || (mime === "application/pdf" ? "Document.pdf" : "Photo"),
@@ -516,32 +475,47 @@ function completeImage(bytes: Buffer, mime: "image/jpeg" | "image/png" | "image/
   return bytes.length >= 12;
 }
 
+// Keep only a delivery marker. A later verification must not resurrect
+// historical messages, even when the provider omits a delivery timestamp.
+async function ignoreDelivery(emailId: string): Promise<"ignored" | "duplicate"> {
+  const saved = await sql(
+    `insert into inbound_mail (id, resend_email_id, status) values ($1, $2, 'discarded')
+     on conflict (resend_email_id) do nothing returning id`,
+    [newId(), emailId],
+  );
+  return saved.length ? "ignored" : "duplicate";
+}
+
 async function rememberInbound(input: {
+  receivedAt: string;
   resendEmailId: string;
   fromEmail: string;
   returnPath: string;
   headerFrom: string;
   subject: string;
   body: string;
-  tripId: string | null;
-  ownerUserId: string | null;
-  status: "unmatched" | "pending" | "placed";
+  ownerUserId: string;
   files: { name: string; mime: string; bytes: Buffer }[];
-}): Promise<boolean> {
+}): Promise<"pending" | "duplicate" | "ignored"> {
   return transaction(async (q) => {
     await q("select pg_advisory_xact_lock(87231405)");
     const existing = await q("select id from inbound_mail where resend_email_id = $1", [input.resendEmailId]);
-    if (existing.length) return false;
+    if (existing.length) return "duplicate";
+    const current = await findVerifiedEmailOwner(input.fromEmail, input.receivedAt, true);
+    if (current?.id !== input.ownerUserId) return ignoreDelivery(input.resendEmailId);
     const count = await q<{ n: string }>(
-      "select count(*)::text as n from inbound_mail where status in ('unmatched', 'pending')",
+      "select count(*)::text as n from inbound_mail where status = 'pending' and owner_user_id = $1",
+      [input.ownerUserId],
     );
-    if (Number(count[0]?.n ?? 0) >= UNMATCHED_MAIL_MAX) {
-      throw Object.assign(new Error("Waiting mail is full"), { status: 429 });
+    if (Number(count[0]?.n ?? 0) >= PENDING_PER_PERSON) {
+      // Keep polling for other recipients when one inbox is full. Only a
+      // provider rate limit should stop the shared mailbox scan.
+      throw Object.assign(new Error("Waiting mail is full"), { status: 503 });
     }
     const id = newId();
-    await q(
+    const inserted = await q(
       `insert into inbound_mail (id, resend_email_id, from_email, return_path, header_from, subject, body, trip_id, owner_user_id, status)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+       values ($1, $2, $3, $4, $5, $6, $7, null, $8, 'pending') on conflict (resend_email_id) do nothing returning id`,
       [
         id,
         input.resendEmailId,
@@ -550,11 +524,10 @@ async function rememberInbound(input: {
         input.headerFrom,
         input.subject,
         input.body,
-        input.tripId,
         input.ownerUserId,
-        input.status,
       ],
     );
+    if (!inserted.length) return "duplicate";
     for (const file of input.files) {
       await q("insert into inbound_files (id, inbound_id, name, mime, bytes) values ($1, $2, $3, $4, $5)", [
         newId(),
@@ -564,6 +537,6 @@ async function rememberInbound(input: {
         file.bytes,
       ]);
     }
-    return true;
+    return "pending";
   });
 }

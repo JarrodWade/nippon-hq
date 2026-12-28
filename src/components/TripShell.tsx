@@ -1,5 +1,8 @@
 "use client";
 
+import { DestinationFields } from "./DestinationFields";
+import { destination } from "@/lib/destination";
+
 import { displayTrip } from "@/lib/journey-range";
 
 import { DateRangeField } from "./DateRangeField";
@@ -663,6 +666,7 @@ function TripEditorModal() {
   const { bootstrap, tripEditorOpen, setTripEditorOpen, setTripLocal, toastUndo, requireMember } = useTrip();
   const trip = bootstrap?.trip;
   const [name, setName] = useState("");
+  const [settings, setSettings] = useState(() => destination());
   const [windowNote, setWindowNote] = useState("");
   const [dates, setDates] = useState({ start: "", end: "" });
   const [saving, setSaving] = useState(false);
@@ -673,6 +677,7 @@ function TripEditorModal() {
     if (tripEditorOpen && trip && !openedRef.current) {
       openedRef.current = true;
       setName(trip.name);
+      setSettings(destination(trip));
       setWindowNote(trip.windowNote);
       setDates({ start: trip.startDate ?? "", end: trip.endDate ?? "" });
       setErr(null);
@@ -698,6 +703,7 @@ function TripEditorModal() {
         method: "PATCH",
         body: JSON.stringify({
           name: trimmedName,
+          ...settings,
           windowNote: windowNote.trim(),
           startDate: dates.start || (trip?.startDate ? null : undefined),
           endDate: dates.end || dates.start || (trip?.startDate ? null : undefined),
@@ -754,6 +760,7 @@ function TripEditorModal() {
               onChange={(e) => setWindowNote(e.target.value)}
             />
           </FormRow>
+          <DestinationFields value={settings} onChange={setSettings} />
           <DateRangeField
             id="trip-dates"
             label="Trip dates"

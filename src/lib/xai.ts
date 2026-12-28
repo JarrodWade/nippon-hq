@@ -76,11 +76,12 @@ export function xaiBaseUrl(): string {
   throw new Error("XAI_BASE_URL must be the Grok API host");
 }
 
-export function webSearchTool(place?: { city?: string; region?: string; timeZone?: string } | null): XaiWebSearchTool {
+export function webSearchTool(place?: { country?: string; city?: string; region?: string; timeZone?: string } | null): XaiWebSearchTool {
   const tool: XaiWebSearchTool = { type: "web_search", filters: { excluded_domains: EXCLUDED_DOMAINS } };
   if (!place) return tool;
   const location: XaiUserLocation = { type: "approximate" };
-  if (!place.timeZone || place.timeZone === "Asia/Tokyo") location.country = "JP";
+  if (place.country) location.country = place.country;
+  else if (!place.timeZone || place.timeZone === "Asia/Tokyo") location.country = "JP";
   if (place.city) location.city = place.city;
   if (place.region) location.region = place.region;
   if (place.timeZone) location.timezone = place.timeZone;

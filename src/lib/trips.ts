@@ -1,6 +1,7 @@
 import type { Member, Trip, TripCreate } from "./contract";
 import { sql, transaction } from "./db";
 import { journeyRange } from "./journey-range";
+import { destination } from "./destination";
 import { newId } from "./ids";
 
 export type TripSummary = Trip & {
@@ -39,7 +40,7 @@ function badRequest(message: string): Error {
 
 export async function listTripsForUser(userId: string): Promise<TripSummary[]> {
   return sql<TripSummary>(
-    `select t.id, t.name, t.window_note as "windowNote", t.month, t.start_date as "startDate", t.end_date as "endDate", m.role
+    `select t.id, t.name, t.destination_country as "destinationCountry", t.transport_mode as "transportMode", t.currency, t.window_note as "windowNote", t.month, t.start_date as "startDate", t.end_date as "endDate", m.role
      from trips t
      join trip_members m on m.trip_id = t.id
      where m.user_id = $1 and t.deleted_at is null
@@ -180,19 +181,20 @@ export async function createTrip(
     throw Object.assign(new Error("You already have as many trips as this app allows"), { status: 429 });
   }
   const id = newId();
+  const settings = destination(input);
   await transaction(async (q) => {
-    await q("insert into trips (id, name, window_note, month, owner_id, start_date, end_date) values ($1, $2, $3, $4, $5, $6, $7)", [
+    await q("insert into trips (id, name, window_note, month, owner_id, start_date, end_date, destination_country, transport_mode, currency) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)", [
       id,
       name,
       input.windowNote?.trim() ?? "",
       month,
       owner.id,
       startDate,
-      endDate,
+      endDate, settings.destinationCountry, settings.transportMode, settings.currency,
     ]);
     await q("insert into trip_members (trip_id, user_id, role) values ($1, $2, 'owner')", [id, owner.id]);
   });
-  return { id, name, windowNote: input.windowNote?.trim() ?? "", month, startDate, endDate, role: "owner" };
+  return { id, name, ...settings, windowNote: input.windowNote?.trim() ?? "", month, startDate, endDate, role: "owner" };
 }
 
 export async function addTripMember(tripId: string, userId: string, role: "owner" | "member" = "member"): Promise<void> {

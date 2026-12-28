@@ -6,6 +6,7 @@ import { formatTemp, temperatureUnitLabel, type TemperatureUnit } from "@/lib/te
 import { nearestCity } from "@/lib/trip-day";
 import { apiJson } from "./api";
 import { requestRoundedLocationWhenPossible } from "./location";
+import { cityCountry } from "@/lib/destination";
 import { useTemperatureUnit } from "./temperature-unit";
 
 /** Weather payloads should always include `days`, but a missing array must not take down the trip page. */
@@ -87,7 +88,7 @@ export function CityWeather({
   accentVar?: string;
 }) {
   const { entry, ready } = useCityForecast(cityId);
-  const { unit, toggle } = useTemperatureUnit();
+  const { unit, toggle } = useTemperatureUnit(cityCountry(cities.find(c => c.id === cityId)) === "US");
   const [local, setLocal] = useState(false);
   const [here, setHere] = useState<WeatherCity | null>(null);
   const [hereLabel, setHereLabel] = useState<string | null>(null);

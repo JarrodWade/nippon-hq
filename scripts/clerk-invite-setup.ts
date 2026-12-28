@@ -33,6 +33,9 @@ export async function runInvites(
     throw new Error("Check NIPPON_APP_ORIGIN for the selected Clerk instance.");
   }
   const ids = args.filter(arg => arg !== "--send");
+  if (args.includes("--send") && !ids.length) {
+    throw new Error("Select the profile IDs to invite before sending.");
+  }
   const available = Object.entries(profiles).filter(([, email]) => !isPlaceholderAllowlistEmail(email));
   if (!available.length || ids.some(id => !available.some(([profile]) => profile === id))) {
     throw new Error("Select configured profile IDs only. Placeholder accounts cannot be invited.");

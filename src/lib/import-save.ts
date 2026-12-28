@@ -27,9 +27,12 @@ import {
   bookingDates,
   expandedDates,
   IMPORT_FILE_MAX,
+  IMPORT_ITEM_MAX,
   importStops,
   rangeCrossesAnotherCity,
 } from "./import-itinerary";
+import { importedDrive } from "./import-intent";
+import { directions } from "./journey-places";
 import { createCity, createIdea, createStay, getTrip, listCities, listIdeas, listStays, patchTrip, updateCity } from "./plan";
 import { googleMapsSearchUrl } from "./places/links";
 import { overnightArriveDate, sameTrainBooking } from "./train-display";
@@ -52,7 +55,7 @@ export const importSaveSchema = z.object({
   waiting: z.boolean(),
   shareOriginals: z.array(z.string().max(100)).max(IMPORT_FILE_MAX).optional(),
   leaveCategory: z.enum(DOCUMENT_CATEGORIES).nullish(),
-  items: z.array(importItemSchema).max(40),
+  items: z.array(importItemSchema).max(IMPORT_ITEM_MAX),
   approved: z.array(z.string().max(100)).max(25),
 });
 type ImportSave = z.infer<typeof importSaveSchema>;
@@ -177,7 +180,10 @@ async function saveItems(
         label: created.name,
       });
     } else {
+      const drive = importedDrive(item);
+      const mapUrl = drive ? directions(drive.to, drive.from, null, null, "driving") : null;
       const input = ideaCreateSchema.parse({
+        mapUrl,
         cityId: city?.id ?? null,
         scheduledDate: calendar(item.checkIn) ?? calendar(item.departAt?.slice(0, 10) ?? null),
         startTime: clockTime(item.startTime) ?? clockTime(trainTimeFromWhen(item.departAt)),
@@ -186,10 +192,10 @@ async function saveItems(
         area: [item.area, location && !item.area?.includes(location) && location].filter(Boolean).join(", ").slice(0, 120),
         notes: item.notes, url,
       });
-      const existing = ideas.find(row => input.scheduledDate && row.title === input.title &&
+      const existing = ideas.find(row => row.title === input.title &&
         row.cityId === input.cityId && row.area === input.area && row.category === input.category &&
         row.scheduledDate === input.scheduledDate && row.startTime === input.startTime &&
-        row.notes === input.notes && row.url === url);
+        row.notes === input.notes && row.url === url && (!mapUrl || mapUrl === row.mapUrl));
       const created = existing ?? (await createIdea(input, actor)).value;
       if (!existing) ideas.push(created);
       await recordSave("idea", created.id, Boolean(existing));
@@ -243,9 +249,10 @@ export async function saveImport(input: ImportSave, form?: FormData) {
   const picked = items.map(() => true);
   const planned = importStops(items, picked, await listCities(), {});
   const places = new Map<string, Awaited<ReturnType<typeof locateCity>>>();
+  const { destinationCountry } = await getTrip();
   for (const [key, stop] of planned.stops) {
     if (!stop.city && approved.includes(key)) {
-      places.set(key, await locateCity(stop.name));
+      places.set(key, await locateCity(stop.name, fetch, destinationCountry));
     }
   }
 
@@ -336,6 +343,7 @@ export async function saveImport(input: ImportSave, form?: FormData) {
                 longitude: place?.longitude,
                 region: place?.region,
                 timeZone: place?.timeZone,
+                countryCode: place?.countryCode,
               }),
               actor,
             )

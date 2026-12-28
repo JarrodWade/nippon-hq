@@ -5,7 +5,7 @@ import { sha256 } from "./auth";
 import { assertImage } from "./photos";
 import { isTemperatureUnit, parseTemperatureUnit, type TemperatureUnit } from "./temperature";
 import { findUserByName } from "./users";
-import { normalizeAllowlistEmail, OPTIONAL_PROFILE, profileIdForAllowlistedEmail } from "./allowlist";
+import { normalizeAllowlistEmail, isSelfSetupId, profileIdForAllowlistedEmail } from "./allowlist";
 
 const EMAIL_CAP = 8;
 const VERIFY_MS = 24 * 60 * 60 * 1000;
@@ -67,7 +67,7 @@ async function assignedRow(sub: string, email: string, lock = false) {
     [id, sub, normalizeAllowlistEmail(email)],
   );
   const row = rows[0];
-  if (!row) return id === OPTIONAL_PROFILE ? null : closed();
+  if (!row) return isSelfSetupId(id) ? null : closed();
   if (rows.length !== 1 || row.id !== id) return closed();
   const mismatched = (stored: string | null) =>
     stored !== null && normalizeAllowlistEmail(stored) !== normalizeAllowlistEmail(email);
@@ -78,7 +78,7 @@ async function assignedRow(sub: string, email: string, lock = false) {
     if (mismatched(row.auth_email) || mismatched(row.grok_email) ||
         (row.grok_sub !== null && row.grok_sub !== sub) ||
         (row.profile_ready_at && !row.grok_sub && !row.auth_email && !row.grok_email)) return closed();
-    if (id === OPTIONAL_PROFILE) return closed();
+    if (isSelfSetupId(id)) return closed();
   }
   return row;
 }
@@ -105,12 +105,13 @@ function cleanName(name: string): string {
   return trimmed;
 }
 
-export async function canSetUpFifthProfile(email: string): Promise<boolean> {
-  return profileIdForAllowlistedEmail(email) === OPTIONAL_PROFILE && !(await getProfile(OPTIONAL_PROFILE));
+export async function canSetUpProfile(email: string): Promise<boolean> {
+  const id = profileIdForAllowlistedEmail(email);
+  return isSelfSetupId(id) && !(await getProfile(id));
 }
 
 // Serialize these rare first sign-ins across both identity columns and
-// fifth-slot creation. There is no write to trip_members or legacy PIN data.
+// self-service profile creation. There is no write to trip_members or legacy PIN data.
 const PROFILE_CLAIM_LOCK = 87231478;
 type Identity = { sub: string; email: string };
 
@@ -118,7 +119,7 @@ export async function claimAssignedProfile({ sub, email }: Identity): Promise<Pr
   return transaction(async q => {
     await q("select pg_advisory_xact_lock($1)", [PROFILE_CLAIM_LOCK]);
     const row = await assignedRow(sub, email, true);
-    if (!row) return null; // Only an explicitly configured, absent fifth profile.
+    if (!row) return null; // Only an explicitly configured, absent self-service profile.
     if (row.auth_sub === sub && row.profile_ready_at) return asProfile(row);
     const [claimed] = await q<ProfileRow>(
       `update users set auth_sub = $2, auth_email = coalesce(auth_email, $3),
@@ -133,13 +134,14 @@ export async function claimAssignedProfile({ sub, email }: Identity): Promise<Pr
 export async function createProfileForSub({ sub, email, name }: Identity & { name: string }): Promise<Profile> {
   return transaction(async q => {
     await q("select pg_advisory_xact_lock($1)", [PROFILE_CLAIM_LOCK]);
-    if (profileIdForAllowlistedEmail(email) !== OPTIONAL_PROFILE || await assignedRow(sub, email, true)) return closed();
+    const id = profileIdForAllowlistedEmail(email);
+    if (!isSelfSetupId(id) || await assignedRow(sub, email, true)) return closed();
     const [created] = await q<ProfileRow>(
       `insert into users (id, name, auth_sub, auth_email, profile_ready_at)
        select $1, $2, $3, $4, now()
        where not exists (select 1 from users where lower(name) = lower($2))
        on conflict do nothing returning ${PROFILE_SELECT}`,
-      [OPTIONAL_PROFILE, cleanName(name), sub, normalizeAllowlistEmail(email)],
+      [id, cleanName(name), sub, normalizeAllowlistEmail(email)],
     );
     if (!created) throw Object.assign(new Error("That name or profile is already in use"), { status: 409 });
     return asProfile(created);
@@ -209,6 +211,8 @@ export async function addProfileEmail(
   email: string,
 ): Promise<{ email: ProfileEmail; token: string | null }> {
   const next = email.trim().toLowerCase();
+  const assigned = profileIdForAllowlistedEmail(next);
+  if (assigned && assigned !== userId) throw Object.assign(new Error("Choose another forwarding address"), { status: 409 });
   const taken = await sql<{ id: string; user_id: string }>(
     "select id, user_id from profile_emails where lower(email) = $1",
     [next],
@@ -267,15 +271,26 @@ export async function confirmProfileEmail(token: string, userId: string): Promis
   return email;
 }
 
-export async function findVerifiedEmailOwner(email: string): Promise<Member | null> {
-  const rows = await sql<{ id: string; name: string }>(
-    `select u.id, u.name
-     from profile_emails p
-     join users u on u.id = p.user_id
-     where lower(p.email) = $1 and p.verified_at is not null`,
-    [email],
+// A verified forwarding alias belongs to a single active account. Never
+// route a newly allowlisted primary address to a different historical alias.
+export async function findVerifiedEmailOwner(email: string, receivedAt = "", lock = false): Promise<Member | null> {
+  // A provider retry can arrive after a different person verifies the address.
+  const delivered = receivedAt ? new Date(receivedAt) : null;
+  if (delivered && !Number.isFinite(delivered.getTime())) return null;
+  const rows = await sql<{ id: string; name: string; auth_email: string }>(
+    `select u.id, u.name, u.auth_email
+     from profile_emails p join users u on u.id = p.user_id
+     where lower(p.email) = $1 and p.verified_at is not null
+       and ($2::timestamptz is null or p.verified_at <= $2)
+       and u.profile_ready_at is not null and nullif(btrim(u.auth_sub),'') is not null and u.auth_email is not null
+     ${lock ? "for share of p, u" : ""}`,
+    [email, delivered?.toISOString() ?? null],
   );
-  return rows[0] ?? null;
+  const row = rows[0];
+  if (rows.length !== 1 || profileIdForAllowlistedEmail(row.auth_email) !== row.id) return null;
+  const primaryOwner = profileIdForAllowlistedEmail(email);
+  if (primaryOwner && primaryOwner !== row.id) return null;
+  return { id: row.id, name: row.name };
 }
 
 export async function markProfilesReadyForTests(userId: string, sub: string): Promise<void> {

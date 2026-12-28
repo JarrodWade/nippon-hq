@@ -1,5 +1,7 @@
 "use client";
 
+import { formatMinor } from "@/lib/money";
+
 import { displayTrip } from "@/lib/journey-range";
 
 import Link from "next/link";
@@ -95,10 +97,9 @@ export function LegacyExpenseChip({
   const href = tripId
     ? `/trips/${encodeURIComponent(tripId)}/expenses#expense-${encodeURIComponent(expenseId)}`
     : `#expense-${encodeURIComponent(expenseId)}`;
-  const amount =
-    expense && expense.payload.totalJpy > 0
-      ? `¥${Math.trunc(expense.payload.totalJpy).toLocaleString("en-US")}`
-      : null;
+  const payload = expense?.payload;
+  const total = payload?.currency === "USD" ? payload.totalCents : payload?.totalJpy;
+  const amount = total && total > 0 ? formatMinor(total, payload?.currency ?? "JPY") : null;
   const title = expense?.payload.description?.trim() || null;
   const detail = [amount, title].filter(Boolean).join(" ");
   const summary = detail ? `${tone.prefix} · ${detail}` : `${tone.prefix} · View in Expenses`;

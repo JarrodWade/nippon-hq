@@ -11,6 +11,7 @@ import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
 import { CityLineMark, ModalSheet } from "./StationBadge";
 import { CategoryIcon, PinIcon } from "./TripIcons";
+import { directions, travelRoute } from "@/lib/journey-places";
 import { useTrip } from "./TripProvider";
 
 export type IdeaEditorState =
@@ -39,7 +40,7 @@ export function IdeaEditor({
   cities: City[];
   onClose: () => void;
 }) {
-  const { requireMember, upsertIdeaLocal, removeIdeaLocal, toastUndo, refresh } = useTrip();
+  const { bootstrap, requireMember, upsertIdeaLocal, removeIdeaLocal, toastUndo, refresh } = useTrip();
   const idea = state.open && "idea" in state ? state.idea : null;
   const creating = isCreate(state);
   const [title, setTitle] = useState("");
@@ -48,6 +49,9 @@ export function IdeaEditor({
   const [cityId, setCityId] = useState<string | null>(null);
   const [area, setArea] = useState("");
   const [notes, setNotes] = useState("");
+  const [origin, setOrigin] = useState("");
+  const [destination, setDestination] = useState("");
+  const [routeEdited, setRouteEdited] = useState(false);
   const [url, setUrl] = useState("");
   const [mapUrl, setMapUrl] = useState("");
   const [reservationUrl, setReservationUrl] = useState("");
@@ -71,6 +75,10 @@ export function IdeaEditor({
     setSaving(false);
     setDeleting(false);
     setTitleEdited(false);
+    const route = idea?.mapUrl?.includes("travelmode=driving") ? travelRoute(idea) : null;
+    setOrigin(route?.from ?? "");
+    setDestination(route?.to ?? "");
+    setRouteEdited(false);
     setErr(null);
     if (idea) {
       setTitle(idea.title);
@@ -120,9 +128,15 @@ export function IdeaEditor({
     let safeTicket: string | null;
     try {
       safeLink = optionalUrl("Link", url);
-      safeMap = optionalUrl(
+      if (category === "travel" && routeEdited && Boolean(origin.trim()) !== Boolean(destination.trim())) {
+        setErr("Enter both ends of the drive, or clear both fields.");
+        return;
+      }
+      safeMap = category === "travel" && routeEdited && origin.trim()
+        ? directions(destination.trim(), origin.trim(), null, null, "driving")
+        : optionalUrl(
         "Map link",
-        mapUrl.trim() || googleMapsSearchUrl(trimmed, [area, city?.name ?? ""].filter(Boolean).join(" ")),
+        ((category !== "travel" || !routeEdited) && mapUrl.trim()) || googleMapsSearchUrl(trimmed, [area, city?.name ?? ""].filter(Boolean).join(" ")),
       );
       safeRes = optionalUrl("Reservation link", reservationUrl);
       safeTicket = optionalUrl("Ticket link", ticketUrl);
@@ -304,12 +318,24 @@ export function IdeaEditor({
           </div>
         </div>
 
+        {category === "travel" && (bootstrap?.trip.transportMode === "driving" || mapUrl.includes("travelmode=driving")) &&
+          <FormGroup title="Drive · optional">
+            <FormRow label="From" htmlFor="drive-origin">
+              <FormInput id="drive-origin" {...iosField.words} value={origin} maxLength={160}
+                onChange={e => { setRouteEdited(true); setOrigin(e.target.value); }} />
+            </FormRow>
+            <FormRow label="To" htmlFor="drive-destination">
+              <FormInput id="drive-destination" {...iosField.words} value={destination} maxLength={160}
+                onChange={e => { setRouteEdited(true); setDestination(e.target.value); }} />
+            </FormRow>
+            <p className="px-3.5 py-2 text-xs text-[var(--ink-muted)]">Use the departure city and its local date and time above. Each driving day can have its own activity. Editing endpoints replaces the Map link.</p>
+          </FormGroup>}
         <FormGroup title="Links" icon={<PinIcon className="h-3.5 w-3.5" />}>
           <FormRow label="Link" htmlFor="idea-url">
             <FormInput id="idea-url" {...iosField.url} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />
           </FormRow>
           <FormRow label="Map" htmlFor="idea-map">
-            <FormInput id="idea-map" {...iosField.url} value={mapUrl} onChange={(e) => setMapUrl(e.target.value)} placeholder="https://" />
+            <FormInput id="idea-map" {...iosField.url} disabled={category === "travel" && routeEdited} value={category === "travel" && routeEdited ? (origin.trim() && destination.trim() ? directions(destination.trim(), origin.trim(), null, null, "driving") : "") : mapUrl} onChange={(e) => setMapUrl(e.target.value)} placeholder="https://" />
           </FormRow>
           <FormRow label="Reserve" htmlFor="idea-res">
             <FormInput

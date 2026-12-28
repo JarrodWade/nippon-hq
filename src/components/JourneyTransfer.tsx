@@ -23,6 +23,8 @@ export const TransitContext = createContext<{
 } | null>(null);
 
 type Props = {
+  mode?: import("@/lib/destination").Mode;
+  country?: string;
   from: JourneyItem;
   to: JourneyItem;
   date: string;
@@ -33,7 +35,7 @@ type Props = {
 
 export function JourneyTransfer(props: Props) {
   const { from, to, date, tomorrow, cities, link } = props;
-  const plan = transferWindow(from, to, date, tomorrow, cities);
+  const plan = transferWindow(from, to, date, tomorrow, cities, props.mode);
   const context = useContext(TransitContext);
   const identity = transferSignature(from, to, date, tomorrow, link, plan);
   const saved = context?.estimates[identity];
@@ -41,7 +43,7 @@ export function JourneyTransfer(props: Props) {
     {...props} plan={plan} identity={identity} saved={saved} />;
 }
 
-function TransferControls({ plan, from, to, link, tomorrow, identity, saved, date, cities }: Props & {
+function TransferControls({ plan, from, to, link, tomorrow, identity, saved, date, cities, mode = "transit", country }: Props & {
   plan: ReturnType<typeof transferWindow>; identity: string; saved?: ManualEstimate;
 }) {
   const context = useContext(TransitContext);
@@ -52,7 +54,7 @@ function TransferControls({ plan, from, to, link, tomorrow, identity, saved, dat
   const [confirmed, setConfirmed] = useState(saved?.confirmed ?? false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const japan = context?.enabled && japanTransfer(from, to, cities);
+  const japan = context?.enabled && japanTransfer(from, to, cities, mode, country);
   async function save(estimate: ManualEstimate | null) {
     if (!context || busy) return;
     setBusy(true);
@@ -69,9 +71,9 @@ function TransferControls({ plan, from, to, link, tomorrow, identity, saved, dat
 
   const result = plan && leaveBy(plan, travel, buffer, confirmed);
   const gap = open && plan ? transferMinutes(plan, confirmed) : null;
-  const at = result && typeof result === "object" ? journeyInstant(result.date, result.time, plan?.zone ?? undefined) : null;
+  const at = result && typeof result === "object" ? journeyInstant(result.date, result.time, plan?.originZone ?? plan?.zone ?? undefined) : null;
   const passed = !!at && !!context?.now && at < context.now;
-  const leave = result && typeof result === "object" ? (passed ? "Planned " : "Leave by ") + formatDayClock(result.time) +
+  const leave = result && typeof result === "object" ? (passed ? "Planned " : "Leave by ") + formatDayClock(result.time) + (plan?.originZone ? " · " + plan.originZone : "") +
     (result.date !== plan?.date ? " · " + formatDateWithWeekday(result.date) : "") : null;
   const valid = plan ? !!leave : /^\d{1,4}$/.test(travel) && Number(travel) > 0 && Number(travel) <= 1440;
   const value = { travel: Number(travel), buffer: plan ? Number(buffer) : 0, confirmed };
@@ -86,10 +88,10 @@ function TransferControls({ plan, from, to, link, tomorrow, identity, saved, dat
     <div className="journey-suggestion">
       <div className="flex items-center gap-2">
         <a target="_blank" rel="noopener noreferrer" href={link}
-          aria-label={"Transit directions in Google Maps from " + connectionLabel(from, "exit") + " to " + destination}
+          aria-label={mode + " directions in Google Maps from " + connectionLabel(from, "exit") + " to " + destination}
           className="flex min-h-11 min-w-0 flex-1 items-center gap-1.5 py-1 text-xs font-medium text-[var(--ink-secondary)]">
-          <TrainIcon className="size-3.5 shrink-0" />
-          <span className="min-w-0 break-words">Suggested transit{tomorrow && " to next day"} · {connectionLabel(from, "exit")} → {destination} ↗</span>
+          {mode === "transit" && <TrainIcon className="size-3.5 shrink-0" />}
+          <span className="min-w-0 break-words">{mode === "driving" ? "Drive" : mode === "walking" ? "Walk" : "Suggested transit"}{tomorrow && " to next day"} · {connectionLabel(from, "exit")} → {destination} ↗</span>
         </a>
         {(plan || context) && <button type="button" className="journey-action max-w-[42%] text-right" aria-expanded={open}
           aria-label={toggle + " · Plan departure for " + destination}
@@ -104,13 +106,13 @@ function TransferControls({ plan, from, to, link, tomorrow, identity, saved, dat
       </div>
       {open && (
         <div className="mb-2 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-3 text-xs">
-          {plan && <p className="font-bold">{to.kind === "idea" ? "Starts" : "Departs"} at {formatDayClock(plan.target)} · {formatDateWithWeekday(plan.targetDate)}</p>}
+          {plan && <p className="font-bold">{to.kind === "idea" ? "Starts" : "Departs"} at {formatDayClock(plan.target)} · {formatDateWithWeekday(plan.targetDate)}{plan.originZone && " · " + plan.zone}</p>}
           {gap != null && gap >= 0 && (from.kind === "train" || from.kind === "flight") &&
             <p className="mt-1">{gap === 0 ? "No time" : formatDurationMinutes(gap)} from scheduled arrival at {formatDayClock(plan?.earliest)}.</p>}
           <p className="mt-1 text-[var(--ink-secondary)]">
             {from.kind === "idea" && from.time && "Only the activity start is known. "}
             {from.kind === "flight" && "Allow time for airport formalities. "}
-            {to.kind === "flight" ? "Include security and boarding in your buffer." : "Include walking and transfers."}
+            {to.kind === "flight" ? "Include security and boarding in your buffer." : mode === "driving" ? "Include stops, traffic and parking." : mode === "walking" ? "Allow extra time for walking." : "Include walking and transfers."}
           </p>
           <fieldset disabled={busy} className="mt-3 grid grid-cols-2 gap-2">
             <label>Travel (min)<input inputMode="numeric" className={inputStyle}

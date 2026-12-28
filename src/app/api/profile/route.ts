@@ -2,7 +2,7 @@ import { assertSameSite, requirePerson, speculative } from "@/lib/auth";
 import { error, handleError, json, readJson } from "@/lib/http";
 import {
   claimAssignedProfile,
-  canSetUpFifthProfile,
+  canSetUpProfile,
   createProfileForSub,
   finishProfile,
   getProfileBySub,
@@ -23,7 +23,7 @@ export async function GET(request: Request) {
       grokEmail: person.email,
       profile,
       usage: profile?.ready ? await personalLlmUsage(profile.id) : null,
-      canCreate: !profile && await canSetUpFifthProfile(person.email),
+      canCreate: !profile && await canSetUpProfile(person.email),
       unbound: [], // Old clients must never offer a profile picker.
       emails: profile ? await listProfileEmails(profile.id) : [],
       pendingMail: profile?.ready ? await listPendingMailFor(profile.id) : [],

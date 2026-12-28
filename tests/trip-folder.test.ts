@@ -1,3 +1,4 @@
+import { word } from "./office-fixtures";
 import { deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { GET as bootstrap } from "../src/app/api/bootstrap/route";
@@ -20,10 +21,9 @@ describe("trip documents folder", () => {
     const form = new FormData();
     form.append("file", new File([new Uint8Array(pdf)], "folio.pdf", { type: "application/pdf" }));
     form.append("file", new File([JPEG], "ticket.jpg", { type: "image/jpeg" }));
-    const docx = Buffer.concat([Buffer.from("PK\u0003\u0004"), Buffer.from("word/document.xml hotel confirmation")]);
     form.append(
       "file",
-      new File([docx], "folio.docx", {
+      new File([new Uint8Array(word)], "folio.docx", {
         type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       }),
     );

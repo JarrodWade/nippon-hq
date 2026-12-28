@@ -1,3 +1,4 @@
+import { traveling, type Viewer } from "./flight-people";
 import { airportTimeZone } from "./airports";
 import type { City } from "./contract";
 import { calendarDateInZone, resolveTimeZone } from "./dates";
@@ -20,7 +21,7 @@ export function tonightAt(day: JourneyDay) {
   return stays.size === 1 ? [...stays.values()][0] : null;
 }
 
-export function journeyToday(days: JourneyDay[], cities: City[], now: Date, localZone: string): Summary | null {
+export function journeyToday(days: JourneyDay[], cities: City[], now: Date, localZone: string, viewer?: Viewer): Summary | null {
   const device = resolveTimeZone(localZone);
   const today = calendarDateInZone(device, now);
   const current = days.find(day => day.date === today);
@@ -59,6 +60,7 @@ export function journeyToday(days: JourneyDay[], cities: City[], now: Date, loca
       // Never interpret a display fallback (arrival in the departure slot) as a departure.
       if (item.kind === "flight") {
         const { flight } = item;
+        if (!traveling(flight.travelers, viewer)) continue;
         const airport = (place: string, when: string | null, arrival: boolean) => {
           const clock = parseFlightWhen(when);
           if (clock.date !== date || !clock.time || !knownEndpoint(place)) return;
@@ -69,6 +71,7 @@ export function journeyToday(days: JourneyDay[], cities: City[], now: Date, loca
         if (!item.arrival && airport(flight.fromPlace, flight.departAt, false)) continue;
         airport(flight.toPlace, flight.arriveAt, true);
       } else if (item.kind === "train") {
+        if (!traveling(item.train.travelers, viewer)) continue;
         const { origin, destination, date: ride, departTime, arriveDate, arriveTime } = item.train;
         const zone = (place: string) => cities.find(c => cityMatchesStation(c, place))?.timeZone;
         if (!item.arrival && ride === date && knownEndpoint(origin) && consider(departTime, zone(origin))) continue;

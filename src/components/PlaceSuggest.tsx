@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import type { PlaceSuggestHit, PlaceSuggestResponse } from "@/lib/contract";
+import { useTrip } from "./TripProvider";
+import { cityCountry } from "@/lib/destination";
 import { apiJson } from "./api";
 
 export function PlaceSuggest({
@@ -13,6 +15,8 @@ export function PlaceSuggest({
   city?: string | null;
   onPick: (hit: PlaceSuggestHit) => void;
 }) {
+  const { bootstrap } = useTrip();
+  const country = cityCountry(bootstrap?.cities.find(c => c.name === city)) ?? bootstrap?.trip.destinationCountry ?? "JP";
   const [results, setResults] = useState<PlaceSuggestHit[]>([]);
   const [source, setSource] = useState<PlaceSuggestResponse["source"] | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
@@ -30,21 +34,24 @@ export function PlaceSuggest({
       setSource(null);
       return;
     }
+    let active = true;
     const timer = setTimeout(() => {
-      const params = new URLSearchParams({ q });
+      const params = new URLSearchParams({ q, country });
       if (city) params.set("city", city);
       void apiJson<PlaceSuggestResponse>(`/api/places/suggest?${params.toString()}`)
         .then((data) => {
+          if (!active) return;
           setResults(data.results);
           setSource(data.source);
         })
         .catch(() => {
+          if (!active) return;
           setResults([]);
           setSource(null);
         });
     }, 280);
-    return () => clearTimeout(timer);
-  }, [query, city, picked]);
+    return () => { active = false; clearTimeout(timer); };
+  }, [query, city, picked, country]);
 
   if (results.length === 0) return null;
 

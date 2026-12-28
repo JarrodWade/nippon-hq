@@ -1,3 +1,5 @@
+import { hasPlanOutline } from "./import-outline";
+import { officeMime } from "./office";
 import { audit } from "./document-audit";
 import type { Actor } from "./changes";
 import type { TripDocument, TripFolderDocument } from "./contract";
@@ -111,7 +113,13 @@ export async function attachDocumentToCreatedTargets(
 export async function attachTripDocumentIfClear(id: string, actor: Actor): Promise<TripFolderDocument | null> {
   const doc = await getTripDocument(id);
   if (!doc) return null;
-  const match = matchTripDocument(await documentText(doc), {
+  // A filename alone cannot account for all the plans in a workbook or document.
+  const text = await documentText(doc);
+  if (officeMime(doc.name, doc.mime) || hasPlanOutline(text)) {
+    await audit(id, "unmatched");
+    return doc;
+  }
+  const match = matchTripDocument(text, {
     cities: await listCities(),
     trip: await getTrip(),
     trains: await listTrains(),

@@ -8,7 +8,7 @@ import { error, json, withTrip } from "@/lib/http";
 import { IMPORT_FILE_MAX } from "@/lib/import-itinerary";
 import { previewImport } from "@/lib/import-plan";
 import { extractPdfTextAsync } from "@/lib/pdf-text";
-import { assertDocument, assertImage } from "@/lib/photos";
+import { readImportFile } from "@/lib/import-file";
 import { llmConfigured } from "@/lib/store";
 import { currentTrip } from "@/lib/trip-context";
 import { getTripDocument } from "@/lib/trip-documents";
@@ -18,7 +18,7 @@ export const maxDuration = 300;
 
 type PendingFile = {
   bytes: Buffer;
-  mime: "image/jpeg" | "image/png" | "image/webp" | "application/pdf";
+  mime: string;
   name: string;
 };
 
@@ -26,16 +26,9 @@ function importFiles(form: FormData): File[] {
   const files: File[] = [];
   for (const [key, value] of form.entries()) {
     if (key === "export" || key === "documentId") continue;
-    if (!(value instanceof File) || value.size === 0) continue;
-    const name = value.name.toLowerCase();
-    if (
-      value.type.startsWith("image/") ||
-      value.type === "application/pdf" ||
-      /\.(jpe?g|png|webp|pdf)$/i.test(name)
-    ) {
-      files.push(value);
-      if (files.length > IMPORT_FILE_MAX) break;
-    }
+    if (!(value instanceof File)) continue;
+    files.push(value);
+    if (files.length > IMPORT_FILE_MAX) break;
   }
   return files;
 }
@@ -112,15 +105,15 @@ export async function POST(request: Request) {
     }
 
     for (const file of files) {
-      const bytes = Buffer.from(await file.arrayBuffer());
-      const mime = assertDocument(bytes);
+      const { bytes, mime, text: officeText } = await readImportFile(file);
       const name = file.name?.trim() || (mime === "application/pdf" ? "Document.pdf" : "Photo");
       pendingFiles.push({ bytes, mime, name });
-      if (mime === "application/pdf") {
+      if (officeText) {
+        sources.push({ text: officeText });
+      } else if (mime === "application/pdf") {
         const extracted = await extractPdfTextAsync(bytes);
         sources.push({ text: extracted, scannedPdf: extracted.trim() ? undefined : bytes });
       } else {
-        assertImage(bytes);
         const imageDataUrl = `data:${mime};base64,${bytes.toString("base64")}`;
         imageDataUrls.push(imageDataUrl);
         sources.push({ text: "", imageDataUrl });
@@ -133,7 +126,7 @@ export async function POST(request: Request) {
       if (pendingFiles.some((file) => file.mime === "application/pdf")) {
         return error("Could not read that PDF. Paste the confirmation text, or leave the file in Documents.", 400);
       }
-      return error("Paste a confirmation, add a WhatsApp export, add a PDF, or add a screenshot", 400);
+      return error("Paste a plan or add a photo, PDF, .docx, .xlsx or WhatsApp export", 400);
     }
     const traceId = newId();
     await audit(null, "preview_started", { traceId });

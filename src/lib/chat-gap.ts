@@ -1,3 +1,4 @@
+import { traveling, type Viewer } from "./flight-people";
 import { airportTimeZone, lookupAirport } from "./airports";
 import type { City, Idea } from "./contract";
 import { addDays, calendarDateInZone, resolveTimeZone } from "./dates";
@@ -14,6 +15,7 @@ type GapOptions = Parameters<typeof buildJourney>[0] & {
   backlog?: readonly Idea[];
   days?: readonly JourneyDay[];
   hasLocation?: boolean;
+  viewer?: Viewer;
 };
 
 type Stop = {
@@ -82,6 +84,7 @@ export function gapContext(opts: GapOptions): string {
   if (!gapIntent(text) || !Number.isFinite(now.getTime())) return "";
   const { days, backlog } = opts.days && opts.backlog ? { days: opts.days, backlog: opts.backlog } : buildJourney(opts);
   const device = resolveTimeZone(opts.timeZone);
+  const trainFallback = (opts.trip.destinationCountry ?? "JP") === "JP" ? "Asia/Tokyo" : device;
   const today = calendarDateInZone(device, now);
   const stops: Stop[] = [];
   const unknown: { kind: Stop["kind"]; date: string }[] = [];
@@ -94,7 +97,7 @@ export function gapContext(opts: GapOptions): string {
     if (date < past) continue;
     for (const item of items) {
       function stop(kind: Stop["kind"], label: string, time: string | null, city: string, zone?: string) {
-        const local = zone || (kind === "train" ? "Asia/Tokyo" : device);
+        const local = zone || (kind === "train" ? trainFallback : device);
         const instant = localInstant(date, time, local);
         if (instant == null || !time) {
           if (date >= today) unknown.push({ kind, date });
@@ -104,7 +107,7 @@ export function gapContext(opts: GapOptions): string {
         return instant;
       }
       if (item.kind === "train" || item.kind === "flight") {
-        if (item.arrival) continue;
+        if (item.arrival || !traveling(item.kind === "train" ? item.train.travelers : item.flight.travelers, opts.viewer)) continue;
         const [from, to, leave, end] = item.kind === "train"
           ? [item.train.origin, item.train.destination, item.train.departTime, {
               date: item.train.arriveDate ?? overnightArriveDate(item.train.date, item.train.departTime, item.train.arriveTime),
@@ -120,12 +123,12 @@ export function gapContext(opts: GapOptions): string {
         const zoneAt = (place: string) => (item.kind === "flight" && airportTimeZone(parseFlightPlace(place).code)) || zoneFor(cityAt(place));
         const departed = stop(item.kind, item.label + " from " + from, knownEndpoint(from) ? leave : null, cityAt(from), zoneAt(from));
         if (departed == null || departed > now.getTime()) continue;
-        const at = end.date && localInstant(end.date, end.time, zoneAt(to) || (item.kind === "train" ? "Asia/Tokyo" : device));
+        const at = end.date && localInstant(end.date, end.time, zoneAt(to) || (item.kind === "train" ? trainFallback : device));
         if (at && at > now.getTime()) arrival = Math.max(arrival, at);
       } else if (item.kind === "hotel" && (item.phase === "out" || item.phase === "in")) {
         stop(item.phase === "out" ? "checkout" : "checkin", item.label, item.time, item.city, zoneFor(item.city));
       } else if (item.kind === "idea" && item.time) {
-        const city = ideaLocation(item.idea, cities).label;
+        const city = cities.find(c => c.id === item.idea.cityId)?.name || ideaLocation(item.idea, cities).label;
         stop("activity", item.label, item.time, city, zoneFor(city));
       }
     }

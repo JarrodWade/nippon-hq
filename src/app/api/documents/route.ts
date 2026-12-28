@@ -1,3 +1,5 @@
+import { legacyOffice, officeMime } from "@/lib/office";
+import { readImportFile } from "@/lib/import-file";
 import { lockPlanChanges } from "@/lib/changes";
 import { transaction } from "@/lib/db";
 import { attachTripDocumentIfClear } from "@/lib/document-attach";
@@ -55,8 +57,13 @@ export async function POST(request: Request) {
 
     const inputs: Array<Parameters<typeof addTripFile>[0] | Parameters<typeof addTripEmail>[0]> = [];
     for (const value of files) {
-      const bytes = Buffer.from(await value.arrayBuffer());
       const name = value.name?.trim() || "Document";
+      if (officeMime(name, value.type) || legacyOffice(name, value.type)) {
+        const { bytes, mime } = await readImportFile(value);
+        inputs.push({ bytes, mime, name });
+        continue;
+      }
+      const bytes = Buffer.from(await value.arrayBuffer());
       inputs.push(looksLikeEmailFile(name, value.type)
         ? { text: bytes.toString("utf8"), filename: name, name }
         : { bytes, mime: assertFolderFile(bytes, name), name });

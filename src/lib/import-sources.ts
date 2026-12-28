@@ -2,7 +2,7 @@ import type { ImportItem, TripFolderDocument } from "./contract";
 import { sql } from "./db";
 import { categoryForImportItems } from "./document-category";
 import { parseSavedEmail } from "./email-text";
-import { assertDocument } from "./photos";
+import { readImportFile } from "./import-file";
 import { currentTripId } from "./trip-context";
 import { addTripEmail, addTripFile, hashEmailDocument, hashFileDocument } from "./trip-documents";
 import { IMPORT_RAW_TEXT_MAX } from "./whatsapp-export";
@@ -52,8 +52,8 @@ export async function readApprovedSources(form: FormData | undefined, approved: 
       const name = form?.get("name:" + id);
       sources.set(id, { text: part, name: typeof name === "string" ? name.slice(0, 160) : "" });
     } else {
-      const bytes = Buffer.from(await part.arrayBuffer());
-      sources.set(id, { bytes, mime: assertDocument(bytes), name: part.name.slice(0, 160) });
+      const { bytes, mime } = await readImportFile(part);
+      sources.set(id, { bytes, mime, name: part.name.slice(0, 160) });
     }
   }
   return sources;

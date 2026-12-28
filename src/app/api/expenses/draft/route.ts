@@ -16,7 +16,7 @@ export async function POST(request: Request) {
     if (!parsedText.success) return error("Expense note is too long", 400);
     const text = parsedText.data;
     if (/vpt_[^\s]{8,}/i.test(text)) {
-      return error("Use Connect below to save a tracker token. Keep tokens out of expense notes.", 400);
+      return error("Keep tracker tokens out of expense notes.", 400);
     }
 
     const rawRequestId = form.get("requestId");
@@ -41,6 +41,7 @@ export async function POST(request: Request) {
     const timeZone = resolveTimeZone(String(form.get("timeZone") ?? ""));
     const members = (await listMembers()).map((member) => member.name);
     const drafted = await draftExpense({
+      currency: String(form.get("currency") ?? ""),
       requestId,
       text,
       me: session.member.name,

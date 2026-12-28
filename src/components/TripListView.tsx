@@ -1,5 +1,8 @@
 "use client";
 
+import { DestinationFields } from "./DestinationFields";
+import { destination as tripDefaults } from "@/lib/destination";
+
 import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { Member, UnmatchedMail } from "@/lib/contract";
@@ -8,7 +11,7 @@ import { formatDayClock } from "@/lib/day-items";
 import type { TripPreview } from "@/lib/journey-today";
 import { useJourneyClock } from "./useJourneyClock";
 import { compactDateRange, countdownLabel, isPastTrip, isTripOngoing } from "./trip-dates";
-import { tripFlags } from "@/lib/flags";
+import { tripFlags, countryCodeToFlag } from "@/lib/flags";
 import { reconcile } from "../../public/vault.js";
 import { apiJson } from "./api";
 import { countSpanDays, formatShortDate, monthLabel } from "./city-theme";
@@ -163,7 +166,7 @@ function TripCard({ trip, today, zone, clock, featured, matchingPendingCount }: 
           <span className={`inline-flex min-h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-bold ${ongoing ? "bg-[#ff7965] text-[#190b08]" : "bg-black/70"}`}>
             {ongoing && <span aria-hidden className="size-1.5 rounded-full bg-current" />}{badge}
           </span>
-          {featured && !past ? (
+          {trip.destinationCountry && trip.destinationCountry !== "JP" ? <span aria-label={trip.destinationCountry}>{countryCodeToFlag(trip.destinationCountry)}</span> : featured && !past ? (
             <span className="rounded-full bg-black/70 px-2.5 py-1 text-xs font-semibold tabular-nums">🇯🇵 {clock} JST</span>
           ) : cities.length > 0 && <span aria-hidden>{tripFlags(cities).join(" ")}</span>}
         </div>
@@ -229,8 +232,9 @@ export function TripListView() {
   const [approvedNotice, setApprovedNotice] = useState<ApprovedMailNotice | null>(null);
   const [tab, setTab] = useState<TripTab>("mine");
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [sheetSubtitle, setSheetSubtitle] = useState("New Japan itinerary");
+  const [sheetSubtitle, setSheetSubtitle] = useState("New itinerary");
   const [name, setName] = useState("");
+  const [settings, setSettings] = useState(() => tripDefaults());
   const [windowNote, setWindowNote] = useState("");
   const [dates, setDates] = useState({ start: "", end: "" });
   const [error, setError] = useState<string | null>(null);
@@ -282,7 +286,7 @@ export function TripListView() {
   const choices = [...mine, ...past];
   const jstClock = now ? formatJstClock(now) : "";
 
-  const openCreateSheet = (subtitle = "New Japan itinerary") => {
+  const openCreateSheet = (subtitle = "New itinerary") => {
     setCreateError(null);
     setSheetSubtitle(subtitle);
     setSheetOpen(true);
@@ -302,6 +306,7 @@ export function TripListView() {
         method: "POST",
         body: JSON.stringify({
           name: trimmed,
+          ...settings,
           windowNote: windowNote.trim() || undefined,
           startDate: dates.start || null,
           endDate: dates.end || dates.start || null,
@@ -653,6 +658,7 @@ export function TripListView() {
                 placeholder="e.g. Nippon V4"
               />
             </FormRow>
+            <DestinationFields value={settings} onChange={setSettings} />
             <DateRangeField id="new-trip-dates" label="Dates" {...dates} onChange={setDates} />
             <FormRow label="Note" htmlFor="new-trip-note">
               <FormInput
