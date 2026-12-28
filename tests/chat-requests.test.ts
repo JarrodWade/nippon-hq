@@ -8,6 +8,7 @@ import { undoChange } from "../src/lib/changes";
 import { listIdeas } from "../src/lib/plan";
 import { clearPrivateChat, insertMessage, listMessages } from "../src/lib/store";
 import * as xai from "../src/lib/xai";
+import * as plan from "../src/lib/plan";
 import { mutateHeaders, openTestSession } from "./helpers";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
@@ -302,4 +303,176 @@ it("asks for the destination when missing and accepts a conversational day answe
     scheduledDate: "2031-04-04", startTime: null,
   });
   expect(model).toHaveBeenCalledTimes(1);
+});
+
+const hikeNames = ["Mount Maruyama", "Mount Moiwa", "Sankakuyama", "Mount Hakkenzan"];
+const hikes = hikeNames.map((title, i) => "**" + title + (i === 0 ? " (円山)" : "") +
+  "** · sites · District " + i + ". Trail description. [Trail](https://example.test/path/" + i + ")").join("\n\n") +
+  "\n\nWhich one should I save to the backlog?";
+const savedHikes = async () => (await listIdeas(null)).filter(i => hikeNames.some(name => i.title.split(" (")[0] === name));
+
+it("saves the four offered hikes once with one scoped Undo and no model follow-up", async () => {
+  const { send, model } = await setup();
+  const log = vi.spyOn(console, "info").mockImplementation(() => {});
+  vi.stubEnv("CHAT_TIMINGS", "1");
+  model.mockResolvedValueOnce({ ...reply, text: hikes });
+  await send("What hikes should we do?");
+  const text = "Add them all to the backlog please!";
+  const answer = await send(text, "all-trails-123");
+  expect(answer.text).toContain("Added 4");
+  expect((await send(text, "all-trails-123")).id).toBe(answer.id);
+  expect(answer.actions).toHaveLength(1);
+  expect(model).toHaveBeenCalledTimes(1);
+  expect(await savedHikes()).toHaveLength(4);
+  expect((await savedHikes()).find(i => i.title === "Mount Moiwa")).toMatchObject({
+    area: "District 1", category: "sites", url: "https://example.test/path/1", startTime: null, scheduledDate: null,
+  });
+  expect(JSON.stringify(log.mock.calls)).toContain('"selection":"saved"');
+  expect(JSON.stringify(log.mock.calls)).not.toMatch(/Mount|District|trails|backlog|example.test/);
+  await undoChange(Number(answer.actions[0].itemId), "Jarrod");
+  expect(await savedHikes()).toEqual([]);
+});
+
+it("resolves the remaining three and keeps the original record after undo", async () => {
+  const { send, model } = await setup();
+  model.mockResolvedValueOnce({ ...reply, toolCalls: [call("add_idea", { title: hikeNames[0], category: "sites" })] });
+  const original = await send("Add Mount Maruyama to the backlog");
+  const [existing] = await savedHikes();
+  for (const response of ["Yes", "Bro yes", "Please yea", "The other three hikes you just mentioned", "Add them all to the backlog please!"]) {
+    model.mockResolvedValueOnce({ ...reply, text: hikes });
+    await send("Suggest four hikes");
+    if (!response.startsWith("Add")) {
+      model.mockResolvedValueOnce({ ...reply, text: "Only Mount Maruyama is in the backlog. Mount Moiwa, Sankakuyama and Mount Hakkenzan are missing. Want me to add those three now?" });
+      await send("Did you add one or them all?");
+    }
+    const answer = await send(response);
+    expect(answer.text).toContain("Added 3");
+    expect(await savedHikes()).toHaveLength(4);
+    await undoChange(Number(answer.actions[0].itemId), "Jarrod");
+    expect(await savedHikes()).toEqual([existing]);
+  }
+  await undoChange(Number(original.actions[0].itemId), "Jarrod");
+});
+
+it("saves explicit subsets, including a validated natural-language selection", async () => {
+  const { send, model } = await setup();
+  for (const [response, indices] of [
+    ["The first two", [0,1]], ["Add #3", [2]], ["Add the second and fourth", [1,3]],
+    ["Can you save the Moiwa hike please?", [1]],
+  ] as const) {
+    model.mockResolvedValueOnce({ ...reply, text: hikes });
+    await send("Suggest hikes");
+    if (response.startsWith("Can")) model.mockResolvedValueOnce({ ...reply, toolCalls: [call("select_places", { indices })] });
+    const answer = await send(response);
+    expect((await savedHikes()).map(i => i.title.split(" (")[0])).toEqual(indices.map(i => hikeNames[i]));
+    await undoChange(Number(answer.actions[0].itemId), "Jarrod");
+  }
+  const selection = model.mock.calls.find(([args]) => args.tools.some(t => t.type === "function" && t.name === "select_places"));
+  expect(selection?.[0].tools).toHaveLength(1);
+});
+
+it("rejects unsupported indices, negations, stale lists, unclear yes and ungrounded multi-tool drafts", async () => {
+  const { send, model } = await setup();
+  for (const response of ["Yes", "No, don't add those", "Add them all except the first", "Add the Moiwa hike", "Add the first two"]) {
+    model.mockResolvedValueOnce({ ...reply, text: hikes });
+    await clearPrivateChat();
+    const offered = await send("Suggest hikes");
+    if (response === "Add the first two") await sql("update chat_messages set created_at = now() - interval '17 minutes' where request_id = $1", [offered.requestId]);
+    if (response.includes("Moiwa")) model.mockResolvedValueOnce({ ...reply, toolCalls: [call("select_places", { indices: [0,1,99] })] });
+    expect((await send(response)).actions, response).toEqual([]);
+    expect(await savedHikes()).toEqual([]);
+  }
+  model.mockResolvedValueOnce({ ...reply, toolCalls: hikeNames.map(title => call("add_idea", { title, category:"sites" })) });
+  expect((await send("Add a new walk")).actions).toEqual([]);
+  expect(await savedHikes()).toEqual([]);
+});
+
+it("selects a named place then the rest, rolling back the entire group if an insert fails", async () => {
+  const { send, model } = await setup();
+  model.mockResolvedValueOnce({ ...reply, text: hikes });
+  await send("Suggest hikes");
+  const one = await send("Mount Moiwa");
+  expect(one.text).toContain("Added 1");
+  const rest = await send("Please add the rest");
+  expect(rest.text).toContain("Added 3");
+  await undoChange(Number(rest.actions[0].itemId), "Jarrod");
+  expect((await savedHikes()).map(i => i.title)).toEqual(["Mount Moiwa"]);
+  await undoChange(Number(one.actions[0].itemId), "Jarrod");
+  model.mockResolvedValueOnce({ ...reply, text: hikes });
+  await send("Suggest hikes");
+  const insert = plan.createIdea;
+  const spy = vi.spyOn(plan, "createIdea").mockImplementationOnce(insert).mockRejectedValueOnce(new Error("synthetic failure"));
+  const result = await send("Add them all to the backlog");
+  expect(spy).toHaveBeenCalledTimes(2);
+  expect(result.actions).toEqual([]);
+  expect(result.text).toContain("couldn't verify");
+  expect(await savedHikes()).toEqual([]);
+});
+
+it("does not save incomplete lists or expose a different member's suggestions", async () => {
+  const { send, model } = await setup();
+  for (const [text, other] of [[hikes.replace("sites · District 2", "unknown"), false], [hikes, true]] as const) {
+    await clearPrivateChat();
+    model.mockResolvedValueOnce({ ...reply, text });
+    const list = await send("Suggest hikes");
+    if (other) await sql("update chat_messages set thread_user_id = 'm-sam' where request_id = $1", [list.requestId]);
+    expect((await send("Add them all to the backlog please!")).actions).toEqual([]);
+    expect(await savedHikes()).toEqual([]);
+  }
+});
+
+it("requires every model call in an explicit named group to match before saving any", async () => {
+  const { send, model } = await setup();
+  const names = hikeNames.slice(0, 2);
+  const command = "Add Mount Maruyama and Mount Moiwa to the backlog";
+  for (const draft of [hikeNames, names]) {
+    model.mockResolvedValueOnce({ ...reply, toolCalls: draft.map(title => call("add_idea", { title, category: "sites" })) });
+    const result = await send(command);
+    if (draft.length > 2) {
+      expect(result.actions).toEqual([]);
+      expect(await savedHikes()).toHaveLength(0);
+    } else {
+      expect(result.actions).toHaveLength(1);
+      expect(await savedHikes()).toHaveLength(2);
+      await undoChange(Number(result.actions[0].itemId), "Jarrod");
+    }
+  }
+});
+
+it("handles numbered hike recommendations and expires them after a trip change", async () => {
+  const { send, model } = await setup();
+  const text = hikeNames.map((name, i) => (i+1) + ". **" + name + "** — An easy trail.").join("\n") +
+    "\nWant me to add them all to the backlog?";
+  model.mockResolvedValueOnce({ ...reply, text });
+  await send("Suggest hikes");
+  const answer = await send("Please yea");
+  expect(answer.text).toContain("Added 4");
+  await undoChange(Number(answer.actions[0].itemId), "Jarrod");
+  model.mockResolvedValueOnce({ ...reply, text });
+  const offered = await send("Suggest hikes");
+  const update = await plan.createIdea({ title: "Something else", category: "food" }, { name: "Sam", via: "assistant" });
+  await sql("update change_sets set at = (select created_at from chat_messages where id = $1) where id = $2",
+    [offered.id, update.changeId]);
+  expect(JSON.stringify(offered)).not.toContain("planRevision");
+  expect((await send("Add all four")).text).toContain("out of date");
+  expect(await savedHikes()).toEqual([]);
+  await undoChange(update.changeId!, "Sam");
+});
+
+it("links a fresh status offer through the first hike's receipt, including a clarification", async () => {
+  const { send, model } = await setup();
+  model.mockResolvedValueOnce({ ...reply, text: hikes });
+  await send("What hikes should we do?");
+  const first = await send("The first one");
+  expect(first.text).toContain("Added 1");
+  model.mockResolvedValueOnce({ ...reply, text: "Only Mount Maruyama made it onto the backlog. The other three — Mount Moiwa, Sankakuyama, and Mount Hakkenzan — are not there. Want me to add those three now?" });
+  await send("Did you add one or them all?");
+  await insertMessage({ role: "user", authorId: "m-jarrod", text: "Yes" });
+  await insertMessage({ role: "assistant", authorId: null, text: "Please name the activity you want to add. Which place did you mean?" });
+  const answer = await send("The other three hikes you just mentioned");
+  expect(answer.text).toContain("Added 3");
+  expect(await savedHikes()).toHaveLength(4);
+  await undoChange(Number(answer.actions[0].itemId), "Jarrod");
+  expect((await savedHikes()).map(x => x.title)).toEqual(["Mount Maruyama (円山)"]);
+  await undoChange(Number(first.actions[0].itemId), "Jarrod");
 });

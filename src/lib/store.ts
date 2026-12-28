@@ -291,14 +291,21 @@ export async function insertMessage(input: {
   const id = newId();
   // A local answer can arrive in the same millisecond as its question.
   // Keep persisted order through JS Date serialization, UI merges and polling.
+  // A private offer needs the plan revision, independent of timestamp ties.
+  // Assistant metadata is never returned as a button or a user write receipt.
+  const offer = input.role === "assistant" && (/\b(?:backlog|add|save)\b/i.test(input.text) ||
+    input.actions?.some(action => action.kind === "undo-change"));
   await sql(
     `insert into chat_messages (id, trip_id, thread_user_id, author_id, role, text, image_id, expense_id, actions, is_demo,
-      request_id, turn_status, reply_deadline, created_at)
+      request_id, turn_status, reply_deadline, created_at, tool_results)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,
        case when $11::text is not null and $5 = 'user' then 'pending' end,
        case when $11::text is not null and $5 = 'user' then clock_timestamp() + interval '180 seconds' end,
        greatest(clock_timestamp(), (select max(created_at) + interval '1 millisecond'
-         from chat_messages where trip_id = $2 and thread_user_id = $3)))`,
+         from chat_messages where trip_id = $2 and thread_user_id = $3)),
+       case when $12::boolean then jsonb_build_array(jsonb_build_object('actions', '[]'::jsonb,
+         'planRevision', (select coalesce(max(id), 0)::text from change_sets where trip_id = $2 and kind = 'plan')))
+         else '[]'::jsonb end)`,
     [
       id,
       currentTripId(),
@@ -311,6 +318,7 @@ export async function insertMessage(input: {
       JSON.stringify(input.actions ?? []),
       input.isDemo ?? false,
       input.requestId ?? null,
+      Boolean(offer),
     ],
   );
   const rows = await sql<MessageRow>(

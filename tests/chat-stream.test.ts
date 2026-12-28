@@ -249,3 +249,16 @@ it("supplies a preference-ranked local window only on relevant turns and keeps i
     await ordinary.turn;
   });
 });
+
+it("blocks a split unsupported progress claim in both preview and persisted answer", async () => {
+  const f = await fixture("The other three hikes you just mentioned", "live-progress-claim");
+  const feed = f.feeds[0];
+  feed.enqueue(sse("response.output_item.added", { item: { id: "answer", type: "message", phase: "final_answer" } }));
+  feed.enqueue(sse("response.output_text.delta", { item_id: "answer", delta: "Add" }));
+  feed.enqueue(sse("response.output_text.delta", { item_id: "answer", delta: "ing three hikes now." }));
+  feed.enqueue(finish(messageOutput("Adding three hikes now.")));
+  const result = (await f.turn).messages[1];
+  expect(result.text).toContain("No trip change");
+  expect(result.actions).toEqual([]);
+  expect(JSON.stringify(f.frames)).not.toContain("Adding");
+});

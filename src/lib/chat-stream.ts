@@ -55,7 +55,7 @@ export function directAnswer(text: string) {
 }
 
 const sensitive = /vpt_|\bxai-|\bsk-(?:proj-)?[a-z0-9]|\bBearer\s|\b(?:api[_ -]?key|password|access[_-]?token|secret)\s*[:=]|<\/?(?:think|reasoning)>|encrypted_content/i;
-const actionClaim = /\b(?:added|saved|updated|deleted|removed|booked|logged|scheduled|changed|confirmed|paid|sent)\b|保存しました|変更しました|追加しました|削除しました/i;
+const actionClaim = /\b(?:are|is) now (?:on|in) (?:your|our|the) backlog\b|\b(?:i|we)(?:['’]ll| will)\s+(?:add|save|schedule|update)\b|\b(?:adding|saving|updating|scheduling|done|added|saved|updated|deleted|removed|booked|logged|scheduled|changed|confirmed|paid|sent)\b|保存しました|変更しました|追加しました|削除しました/i;
 
 // Keep possible credential prefixes and action verbs behind the boundary
 // until they are complete, even if split across provider frames.
@@ -102,12 +102,16 @@ export function answerText(result: XaiResult, pending: ReturnType<typeof writeIn
     return hasChanges ? "Only the changes with Undo below were saved." :
       "No trip change was made. I can add activities to your backlog or a date. Please give one place name, for example “Add Kumo Coffee to the backlog”.";
   }
-  // An unfulfilled write request can end with an ordinary clarification.
-  // Replace a success claim if the corresponding tool never committed.
-  const guard = pending.length || (!hasChanges && /\b(?:add|save|backlog|yes|don't|don’t)\b/i.test(request) &&
-    /\b(?:i|we)(?:['’]ve| have)? (?:added|saved|updated|deleted|removed|scheduled|changed)\b/i.test(result.text) &&
-    !/^(?:translate|how (?:do|would) i say)\b/i.test(request.trim()));
-  if (guard && /(?:^|[.!?]\s+|\n)(?:(?:i|we)(?:['’]ve| have)?\s+)?(?:successfully\s+)?(?:added|saved|updated|deleted|removed|booked|logged|scheduled|changed|confirmed|paid|sent|done)\b|保存しました|変更しました|追加しました|削除しました/i.test(result.text)) {
+  // A model can narrate an operation even on a read-only turn. Only
+  // application receipts may assert that a write happened or is in progress.
+  const prose = result.text.replace(/[*_#>]/g, "");
+  const firstPerson = /\b(?:i|we)(?: have|['’]ve)? (?:just |successfully )?(?:added|saved|booked|scheduled|confirmed|paid|sent|deleted|updated|removed)\b/i;
+  const progress = /\b(?:adding|saving|scheduling|updating)\b[^.!?]{0,240}(?:now|backlog)|\b(?:i|we)(?:['’]ll| will) (?:add|save|schedule|update)\b/i;
+  const report = /(?:^|[.!?]\s+|\n|[,—:]\s+)(?:(?:i|we)(?:['’](?:ve|m|re)| have| am| are)?\s+)?(?:successfully |just |now )?(?:adding|saving|scheduling|updating|added|saved|updated|deleted|removed|logged|changed|done)\b/i;
+  const passive = /\b(?:were|was|been) (?:added|saved|updated)\b|\b(?:are|is) now (?:on|in) (?:your|our|the) backlog\b|保存しました|変更しました|追加しました|削除しました/i;
+  const claim = firstPerson.test(prose) || progress.test(prose) || report.test(prose) || passive.test(prose);
+  if ((claim || (pending.length && /^(?:booked|scheduled|confirmed|paid|sent)\b/i.test(prose))) &&
+      !/^(?:translate|how (?:do|would) i say)\b/i.test(request.trim())) {
     return hasChanges ? "Only the changes with Undo below were saved." : "No trip change was made. Please check the details and try again.";
   }
   if (sensitive.test(result.text)) return "I withheld a reply that may contain private credentials.";
