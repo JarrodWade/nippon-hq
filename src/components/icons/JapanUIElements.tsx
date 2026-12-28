@@ -190,41 +190,39 @@ export const DarumaIcon: React.FC<{
     className={`shrink-0 select-none ${className}`}
     aria-hidden="true"
   >
-    <g>
-      {/* Flat weighted base shadow */}
-      <ellipse cx="20" cy="36.2" rx="11.5" ry="2.2" fill="#000000" fillOpacity="0.28" />
-      {/* Round vermilion Daruma body */}
-      <path
-        d="M20 4.5C11.2 4.5 5.5 11.4 5.5 21C5.5 29.5 10.6 35.5 20 35.5C29.4 35.5 34.5 29.5 34.5 21C34.5 11.4 28.8 4.5 20 4.5Z"
-        fill="#F05A46"
-      />
-      {/* Subtle highlight arc */}
-      <path
-        d="M11 11.8C12.8 8.7 16 7 19.5 6.8"
-        stroke="#FF8D7D"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeOpacity="0.6"
-      />
-      {/* Cream painted face oval */}
-      <path
-        d="M10.5 17.6C10.5 12.9 14.5 10.4 20 10.4C25.5 10.4 29.5 12.9 29.5 17.6C29.5 22.1 25.5 24.4 20 24.4C14.5 24.4 10.5 22.1 10.5 17.6Z"
-        fill="#F5EBDC"
-      />
-      {/* Bold black crane eyebrows */}
-      <path d="M12.6 14.2C14.2 12.6 16.7 12.7 18.2 14.3" stroke="#181818" strokeWidth="1.8" strokeLinecap="round" />
-      <path d="M27.4 14.2C25.8 12.6 23.3 12.7 21.8 14.3" stroke="#181818" strokeWidth="1.8" strokeLinecap="round" />
-      {/* Eyes: 0=wish unpainted, 1=left painted, 2=both painted */}
-      <circle cx="15.8" cy="17.8" r="2.7" fill={eyes >= 1 ? '#181818' : '#FFFFFF'} stroke="#181818" strokeWidth="1.1" />
-      {eyes >= 1 ? <circle cx="15" cy="16.9" r="0.8" fill="#FFFFFF" /> : null}
-      <circle cx="24.2" cy="17.8" r="2.7" fill={eyes >= 2 ? '#181818' : '#FFFFFF'} stroke="#181818" strokeWidth="1.1" />
-      {eyes >= 2 ? <circle cx="23.4" cy="16.9" r="0.8" fill="#FFFFFF" /> : null}
-      {/* Tortoise mustache / mouth */}
-      <path d="M14.2 21.9C16.2 20.6 23.8 20.6 25.8 21.9" stroke="#181818" strokeWidth="1.6" strokeLinecap="round" />
-      {/* Gold belly stripes */}
-      <path d="M14.6 28.4C16.6 27.6 23.4 27.6 25.4 28.4" stroke="#EAB308" strokeWidth="1.8" strokeLinecap="round" />
-      <path d="M16.2 31.6C17.8 31 22.2 31 23.8 31.6" stroke="#EAB308" strokeWidth="1.6" strokeLinecap="round" />
-    </g>
+    {/* Flat weighted base shadow */}
+    <ellipse cx="20" cy="36.2" rx="11.5" ry="2.2" fill="#000000" fillOpacity="0.28" />
+    {/* Round vermilion Daruma body */}
+    <path
+      d="M20 4.5C11.2 4.5 5.5 11.4 5.5 21C5.5 29.5 10.6 35.5 20 35.5C29.4 35.5 34.5 29.5 34.5 21C34.5 11.4 28.8 4.5 20 4.5Z"
+      fill="#F05A46"
+    />
+    {/* Subtle highlight arc */}
+    <path
+      d="M11 11.8C12.8 8.7 16 7 19.5 6.8"
+      stroke="#FF8D7D"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeOpacity="0.6"
+    />
+    {/* Cream painted face oval */}
+    <path
+      d="M10.5 17.6C10.5 12.9 14.5 10.4 20 10.4C25.5 10.4 29.5 12.9 29.5 17.6C29.5 22.1 25.5 24.4 20 24.4C14.5 24.4 10.5 22.1 10.5 17.6Z"
+      fill="#F5EBDC"
+    />
+    {/* Bold black crane eyebrows */}
+    <path d="M12.6 14.2C14.2 12.6 16.7 12.7 18.2 14.3" stroke="#181818" strokeWidth="1.8" strokeLinecap="round" />
+    <path d="M27.4 14.2C25.8 12.6 23.3 12.7 21.8 14.3" stroke="#181818" strokeWidth="1.8" strokeLinecap="round" />
+    {/* Eyes: 0=wish unpainted, 1=left painted, 2=both painted */}
+    <circle cx="15.8" cy="17.8" r="2.7" fill={eyes >= 1 ? '#181818' : '#FFFFFF'} stroke="#181818" strokeWidth="1.1" />
+    {eyes >= 1 ? <circle cx="15" cy="16.9" r="0.8" fill="#FFFFFF" /> : null}
+    <circle cx="24.2" cy="17.8" r="2.7" fill={eyes >= 2 ? '#181818' : '#FFFFFF'} stroke="#181818" strokeWidth="1.1" />
+    {eyes >= 2 ? <circle cx="23.4" cy="16.9" r="0.8" fill="#FFFFFF" /> : null}
+    {/* Tortoise mustache / mouth */}
+    <path d="M14.2 21.9C16.2 20.6 23.8 20.6 25.8 21.9" stroke="#181818" strokeWidth="1.6" strokeLinecap="round" />
+    {/* Gold belly stripes */}
+    <path d="M14.6 28.4C16.6 27.6 23.4 27.6 25.4 28.4" stroke="#EAB308" strokeWidth="1.8" strokeLinecap="round" />
+    <path d="M16.2 31.6C17.8 31 22.2 31 23.8 31.6" stroke="#EAB308" strokeWidth="1.6" strokeLinecap="round" />
   </svg>
 );
 
@@ -232,10 +230,9 @@ export const DarumaLoader: React.FC<{
   label?: string;
   size?: number;
   sublabel?: string;
-  motionRef?: React.Ref<HTMLSpanElement>;
-}> = ({ label = 'Thinking…', size = 26, sublabel, motionRef }) => (
+}> = ({ label = 'Thinking…', size = 26, sublabel }) => (
   <span className="inline-flex items-center gap-2.5" aria-live="polite" aria-busy="true">
-    <span ref={motionRef} className="daruma-wobble">
+    <span className="daruma-wobble">
       <DarumaIcon size={size} eyes={1} />
     </span>
     <span className="flex flex-col leading-tight">
