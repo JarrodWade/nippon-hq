@@ -15,6 +15,7 @@
  * - Effective status `discarded`: counts in none of the five fields.
  */
 export type ExpenseSummary = {
+  nativeUsdCents?: number;
   loggedCount: number;
   loggedTotalJpy: number;
   loggedTotalUsd: number;
@@ -30,6 +31,7 @@ export function isExpenseSummary(value: unknown): value is ExpenseSummary {
   if (!value || typeof value !== "object") return false;
   const summary = value as Record<string, unknown>;
   return (
+    (summary.nativeUsdCents === undefined || Number.isSafeInteger(summary.nativeUsdCents)) &&
     typeof summary.loggedCount === "number" &&
     Number.isFinite(summary.loggedCount) &&
     typeof summary.loggedTotalJpy === "number" &&

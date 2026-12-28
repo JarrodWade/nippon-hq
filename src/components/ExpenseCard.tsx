@@ -3,14 +3,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Expense, ExpensePayload } from "@/lib/contract";
 import { useParams } from "next/navigation";
-import { splitEqual } from "@/lib/money";
+import { isCalendarDate } from "@/lib/dates";
+import { expenseCurrency, formatMinor, parseMinor, splitEqual } from "@/lib/money";
 import { formatPaymentNote } from "@/lib/payment-note";
 import { TRACKER_CONFIRM_DISCLOSURE, trackerTripUrl } from "@/lib/tracker-copy";
 import { apiJson } from "./api";
 import { useTrip } from "./TripProvider";
 
-function formatJpy(amount: number): string {
-  return `¥${Math.trunc(amount).toLocaleString("en-US")}`;
+// Keep view arithmetic in whole yen or cents. USD has no conversion quote.
+function cardAmounts(p: ExpensePayload) {
+  if (p.currency === "USD") return {
+    ...p, total: p.totalCents, tax: p.taxCents, totalUsd: null, fx: null,
+    lineItems: p.lineItems.map(li => ({ ...li, amount: li.amountCents })),
+    splits: p.splits.map(s => ({ ...s, share: s.cents, usd: null })),
+  };
+  return {
+    ...p, total: p.totalJpy, tax: p.taxJpy,
+    lineItems: p.lineItems.map(li => ({ ...li, amount: li.amountJpy })),
+    splits: p.splits.map(s => ({ ...s, share: s.jpy })),
+  };
 }
 
 function formatUsd(amount: number): string {
@@ -65,12 +76,12 @@ type LineItemDraft = {
   original: string;
   translated: string;
   quantity: string;
-  amountJpy: string;
+  amount: string;
 };
 
 type SplitDraft = {
   name: string;
-  jpy: string;
+  share: string;
 };
 
 function statusBadge(status: Expense["status"]): {
@@ -132,9 +143,18 @@ export function ExpenseCard({
   const { bootstrap, upsertExpenseLocal, showToast, refresh } = useTrip();
   const { tripId } = useParams<{ tripId: string }>();
   const trackerUrl = trackerTripUrl(tripId);
-  const connected = bootstrap?.status.tracker === "live";
   const [expense, setExpense] = useState<Expense | null>(initialExpense ?? null);
+  const currency = expense?.payload.currency ?? "JPY";
+  const usd = currency === "USD";
+  const trackerEnabled = !usd && expenseCurrency(bootstrap?.trip) === "JPY";
+  const connected = trackerEnabled && bootstrap?.status.tracker === "live";
+  const amountText = (value: number) => usd ? (value / 100).toFixed(2) : String(value);
+  const parse = (value: string) => parseMinor(value, currency);
+  const format = (value: number) => formatMinor(value, currency);
   const note = expense?.trackerNote ?? (expense ? formatPaymentNote(expense.payload, bootstrap?.me?.name) : "");
+  const validBill = expense?.payload.currency === "USD"
+    ? expense.payload.totalCents > 0 && isCalendarDate(expense.payload.date)
+    : Boolean(note);
   const [loading, setLoading] = useState(!initialExpense && Boolean(expenseId));
   const [loadError, setLoadError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -166,8 +186,8 @@ export function ExpenseCard({
   const [paidBy, setPaidBy] = useState("");
   const [participants, setParticipants] = useState<string[]>([]);
   const [customParticipant, setCustomParticipant] = useState("");
-  const [totalJpy, setTotalJpy] = useState("0");
-  const [taxJpy, setTaxJpy] = useState("0");
+  const [totalText, setTotalText] = useState("0");
+  const [taxText, setTaxText] = useState("0");
   const [notes, setNotes] = useState("");
   const [lineItems, setLineItems] = useState<LineItemDraft[]>([]);
   const [customSplitsMode, setCustomSplitsMode] = useState(false);
@@ -216,7 +236,7 @@ export function ExpenseCard({
 
   const startEditing = () => {
     if (!expense) return;
-    const p = expense.payload;
+    const p = cardAmounts(expense.payload);
     setDescription(p.description);
     setMerchantName(p.merchant.name);
     setMerchantOriginal(p.merchant.originalName);
@@ -224,20 +244,20 @@ export function ExpenseCard({
     setPaidBy(p.paidBy);
     setParticipants(p.participants);
     setCustomParticipant("");
-    setTotalJpy(String(p.totalJpy));
-    setTaxJpy(String(p.taxJpy));
+    setTotalText(amountText(p.total));
+    setTaxText(amountText(p.tax));
     setNotes(p.notes);
     setLineItems(
       p.lineItems.map((li) => ({
         original: li.original,
         translated: li.translated,
         quantity: String(li.quantity),
-        amountJpy: String(li.amountJpy),
+        amount: amountText(li.amount),
       })),
     );
-    setSplitDrafts(p.splits.map((s) => ({ name: s.name, jpy: String(s.jpy) })));
-    const equal = splitEqual(p.totalJpy, p.participants.length);
-    setCustomSplitsMode(p.splits.some((s, i) => s.jpy !== equal[i]));
+    setSplitDrafts(p.splits.map((s) => ({ name: s.name, share: amountText(s.share) })));
+    const equal = splitEqual(p.total, p.participants.length);
+    setCustomSplitsMode(p.splits.some((s, i) => s.share !== equal[i]));
     setActionError(null);
     setDetailsOpen(true);
     setEditing(true);
@@ -251,25 +271,29 @@ export function ExpenseCard({
 
   const handleSaveEdit = async () => {
     if (!expense || saving) return;
-    const parsedTotal = Math.max(0, Math.trunc(Number(totalJpy) || 0));
-    if (!Number.isSafeInteger(Number(totalJpy)) || parsedTotal <= 0) {
-      setActionError("Enter the full bill in yen.");
+    const parsedTotal = parse(totalText);
+    if (!Number.isSafeInteger(parsedTotal) || parsedTotal <= 0) {
+      setActionError(`Enter the full bill in ${currency}.`);
       return;
     }
-    const parsedTax = Math.max(0, Math.trunc(Number(taxJpy) || 0));
+    const parsedTax = parse(taxText || "0");
+    if (!Number.isSafeInteger(parsedTax) || parsedTax < 0 || lineItems.some(li => !Number.isSafeInteger(parse(li.amount || "0")))) {
+      setActionError(`Check the tax and item amounts in ${currency}.`);
+      return;
+    }
     const cleanParticipants = participants.filter((n) => n.trim().length > 0);
     if (cleanParticipants.length === 0) {
       setActionError("Select at least one person in the split.");
       return;
     }
 
-    const cleanLineItems: ExpensePayload["lineItems"] = lineItems
-      .filter((li) => li.original.trim() || li.translated.trim() || Number(li.amountJpy) > 0)
+    const cleanLineItems = lineItems
+      .filter((li) => li.original.trim() || li.translated.trim() || parse(li.amount || "0") !== 0)
       .map((li) => ({
         original: li.original.trim(),
         translated: li.translated.trim(),
         quantity: Math.max(1, Number(li.quantity) || 1),
-        amountJpy: Math.trunc(Number(li.amountJpy) || 0),
+        ...(usd ? { amountCents: parse(li.amount || "0") } : { amountJpy: parse(li.amount || "0") }),
       }));
 
     setSaving(true);
@@ -283,25 +307,29 @@ export function ExpenseCard({
         },
         date: date.trim(),
         paidBy: paidBy.trim(),
-        taxJpy: parsedTax,
+        ...(usd ? { taxCents: parsedTax } : { taxJpy: parsedTax }),
         lineItems: cleanLineItems,
         notes: notes.trim(),
       };
 
       const equal = splitEqual(parsedTotal, cleanParticipants.length);
       const splits = cleanParticipants.map((name, i) => ({
-        name, jpy: customSplitsMode ? Number(splitDrafts.find(s => s.name === name)?.jpy ?? 0) : equal[i],
+        name, share: customSplitsMode ? parse(splitDrafts.find(s => s.name === name)?.share ?? "0") : equal[i],
       }));
-      if (splits.some(s => !Number.isSafeInteger(s.jpy) || s.jpy < 0) ||
-          splits.reduce((sum, s) => sum + s.jpy, 0) !== parsedTotal) {
-        setActionError("Enter whole yen shares that add up to the full bill.");
+      if (splits.some(s => !Number.isSafeInteger(s.share) || s.share < 0) ||
+          splits.reduce((sum, s) => sum + s.share, 0) !== parsedTotal) {
+        setActionError("Enter shares that add up to the full bill.");
         return;
       }
       const res = await apiJson<{ expense: Expense }>(`/api/expenses/${encodeURIComponent(expense.id)}`, {
         method: "PATCH",
         body: JSON.stringify({
           expectedRevision: expense.revision,
-          payload: { ...baseFields, participants: cleanParticipants, totalJpy: parsedTotal, splits },
+          payload: {
+            ...baseFields, participants: cleanParticipants,
+            ...(usd ? { totalCents: parsedTotal } : { totalJpy: parsedTotal }),
+            splits: splits.map(({ name, share }) => usd ? { name, cents: share } : { name, jpy: share }),
+          },
         }),
       });
       applyUpdated(res.expense);
@@ -317,7 +345,7 @@ export function ExpenseCard({
   const handleConfirm = async (sendOnly = false) => {
     if (!expense || !bootstrap || confirmGuardRef.current || confirming) return;
     const expectedNote = note;
-    if (!expectedNote || (connected && expectedNote.length > 4000)) return;
+    if (!validBill || (connected && expectedNote.length > 4000)) return;
     confirmGuardRef.current = true;
     setConfirming(true);
     setActionError(null);
@@ -407,22 +435,22 @@ export function ExpenseCard({
     );
   }
 
-  const p = expense.payload;
+  const p = cardAmounts(expense.payload);
   const badge = statusBadge(expense.status);
   const memberNames = Array.from(
     new Set([...(bootstrap?.members.map((m) => m.name) ?? []), ...p.participants, p.paidBy].filter(Boolean)),
   );
 
   // Line-items sum check (both in view mode and edit mode)
-  const itemsSum = p.lineItems.reduce((sum, li) => sum + li.amountJpy, 0);
+  const itemsSum = p.lineItems.reduce((sum, li) => sum + li.amount, 0);
   const hasLineMismatch =
     p.lineItems.length > 0 &&
-    itemsSum !== p.totalJpy &&
-    itemsSum + p.taxJpy !== p.totalJpy;
+    itemsSum !== p.total &&
+    itemsSum + p.tax !== p.total;
 
-  const editItemsSum = lineItems.reduce((sum, li) => sum + Math.trunc(Number(li.amountJpy) || 0), 0);
-  const editTotalNum = Math.trunc(Number(totalJpy) || 0);
-  const editTaxNum = Math.trunc(Number(taxJpy) || 0);
+  const editItemsSum = lineItems.reduce((sum, li) => sum + (parse(li.amount) || 0), 0);
+  const editTotalNum = parse(totalText) || 0;
+  const editTaxNum = parse(taxText) || 0;
   const editLineMismatch =
     lineItems.length > 0 &&
     editItemsSum !== editTotalNum &&
@@ -430,12 +458,12 @@ export function ExpenseCard({
 
   const editCustomSplitsSum = participants.reduce((sum, name) => {
     const match = splitDrafts.find((s) => s.name === name);
-    return sum + Math.max(0, Math.trunc(Number(match?.jpy) || 0));
+    return sum + Math.max(0, parse(match?.share ?? "") || 0);
   }, 0);
 
   const canConfirm = expense.status === "draft";
   const canSend = connected && expense.canSendToTracker && !canConfirm && expense.status !== "sent" && expense.status !== "discarded";
-  const shares = p.splits.map(s => s.jpy);
+  const shares = p.splits.map(s => s.share);
   const even = shares.length > 1 && Math.max(...shares) - Math.min(...shares) <= 1;
   const everyone = even && bootstrap?.members.length === shares.length &&
     bootstrap.members.every(m => p.splits.some(s => s.name === m.name));
@@ -504,7 +532,7 @@ export function ExpenseCard({
                 >
                   {p.description || "Expense draft"}
                 </h3>
-                {p.fx.isFallback ? (
+                {p.fx?.isFallback ? (
                   <span className="inline-flex shrink-0 items-center rounded-full border border-[var(--amber-border)] bg-[var(--amber-bg)] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[var(--amber-ink)]">
                     Est. FX
                   </span>
@@ -518,10 +546,10 @@ export function ExpenseCard({
             <div className="flex shrink-0 items-center gap-2">
               <div className="text-right">
                 <p className="text-[16px] font-extrabold leading-tight tracking-tight tabular-nums text-[var(--ink)]">
-                  {formatJpy(p.totalJpy)}
+                  {format(p.total)}
                 </p>
                 <p className="mt-0.5 text-[11px] font-semibold leading-tight tabular-nums text-[var(--ink-muted)]">
-                  {formatUsd(p.totalUsd)}
+                  {p.totalUsd === null ? "USD" : formatUsd(p.totalUsd)}
                 </p>
               </div>
               <svg
@@ -547,7 +575,7 @@ export function ExpenseCard({
                 type="button"
                 disabled={
                   canConfirm
-                    ? !bootstrap || !note || (connected && tooLong) || confirming || discarding
+                    ? !bootstrap || !validBill || (connected && tooLong) || confirming || discarding
                     : confirming || waiting || tooLong
                 }
                 onClick={() => void handleConfirm(!canConfirm)}
@@ -573,10 +601,10 @@ export function ExpenseCard({
           </div>
           <div className="shrink-0 text-right">
             <p className="text-lg font-extrabold tracking-tight tabular-nums text-[var(--ink)]">
-              {formatJpy(p.totalJpy)}
+              {format(p.total)}
             </p>
             <p className="text-xs font-semibold tabular-nums text-[var(--ink-muted)]">
-              {formatUsd(p.totalUsd)}
+              {p.totalUsd === null ? "USD" : formatUsd(p.totalUsd)}
             </p>
           </div>
         </div>
@@ -596,11 +624,10 @@ export function ExpenseCard({
                   </span>
                 ) : null}
                 <span>{p.date || "No date"}</span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {p.fx.isFallback ? "Est. " : ""}
+                {p.fx && <span>
+                  · {p.fx.isFallback ? "Est. " : ""}
                   {p.fx.rate > 0 ? `$1 = ¥${(1 / p.fx.rate).toFixed(2)}` : "FX unavailable"}
-                </span>
+                </span>}
               </div>
 
               {p.merchant.name || p.merchant.originalName ? (
@@ -637,8 +664,8 @@ export function ExpenseCard({
                   role="alert"
                   className="mt-3 rounded-xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3 py-2 text-xs font-medium text-[var(--amber-ink)]"
                 >
-                  Line items add up to {formatJpy(itemsSum)}
-                  {p.taxJpy > 0 ? ` (+ ${formatJpy(p.taxJpy)} tax)` : ""}, which does not match the {formatJpy(p.totalJpy)} total. Check before confirming.
+                  Line items add up to {format(itemsSum)}
+                  {p.tax > 0 ? ` (+ ${format(p.tax)} tax)` : ""}, which does not match the {format(p.total)} total. Check before confirming.
                 </div>
               ) : null}
 
@@ -655,9 +682,9 @@ export function ExpenseCard({
                       >
                         <span className="font-medium text-[var(--ink)]">{s.name}</span>
                         <span className="tabular-nums text-[var(--ink)]">
-                          <span className="font-bold">{formatJpy(s.jpy)}</span>
+                          <span className="font-bold">{format(s.share)}</span>
                           <span className="ml-1.5 text-xs text-[var(--ink-muted)]">
-                            {formatUsd(s.usd)}
+                            {s.usd !== null && formatUsd(s.usd)}
                           </span>
                         </span>
                       </li>
@@ -682,14 +709,14 @@ export function ExpenseCard({
                           ) : null}
                         </span>
                         <span className="shrink-0 font-semibold tabular-nums text-[var(--ink)]">
-                          {formatJpy(li.amountJpy)}
+                          {format(li.amount)}
                         </span>
                       </li>
                     ))}
-                    {p.taxJpy > 0 ? (
+                    {p.tax > 0 ? (
                       <li className="flex items-center justify-between border-t border-[var(--border)] pt-1 text-[var(--ink-muted)]">
                         <span>Tax</span>
-                        <span className="tabular-nums">{formatJpy(p.taxJpy)}</span>
+                        <span className="tabular-nums">{format(p.tax)}</span>
                       </li>
                     ) : null}
                   </ul>
@@ -702,7 +729,11 @@ export function ExpenseCard({
                 </p>
               ) : null}
 
-              {showNote && note ? (
+              {!trackerEnabled && canConfirm ? (
+                <p className="mt-3 text-sm text-[var(--ink-secondary)]">
+                  {validBill ? "This expense will be logged in Nippon HQ only." : "Edit this draft to set a valid date and positive total."}
+                </p>
+              ) : trackerEnabled && showNote && note ? (
                 <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-xs font-bold text-[var(--ink-muted)]">Tracker note</p>
@@ -723,7 +754,7 @@ export function ExpenseCard({
                         : "Check the tracker before pasting this note to avoid a duplicate."}
                   </p>
                 </div>
-              ) : showNote ? (
+              ) : trackerEnabled && showNote ? (
                 <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
                   {canConfirm ? "Edit this draft to set a valid date and a positive yen total." : "This expense needs a valid date and total to create a tracker note."}
                 </p>
@@ -775,7 +806,7 @@ export function ExpenseCard({
                   {canConfirm ? (
                     <button
                       type="button"
-                      disabled={!bootstrap || !note || (connected && tooLong) || confirming || discarding}
+                      disabled={!bootstrap || !validBill || (connected && tooLong) || confirming || discarding}
                       onClick={() => void handleConfirm()}
                       className="min-h-[44px] flex-[1_1_148px] whitespace-nowrap rounded-xl bg-[var(--tokyo)] px-3.5 text-sm font-bold text-white transition active:scale-[0.98] disabled:opacity-50"
                     >
@@ -835,8 +866,8 @@ export function ExpenseCard({
               role="alert"
               className="rounded-xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3 py-2 text-xs font-medium text-[var(--amber-ink)]"
             >
-              Line items sum to {formatJpy(editItemsSum)}
-              {editTaxNum > 0 ? ` (+ ${formatJpy(editTaxNum)} tax)` : ""}, vs total {formatJpy(editTotalNum)}.
+              Line items sum to {format(editItemsSum)}
+              {editTaxNum > 0 ? ` (+ ${format(editTaxNum)} tax)` : ""}, vs total {format(editTotalNum)}.
             </div>
           ) : null}
 
@@ -855,29 +886,27 @@ export function ExpenseCard({
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-                Total (JPY)
+                Total ({currency})
               </label>
               <input
-                type="number"
-                inputMode="numeric"
-                min={0}
-                step={1}
-                value={totalJpy}
-                onChange={(e) => setTotalJpy(e.target.value)}
+                type="text"
+                inputMode={usd ? "decimal" : "numeric"}
+                aria-label={`Total in ${currency}`}
+                value={totalText}
+                onChange={(e) => setTotalText(e.target.value)}
                 className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base tabular-nums text-[var(--ink)] disabled:opacity-60"
               />
             </div>
             <div>
               <label className="block text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-                Tax (JPY)
+                Tax ({currency})
               </label>
               <input
-                type="number"
-                inputMode="numeric"
-                min={0}
-                step={1}
-                value={taxJpy}
-                onChange={(e) => setTaxJpy(e.target.value)}
+                type="text"
+                inputMode={usd ? "decimal" : "numeric"}
+                aria-label={`Tax in ${currency}`}
+                value={taxText}
+                onChange={(e) => setTaxText(e.target.value)}
                 className="mt-1 min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-base tabular-nums text-[var(--ink)]"
               />
             </div>
@@ -950,7 +979,7 @@ export function ExpenseCard({
                         : [...participants, name];
                       setParticipants(next);
                       if (!included && !splitDrafts.some((s) => s.name === name)) {
-                        setSplitDrafts((prev) => [...prev, { name, jpy: "0" }]);
+                        setSplitDrafts((prev) => [...prev, { name, share: "0" }]);
                       }
                     }}
                     className={`min-h-[38px] rounded-full border px-3 text-xs font-bold ${
@@ -980,11 +1009,11 @@ export function ExpenseCard({
                   if (!trimmed) return;
                   if (!participants.includes(trimmed)) {
                     setParticipants((prev) => [...prev, trimmed]);
-                    setSplitDrafts((prev) => [...prev, { name: trimmed, jpy: "0" }]);
+                    setSplitDrafts((prev) => [...prev, { name: trimmed, share: "0" }]);
                   }
                   setCustomParticipant("");
                 }}
-                className="min-h-[42px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)]"
+                className="min-h-[44px] min-w-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--ink)]"
               >
                 Add
               </button>
@@ -1007,13 +1036,13 @@ export function ExpenseCard({
                     setSplitDrafts(
                       participants.map((name, i) => ({
                         name,
-                        jpy: String(equal + (i < rem ? 1 : 0)),
+                        share: amountText(equal + (i < rem ? 1 : 0)),
                       })),
                     );
                   }
                   setCustomSplitsMode((v) => !v);
                 }}
-                className="min-h-[34px] rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-semibold text-[var(--ink)]"
+                className="min-h-[44px] rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-semibold text-[var(--ink)]"
               >
                 {customSplitsMode ? "Use equal split" : "Edit splits"}
               </button>
@@ -1021,31 +1050,30 @@ export function ExpenseCard({
             {customSplitsMode ? (
               <div className="mt-2.5 space-y-2">
                 {participants.map((name) => {
-                  const val = splitDrafts.find((s) => s.name === name)?.jpy ?? "0";
+                  const val = splitDrafts.find((s) => s.name === name)?.share ?? "0";
                   return (
                     <div key={name} className="flex items-center justify-between gap-2">
                       <span className="text-sm font-medium text-[var(--ink)]">{name}</span>
                       <input
-                        type="number"
-                        inputMode="numeric"
-                        min={0}
-                        step={1}
+                        type="text"
+                        inputMode={usd ? "decimal" : "numeric"}
+                        aria-label={`Share for ${name} in ${currency}`}
                         value={val}
                         onChange={(e) => {
                           const v = e.target.value;
                           setSplitDrafts((prev) =>
                             prev.some((s) => s.name === name)
-                              ? prev.map((s) => (s.name === name ? { ...s, jpy: v } : s))
-                              : [...prev, { name, jpy: v }],
+                              ? prev.map((s) => (s.name === name ? { ...s, share: v } : s))
+                              : [...prev, { name, share: v }],
                           );
                         }}
-                        className="min-h-[42px] w-32 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-right text-base tabular-nums text-[var(--ink)]"
+                        className="min-h-[44px] w-32 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 text-right text-base tabular-nums text-[var(--ink)]"
                       />
                     </div>
                   );
                 })}
                 <p className="text-right text-xs font-semibold tabular-nums text-[var(--ink-muted)]">
-                  Custom split total: {formatJpy(editCustomSplitsSum)}
+                  Custom split total: {format(editCustomSplitsSum)}
                 </p>
               </div>
             ) : null}
@@ -1061,10 +1089,10 @@ export function ExpenseCard({
                 onClick={() =>
                   setLineItems((prev) => [
                     ...prev,
-                    { original: "", translated: "", quantity: "1", amountJpy: "0" },
+                    { original: "", translated: "", quantity: "1", amount: "0" },
                   ])
                 }
-                className="min-h-[34px] rounded-lg px-2 text-xs font-bold text-[var(--osaka)]"
+                className="min-h-[44px] rounded-lg px-2 text-xs font-bold text-[var(--osaka)]"
               >
                 + Add item
               </button>
@@ -1087,21 +1115,22 @@ export function ExpenseCard({
                         )
                       }
                       placeholder="Item name"
-                      className="min-h-[42px] rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2.5 text-base text-[var(--ink)]"
+                      className="min-h-[44px] min-w-0 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2.5 text-base text-[var(--ink)]"
                     />
                     <input
-                      type="number"
-                      inputMode="numeric"
-                      value={li.amountJpy}
+                      type="text"
+                      inputMode={usd ? "decimal" : "numeric"}
+                      aria-label={`Item ${idx + 1} in ${currency}`}
+                      value={li.amount}
                       onChange={(e) =>
                         setLineItems((prev) =>
                           prev.map((row, i) =>
-                            i === idx ? { ...row, amountJpy: e.target.value } : row,
+                            i === idx ? { ...row, amount: e.target.value } : row,
                           ),
                         )
                       }
-                      placeholder="¥"
-                      className="min-h-[42px] rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2 text-right text-base tabular-nums text-[var(--ink)]"
+                      placeholder={usd ? "$" : "¥"}
+                      className="min-h-[44px] min-w-0 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2 text-right text-base tabular-nums text-[var(--ink)]"
                     />
                     <button
                       type="button"

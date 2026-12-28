@@ -3,6 +3,7 @@
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ExpenseStatus } from "@/lib/contract";
+import { expenseCurrency, type ExpenseCurrency } from "@/lib/money";
 import { trackerTripUrl } from "@/lib/tracker-copy";
 import { apiJson } from "./api";
 import { submitExpenseDraft } from "./expense-draft";
@@ -38,7 +39,7 @@ function matchesFilter(status: ExpenseStatus, filter: FilterKey): boolean {
   }
 }
 
-function ExpenseEntry({ onDraft }: { onDraft: () => void }) {
+function ExpenseEntry({ currency, onDraft }: { currency: ExpenseCurrency; onDraft: () => void }) {
   const { requireMember, refreshExpenses, upsertExpenseLocal, showToast } = useTrip();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -53,13 +54,14 @@ function ExpenseEntry({ onDraft }: { onDraft: () => void }) {
     const trimmed = text.trim();
     if (!trimmed && !photo) return;
     if (/vpt_/i.test(trimmed)) {
-      setError("Use Connect below to save a tracker token. Keep tokens out of expense notes.");
+      setError("Keep tracker tokens out of expense notes.");
       return;
     }
     setSending(true);
     setError(null);
     try {
       const form = new FormData();
+      form.set("currency", currency);
       if (trimmed) form.append("text", trimmed);
       if (photo) form.append("image", photo, photo.name);
       form.append("timeZone", Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -140,7 +142,8 @@ function ExpenseEntry({ onDraft }: { onDraft: () => void }) {
           rows={1}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="¥900 ramen"
+          aria-label={`Expense note in ${currency}`}
+          placeholder={currency === "USD" ? "$123.45 for gas" : "¥900 ramen"}
           className="apple-form-control min-h-11 min-w-0 flex-1 resize-none bg-transparent px-1 py-2 text-base leading-snug text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
         />
         <button
@@ -169,8 +172,9 @@ export function ExpensesView({
 }: {
   summaryOverride?: ExpenseSummary;
 } = {}) {
-  const { expenses, loading, expensesError, refreshExpenses, showToast } = useTrip();
+  const { bootstrap, expenses, loading, expensesError, refreshExpenses, showToast } = useTrip();
   const { tripId } = useParams<{ tripId: string }>();
+  const currency = expenseCurrency(bootstrap?.trip);
   const trackerUrl = trackerTripUrl(tripId);
   const [filter, setFilter] = useState<FilterKey>("all");
   const [kobanSpinning, setKobanSpinning] = useState(false);
@@ -222,7 +226,7 @@ export function ExpensesView({
     window.requestAnimationFrame(() => setKobanSpinning(true));
     const line = KOBAN_PROVERBS[proverbIdxRef.current % KOBAN_PROVERBS.length]!;
     proverbIdxRef.current += 1;
-    showToast(line);
+    showToast(currency === "USD" ? line.replace("yen", "cent") : line);
   };
 
   const filtered = useMemo(
@@ -287,6 +291,7 @@ export function ExpensesView({
 
       {summaryData ? (
         <ExpenseSummaryCard
+          currency={currency}
           summary={summaryData}
           activeFilter={filter}
           onSelectFilter={toggleSummaryFilter}
@@ -316,9 +321,13 @@ export function ExpensesView({
         </div>
       ) : null}
 
-      <ExpenseEntry onDraft={() => setFilter("all")} />
+      {currency ? (
+        <ExpenseEntry key={currency} currency={currency} onDraft={() => setFilter("all")} />
+      ) : bootstrap ? (
+        <p role="status" className="mt-4 text-sm">Choose USD or JPY in Trip Settings to add expenses.</p>
+      ) : null}
 
-      <TrackerTokenPanel />
+      {currency === "JPY" ? <TrackerTokenPanel /> : null}
 
       <div className="no-scrollbar mt-3.5 flex items-center gap-1.5 overflow-x-auto pb-0.5">
         {filterItems.map((f) => {

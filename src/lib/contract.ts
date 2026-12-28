@@ -305,7 +305,8 @@ export const expenseLineItemSchema = z.object({
   amountJpy: z.number().int(),
 });
 
-export const expensePayloadSchema = z.object({
+export const yenPayloadSchema = z.object({
+  currency: z.literal("JPY").optional(),
   schema: z.literal("nippon-hq.expense.v1"),
   id: z.string(),
   trip: z.string(),
@@ -332,6 +333,22 @@ export const expensePayloadSchema = z.object({
   submittedBy: z.string(),
   createdAt: z.string(),
 });
+export const usdLineItemSchema = expenseLineItemSchema.omit({ amountJpy: true }).extend({
+  amountCents: z.number().int(),
+}).strict();
+
+export const usdPayloadSchema = yenPayloadSchema.omit({
+  totalJpy: true, taxJpy: true, totalUsd: true, fx: true,
+}).extend({
+  schema: z.literal("nippon-hq.expense.v2"),
+  currency: z.literal("USD"),
+  totalCents: z.number().int().nonnegative(),
+  taxCents: z.number().int().nonnegative(),
+  splits: z.array(z.object({ name: z.string(), cents: z.number().int().nonnegative(), jpy: z.never().optional() }).strict()),
+  lineItems: z.array(usdLineItemSchema),
+}).strict();
+
+export const expensePayloadSchema = z.discriminatedUnion("schema", [yenPayloadSchema, usdPayloadSchema]);
 export type ExpensePayload = z.infer<typeof expensePayloadSchema>;
 
 export const expenseSchema = z.object({

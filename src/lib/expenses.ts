@@ -1,9 +1,10 @@
-import { expensePayloadSchema, type Expense, type ExpensePayload } from "./contract";
+import { z } from "zod";
+import { expensePayloadSchema, yenPayloadSchema, usdPayloadSchema, expenseSplitSchema, type Expense, type ExpensePayload } from "./contract";
 import { calendarDateInZone, isCalendarDate } from "./dates";
 import { sql, transaction } from "./db";
 import { getFxQuote } from "./fx";
 import { newId } from "./ids";
-import { splitEqual, splitUsd, usdFromJpy } from "./money";
+import { expenseCurrency, formatMinor, splitEqual, splitUsd, usdFromJpy } from "./money";
 import { logOnly, type Actor } from "./changes";
 import { getTrip } from "./plan";
 import { currentTripId, currentUser } from "./trip-context";
@@ -31,14 +32,15 @@ const permanent = new Set(["invalid_json", "invalid_text", "invalid_request_id",
 
 function mapExpense(row: ExpenseRow): Expense {
   const payload = typeof row.payload === "string" ? (JSON.parse(row.payload) as ExpensePayload) : row.payload;
+  const yen = payload.schema === "nippon-hq.expense.v1" && (payload.currency ?? "JPY") === "JPY";
   const retry = row.tracker_retry_at ? new Date(row.tracker_retry_at) : null;
   const interrupted = row.status === "sending" && (!retry || retry.getTime() <= Date.now());
   const status = interrupted ? "failed" : row.status;
   return {
     id: row.id, revision: row.revision, status, payload,
-    trackerNote: row.tracker_note ?? formatPaymentNote(payload, currentUser().name),
+    trackerNote: yen ? row.tracker_note ?? formatPaymentNote(payload, currentUser().name) : "",
     error: interrupted ? "Delivery was interrupted. Retry to check for an existing draft." : row.error,
-    canSendToTracker: row.confirmed_by === currentUser().id && (status === "logged" || status === "failed")
+    canSendToTracker: yen && row.confirmed_by === currentUser().id && (status === "logged" || status === "failed")
       && !permanent.has(row.tracker_error_code ?? ""),
     retryAt: retry && retry.getTime() > Date.now() ? retry.toISOString() : null,
   };
@@ -75,25 +77,28 @@ export async function buildPayload(input: {
   date?: string;
   paidBy: string;
   participants: string[];
-  totalJpy: number;
-  taxJpy?: number;
-  lineItems?: ExpensePayload["lineItems"];
   notes?: string;
   submittedBy: string;
   timeZone?: string;
-}): Promise<ExpensePayload> {
+} & ({
+  totalJpy: number;
+  taxJpy?: number;
+  lineItems?: z.infer<typeof yenPayloadSchema>["lineItems"];
+} | {
+  totalCents: number;
+  taxCents?: number;
+  lineItems?: z.infer<typeof usdPayloadSchema>["lineItems"];
+})): Promise<ExpensePayload> {
   const trip = await getTrip();
-  const fx = await getFxQuote();
-  const totalJpy = Math.trunc(input.totalJpy);
+  const currency = "totalCents" in input ? "USD" : "JPY";
+  if (expenseCurrency(trip) !== currency) {
+    throw Object.assign(new Error("Check the trip currency before adding this expense."), { status: 409 });
+  }
   const names = input.participants.length > 0 ? input.participants : [input.paidBy];
-  const jpyParts = splitEqual(totalJpy, names.length);
-  const totalUsd = usdFromJpy(totalJpy, fx.rate);
-  const usdParts = splitUsd(jpyParts, totalUsd);
   const id = newId();
   const givenDate = input.date?.trim() ?? "";
   const date = isCalendarDate(givenDate) ? givenDate : calendarDateInZone(input.timeZone ?? "UTC");
-  return {
-    schema: "nippon-hq.expense.v1",
+  const common = {
     id,
     trip: trip.name,
     description: input.description,
@@ -101,20 +106,35 @@ export async function buildPayload(input: {
     date,
     paidBy: input.paidBy,
     participants: names,
-    splits: names.map((name, i) => ({ name, jpy: jpyParts[i] ?? 0, usd: usdParts[i] ?? 0 })),
-    lineItems: input.lineItems ?? [],
-    taxJpy: Math.trunc(input.taxJpy ?? 0),
-    totalJpy,
-    totalUsd,
-    fx,
     notes: input.notes ?? "",
     submittedBy: input.submittedBy,
     createdAt: new Date().toISOString(),
   };
+  if ("totalCents" in input) {
+    const parts = splitEqual(input.totalCents, names.length);
+    return usdPayloadSchema.parse({
+      ...common, schema: "nippon-hq.expense.v2", currency: "USD",
+      totalCents: input.totalCents, taxCents: input.taxCents ?? 0,
+      splits: names.map((name, i) => ({ name, cents: parts[i] })),
+      lineItems: input.lineItems ?? [],
+    });
+  }
+  const fx = await getFxQuote();
+  const totalJpy = input.totalJpy;
+  const jpyParts = splitEqual(totalJpy, names.length);
+  const totalUsd = usdFromJpy(totalJpy, fx.rate);
+  const usdParts = splitUsd(jpyParts, totalUsd);
+  return yenPayloadSchema.parse({
+    ...common, schema: "nippon-hq.expense.v1", currency: "JPY",
+    splits: names.map((name, i) => ({ name, jpy: jpyParts[i], usd: usdParts[i] })),
+    lineItems: input.lineItems ?? [],
+    taxJpy: input.taxJpy ?? 0, totalJpy, totalUsd, fx,
+  });
 }
 
 function label(payload: ExpensePayload): string {
-  return `${payload.description || "an expense"} (¥${payload.totalJpy.toLocaleString("en-US")})`;
+  const amount = payload.currency === "USD" ? formatMinor(payload.totalCents, "USD") : formatMinor(payload.totalJpy, "JPY");
+  return `${payload.description || "an expense"} (${amount})`;
 }
 
 export async function createDraft(
@@ -150,9 +170,41 @@ export async function createDraft(
   return (await getExpense(payload.id))!;
 }
 
-type DraftPatch = Partial<Pick<ExpensePayload,
-  "description" | "merchant" | "date" | "paidBy" | "participants" | "lineItems" | "taxJpy" | "totalJpy" | "notes"
->> & { splits?: { name: string; jpy: number; usd?: number }[] };
+const editable = {
+  description: true, merchant: true, date: true, paidBy: true, participants: true, lineItems: true, notes: true,
+} as const;
+const yenPatch = yenPayloadSchema.pick({ ...editable, taxJpy: true, totalJpy: true }).partial().extend({
+  splits: z.array(expenseSplitSchema.partial({ usd: true }).strict()).optional(),
+}).strict();
+const usdPatch = usdPayloadSchema.pick({ ...editable, taxCents: true, totalCents: true, splits: true }).partial().strict();
+type DraftPatch = z.infer<typeof yenPatch> | z.infer<typeof usdPatch>;
+
+function editedPayload(payload: ExpensePayload, patch: DraftPatch): ExpensePayload {
+  const checked = (payload.currency === "USD" ? usdPatch : yenPatch).safeParse(patch);
+  if (!checked.success) throw Object.assign(new Error("Invalid expense or currency."), { status: 400 });
+  const { splits, ...edits } = checked.data;
+  const merged = expensePayloadSchema.parse({ ...payload, ...edits });
+  const names = merged.participants;
+  const total = merged.currency === "USD" ? merged.totalCents : merged.totalJpy;
+  const previous = payload.currency === "USD" ? payload.totalCents : payload.totalJpy;
+  if (!names.length || names.some(n => !n.trim()) || new Set(names.map(n => n.trim())).size !== names.length || total <= 0) {
+    throw Object.assign(new Error("Check the bill and select each participant once."), { status: 400 });
+  }
+  if (!splits && total === previous && JSON.stringify(names) === JSON.stringify(payload.participants)) return merged;
+  const parts = splits ? splits.map(s => "cents" in s ? s.cents : s.jpy) : splitEqual(total, names.length);
+  if (splits && (splits.length !== names.length || splits.some((s, i) => s.name !== names[i] || parts[i] < 0) ||
+      parts.reduce((sum, value) => sum + value, 0) !== total)) {
+    throw Object.assign(new Error("Match each participant and make the shares add up to the full bill."), { status: 400 });
+  }
+  if (merged.currency === "USD") {
+    merged.splits = names.map((name, i) => ({ name, cents: parts[i] }));
+  } else {
+    merged.totalUsd = usdFromJpy(total, merged.fx.rate);
+    const usd = splitUsd(parts, merged.totalUsd);
+    merged.splits = names.map((name, i) => ({ name, jpy: parts[i], usd: usd[i] }));
+  }
+  return merged;
+}
 
 function assertRevision(expense: Expense, expected?: string) {
   if (expected !== undefined && expense.revision !== expected) {
@@ -174,26 +226,7 @@ export async function patchExpense(
     const current = mapExpense(row);
     if (current.status !== "draft") return current;
     assertRevision(current, expectedRevision);
-    const { splits, ...edits } = patch;
-    const merged = { ...current.payload, ...edits };
-    const names = merged.participants;
-    if (!names.length || names.some(n => !n.trim()) || new Set(names.map(n => n.trim())).size !== names.length ||
-        !Number.isSafeInteger(merged.totalJpy) || merged.totalJpy <= 0) {
-      throw Object.assign(new Error("Check the bill and select each participant once."), { status: 400 });
-    }
-    if (splits || merged.totalJpy !== current.payload.totalJpy ||
-        JSON.stringify(names) !== JSON.stringify(current.payload.participants)) {
-      const jpy = splits ? splits.map(s => s.jpy) : splitEqual(merged.totalJpy, names.length);
-      if (splits && (splits.length !== names.length ||
-          splits.some((s, i) => s.name !== names[i] || !Number.isSafeInteger(s.jpy) || s.jpy < 0) ||
-          jpy.reduce((sum, value) => sum + value, 0) !== merged.totalJpy)) {
-        throw Object.assign(new Error("Match each participant and make the shares add up to the full bill."), { status: 400 });
-      }
-      // Derive USD from the draft's original exchange rate, never client-supplied shares.
-      merged.totalUsd = usdFromJpy(merged.totalJpy, current.payload.fx.rate);
-      const usd = splitUsd(jpy, merged.totalUsd);
-      merged.splits = names.map((name, i) => ({ name, jpy: jpy[i], usd: usd[i] }));
-    }
+    const merged = editedPayload(current.payload, patch);
     // Embedded databases can complete consecutive edits in the same clock tick.
     const [saved] = await q<ExpenseRow>(
       `update expenses set payload = $2::jsonb,
@@ -240,6 +273,10 @@ export async function confirmExpense(
     );
     if (!row) return;
     const expense = mapExpense(row);
+    if ((options.send || options.retry) && (expense.payload.schema !== "nippon-hq.expense.v1" ||
+        (expense.payload.currency ?? "JPY") !== "JPY" || expenseCurrency(await getTrip()) !== "JPY")) {
+      throw Object.assign(new Error("Tracker delivery is available only for yen expenses on JPY trips."), { status: 409 });
+    }
     if (options.retry) {
       if (row.confirmed_by !== member.id) {
         throw Object.assign(new Error("Only the traveler who recorded this expense can send it."), { status: 403 });
@@ -253,8 +290,12 @@ export async function confirmExpense(
       throw Object.assign(new Error("This draft changed. Refresh it and review the split before confirming."), { status: 409 });
     }
     assertRevision(expense, options.expectedRevision);
-    const note = expense.trackerNote;
-    if (!note || (options.send && note.length > 4000)) {
+    const note = expense.trackerNote ?? "";
+    if (expense.payload.currency === "USD") {
+      if (!options.expectedRevision || !isCalendarDate(expense.payload.date) || !Number.isSafeInteger(expense.payload.totalCents) || expense.payload.totalCents <= 0) {
+        throw Object.assign(new Error("Review the draft date and dollar total."), { status: 400 });
+      }
+    } else if (!note || (options.send && note.length > 4000)) {
       throw Object.assign(new Error("Check the date, full yen amount and description length."), { status: 400 });
     }
     if ((options.send || options.expectedNote !== undefined) && options.expectedNote !== note) {

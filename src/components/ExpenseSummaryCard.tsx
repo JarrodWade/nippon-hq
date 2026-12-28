@@ -21,14 +21,18 @@ type StopItem = {
 };
 
 export function ExpenseSummaryCard({
+  currency = "JPY",
   summary,
   activeFilter,
   onSelectFilter,
 }: {
+  currency?: "USD" | "JPY" | null;
   summary: ExpenseSummary;
   activeFilter?: string;
   onSelectFilter?: (filter: ExpenseSummaryFilter) => void;
 }) {
+  const empty = !currency && !summary.loggedCount;
+  const showUsd = Boolean(summary.nativeUsdCents) || (currency !== "JPY" && !summary.loggedTotalJpy);
   const issueNote = formatDeliveryIssueNote(summary.failedCount);
 
   const stops: StopItem[] = [
@@ -98,10 +102,11 @@ export function ExpenseSummaryCard({
 
           <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <p className="text-[22px] font-extrabold leading-none tracking-tight tabular-nums text-[var(--ink)]">
-              {formatSummaryJpy(summary.loggedTotalJpy)}
+              {empty ? "—" : showUsd ? formatSummaryUsd(summary.loggedTotalUsd) : formatSummaryJpy(summary.loggedTotalJpy)}
             </p>
             <p className="text-xs font-semibold tabular-nums text-[var(--ink-muted)]">
-              {formatSummaryUsd(summary.loggedTotalUsd)}
+              {empty ? null : showUsd ? (summary.loggedTotalJpy ? "incl. " + formatSummaryJpy(summary.loggedTotalJpy) + " converted" : "USD")
+                : formatSummaryUsd(summary.loggedTotalUsd)}
             </p>
           </div>
 

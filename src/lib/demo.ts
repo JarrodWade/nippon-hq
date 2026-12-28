@@ -61,7 +61,7 @@ export async function demoReply(input: {
   const cities = await listCities();
 
   const looksLikeExpenseRequest =
-    Boolean(parseExpenseNote(text, input.me, input.members)) ||
+    Boolean(parseExpenseNote(text, input.me, input.members) || parseExpenseNote(text, input.me, input.members, "USD")) ||
     /\b(log|draft|split|record|add)\b.*\b(expense|receipt|bill|tab)\b/i.test(text) ||
     /\b(expense|receipt)\b.*\b(log|draft|split|record|add)\b/i.test(text);
 

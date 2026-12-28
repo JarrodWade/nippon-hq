@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { expensePayloadSchema, expenseSplitSchema } from "@/lib/contract";
 import { getExpense, patchExpense } from "@/lib/expenses";
 import { error, json, readJson, withTrip } from "@/lib/http";
 
@@ -14,12 +13,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
 
 const draftEdit = z.object({
   expectedRevision: z.string().min(1),
-  payload: expensePayloadSchema.pick({
-    description: true, merchant: true, date: true, paidBy: true, participants: true, lineItems: true,
-    taxJpy: true, totalJpy: true, notes: true,
-  }).partial().extend({
-    splits: z.array(expenseSplitSchema.partial({ usd: true })).optional(),
-  }).strict(),
+  payload: z.record(z.string(), z.unknown()), // Validated against the locked draft currency.
 });
 
 export async function PATCH(request: Request, ctx: { params: Promise<{ id: string }> }) {

@@ -17,6 +17,7 @@ function joinNames(names: string[]): string {
 /** Used by both the on-screen disclosure and the server. Never include raw
  * receipt lines, notes, FX quotes, internal metadata or individual shares. */
 export function formatPaymentNote(payload: ExpensePayload, sender = payload.submittedBy): string {
+  if (payload.schema !== "nippon-hq.expense.v1" || (payload.currency ?? "JPY") !== "JPY") return "";
   const date = payload.date.trim();
   if (!isCalendarDate(date) || !Number.isSafeInteger(payload.totalJpy) || payload.totalJpy <= 0) return "";
   const description = publicField(payload.description) || publicField(payload.merchant.name);

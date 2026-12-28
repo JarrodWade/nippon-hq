@@ -39,3 +39,26 @@ export function splitUsd(jpySplits: number[], totalUsd: number): number[] {
     return amount / 100;
   });
 }
+
+export type ExpenseCurrency = "JPY" | "USD";
+
+// Only pre-currency bootstrap data omits this field. Explicit null is unsupported.
+export function expenseCurrency(trip?: { name: string; currency?: ExpenseCurrency | null }): ExpenseCurrency | null {
+  if (!trip) return null;
+  if (trip.currency === undefined) return "JPY";
+  return trip.currency === "USD" || trip.currency === "JPY" ? trip.currency : null;
+}
+
+export function parseMinor(value: string, currency: ExpenseCurrency): number {
+  const text = value.trim();
+  if (currency === "JPY") return /^-?\d+$/.test(text) ? Number(text) : NaN;
+  const match = /^(-?)(\d+)(?:[.,](\d{1,2}))?$/.exec(text);
+  if (!match) return NaN;
+  const cents = Number(match[1] + match[2] + (match[3] ?? "").padEnd(2, "0"));
+  return Number.isSafeInteger(cents) ? cents : NaN;
+}
+
+export function formatMinor(amount: number, currency: ExpenseCurrency): string {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency })
+    .format(currency === "USD" ? amount / 100 : amount);
+}

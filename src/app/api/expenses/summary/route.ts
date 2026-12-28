@@ -2,6 +2,7 @@ import { listExpenses } from "@/lib/expenses";
 import { json, withTrip } from "@/lib/http";
 
 type ExpenseSummary = {
+  nativeUsdCents?: number;
   loggedCount: number;
   loggedTotalJpy: number;
   loggedTotalUsd: number;
@@ -27,8 +28,13 @@ export async function GET(request: Request) {
       }
       if (status === "failed") summary.failedCount++;
       summary.loggedCount++;
-      summary.loggedTotalJpy += payload.totalJpy;
-      usdCents += Math.round(payload.totalUsd * 100);
+      if (payload.currency === "USD") {
+        summary.nativeUsdCents = (summary.nativeUsdCents ?? 0) + payload.totalCents;
+        usdCents += payload.totalCents;
+      } else {
+        summary.loggedTotalJpy += payload.totalJpy;
+        usdCents += Math.round(payload.totalUsd * 100);
+      }
     }
     summary.loggedTotalUsd = usdCents / 100;
     return json({ summary });
