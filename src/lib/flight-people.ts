@@ -73,33 +73,40 @@ export function formatTravelers(names: string[]): string {
 }
 
 export type FlightGroup = {
+  key: string;
   name: string;
+  member?: Member;
   flights: Flight[];
 };
 
-/** Unassigned flights sit under Everyone. A flight for two people appears under each of them. */
-export function groupFlightsByPerson(flights: Flight[], members: Member[]): FlightGroup[] {
-  const everyone: Flight[] = [];
-  const byName = new Map<string, Flight[]>();
-  for (const member of members) byName.set(member.name, []);
+export function wholeGroup(travelers: string) {
+  return !travelers.trim() || /^everyone$/i.test(travelers.trim());
+}
 
+// Keep the same booking reference under each named traveler. A blank booking
+// applies to everyone, but a non-empty unmatched ticket needs human review.
+export function groupFlightsByPerson(flights: Flight[], members: Member[], meId?: string): FlightGroup[] {
+  const everyone: FlightGroup = { key: "everyone", name: EVERYONE, flights: [] };
+  const unmatched: FlightGroup = { key: "review", name: "Check travelers", flights: [] };
+  const people = members.map(member => ({
+    key: "member:" + member.id, name: member.name, member, flights: [] as Flight[],
+  }));
+  const groups: FlightGroup[] = people.sort((a, b) => Number(b.member.id === meId) - Number(a.member.id === meId));
   for (const flight of flights) {
-    const names = assignedNames(flight.travelers, members);
-    if (names.length === 0) {
-      everyone.push(flight);
+    if (wholeGroup(flight.travelers)) {
+      everyone.flights.push(flight);
       continue;
     }
-    for (const name of names) {
-      const list = byName.get(name) ?? [];
-      list.push(flight);
-      byName.set(name, list);
+    const names = assignedNames(flight.travelers, members);
+    const matches = groups.filter(group => names.includes(group.name));
+    if (!matches.length || matches.some(group =>
+      members.filter(m => m.name.toLowerCase() === group.name.toLowerCase()).length !== 1)) {
+      unmatched.flights.push(flight);
+      continue;
     }
+    for (const group of matches) group.flights.push(flight);
   }
-
-  const groups: FlightGroup[] = [];
-  if (everyone.length > 0) groups.push({ name: EVERYONE, flights: everyone });
-  for (const [name, list] of byName) {
-    if (list.length > 0) groups.push({ name, flights: list });
-  }
+  if (everyone.flights.length) groups.splice(groups[0]?.member?.id === meId ? 1 : 0, 0, everyone);
+  if (unmatched.flights.length) groups.push(unmatched);
   return groups;
 }

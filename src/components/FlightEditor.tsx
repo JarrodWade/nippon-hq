@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { Flight, TripDocument } from "@/lib/contract";
 import { joinFlightPlace, joinFlightWhen, parseFlightPlace, parseFlightWhen } from "@/lib/flight-display";
-import { assignedNames, formatTravelers } from "@/lib/flight-people";
+import { assignedNames, formatTravelers, wholeGroup } from "@/lib/flight-people";
 import { apiJson } from "./api";
 import { DocumentAttach } from "./DocumentAttach";
 import { FormActions, FormGroup, FormInput, FormRow, FormStack, FormTextarea, iosField } from "./FormBits";
@@ -32,6 +32,7 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
   const [confirmation, setConfirmation] = useState("");
   const [confirmationUrl, setConfirmationUrl] = useState("");
   const [documents, setDocuments] = useState<TripDocument[]>([]);
+  const [changedPeople, setChangedPeople] = useState(false);
   const [assigned, setAssigned] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
@@ -56,6 +57,7 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
     setConfirmation(flight?.confirmation ?? "");
     setConfirmationUrl(flight?.confirmationUrl ?? "");
     setDocuments(flight?.documents ?? []);
+    setChangedPeople(false);
     setAssigned(assignedNames(flight?.travelers ?? "", bootstrap?.members ?? []));
     setNotes(flight?.notes ?? "");
     setErr(null);
@@ -95,7 +97,8 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
         confirmation: confirmation.trim(),
         confirmationUrl: safeUrl,
         documents,
-        travelers: formatTravelers(assigned),
+        // Preserve the original ticket names when editing unrelated details.
+        ...((!flight || changedPeople) && { travelers: formatTravelers(assigned) }),
         notes: notes.trim(),
       };
       if (flight) {
@@ -215,7 +218,14 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
             <FlightIcon className="h-3.5 w-3.5" />
             Who is on this flight
           </p>
-          <p className="mb-2 px-1 text-xs text-[var(--ink-muted)]">Leave everyone unchecked if the flight is for the whole group.</p>
+          {flight && !changedPeople && !wholeGroup(flight.travelers) && !assigned.length ? (
+            <p className="mb-2 break-words px-1 text-xs text-[var(--ink-secondary)]">
+              Ticket names · {flight.travelers}. Choose travelers below to replace these names or
+              <button type="button" className="min-h-11 px-1 font-bold text-[var(--osaka)]" onClick={() => setChangedPeople(true)}>use Everyone</button>
+            </p>
+          ) : (
+            <p className="mb-2 px-1 text-xs text-[var(--ink-muted)]">Leave everyone unchecked if the flight is for the whole group.</p>
+          )}
           <div className="flex flex-wrap gap-1.5">
             {members.map((member) => {
               const on = assigned.includes(member.name);
@@ -224,9 +234,10 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
                   key={member.id}
                   type="button"
                   aria-pressed={on}
-                  onClick={() =>
-                    setAssigned((prev) => (prev.includes(member.name) ? prev.filter((name) => name !== member.name) : [...prev, member.name]))
-                  }
+                  onClick={() => {
+                    setChangedPeople(true);
+                    setAssigned((prev) => (prev.includes(member.name) ? prev.filter((name) => name !== member.name) : [...prev, member.name]));
+                  }}
                   className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold ${
                     on ? "border-transparent bg-[var(--ink)] text-[var(--bg)]" : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
                   }`}

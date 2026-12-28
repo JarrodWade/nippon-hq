@@ -1,4 +1,5 @@
 import type { Bootstrap, Idea, Stay } from "./contract";
+import type { Viewer } from "./flight-people";
 import { buildJourney, type JourneyItem } from "./journey";
 import { mapText, travelRoute } from "./journey-places";
 
@@ -48,8 +49,8 @@ function describe(item: JourneyItem) {
 }
 
 // Only display text and a transient selection list leave this projection.
-export function essentials(source: Source) {
-  const { days, backlog, review } = buildJourney(source);
+export function essentials(source: Source, viewer?: Viewer) {
+  const { days, backlog, review } = buildJourney(source, viewer);
   const files = new Map<string, string>();
   for (const doc of source.documents) {
     if (doc.kind === "file" && doc.imageId) files.set(doc.imageId, doc.name);

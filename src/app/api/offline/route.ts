@@ -1,6 +1,7 @@
 import { json, withTrip } from "@/lib/http";
 import { getVisitJapanPass } from "@/lib/visit-japan";
 import { currentUser, currentTripId } from "@/lib/trip-context";
+import { listMembers } from "@/lib/store";
 import { listFlights } from "@/lib/flights";
 import { listTrains } from "@/lib/trains";
 import { getTrip, listCities, listIdeas, listStays } from "@/lib/plan";
@@ -22,7 +23,7 @@ export function GET(request: Request) {
         flights: await listFlights(),
         trains: await listTrains(),
         documents: await listTripDocuments(),
-      }),
+      }, { me: currentUser(), members: await listMembers() }),
     });
   });
 }

@@ -1,6 +1,7 @@
 import type { Mode } from "@/lib/destination";
 import type { Bootstrap, City, Flight, Idea, Stay, Train } from "./contract";
 import { addDays, daysBetween, isCalendarDate } from "./dates";
+import { traveling, type Viewer } from "./flight-people";
 import { flightDayCode } from "./day-items";
 import { stationMapsQuery } from "./day-hops";
 import { parseFlightPlace, parseFlightWhen } from "./flight-display";
@@ -71,7 +72,9 @@ function arrange(items: JourneyItem[]) {
   return [...(groups.get("start") ?? []), ...anchors.flatMap(a => [a, ...(groups.get(a.key) ?? [])])];
 }
 
-export function buildJourney({ trip, cities, stays, ideas, flights, trains }: Source) {
+// Apply the viewer before creating dates, review rows, day anchors and transfers.
+// Shared consumers (e.g. trip-wide research) can still build the complete plan.
+export function buildJourney({ trip, cities, stays, ideas, flights, trains }: Source, viewer?: Viewer) {
   const dates = new Map<string, JourneyItem[]>();
   const review: Booking[] = [];
   const backlog: Idea[] = [];
@@ -95,6 +98,7 @@ export function buildJourney({ trip, cities, stays, ideas, flights, trains }: So
   // marker, with no routable endpoints between departure and arrival.
   for (const leg of [...flights, ...trains]) {
     const flight = "departAt" in leg;
+    if (flight && !traveling(leg.travelers, viewer)) continue;
     const depart = flight ? parseFlightWhen(leg.departAt) : { date: leg.date, time: leg.departTime };
     const arrive = flight ? parseFlightWhen(leg.arriveAt) : {
       date: leg.arriveDate ?? overnightArriveDate(leg.date, leg.departTime, leg.arriveTime), time: leg.arriveTime,

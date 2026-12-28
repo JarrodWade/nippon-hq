@@ -13,7 +13,8 @@ export async function GET(request: Request) {
     const [trip, cities, stays, ideas, flights, trains, members] = await Promise.all([
       getTrip(), listCities(), listStays(), listIdeas(session.member!.id), listFlights(), listTrains(), listMembers(),
     ]);
-    const { days } = buildJourney({ trip, cities, stays, ideas, flights, trains });
-    return json(tripPreview(journeyToday(days, cities, new Date(), zone, {me:session.member!, members})));
+    const viewer = { me: session.member!, members };
+    const { days } = buildJourney({ trip, cities, stays, ideas, flights, trains }, viewer);
+    return json(tripPreview(journeyToday(days, cities, new Date(), zone, viewer)));
   });
 }

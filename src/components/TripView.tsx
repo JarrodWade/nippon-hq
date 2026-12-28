@@ -41,7 +41,7 @@ export function TripView() {
     bootstrap, loading, error, refresh, reorder, savingOrder, setEstimateLocal, requireMember,
     toastUndo, showToast, dismissToast, setNamePickerOpen, setTripEditorOpen, setHistoryOpen,
   } = useTrip();
-  const { days, review, backlog } = useMemo(() => bootstrap ? buildJourney(bootstrap) : { days: [], review: [], backlog: [] }, [bootstrap]);
+  const { days, review, backlog } = useMemo(() => bootstrap ? buildJourney(bootstrap, bootstrap) : { days: [], review: [], backlog: [] }, [bootstrap]);
   const { cities = [], members = [], documents = [] } = bootstrap ?? {};
   const waitingDocuments = documents.filter(doc => doc.status === "waiting");
   const [showEarlier, setShowEarlier] = useState(false);

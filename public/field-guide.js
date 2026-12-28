@@ -45,7 +45,9 @@ export const topics = [
     id: "bookings", title: "Find or add flights, trains and stays", tags: "shortcuts booking lists hotel manual tickets airline stations arrival overnight stay reservation passengers solo",
     steps: [
       "In Journey, tap Add and choose Flight, Train or Hotel. Use local dates and times at each end. Check the arrival date on overnight trips.",
-      "For a solo flight or train, select the traveler. Everyone can still see it on the shared plan.",
+      "Journey shows flights with your name and flights for Everyone. Trains, stays and activities stay on the shared plan.",
+      "Open Flights and tap a traveler’s name to see their flights. A shared booking appears under each selected name. Edits apply to the same booking.",
+      "After importing, check Flights → Edit. Choose the passengers. A blank selection means Everyone, even when a ticket left out the name. Look under Check travelers for unmatched names.",
       "To see saved bookings, tap Flights, Trains or Stays just above the dates in Journey.",
     ],
   },
