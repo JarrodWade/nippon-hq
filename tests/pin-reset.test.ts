@@ -7,8 +7,8 @@ import { GET as readReset, POST as useReset } from "../src/app/api/pin-reset/rou
 import { GET as sessionGet } from "../src/app/api/session/route";
 import { GET as messagesGet, POST as messagesPost } from "../src/app/api/messages/route";
 import { GET as getToken, PUT as putToken } from "../src/app/api/tracker-token/route";
-import { mutateHeaders, openTestSession, registerTestUser, TEST_PIN } from "./helpers";
-import { setUserPin, verifyUserPin } from "../src/lib/users";
+import { mutateHeaders, openTestSession, registerTestUser } from "./helpers";
+import { sql } from "../src/lib/db";
 
 describe("PIN reset", () => {
   beforeAll(() => {
@@ -18,7 +18,7 @@ describe("PIN reset", () => {
     delete process.env.XAI_API_KEY;
   });
 
-  it("lets the owner issue a reset without taking the member session, chat, or tracker token", async () => {
+  it("retires PIN resets without exposing member sessions, chat or tracker tokens", async () => {
     const jarrod = await openTestSession("Jarrod");
     const created = await createTrip(
       new Request("http://local/api/trips", {
@@ -31,7 +31,7 @@ describe("PIN reset", () => {
     const trip = (await created.json()).trip as { id: string };
 
     const registered = await registerTestUser("Mika");
-    await setUserPin(registered.id, "24681357");
+    await sql("update users set pin_hash = 'legacy-only' where id = $1", [registered.id]);
     const mika = registered.cookie;
     const mikaId = registered.id;
 
@@ -77,16 +77,16 @@ describe("PIN reset", () => {
       }),
       { params: Promise.resolve({ id: trip.id }) },
     );
-    expect(issued.status).toBe(200);
-    const resetToken = (await issued.json()).token as string;
+    expect(issued.status).toBe(410);
+    const resetToken = "retired-link";
 
     const ownerView = await readReset(
       new Request(`http://local/api/pin-reset?token=${encodeURIComponent(resetToken)}`, {
         headers: { cookie: jarrod },
       }),
     );
-    expect(ownerView.status).toBe(200);
-    expect(await ownerView.json()).toMatchObject({ name: "Mika", canSetPin: false });
+    expect(ownerView.status).toBe(410);
+    expect(await ownerView.json()).not.toHaveProperty("name");
 
     const ownerAttempt = await useReset(
       new Request("http://local/api/pin-reset", {
@@ -95,7 +95,7 @@ describe("PIN reset", () => {
         body: JSON.stringify({ token: resetToken, pin: "11112222" }),
       }),
     );
-    expect(ownerAttempt.status).toBe(403);
+    expect(ownerAttempt.status).toBe(410);
     expect(ownerAttempt.headers.get("set-cookie")).toBeNull();
 
     const ownerSession = await sessionGet(new Request("http://local/api/session", { headers: { cookie: jarrod } }));
@@ -115,7 +115,7 @@ describe("PIN reset", () => {
     const memberView = await readReset(
       new Request(`http://local/api/pin-reset?token=${encodeURIComponent(resetToken)}`),
     );
-    expect(await memberView.json()).toMatchObject({ name: "Mika", canSetPin: true });
+    expect(memberView.status).toBe(410);
 
     const changed = await useReset(
       new Request("http://local/api/pin-reset", {
@@ -124,14 +124,13 @@ describe("PIN reset", () => {
         body: JSON.stringify({ token: resetToken, pin: "86421357" }),
       }),
     );
-    expect(changed.status).toBe(200);
+    expect(changed.status).toBe(410);
     expect(changed.headers.get("set-cookie")).toBeNull();
-    expect(await changed.json()).toEqual({ ok: true });
 
     const stolen = await sessionGet(new Request("http://local/api/session"));
     expect(stolen.status).toBe(401);
 
-    expect(await verifyUserPin("Mika", "86421357")).toEqual({ id: mikaId, name: "Mika" });
+    expect(await sql("select pin_hash from users where id = $1", [mikaId])).toEqual([{ pin_hash: "legacy-only" }]);
     const mikaAfter = mika;
     const memberSession = await sessionGet(new Request("http://local/api/session", { headers: { cookie: mikaAfter } }));
     expect(((await memberSession.json()) as { me: { name: string } }).me.name).toBe("Mika");
@@ -140,84 +139,5 @@ describe("PIN reset", () => {
       new Request("http://local/api/tracker-token", { headers: { cookie: mikaAfter, "x-nippon-trip": trip.id } }),
     );
     expect(await memberToken.json()).toEqual({ saved: true });
-
-    const reused = await useReset(
-      new Request("http://local/api/pin-reset", {
-        method: "POST",
-        headers: mutateHeaders(),
-        body: JSON.stringify({ token: resetToken, pin: "11112222" }),
-      }),
-    );
-    expect(reused.status).toBe(404);
-    const reusedView = await readReset(
-      new Request(`http://local/api/pin-reset?token=${encodeURIComponent(resetToken)}`),
-    );
-    expect(reusedView.status).toBe(404);
-  });
-
-  it("lets only one overlapping submit use a reset link", async () => {
-    const jarrod = await openTestSession("Jarrod");
-    const created = await createTrip(
-      new Request("http://local/api/trips", {
-        method: "POST",
-        headers: mutateHeaders(jarrod),
-        body: JSON.stringify({ name: "Once trip", month: 4 }),
-      }),
-    );
-    expect(created.status).toBe(200);
-    const trip = (await created.json()).trip as { id: string };
-
-    const registered = await registerTestUser("OnceMika");
-    await setUserPin(registered.id, "24681357");
-    const mika = registered.cookie;
-    const mikaId = registered.id;
-
-    const invite = await createInvite(
-      new Request(`http://local/api/trips/${trip.id}/invites`, {
-        method: "POST",
-        headers: mutateHeaders(jarrod, trip.id),
-      }),
-      { params: Promise.resolve({ id: trip.id }) },
-    );
-    const inviteToken = (await invite.json()).token as string;
-    const joined = await acceptInvite(
-      new Request(`http://local/api/invites/${inviteToken}`, { method: "POST", headers: mutateHeaders(mika) }),
-      { params: Promise.resolve({ token: inviteToken }) },
-    );
-    expect(joined.status).toBe(200);
-
-    const issued = await resetPin(
-      new Request(`http://local/api/trips/${trip.id}/invites`, {
-        method: "PUT",
-        headers: mutateHeaders(jarrod, trip.id),
-        body: JSON.stringify({ userId: mikaId }),
-      }),
-      { params: Promise.resolve({ id: trip.id }) },
-    );
-    expect(issued.status).toBe(200);
-    const resetToken = (await issued.json()).token as string;
-
-    const [first, second] = await Promise.all([
-      useReset(
-        new Request("http://local/api/pin-reset", {
-          method: "POST",
-          headers: mutateHeaders(),
-          body: JSON.stringify({ token: resetToken, pin: "33334444" }),
-        }),
-      ),
-      useReset(
-        new Request("http://local/api/pin-reset", {
-          method: "POST",
-          headers: mutateHeaders(),
-          body: JSON.stringify({ token: resetToken, pin: "55556666" }),
-        }),
-      ),
-    ]);
-    const statuses = [first.status, second.status].sort();
-    expect(statuses).toEqual([200, 404]);
-
-    const pinA = await verifyUserPin("OnceMika", "33334444");
-    const pinB = await verifyUserPin("OnceMika", "55556666");
-    expect([pinA, pinB].filter(Boolean)).toHaveLength(1);
   });
 });

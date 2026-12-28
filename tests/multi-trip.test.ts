@@ -73,22 +73,21 @@ describe("trips, invites, and isolation", () => {
       }),
       { params: Promise.resolve({ id: solo.id }) },
     );
-    expect(reset.status).toBe(200);
-    const resetToken = (await reset.json()).token as string;
+    expect(reset.status).toBe(410);
+    expect(await reset.json()).not.toHaveProperty("token");
     const changed = await useReset(
       new Request("http://local/api/pin-reset", {
         method: "POST",
         headers: mutateHeaders(),
-        body: JSON.stringify({ token: resetToken, pin: "86421357" }),
+        body: JSON.stringify({ token: "retired-link", pin: "86421357" }),
       }),
     );
-    expect(changed.status).toBe(200);
+    expect(changed.status).toBe(410);
     expect(changed.headers.get("set-cookie")).toBeNull();
     const stillOpen = await bootstrap(
       new Request("http://local/api/bootstrap", { headers: { cookie: mika, "x-nippon-trip": solo.id } }),
     );
     expect(stillOpen.status).toBe(200);
-    const mikaAfterReset = mika;
 
     const removed = await removeMember(
       new Request(`http://local/api/trips/${solo.id}`, {
@@ -100,7 +99,7 @@ describe("trips, invites, and isolation", () => {
     );
     expect(removed.status).toBe(200);
     const gone = await bootstrap(
-      new Request("http://local/api/bootstrap", { headers: { cookie: mikaAfterReset, "x-nippon-trip": solo.id } }),
+      new Request("http://local/api/bootstrap", { headers: { cookie: mika, "x-nippon-trip": solo.id } }),
     );
     expect(gone.status).toBe(404);
     const redeem = (link: string) => acceptInvite(

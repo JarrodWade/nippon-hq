@@ -1,21 +1,16 @@
 import type { Member } from "./contract";
-import { sql } from "./db";
+import { sql, transaction } from "./db";
 import { newId, newToken } from "./ids";
 import { sha256 } from "./auth";
-import { isPin, pinMatches } from "./pins";
 import { assertImage } from "./photos";
 import { isTemperatureUnit, parseTemperatureUnit, type TemperatureUnit } from "./temperature";
 import { findUserByName } from "./users";
-import { OPTIONAL_PROFILE, profileIdForAllowlistedEmail } from "./allowlist";
+import { normalizeAllowlistEmail, OPTIONAL_PROFILE, profileIdForAllowlistedEmail } from "./allowlist";
 
 const EMAIL_CAP = 8;
 const VERIFY_MS = 24 * 60 * 60 * 1000;
 
 export type Profile = Member & {
-  grokSub: string | null;
-  grokEmail: string | null;
-  authSub: string | null;
-  authEmail: string | null;
   ready: boolean;
   hasPhoto: boolean;
   temperatureUnit: TemperatureUnit;
@@ -27,34 +22,14 @@ export type ProfileEmail = {
   verified: boolean;
 };
 
-export type UnboundProfile = {
-  id: string;
-  name: string;
-  needsPin: boolean;
-};
-
 function badRequest(message: string): Error {
   return Object.assign(new Error(message), { status: 400 });
 }
 
-function asProfile(row: {
-  id: string;
-  name: string;
-  grok_sub: string | null;
-  grok_email: string | null;
-  auth_sub: string | null;
-  auth_email: string | null;
-  profile_ready_at: string | null;
-  photo_mime: string | null;
-  temperature_unit: string | null;
-}): Profile {
+function asProfile(row: ProfileRow): Profile {
   return {
     id: row.id,
     name: row.name,
-    grokSub: row.grok_sub,
-    grokEmail: row.grok_email,
-    authSub: row.auth_sub,
-    authEmail: row.auth_email,
     ready: Boolean(row.profile_ready_at),
     hasPhoto: Boolean(row.photo_mime),
     temperatureUnit: parseTemperatureUnit(row.temperature_unit),
@@ -75,30 +50,52 @@ type ProfileRow = {
   temperature_unit: string | null;
 };
 
-export async function getProfileBySub(sub: string, verifiedEmail?: string): Promise<Profile | null> {
+function closed(): never {
+  throw Object.assign(new Error("Closed"), { status: 403 });
+}
+
+// Look up the assigned slot AND possible conflicts. Never use a legacy
+// subject in place of a Clerk session, even on an already migrated row.
+async function assignedRow(sub: string, email: string, lock = false) {
+  const id = profileIdForAllowlistedEmail(email);
+  if (!id || !sub.trim()) return closed();
   const rows = await sql<ProfileRow>(
-    `select ${PROFILE_SELECT} from users where auth_sub = $1 or grok_sub = $1`,
-    [sub],
+    `select ${PROFILE_SELECT} from users
+     where id = $1 or auth_sub = $2 or grok_sub = $2
+        or lower(btrim(auth_email)) = $3 or lower(btrim(grok_email)) = $3
+     ${lock ? "for update" : ""}`,
+    [id, sub, normalizeAllowlistEmail(email)],
   );
-  if (rows.length > 1 || (rows[0] && verifiedEmail && profileIdForAllowlistedEmail(verifiedEmail) !== rows[0].id)) {
-    throw Object.assign(new Error("Closed"), { status: 403 });
+  const row = rows[0];
+  if (!row) return id === OPTIONAL_PROFILE ? null : closed();
+  if (rows.length !== 1 || row.id !== id) return closed();
+  const mismatched = (stored: string | null) =>
+    stored !== null && normalizeAllowlistEmail(stored) !== normalizeAllowlistEmail(email);
+  if (row.auth_sub !== null) {
+    // A migrated profile can retain a different historical Grok subject.
+    if (row.auth_sub !== sub || mismatched(row.auth_email)) return closed();
+  } else {
+    if (mismatched(row.auth_email) || mismatched(row.grok_email) ||
+        (row.grok_sub !== null && row.grok_sub !== sub) ||
+        (row.profile_ready_at && !row.grok_sub && !row.auth_email && !row.grok_email)) return closed();
+    if (id === OPTIONAL_PROFILE) return closed();
   }
-  return rows[0] ? asProfile(rows[0]) : null;
+  return row;
+}
+
+export async function getProfileBySub(sub: string, verifiedEmail: string): Promise<Profile | null> {
+  if (process.env.NODE_ENV === "test" && process.env.VITEST === "true" && !verifiedEmail) {
+    // Synthetic test accounts outside the invitation list.
+    const [test] = await sql<ProfileRow>(`select ${PROFILE_SELECT} from users where auth_sub = $1`, [sub]);
+    return test ? asProfile(test) : null;
+  }
+  const row = await assignedRow(sub, verifiedEmail);
+  return row?.auth_sub === sub ? asProfile(row) : null;
 }
 
 export async function getProfile(id: string): Promise<Profile | null> {
   const rows = await sql<ProfileRow>(`select ${PROFILE_SELECT} from users where id = $1`, [id]);
   return rows[0] ? asProfile(rows[0]) : null;
-}
-
-export async function listUnboundProfiles(email = ""): Promise<UnboundProfile[]> {
-  const profileId = profileIdForAllowlistedEmail(email);
-  if (!profileId) return [];
-  const rows = await sql<{ id: string; name: string; pin_hash: string | null }>(
-    "select id, name, pin_hash from users where id = $1 and auth_sub is null",
-    [profileId],
-  );
-  return rows.map((row) => ({ id: row.id, name: row.name, needsPin: Boolean(row.pin_hash) }));
 }
 
 function cleanName(name: string): string {
@@ -112,60 +109,41 @@ export async function canSetUpFifthProfile(email: string): Promise<boolean> {
   return profileIdForAllowlistedEmail(email) === OPTIONAL_PROFILE && !(await getProfile(OPTIONAL_PROFILE));
 }
 
-export async function createProfileForSub(input: {
-  sub: string;
-  grokEmail: string;
-  name: string;
-}): Promise<Profile> {
-  // Only the explicitly configured fifth slot can be created, once, by its
-  // verified Clerk identity. No seeded trip or existing identity is inherited.
-  if (!input.sub || !(await canSetUpFifthProfile(input.grokEmail)) || await getProfileBySub(input.sub)) {
-    throw Object.assign(new Error("This app does not take new accounts"), { status: 403 });
-  }
-  const name = cleanName(input.name);
-  const [created] = await sql<ProfileRow>(
-    `insert into users (id, name, auth_sub, auth_email, grok_sub, grok_email, profile_ready_at)
-       select $1, $2, $3, $4, $3, $4, now()
-       where not exists (select 1 from users where lower(name) = lower($2))
-       on conflict do nothing returning ${PROFILE_SELECT}`,
-    [OPTIONAL_PROFILE, name, input.sub, input.grokEmail],
-  );
-  if (!created) throw Object.assign(new Error("That name or profile is already in use"), { status: 409 });
-  return asProfile(created);
+// Serialize these rare first sign-ins across both identity columns and
+// fifth-slot creation. There is no write to trip_members or legacy PIN data.
+const PROFILE_CLAIM_LOCK = 87231478;
+type Identity = { sub: string; email: string };
+
+export async function claimAssignedProfile({ sub, email }: Identity): Promise<Profile | null> {
+  return transaction(async q => {
+    await q("select pg_advisory_xact_lock($1)", [PROFILE_CLAIM_LOCK]);
+    const row = await assignedRow(sub, email, true);
+    if (!row) return null; // Only an explicitly configured, absent fifth profile.
+    if (row.auth_sub === sub && row.profile_ready_at) return asProfile(row);
+    const [claimed] = await q<ProfileRow>(
+      `update users set auth_sub = $2, auth_email = coalesce(auth_email, $3),
+         profile_ready_at = coalesce(profile_ready_at, now())
+       where id = $1 and (auth_sub is null or auth_sub = $2) returning ${PROFILE_SELECT}`,
+      [row.id, sub, normalizeAllowlistEmail(email)],
+    );
+    return claimed ? asProfile(claimed) : closed();
+  });
 }
 
-export async function bindProfileToSub(input: {
-  sub: string;
-  grokEmail: string;
-  userId: string;
-  pin?: string;
-}): Promise<Profile> {
-  const existing = await getProfileBySub(input.sub);
-  if (existing) throw Object.assign(new Error("This account already has a Nippon HQ profile"), { status: 409 });
-  const allowedId = profileIdForAllowlistedEmail(input.grokEmail);
-  if (!allowedId || allowedId !== input.userId) {
-    throw Object.assign(new Error("That profile is not yours to claim"), { status: 403 });
-  }
-  const rows = await sql<{ id: string; name: string; pin_hash: string | null; auth_sub: string | null }>(
-    "select id, name, pin_hash, auth_sub from users where id = $1",
-    [input.userId],
-  );
-  const row = rows[0];
-  if (!row) throw Object.assign(new Error("Unknown profile"), { status: 404 });
-  if (row.auth_sub) throw Object.assign(new Error("That profile is already bound"), { status: 409 });
-  if (row.pin_hash) {
-    if (!input.pin || !isPin(input.pin) || !pinMatches(input.pin, row.pin_hash)) {
-      throw Object.assign(new Error("Enter that profile's 8-digit PIN to keep its trips"), { status: 401 });
-    }
-  }
-  const email = input.grokEmail.trim() || null;
-  const [bound] = await sql<ProfileRow>(
-    `update users set auth_sub = $2, auth_email = $3, grok_sub = coalesce(grok_sub, $2), grok_email = coalesce(grok_email, $3)
-     where id = $1 and auth_sub is null and pin_hash is not distinct from $4 returning ${PROFILE_SELECT}`,
-    [row.id, input.sub, email, row.pin_hash],
-  );
-  if (!bound) throw Object.assign(new Error("That profile is already bound"), { status: 409 });
-  return asProfile(bound);
+export async function createProfileForSub({ sub, email, name }: Identity & { name: string }): Promise<Profile> {
+  return transaction(async q => {
+    await q("select pg_advisory_xact_lock($1)", [PROFILE_CLAIM_LOCK]);
+    if (profileIdForAllowlistedEmail(email) !== OPTIONAL_PROFILE || await assignedRow(sub, email, true)) return closed();
+    const [created] = await q<ProfileRow>(
+      `insert into users (id, name, auth_sub, auth_email, profile_ready_at)
+       select $1, $2, $3, $4, now()
+       where not exists (select 1 from users where lower(name) = lower($2))
+       on conflict do nothing returning ${PROFILE_SELECT}`,
+      [OPTIONAL_PROFILE, cleanName(name), sub, normalizeAllowlistEmail(email)],
+    );
+    if (!created) throw Object.assign(new Error("That name or profile is already in use"), { status: 409 });
+    return asProfile(created);
+  });
 }
 
 export async function saveTemperatureUnit(userId: string, unit: unknown): Promise<Profile> {
@@ -180,7 +158,7 @@ export async function finishProfile(userId: string, name: string): Promise<Profi
   const next = cleanName(name);
   const taken = await sql<{ id: string }>("select id from users where lower(name) = lower($1) and id <> $2", [next, userId]);
   if (taken[0]) throw badRequest("That name is already taken");
-  await sql("update users set name = $2, profile_ready_at = coalesce(profile_ready_at, now()) where id = $1", [userId, next]);
+  await sql("update users set name = $2 where id = $1 and profile_ready_at is not null", [userId, next]);
   const profile = await getProfile(userId);
   if (!profile) throw Object.assign(new Error("Unknown profile"), { status: 404 });
   return profile;

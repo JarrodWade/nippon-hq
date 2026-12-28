@@ -17,6 +17,9 @@ export function parseProfileEmails(raw: string | undefined): ProfileEmails | nul
   if (raw.trimStart().startsWith("{")) {
     try {
       const parsed = JSON.parse(raw);
+      // JSON.parse silently keeps the last repeated key. This is a flat
+      // string map, so the number of key tokens must match its own keys.
+      if (raw.match(/"(?:\\.|[^"\\])*"\s*:/g)?.length !== Object.keys(parsed).length) return null;
       if (Object.hasOwn(parsed, OPTIONAL_PROFILE)) ids = ALLOWED_PROFILE_IDS;
       if (Object.keys(parsed).length !== ids.length) return null;
       values = ids.map(id => parsed[id]);

@@ -7,7 +7,7 @@ export async function POST(request: Request) {
     assertSameSite(request);
     const person = await requirePerson(request);
     const profile = await getProfileBySub(person.sub, person.email);
-    if (!profile) return error("Finish your profile first", 401);
+    if (!profile?.ready) return error("Finish your profile first", 401);
     const body = (await readJson(request, 2048)) as { token?: unknown };
     const token = typeof body.token === "string" ? body.token : "";
     if (!token.trim()) return error("That confirmation link is not valid", 400);
