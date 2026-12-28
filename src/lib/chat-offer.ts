@@ -1,3 +1,4 @@
+import { approve } from "./chat-selection";
 import { lockPlanChanges } from "./changes";
 import { ambiguousActivityTitle, revision } from "./chat-intent";
 import { runTurnWrite } from "./chat-turn";
@@ -10,12 +11,11 @@ import { isExcludedUrl } from "./xai";
 const clean = (s: string) => s.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
 const clarify = "Please name the activity you want to add. Which place did you mean?";
 const askDay = "Which trip date should I use, or should it go in the backlog?";
-const yes = /^(?:yes|yep|yeah|sure|ok(?:ay)?|absolutely|please do|go ahead)(?:,? (?:please|do|go ahead|please do|thanks))?[.!]*$/;
 const refer = /^(?:(?:yes|yeah|sure|okay|ok)[,!]? )?(?:(?:can|could|would|will) you |let['’]s )?(?:please )?(?:add|save|put|schedule|slot in|pencil in) (?:it|(?:that|this)(?: one| place| spot| café| cafe| restaurant)?)(?: (?:to|on|for|in|into) (.+))?$/;
 
 export function followup(text: string) {
   const value = clean(text);
-  if (yes.test(value)) return { affirmative: true, destination: "" };
+  if (approve.test(value.replace(/[.!]+$/, ""))) return { affirmative: true, destination: "" };
   const choice = /^(?:the )?(first|second|third|last)(?: one)?[.!]?$|^(\d{4}-\d{2}-\d{2}|(?:the )?backlog|(?:mon|tues|wednes|thurs|fri|satur|sun)day|[a-z]{3,9} \d{1,2})[.!]?$/.exec(value);
   if (choice) return { affirmative: false, choice: choice[1] ?? choice[2], destination: "" };
   const match = refer.exec(value.replace(/[.!?]+$/, "").replace(/,? please$/, ""));
