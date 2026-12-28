@@ -289,12 +289,16 @@ export async function insertMessage(input: {
   isDemo?: boolean;
 }): Promise<ChatMessage> {
   const id = newId();
+  // A local answer can arrive in the same millisecond as its question.
+  // Keep persisted order through JS Date serialization, UI merges and polling.
   await sql(
     `insert into chat_messages (id, trip_id, thread_user_id, author_id, role, text, image_id, expense_id, actions, is_demo,
-      request_id, turn_status, reply_deadline)
+      request_id, turn_status, reply_deadline, created_at)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,
        case when $11::text is not null and $5 = 'user' then 'pending' end,
-       case when $11::text is not null and $5 = 'user' then clock_timestamp() + interval '180 seconds' end)`,
+       case when $11::text is not null and $5 = 'user' then clock_timestamp() + interval '180 seconds' end,
+       greatest(clock_timestamp(), (select max(created_at) + interval '1 millisecond'
+         from chat_messages where trip_id = $2 and thread_user_id = $3)))`,
     [
       id,
       currentTripId(),
