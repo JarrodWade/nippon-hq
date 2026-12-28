@@ -130,13 +130,53 @@ try {
   await page.route("**/*", route => route.request().url().startsWith(origin + "/") ? route.continue() : route.abort());
   await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
   const shot = name => process.env.SHOTS && page.screenshot({ path: process.env.SHOTS + "/" + engine + "-" + name + ".png" });
+  // Measure the Daruma itself against the label, independent of viewport
+  // movement. The two large circles are the painted and unpainted eyes.
+  async function checkDaruma(view, surface) {
+    await view.emulateMedia({ reducedMotion: "no-preference" });
+    await view.goto(origin + "/trips/synthetic/chat");
+    await view.getByText("考え中…", { exact: true }).waitFor();
+    const loader = view.locator('span[aria-busy="true"]').filter({ hasText: "Thinking…" });
+    const sample = duration => loader.evaluate(async (el, duration) => {
+      const [left, right] = el.querySelectorAll('svg circle[r="2.7"]');
+      const angles = [], positions = [];
+      const start = performance.now();
+      do {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        const a = left.getBoundingClientRect(), b = right.getBoundingClientRect();
+        angles.push(Math.atan2(b.top - a.top, b.left - a.left) * 180 / Math.PI);
+        positions.push(a.left + a.width / 2 - el.getBoundingClientRect().left);
+      } while (performance.now() - start < duration);
+      return { min: Math.min(...angles), max: Math.max(...angles), travel: Math.max(...positions) - Math.min(...positions) };
+    }, duration);
+    const active = await sample(1650);
+    // Simulate a frozen outer layer independently of the OS preference.
+    if (surface === "mobile standalone") {
+      const frozen = await view.addStyleTag({ content: ".daruma-wobble { animation: none !important; }" });
+      const frozenWrapper = await sample(1650);
+      await frozen.evaluate(el => el.remove());
+      console.log({ engine, frozenWrapper });
+      assert.ok(frozenWrapper.min < -7 && frozenWrapper.max > 7 && frozenWrapper.travel > 2);
+    }
+    await view.emulateMedia({ reducedMotion: "reduce" });
+    await pause(100);
+    const reduced = await sample(500);
+    console.log({ engine, surface, active, reduced });
+    assert.ok(active.min < -7 && active.max > 7 && active.travel > 2);
+    assert.ok(Math.abs(reduced.min) < 0.1 && Math.abs(reduced.max) < 0.1 && reduced.travel < 0.1);
+  }
+  pending = true;
+  await checkDaruma(page, "mobile standalone");
+  pending = false;
   await page.goto(origin + "/trips/synthetic/chat");
   await page.getByText(history.at(-1).text).waitFor();
   assert.doesNotMatch(await page.locator("body").innerText(), /shared notes|grok usage/i);
   // Desktop retains document scrolling and the original fixed composer.
   const desktop = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await desktop.route("**/*", route => route.request().url().startsWith(origin + "/") ? route.continue() : route.abort());
-  await desktop.goto(origin + "/trips/synthetic/chat");
+  pending = true;
+  await checkDaruma(desktop, "desktop");
+  pending = false;
   await desktop.waitForFunction(() => scrollY > 150);
   assert.equal(await desktop.evaluate(() => getComputedStyle(document.querySelector(".chat-composer")).position), "fixed");
   assert.equal(await desktop.evaluate(() => document.querySelector(".chat-content").scrollTop), 0);
