@@ -11,7 +11,6 @@ import type { TripCardSummary } from "@/lib/trips";
 import { apiJson } from "./api";
 import type { Preview } from "./chat-stream-reader";
 import { useChatViewport } from "./useChatViewport";
-import { animateChatDaruma } from "./chat-daruma";
 import { ChatComposer } from "./ChatComposer";
 import { ChatMarkdown } from "./ChatMarkdown";
 import {
@@ -924,7 +923,7 @@ function ChatThread({
                   </div>
                 ) : (
                   <div className="flex max-w-[92%] items-center gap-2.5 rounded-2xl rounded-tl-md border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-[15px] text-[var(--ink)] shadow-xs">
-                    <DarumaLoader motionRef={animateChatDaruma} label={pendingCopy.label} sublabel={pendingCopy.sublabel} size={22} />
+                    <DarumaLoader label={pendingCopy.label} sublabel={pendingCopy.sublabel} size={22} />
                   </div>
                 )}
               </div>
@@ -933,7 +932,7 @@ function ChatThread({
         )}
         {awaitingReply && (loading || messages.length === 0 || error) ? (
           <div className="mt-3 flex items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm text-[var(--ink)]" aria-live="polite" aria-busy="true">
-            <DarumaLoader motionRef={animateChatDaruma} label={pendingCopy.label} sublabel={pendingCopy.sublabel} size={26} />
+            <DarumaLoader label={pendingCopy.label} sublabel={pendingCopy.sublabel} size={26} />
           </div>
         ) : null}
       </main>
@@ -996,7 +995,10 @@ function ChatThread({
             localSendRef.current = false;
             setMessages((prev) => prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX)));
             applyMessages(sent, sent.length > 0, false, null);
-            void loadMessages(true);
+            // A typed acceptance can consume the preceding preview button.
+            const reviewed = messages.slice(-3).some(m => m.actions.some(a => a.kind === "confirm-change")) &&
+              sent.some(m => m.actions.some(a => a.kind === "undo-change"));
+            void loadMessages(!reviewed);
           }}
           onSendFailed={() => {
             waitLoop.current = false;

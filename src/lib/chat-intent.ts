@@ -26,7 +26,7 @@ const normalize = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
 
 const backlog = /\s+(?:to|in|into) (?:(?:the|our|my|trip) )?backlog[.!?]?$/;
 const example = 'Try “Add Kumo Coffee to the backlog” or “Add Kumo Coffee on YYYY-MM-DD” with the place and date you want.';
-const clarify = "Please name the activity you want to add, one place at a time. " + example + " Nothing has been changed.";
+const clarify = "Please name the activity you want to add, one place at a time.";
 
 function addRequest(value: string) {
   const stripped = value
@@ -44,13 +44,6 @@ function capabilityQuestion(question: string) {
     .replace(/,? (?:right|correct)$/, "")
     .replace(/ (?:to|in) (?:(?:the|our|my|trip) )?(?:backlog|itinerary|trip|journey)$/, "").trim();
   return !subject || /^(?:anything|things|places|items|activities|food|coffee|coffee shops|cafés|cafes|restaurants|food and coffee|coffee and food|the trip|my itinerary|stuff)$/.test(subject);
-}
-
-// A prior offer may prompt a clarification. It never supplies a command,
-// place, tool or authorization.
-export function afterSaveOffer(text: string, prior: string) {
-  const yes = /^(?:yes|yep|yeah|sure|ok(?:ay)?|please)(?:,? (?:please|do|go ahead))?[.!]*$/;
-  if (yes.test(normalize(text)) && /\b(?:add|save|backlog)\b/i.test(prior)) return clarify;
 }
 
 export function chatGuidance(text: string) {
@@ -165,7 +158,7 @@ async function targetLabel(tool: string, fields: Fields) {
   throw new Error("Choose a specific item first.");
 }
 
-async function revision() {
+export async function revision() {
   const [row] = await sql<{ rev: string }>(
     "select coalesce(max(id), 0)::text as rev from change_sets where trip_id = $1 and kind = 'plan'",
     [currentTripId()],
