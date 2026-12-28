@@ -223,6 +223,80 @@ try {
   assert.equal(closed.tabs, "visible");
   assert.equal(closed.composer, -87);
   assert.equal(await input.inputValue(), draft);
+  // Reopen on a long reply with the history away from the end. Unlike
+  // the first pass, now resize the actual layout and the visual viewport.
+  const readingTop = (await measure(844, 0, -600)).history;
+  const cycles = [];
+  for (const text of ["", draft]) {
+    await input.fill(text);
+    await input.focus();
+    // First pan the visual viewport. Then let the layout catch up while
+    // WebKit still reports the earlier offset or a stale visual height.
+    const panned = await measure(454, 160, 0);
+    assert.equal(panned.header, 0);
+    assert.equal(panned.composer, 0);
+    assert.equal(panned.history, readingTop);
+    await page.setViewportSize({ width: 390, height: 454 });
+    for (const [visual, offset] of [[844, 390], [454, 390], [294, 160], [0, 390], [454, 0]]) {
+      await measure(visual, offset, 0);
+      const snapshot = await page.evaluate(() => {
+        const rect = selector => document.querySelector(selector).getBoundingClientRect();
+        const main = document.querySelector(".chat-content");
+        const middle = document.elementFromPoint(180, rect("main").top + 30);
+        return {
+          top: rect("header").top, bottom: rect(".chat-composer").bottom,
+          tabs: getComputedStyle(document.querySelector("nav")).visibility,
+          scroll: window.scrollY, history: main.scrollTop,
+          visible: main.clientHeight > 100 && main.contains(middle) && rect("textarea").height > 0,
+        };
+      });
+      cycles.push(snapshot);
+    }
+    // Force a genuine root scroll as if the OS tried to reveal the field.
+    // This deliberately bypasses the normal overflow clip for the fixture.
+    const override = await page.addStyleTag({ content: "html { overflow: hidden !important } body { min-height: 1100px }" });
+    const displaced = await page.evaluate(() => {
+      window.scrollTo(0, 125);
+      return window.scrollY;
+    });
+    assert.ok(displaced > 0);
+    await page.waitForFunction(() => scrollY === 0);
+    await override.evaluate(el => el.remove());
+    assert.equal(await page.locator("main").evaluate(el => el.scrollTop), readingTop);
+    assert.equal(await input.inputValue(), text);
+    await input.blur();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const restored = await measure(844, 0, 0);
+    assert.equal(restored.tabs, "visible");
+    assert.equal(restored.history, readingTop);
+  }
+  console.log("Reopened at 454px", cycles.map(s => [s.top, s.bottom, s.tabs, s.history, s.visible]));
+  for (const state of cycles) {
+    assert.equal(state.top, 0);
+    assert.equal(state.bottom, 454);
+    assert.equal(state.tabs, "hidden");
+    assert.equal(state.scroll, 0);
+    assert.equal(state.history, readingTop);
+    assert.ok(state.visible);
+  }
+  // Match the portrait proportions of a 1260 × 2736 display at 3x.
+  await page.setViewportSize({ width: 420, height: 912 });
+  await measure(912, 0, 0);
+  await input.fill("");
+  const prior = await measure(495, 160, 0);
+  await page.setViewportSize({ width: 420, height: 495 });
+  const reopened = await measure(495, 0, 0);
+  assert.equal(reopened.header, 0);
+  assert.equal(reopened.composer, 0);
+  assert.equal(reopened.tabs, "hidden");
+  assert.equal(reopened.history, prior.history);
+  await shot("reopened");
+  await input.blur();
+  await page.setViewportSize({ width: 420, height: 912 });
+  assert.equal((await measure(912, 0, 0)).tabs, "visible");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await measure(844, 0, 0);
+  await input.fill(draft);
   // Chromium also supports native input injection on this fixture.
   if (!safari) {
     await input.focus();

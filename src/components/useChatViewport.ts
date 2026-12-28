@@ -22,23 +22,41 @@ export function useChatViewport() {
     const viewport = window.visualViewport;
     let composing = false;
     let keyboardRange = 0;
+    let width = window.innerWidth;
+    let restingHeight = window.innerHeight;
+    let lastHeight = restingHeight;
+    let settleTimer: number | undefined;
     let start: { x: number; y: number; scroll: number } | null = null;
 
-    // On iOS the visual viewport can pan across the layout viewport without
-    // changing size. Move the whole frame together. Never infer a keyboard
-    // dismissal from offsetTop, or resize the document under a native swipe.
+    // WebKit can resize the layout itself on refocus, or pan a smaller
+    // visual viewport over the unresized page. Account for the keyboard
+    // exactly once. A stale offset belongs only to the latter coordinate space.
     function fit() {
       if (!shell || !history || !viewport || !mobile.matches || viewport.scale !== 1) return;
-      const height = viewport.height;
-      const covered = window.innerHeight - height;
-      // Ignore small browser toolbar changes. Once the keyboard is up,
-      // wait until it is almost fully dismissed before returning the tabs.
-      const open = covered > (shell.hasAttribute("data-chat-keyboard") ? 10 : 80);
+      const layout = window.innerHeight;
+      if (!layout) return;
+      const focused = composer?.contains(document.activeElement);
+      const wasOpen = shell.hasAttribute("data-chat-keyboard");
+      if (width !== window.innerWidth || (!focused && !wasOpen)) {
+        width = window.innerWidth;
+        restingHeight = layout;
+      }
+      restingHeight = Math.max(restingHeight, layout);
+      const resized = restingHeight - layout > 80;
+      const visual = viewport.height > 0 ? viewport.height : lastHeight;
+      const height = resized ? layout : Math.min(layout, visual);
+      lastHeight = height;
+      const covered = restingHeight - height;
+      const open = covered > (wasOpen ? 10 : 80);
+      const top = Math.max(0, Math.min(layout - height, viewport.offsetTop));
+      // Only the history owns scroll. A native focus scroll can still
+      // displace the root even when the document has no scrollable range.
+      if ((focused || wasOpen) && window.scrollY !== 0) window.scrollTo({ top: 0, behavior: "instant" });
       keyboardRange = Math.max(keyboardRange, covered);
       const oldHeight = history.clientHeight;
       const gap = history.scrollHeight - history.scrollTop - oldHeight;
       shell.style.setProperty("--chat-visible-h", height + "px");
-      shell.style.setProperty("--chat-visible-top", Math.max(0, Math.min(covered, viewport.offsetTop)) + "px");
+      shell.style.setProperty("--chat-visible-top", top + "px");
       shell.toggleAttribute("data-chat-keyboard", open);
       // Expanding the list can clamp a short swipe back to the end. Keep
       // its distance through every animation step. Farther up, leave the
@@ -49,6 +67,13 @@ export function useChatViewport() {
         history.scrollTop = history.scrollHeight - nextHeight - gap;
       }
       if (!open) keyboardRange = 0;
+    }
+
+    // The final viewport values can arrive after the last focus/resize event.
+    function settle() {
+      fit();
+      window.clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(fit, 400);
     }
 
     function release() {
@@ -87,15 +112,18 @@ export function useChatViewport() {
     const passive = { signal: listeners.signal, passive: true };
     composer.addEventListener("compositionstart", () => { composing = true; }, passive);
     composer.addEventListener("compositionend", () => { composing = false; }, passive);
+    composer.addEventListener("focusin", settle, passive);
+    composer.addEventListener("focusout", settle, passive);
     history.addEventListener("touchstart", begin, passive);
     history.addEventListener("touchmove", move, passive);
     history.addEventListener("touchend", end, passive);
     history.addEventListener("touchcancel", end, passive);
     history.addEventListener("scroll", track, passive);
     window.addEventListener("scroll", track, passive);
+    window.addEventListener("scroll", fit, passive);
     viewport?.addEventListener("scroll", fit, passive);
     viewport?.addEventListener("resize", fit, passive);
-    window.addEventListener("resize", fit, passive);
+    window.addEventListener("resize", settle, passive);
     window.addEventListener("pageshow", fit, passive);
     fit();
     const observer = new ResizeObserver(() => {
@@ -107,6 +135,7 @@ export function useChatViewport() {
     return () => {
       observer.disconnect();
       listeners.abort();
+      window.clearTimeout(settleTimer);
       shell.removeAttribute("data-chat-keyboard");
       shell.style.removeProperty("--chat-visible-top");
       shell.style.removeProperty("--chat-visible-h");
