@@ -1,4 +1,6 @@
+import { basename, join } from "node:path";
 import sharp from "sharp";
+import { bundledAvatar } from "./bundled-avatar";
 import { profileIdForAllowlistedEmail } from "./allowlist";
 import { sql, transaction, type Query } from "./db";
 import { newId } from "./ids";
@@ -30,12 +32,18 @@ export async function activeIds() {
 export async function cards<T extends Row>(rows: T[]) {
   const photos = new Map<string, string>();
   if (rows.length) {
-    const records = await sql<{ id:string; photo_bytes: Uint8Array }>(
-      "select id, photo_bytes from users where id=any($1::text[]) and photo_bytes is not null",
+    // Read current uploads in one batch. A cleared photo returns to the same
+    // bundled portrait as the trip roster, or to an initial for other accounts.
+    const records = await sql<{ id: string; photo_bytes: Uint8Array | null }>(
+      "select id, case when photo_mime is not null then photo_bytes end as photo_bytes from users where id=any($1::text[])",
       [rows.map(row => row.person)]);
     for (const photo of records) {
+      const portrait = bundledAvatar(photo.id);
+      const source = photo.photo_bytes ? Buffer.from(photo.photo_bytes)
+        : portrait ? join(process.cwd(), "public", "avatars", basename(portrait)) : null;
+      if (!source) continue;
       try {
-        const bytes = await sharp(Buffer.from(photo.photo_bytes), { limitInputPixels: 25_000_000 })
+        const bytes = await sharp(source, { limitInputPixels: 25_000_000 })
           .rotate().resize(80, 80).webp({quality: 76}).toBuffer();
         photos.set(photo.id, "data:image/webp;base64," + bytes.toString("base64"));
       } catch { /* A missing or unreadable thumbnail never blocks consent. */ }

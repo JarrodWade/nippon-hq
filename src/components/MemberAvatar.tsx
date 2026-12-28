@@ -1,23 +1,10 @@
 "use client";
 
-const AVATARS: Record<string, string> = {
-  jarrod: "/avatars/jarrod.jpg",
-  robby: "/avatars/robby.jpg",
-  sam: "/avatars/sam.jpg",
-  joel: "/avatars/joel.jpg",
-};
-
-const AVATARS_BY_ID: Record<string, string> = {
-  "m-jarrod": "/avatars/jarrod.jpg",
-  "m-robby": "/avatars/robby.jpg",
-  "m-sam": "/avatars/sam.jpg",
-  "m-joel": "/avatars/joel.jpg",
-};
+import { bundledAvatar } from "@/lib/bundled-avatar";
 
 export function avatarSrc(name: string | null | undefined, id?: string | null): string | null {
-  if (id && AVATARS_BY_ID[id]) return AVATARS_BY_ID[id]!;
-  if (!name) return null;
-  return AVATARS[name.trim().toLowerCase()] ?? null;
+  // Legacy traveler labels may have no account ID.
+  return bundledAvatar(id || (name ? "m-" + name.trim().toLowerCase() : null));
 }
 
 export function MemberAvatar({

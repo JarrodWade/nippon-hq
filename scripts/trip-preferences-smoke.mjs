@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { build } from "vite";
+import sharp from "sharp";
 
 const { chromium, webkit } = createRequire(import.meta.url)("playwright-core");
 const safari = process.argv.includes("--webkit");
@@ -115,7 +116,12 @@ try {
   const old = { fact: "Breakfast before 8 am", id: "old", saidBy: "Hana", canRemove: false };
   let memory = [old];
   let inviteId = null, friends = [], requests = [], incoming = [];
-  const aki = {id:"selection",name:"Aki",avatar:null};
+  // Public artwork stands in for uploaded pictures in the synthetic UI.
+  const thumbnail = async path => "data:image/webp;base64," +
+    (await sharp(path).resize(80,80).webp().toBuffer()).toString("base64");
+  const aki = {id:"selection",name:"Aki",avatar:await thumbnail("public/images/signin-japan-panorama.jpg")};
+  let friendPhoto = aki.avatar;
+  let originalPhotoRequests = 0;
   page.on("pageerror", e => { console.error(e.message); issues.push(e.message); });
   await page.route("**/*", async route => {
     const request = route.request();
@@ -141,9 +147,11 @@ try {
     }
     if (pathname === "/api/trips/sample") return route.fulfill({ json: { members:[{...me,role:"owner"}],role:"owner" } });
     if (pathname === "/api/trips/sample/invites") return route.fulfill({ json: { invites:[] } });
+    if (pathname.startsWith("/api/profile-photos/") || pathname.startsWith("/avatars/")) originalPhotoRequests++;
     if (pathname === "/api/friends") {
       if (request.method() === "GET") return route.fulfill({json:{
-        friends:friends.map(name=>({name, id:"pair", inviteId})),requests,invitations:incoming,
+        friends:friends.map(name=>({name, id:"pair-"+name, inviteId:name==="Aki" ? inviteId : null,
+          avatar:name==="Aki" ? friendPhoto : null})),requests,invitations:incoming,
       }});
       const {action,id,name} = request.postDataJSON();
       if (action === "search") return route.fulfill({json:{matches:name === "Aki" ? [aki] : []}});
@@ -533,9 +541,43 @@ try {
   await page.getByText("No trips yet").waitFor();
   await page.goto("http://localhost/profile?section=friends");
   await page.getByRole("button",{name:"Remove friend Aki"}).waitFor();
+  assert.deepEqual(friends,["Aki"]);
+  const friendImage = page.locator("#friend-list img");
+  await friendImage.evaluate(img=>img.decode());
+  assert.equal(await friendImage.getAttribute("src"),aki.avatar);
   await capture("friends");
   await page.setViewportSize({width:320,height:568});
+  const friendToggle = page.locator('[aria-controls="friend-list"]');
+  await friendToggle.tap();
+  friends.push("Nao");
+  await friendToggle.tap();
+  await page.getByRole("button",{name:"Remove friend Nao"}).waitFor();
+  await page.locator("#friend-list").getByText("N",{exact:true}).waitFor();
+  assert.equal(await friendImage.count(),1);
+  await capture("friends-photos-320");
+  const reopenFriends = async avatar => {
+    await friendToggle.tap();
+    friendPhoto = avatar;
+    await friendToggle.tap();
+  };
+  await reopenFriends(null);
+  const initial = page.locator("#friend-list").getByText("A",{exact:true});
+  await initial.waitFor();
+  await reopenFriends(await thumbnail("public/images/icon-fuji.png"));
+  await friendImage.evaluate(img=>img.decode());
+  assert.equal(await friendImage.getAttribute("src"),friendPhoto);
+  await reopenFriends("data:image/webp;base64,AA==");
+  await initial.waitFor();
+  assert.equal(await friendImage.count(),0);
+  await reopenFriends(aki.avatar);
+  await friendImage.evaluate(img=>img.decode());
   await page.goto("http://localhost/trips/sample?panel=members");
+  const pickerPhoto = page.getByRole("button",{name:"Invite Aki"}).locator("img");
+  await pickerPhoto.evaluate(img=>img.decode());
+  assert.equal(await pickerPhoto.getAttribute("src"),aki.avatar);
+  await page.getByRole("button",{name:"Invite Nao"}).getByText("N",{exact:true}).waitFor();
+  assert.equal(originalPhotoRequests,0);
+  console.log("Accepted and invite avatars, replacements, initials, bad image fallback and no photo requests passed.");
   await tap("Invite Aki");
   await page.getByText("Pending",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Create invite link"}).waitFor();
