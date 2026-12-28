@@ -1,5 +1,5 @@
 // Bump together with the reader. Never cache navigation or API responses.
-const version = "nhq-reader-2";
+const version = "nhq-reader-3";
 const assets = ["/offline.html", "/reader.js", "/vault.js"];
 self.addEventListener("install", (event) =>
   event.waitUntil(

@@ -35,6 +35,10 @@ it("only accepts an exact Apple push URL", () => {
 });
 
 it("resolves origin clocks across midnight and skips ambiguous, missing and invalid clocks", () => {
+  const rail = (origin: string) => reminderTime({ kind: "train", id: "t", origin, local: "2027-01-01T09:00" });
+  expect(rail("京都駅")).toBe(Date.parse("2026-12-31T23:15Z"));
+  expect(rail("Taipei")).toBeNull();
+  expect(rail("TBD")).toBeNull();
   const flight = (local: string, origin = "LAX") => reminderTime({ kind:"flight", id:"1", origin, local });
   expect(flight("2027-07-01T02:00")).toBe(Date.parse("2027-07-01T06:00Z"));
   expect(flight("2027-01-01T02:00")).toBe(Date.parse("2027-01-01T07:00Z"));

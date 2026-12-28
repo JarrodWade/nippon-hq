@@ -1,6 +1,6 @@
 # Optional departure reminders
 
-Disabled by default. This branch adds no schedule or environment settings. Merge migration 037 with the other additive migrations, renumbering before first use if needed. Keep the DepartureReminders mount in Journey → Trip tools or move the same keyed component to trip settings. Keep the existing root worker and its offline assets together.
+Disabled by default. Apply migration 037 after 036. Keep the root worker and its offline assets together. The app does not provision a scheduler or change environment settings.
 
 ## Before enabling in a separate rollout
 
@@ -14,7 +14,7 @@ Disabled by default. This branch adds no schedule or environment settings. Merge
 
 [WebKit requires a Home Screen app on iOS 16.4+ and direct interaction](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/). Open the installed app, sign in, then use Journey → Trip tools → Departure reminders. Only the explicit Turn on button requests permission. Only the exact web.push.apple.com HTTPS token form is supported. Blocked permission is managed in iOS Settings. No silent push or browser background timers.
 
-Each opt-in covers the whole trip’s booked flights and Japanese trains on that installation, for up to 90 days. No passenger inference, estimated connections, live delay tracking or daily digest. Flights use the saved departure airport’s bundled time zone and a three-hour lead. Trains use Japan time and a 45-minute lead. Missing, ambiguous or unsupported clocks and unknown flight airports are skipped. Only enter Japanese trains. Notification taps open the signed-in app entry point. Generic alerts disclose a departure is approaching, without destinations, names, times, IDs or booking references.
+Each opt-in covers the whole trip’s booked flights and Japanese trains on that installation, for up to 90 days. No passenger inference, estimated connections, live delay tracking or daily digest. Flights use the saved departure airport’s bundled time zone and a three-hour lead. Trains from origins in the app’s Japanese station list use Japan time and a 45-minute lead. Missing, ambiguous or unsupported clocks and unknown flight airports are skipped. Only enter Japanese trains. Notification taps open the signed-in app entry point. Generic alerts disclose a departure is approaching, without destinations, names, times, IDs or booking references.
 
 Turning off the last trip removes the device. Sign-out attempts local unsubscribe and server deletion before leaving. Dispatch checks Clerk session activity when due, the stored allowlisted identity, ready profile and active trip membership. Membership deletion cascades and scheduled runs prune expired or deleted trips. Apple 404/410 removes the device. Browser permission changes and session expiry may only be discovered on the next attempted send. Sign in again and opt back in if the installation or session changes. In-flight notifications cannot be recalled.
 

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { sql } from "./db";
 import { airportTimeZone } from "./airports";
 import { parseFlightPlace, zonedLocalToUtcMs } from "./flight-display";
+import { stationFor } from "./japan-transit";
 import { isClockTime } from "./train-display";
 
 function publicPoint(value: string) {
@@ -54,7 +55,7 @@ export type Booking = { kind: "flight" | "train"; id: string; origin: string; lo
 // Flights use airport local time. Booked Japanese rail uses JST, like selectNextTransit.
 export function reminderTime({ kind, origin, local }: Booking) {
   const match = /^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)(?::00)?$/.exec(local);
-  const zone = kind === "train" ? "Asia/Tokyo" : airportTimeZone(parseFlightPlace(origin).code);
+  const zone = kind === "train" ? (stationFor(origin) ? "Asia/Tokyo" : undefined) : airportTimeZone(parseFlightPlace(origin).code);
   if (!match || !zone || !origin.trim() || !isClockTime(match[2])) return null;
   const [, date, time] = match;
   const instant = zonedLocalToUtcMs(date, time, zone);

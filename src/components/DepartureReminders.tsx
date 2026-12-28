@@ -82,7 +82,7 @@ export function DepartureReminders({ tripId }: { tripId: string }) {
         <span lang="ja" className="text-[var(--tokyo)]">旅</span> Departure reminders · {status.enabled ? status.publicKey && !denied ? "On" : "Paused" : "Off"}
       </summary>
       <div className="space-y-2 pb-3 text-[var(--ink-secondary)]">
-        <p>On this iPhone for this trip. About 3 hours before flights with known airports and 45 minutes before trains in Japan. Includes everyone’s bookings.</p>
+        <p>On this iPhone for this trip. About 3 hours before flights with known airports and 45 minutes before trains from recognized Japanese stations. Includes everyone’s bookings.</p>
         <p>Alerts hide trip details and may arrive late or be missed. {status.enabled && status.expires
           ? "Ends " + new Date(status.expires).toLocaleDateString() + "." : "Lasts up to 90 days."}</p>
         {denied && <p>Allow notifications for Nippon HQ in iPhone Settings.</p>}
