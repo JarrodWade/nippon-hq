@@ -658,7 +658,7 @@ export function ProfileView() {
           </SectionHeading>
           <div className="overflow-hidden rounded-[20px] border border-[var(--border)] bg-[var(--surface)]">
             <p className="border-b border-[var(--border)] px-4 py-3 text-[13px] leading-relaxed text-[var(--ink-muted)]">
-              Forward bookings from confirmed addresses.
+              Confirm your address before forwarding. Unverified mail is skipped. Only you can review a booking until you share it with a trip.
             </p>
             {emails.length > 0 ? (
               <ul className="divide-y divide-[var(--border)]">

@@ -1,6 +1,6 @@
 # Nippon HQ
 
-A shared Japan itinerary for up to five invited travelers. Clerk authenticates each traveler. After verification, the app links the invited account to its assigned profile automatically. Old PIN and reset links are retired. New profiles cannot be created from the sign-in screen.
+A private itinerary planner for invited travelers. Clerk authenticates each traveler. After verification, the app links the invited account to its assigned profile automatically. Old PIN and reset links are retired. New profiles cannot be created from the sign-in screen.
 
 ## Local development
 
@@ -15,7 +15,7 @@ Set these values in the relevant Vercel environment. Use separate test accounts 
 | Setting | Purpose |
 | --- | --- |
 | `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | Matching keys for the selected Clerk instance. Enable email and password sign-in, invite-only enrollment and email verification for new devices. Review session settings in Clerk. iOS can clear local site data. |
-| `ALLOWED_EMAILS` | One email per seeded profile and an optional fifth invite. Use the named JSON format below. |
+| `ALLOWED_EMAILS` | One verified primary email per assigned profile, including independently invited travelers. Use the named JSON format below. |
 | `DATABASE_URL`, `DATABASE_URL_UNPOOLED` | Production Postgres connection and optional direct migration connection to the same database. |
 | `PREVIEW_DATABASE_URL` | Dedicated, isolated Postgres database for previews only. Use a separate database or Neon branch with synthetic data. Never point this at production. |
 | `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET` | Sending and receiving email. Register the email.received event at `https://nipponhq.app/api/inbound/resend`. |
@@ -28,7 +28,7 @@ Use this shape for `ALLOWED_EMAILS`, replacing the example addresses privately.
 {"m-jarrod":"one@example.test","m-joel":"two@example.test","m-robby":"three@example.test","m-sam":"four@example.test"}
 ```
 
-The previous comma-separated format is accepted in Jarrod, Joel, Robby, Sam order for migration. Preserve that order when converting. Missing, invalid, duplicate or extra entries invalidate the configuration. Addresses ending in `@placeholder.com` cannot sign in or receive invitations. Switching the mapping does not transfer an already claimed profile.
+The previous comma-separated format is accepted in Jarrod, Joel, Robby, Sam order for migration. Preserve that order when converting. Missing required keys, unsupported keys, invalid addresses and duplicates invalidate the configuration. Addresses ending in `@placeholder.com` cannot sign in or receive invitations. Switching the mapping does not transfer an already claimed profile.
 
 ### First sign-in
 
@@ -36,22 +36,38 @@ A friend opens their Clerk invitation, completes verification and signs in using
 
 An existing Clerk binding takes precedence over a historical Grok subject. An incompatible identity, a missing seeded profile or conflicting stored email blocks automatic setup. In that case, sign out, verify the invited primary address and have the owner check the mapping and prior account before any recovery. Changing the allowlist cannot rebind a profile.
 
-### Optional fifth traveler
+### Independent travelers
 
-Keep the four named entries unchanged. Add exactly one optional property `"m-fifth":"five@example.test"` with the intended traveler's verified address to the private JSON configuration. A fifth comma-separated address is rejected. Omit this key to keep the four-person limit. Never reuse a claimed slot for someone else.
+Keep the four original assignments unchanged. Keep `m-fifth` if configured. Each additional traveler gets a separate permanent key such as `m-guest-a6`. Use `m-guest-` followed by 1–32 lowercase letters, digits or hyphens, starting with a letter or digit. IDs are visible to trip members, so use an opaque label without personal details. The keys are independent of position and do not require filling the fifth slot.
 
-Keep Clerk enrollment invite-only. After deploying the updated configuration, validate just this selection with `npm run clerk:invite -- m-fifth`. The authorized owner can add `--send` when ready to invite that person. The traveler signs in with the verified primary address and chooses their own unique name during setup. This creates one new profile with no trip memberships. An owner must separately share a current trip invitation. Removing the optional mapping blocks access while preserving the account and history.
+Example private JSON shape with synthetic addresses only
+
+```json
+{
+  "m-jarrod": "one@example.test",
+  "m-joel": "two@example.test",
+  "m-robby": "three@example.test",
+  "m-sam": "four@example.test",
+  "m-fifth": "five@example.test",
+  "m-guest-a6": "six@example.test"
+}
+```
+
+Deploy the code that recognizes guest keys before extending the production allowlist. Check existing users and pending invitations in the correct Clerk instance. Add just the new entry privately, redeploy and verify the build before sending an invitation. Do not store real values in source control. When rolling back to older code, restore the prior compatible mapping first.
+
+A fifth or additional traveler verifies their invited primary email, picks a unique display name and starts with an empty trip list. They can create their own trip. To share an existing trip, its owner sends a separate trip link, which the traveler must accept. A link is reusable until expiry or revocation, so share it privately. Removing an optional mapping and redeploying blocks online access without removing memberships or erasing history. Never reuse a claimed ID or reassign a prior email. For permanent removal also revoke pending invitations and sessions in Clerk and remove trip memberships as appropriate.
 
 ## Inviting travelers
 
 Configure invite-only enrollment and session settings separately in the Clerk dashboard. The invitation command does not modify instance settings. Export `CLERK_SECRET_KEY`, `CLERK_INSTANCE_ID`, and `ALLOWED_EMAILS` in your shell. For development, also set `CLERK_INSTANCE=development` and `NIPPON_APP_ORIGIN` to the development app origin. Production uses `https://nipponhq.app`.
 
-Run `npm run clerk:invite -- m-joel` to validate a selection locally. With no profile IDs, the command selects all configured travelers. Add `--send` only when ready to send email. The command checks the instance ID and environment first. On partial failure, check pending invitations and existing accounts in Clerk, then retry only the failed profile IDs.
+Run `npm run clerk:invite -- m-guest-a6` to validate just that selection locally. A dry run without IDs lists all eligible IDs. To send one approved invitation, run `npm run clerk:invite -- m-guest-a6 --send`. Sending requires explicit profile IDs. The command checks the instance ID and environment first. On partial failure, check pending invitations and existing accounts in Clerk, then retry only the failed profile IDs.
 
 ## Shared information and recovery
 
 - Manual import review sends the selected material to the configured reader. It retains no originals in the trip until a reviewer explicitly checks them. A shared original remains in Documents after undo. Delete it there separately if needed. Use the WhatsApp file picker for exported TXT or ZIP files. It rejects unsupported headers. Pasted text relies on automatic detection, so remove private details before review.
-- Before rollout, check the forwarding address in Documents → Add documents. An explicit `BOOKING_FORWARD_ADDRESS` takes precedence. Discovery uses `bookings@` on the receiving domain nipponhq.app, then a single managed Resend domain, then a sole enabled custom domain. Set an explicit address for multiple custom domains or if the key cannot list all domains. A malformed override or unresolved domain disables forwarding and returns 503 to signed deliveries. Both the signed event and received envelope must include the intended recipient. Only the original trip owner can triage unmatched mail into trips they own.
+- Before rollout, check the forwarding address in Documents → Add documents. An explicit `BOOKING_FORWARD_ADDRESS` takes precedence. Discovery uses `bookings@` on the receiving domain nipponhq.app, then a single managed Resend domain, then a sole enabled custom domain. Set an explicit address for multiple custom domains or if the key cannot list all domains. A malformed override or unresolved domain disables forwarding and returns 503 to signed deliveries. Both the signed event and received envelope must include the intended recipient. In Profile → Forwarding Emails, confirm the address before forwarding. The app checks the sender and return path against a confirmed address on an admitted profile. The sender must approve sharing the email and files with a trip they belong to. Approval makes them visible to that trip’s members.
+- Unknown, unverified and conflicting senders are skipped. Only a delivery marker is saved for deduplication, with no message text or files. Earlier unmatched records stay inaccessible. Confirm the address and forward a new copy if needed. If the mail service rewrites the return path, use manual upload. These checks control routing and do not prove a booking is authentic. The mail provider may retain messages under its own policy.
 - Keep the receiving webhook enabled for immediate delivery. If forwarding is unavailable, verify the receiving domain, API key permissions, exact mailbox and webhook secret. After correcting the settings, reopen All Trips or Profile to check recent mail. Check provider delivery history for gaps and retry missed deliveries while available. Older messages may need forwarding again. A repeat delivery with the same provider email ID is deduplicated.
 - Open the trip name menu → Trip Settings → Trip Preferences to share a preference with everyone on the trip. Existing shared notes remain there. Each preference includes the author’s name and only the author or trip owner can remove it. The profile avatar → My Profile → Your Grok usage shows your own rolling 24-hour usage across trips and imports. Confirmation previews expire after 15 minutes or another plan edit. Clearing private chat removes its private photos. Migration 036 restricts historical unattributed photos with no shared references and marks private photos from older workers during rollout.
 - Entry QR device copies require an explicit choice, expire after 24 hours and are cleared on sign-out. Keep a separate secure backup for offline airport use. Prepare the installed app before departure.

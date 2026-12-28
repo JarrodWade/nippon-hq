@@ -20,7 +20,6 @@ import { JourneyBacklog } from "./JourneyBacklog";
 import { IdeaEditor, type IdeaEditorState } from "./IdeaEditor";
 import { CityPhoto } from "./CityPhoto";
 import { DocumentsFolder } from "./DocumentsFolder";
-import { UnmatchedMailSheet } from "./UnmatchedMailSheet";
 import { FlightEditor, type FlightEditorState } from "./FlightEditor";
 import { TrainEditor, type TrainEditorState } from "./TrainEditor";
 import { MemberAvatar } from "./MemberAvatar";
@@ -43,7 +42,7 @@ export function TripView() {
     toastUndo, showToast, dismissToast, setNamePickerOpen, setTripEditorOpen,
   } = useTrip();
   const { days, review, backlog } = useMemo(() => bootstrap ? buildJourney(bootstrap) : { days: [], review: [], backlog: [] }, [bootstrap]);
-  const { cities = [], members = [], documents = [], unmatchedMail = [] } = bootstrap ?? {};
+  const { cities = [], members = [], documents = [] } = bootstrap ?? {};
   const waitingDocuments = documents.filter(doc => doc.status === "waiting");
   const [cityId, setCityId] = useState<string | null>(null);
   const city = cities.find(c => c.id === cityId);
@@ -85,22 +84,14 @@ export function TripView() {
   const [tripChoices, setTripChoices] = useState<PendingMailTripChoice[]>([]);
   const extractionKickRef = useRef<string>("");
   const [reviewOpen, setReviewOpen] = useState(false);
-  const [unmatchedOpen, setUnmatchedOpen] = useState(false);
   const reviewPrompted = useRef(false);
-  const unmatchedPrompted = useRef(false);
   const jump = searchParams.get("jump");
 
   useEffect(() => {
-    if (!bootstrap || unmatchedPrompted.current || unmatchedMail.length === 0) return;
-    unmatchedPrompted.current = true;
-    setUnmatchedOpen(true);
-  }, [bootstrap, unmatchedMail.length]);
-
-  useEffect(() => {
-    if (!bootstrap || reviewPrompted.current || unmatchedMail.length > 0 || waitingDocuments.length === 0) return;
+    if (!bootstrap || reviewPrompted.current || waitingDocuments.length === 0) return;
     reviewPrompted.current = true;
     setReviewOpen(true);
-  }, [bootstrap, unmatchedMail.length, waitingDocuments.length]);
+  }, [bootstrap, waitingDocuments.length]);
 
   // Recover any queued/idle waiting documents in the background when opening the trip.
   useEffect(() => {
@@ -343,18 +334,6 @@ export function TripView() {
       <IdeaEditor state={ideaEditor} cities={cities} onClose={() => setIdeaEditor({ open: false })} />
       <FlightEditor state={flightEditor} onClose={() => setFlightEditor({ open: false })} />
       <TrainEditor state={trainEditor} onClose={() => setTrainEditor({ open: false })} />
-      <UnmatchedMailSheet
-        open={unmatchedOpen}
-        mail={unmatchedMail}
-        currentTripId={tripId}
-        onClose={() => setUnmatchedOpen(false)}
-        onAssigned={() => {
-          if (unmatchedMail.length <= 1) {
-            setUnmatchedOpen(false);
-            reviewPrompted.current = false;
-          }
-        }}
-      />
       <PendingMailSheet
         open={pendingOpen}
         pendingMail={pendingMail}

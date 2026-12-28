@@ -78,7 +78,6 @@ export function DocumentsFolder({
   const entriesId = useId();
   const waiting = documents.filter((doc) => doc.status === "waiting");
   const kept = keptDocuments(documents);
-  const unmatched = bootstrap?.unmatchedMail.length ?? 0;
   const pendingMail = bootstrap?.pendingMail ?? [];
   const matchingPendingCount = tripId
     ? pendingMail.filter((mail) => mail.suggestedTripId === tripId).length
@@ -118,13 +117,11 @@ export function DocumentsFolder({
         >
           <SectionLabel icon={<FolderIcon />}>Documents</SectionLabel>
           <span className="ml-auto text-xs font-semibold text-[var(--ink-muted)]">
-            {unmatched > 0
-              ? `${unmatched} unmatched`
-              : waiting.length > 0
-                ? waitingSummaryLabel(waiting)
-                : kept.length === 0
-                  ? "None yet"
-                  : `${kept.length} ${kept.length === 1 ? "file" : "files"}`}
+            {waiting.length > 0
+              ? waitingSummaryLabel(waiting)
+              : kept.length === 0
+                ? "None yet"
+                : `${kept.length} ${kept.length === 1 ? "file" : "files"}`}
           </span>
           <svg
             viewBox="0 0 24 24"
@@ -435,8 +432,8 @@ function AddDocumentsSheet({
         <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
           {forwardingAddress ? (
             <div className="flex items-center justify-between gap-2">
-              <p className="text-sm text-[var(--ink)]">
-                Forward bookings to <span className="break-all font-semibold">{forwardingAddress}</span>
+              <p className="min-w-0 text-sm text-[var(--ink)]">
+                Forward bookings to <span className="block break-all font-semibold">{forwardingAddress}</span>
               </p>
               <button
                 type="button"
@@ -459,9 +456,9 @@ function AddDocumentsSheet({
           )}
           <a
             href={profileHref(currentAppPath(pathname, searchParams.toString()))}
-            className="inline-flex min-h-[36px] items-center text-sm font-semibold text-[var(--osaka)]"
+            className="inline-flex min-h-[44px] items-center text-sm font-semibold text-[var(--osaka)]"
           >
-            Manage addresses
+            {bootstrap?.memberEmailVerified ? "Manage confirmed addresses" : "Confirm your sending address first"}
           </a>
         </div>
         <label className="relative flex min-h-[48px] w-full cursor-pointer items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-bold text-[var(--ink)]">

@@ -10,8 +10,7 @@ import { listExpenses } from "@/lib/expenses";
 import { tripRevision } from "@/lib/trip-revision";
 import { googleConfigured, listMembers, llmConfigured, trackerConfigured } from "@/lib/store";
 import { getForwardingAddress } from "@/lib/forward-address";
-import { listPendingMailFor, listUnmatchedMailFor } from "@/lib/inbound-mail";
-import { currentTripId } from "@/lib/trip-context";
+import { listPendingMailFor } from "@/lib/inbound-mail";
 import { listTripDocuments } from "@/lib/trip-documents";
 import { getUserEmailState } from "@/lib/users";
 
@@ -35,7 +34,7 @@ export async function GET(request: Request) {
       forwardingAddress: await getForwardingAddress(),
       memberEmail: email?.email ?? null,
       memberEmailVerified: email?.verified ?? false,
-      unmatchedMail: session.member ? await listUnmatchedMailFor(currentTripId(), session.member.id) : [],
+      unmatchedMail: [],
       pendingMail: session.member ? await listPendingMailFor(session.member.id) : [],
       status: {
         llm: llmConfigured() ? "live" : "demo",
