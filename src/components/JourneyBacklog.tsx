@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 import type { Idea, IdeaCategory } from "@/lib/contract";
-import { ideaLocation, type Coordinates } from "@/lib/journey-places";
+import { ideaLocation } from "@/lib/journey-places";
 import { googleMapsSearchUrl } from "@/lib/places/links";
-import { requestRoundedLocation } from "./location";
+import { useParams } from "next/navigation";
+import { useNearMe } from "./useNearMe";
+import { NearbyResults } from "./NearbyResults";
 import { CategoryIcon } from "./TripIcons";
 import { IDEA_CATEGORIES } from "./city-theme";
 import { PlaceSuggest } from "./PlaceSuggest";
@@ -15,33 +17,20 @@ import { SittingNekoIcon } from "./icons/JapanUIElements";
 import { jumpTo } from "./DateStrip";
 
 export function JourneyBacklog({ backlog, actions }: { backlog: Idea[]; actions: Actions }) {
-  const { requireMember, upsertIdeaLocal, toastUndo, refresh, showToast } = useTrip();
+  const { bootstrap, requireMember, upsertIdeaLocal, toastUndo, refresh, showToast } = useTrip();
   const [city, setCity] = useState("");
-  const [here, setHere] = useState<Coordinates>();
-  const [locating, setLocating] = useState(false);
+  const { tripId } = useParams<{ tripId: string }>();
+  const near = useNearMe(backlog, JSON.stringify([tripId, bootstrap?.me?.id]));
   const [categoryFilter, setCategoryFilter] = useState<"all" | IdeaCategory>("all");
   const [quickTitle, setQuickTitle] = useState("");
   const [quickCategory, setQuickCategory] = useState<IdeaCategory>("food");
   const [adding, setAdding] = useState(false);
 
-  const entries = backlog.map(idea => ({ idea, ...ideaLocation(idea, actions.cities, here) }));
+  const entries = backlog.map(idea => ({ idea, label: ideaLocation(idea, actions.cities).label }));
   const labels = [...new Set(entries.map(e => e.label))].sort();
   const selectedCity = labels.includes(city === "_" ? "" : city) ? city : "";
   const filtered = entries.filter(e => (!selectedCity || selectedCity === (e.label || "_")) &&
     (categoryFilter === "all" || e.idea.category === categoryFilter));
-  if (here) filtered.sort((a,b) => (a.km ?? Infinity) - (b.km ?? Infinity));
-
-  async function locate() {
-    if (here) return setHere(undefined);
-    setLocating(true);
-    try {
-      setHere(await requestRoundedLocation());
-    } catch {
-      showToast("Location unavailable. Directions still work in Maps.");
-    } finally {
-      setLocating(false);
-    }
-  }
 
   const quickAdd = async (picked?: { title: string; area: string; mapUrl: string }) => {
     if (adding || !requireMember()) return;
@@ -60,6 +49,7 @@ export function JourneyBacklog({ backlog, actions }: { backlog: Idea[]; actions:
         }),
       });
       upsertIdeaLocal(res.idea);
+      near.clear();
       setQuickTitle("");
       setCity("");
       setCategoryFilter("all");
@@ -135,31 +125,37 @@ export function JourneyBacklog({ backlog, actions }: { backlog: Idea[]; actions:
       {backlog.length > 0 && (
         <div className="my-3">
           <div className="flex gap-1.5">
-            <select aria-label="Filter by category" className="min-h-11 min-w-0 flex-1 rounded-xl bg-[var(--surface)] px-1.5 text-sm"
+            <select aria-label="Filter by category" className="h-11 min-w-0 flex-1 rounded-xl bg-[var(--surface)] px-1.5 text-base"
               value={categoryFilter} onChange={e => setCategoryFilter(e.target.value as "all" | IdeaCategory)}>
               <option value="all">All types</option>
               {IDEA_CATEGORIES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
             </select>
-            <select aria-label="Filter by city or area" className="min-h-11 min-w-0 flex-1 rounded-xl bg-[var(--surface)] px-1.5 text-sm"
+            <select aria-label="Filter by city or area" className="h-11 min-w-0 flex-1 rounded-xl bg-[var(--surface)] px-1.5 text-base"
               value={selectedCity} onChange={e => setCity(e.target.value)}>
               <option value="">All cities</option>
               {labels.map(label => <option key={label} value={label || "_"}>{label || "Unspecified"}</option>)}
             </select>
-            <button className="journey-action" disabled={locating} aria-pressed={!!here} onClick={() => void locate()}>
-              {locating ? "Locating…" : here ? "Nearest ✓" : "Near me"}
+            <button type="button" className="journey-action shrink-0 rounded-xl px-2 aria-pressed:bg-[var(--surface-elevated)]"
+              aria-pressed={!!near.fix} aria-describedby="near-privacy"
+              onClick={() => near.fix || near.locating ? near.clear() : near.locate()}>
+              {near.locating ? "Cancel" : near.fix ? "Near me ✓" : "Near me"}
             </button>
           </div>
-          {here && <p className="mt-2 text-xs text-[var(--ink-muted)]">Approximate straight-line distances from your rounded location. Unknown distances appear last.</p>}
-          {(city || categoryFilter !== "all") && <button className="journey-action" onClick={() => { setCity(""); setCategoryFilter("all"); }}>Clear filters</button>}
+          <span id="near-privacy" className="sr-only">Use location once on this device. Tap again to clear.</span>
+          <p role="status" className="mt-2 text-xs text-[var(--ink-secondary)] empty:hidden">
+            {near.locating ? "Finding nearby places on this device…" : near.message}
+          </p>
+          {(selectedCity || categoryFilter !== "all") && <button className="journey-action" onClick={() => {
+            setCity("");
+            setCategoryFilter("all");
+            near.setLimit(0);
+          }}>Clear filters</button>}
         </div>
       )}
-      <div className="mt-3 space-y-2">
+      {near.fix ? <NearbyResults entries={filtered} actions={actions} near={near} /> : <div className="mt-3 space-y-2">
         {!filtered.length && <p className="text-sm text-[var(--ink-muted)]">{backlog.length ? "No matching activities." : "No unscheduled activities."}</p>}
-        {filtered.map(({ idea, km, approximate }) => (
-          <Activity key={idea.id} idea={idea} actions={actions} backlog
-            distance={here ? km == null ? "Distance unknown" : `~${Math.round(km)} km${approximate ? " to city centre" : ""}` : undefined} />
-        ))}
-      </div>
+        {filtered.map(({ idea }) => <Activity key={idea.id} idea={idea} actions={actions} backlog />)}
+      </div>}
     </section>
   );
 }
