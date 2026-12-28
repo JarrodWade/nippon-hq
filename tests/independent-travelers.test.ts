@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { runInvites } from "../scripts/clerk-invite-setup";
+import { POST as draft } from "../src/app/api/expenses/draft/route";
 import { GET as bootstrap } from "../src/app/api/bootstrap/route";
 import { POST as update } from "../src/app/api/profile/route";
 import { GET as session } from "../src/app/api/session/route";
@@ -81,7 +82,7 @@ it("admits an independent sixth traveler without inheriting trips and requires t
   expect(await (await session(get())).json()).toMatchObject({ me: { id: "m-guest-a6" } });
   expect(await (await list(get())).json()).toMatchObject({ trips: [], pendingMail: [] });
   expect((await bootstrap(get())).status).toBe(404);
-  const road = await create(post({ name: "Phoenix to Montgomery", startDate: "2027-01-07", endDate: "2027-01-09" }));
+  const road = await create(post({ name: "Phoenix to Montgomery", destinationCountry: "US", startDate: "2027-01-07", endDate: "2027-01-09" }));
   expect(road.status).toBe(200);
   const tripId = (await road.json()).trip.id;
   const inviteHere = () => invite(post({}), { params: Promise.resolve({ id: tripId }) });
@@ -96,7 +97,20 @@ it("admits an independent sixth traveler without inheriting trips and requires t
   expect(await getTripMembership(tripId, "m-guest-b7")).toMatchObject({ role: "member" });
   expect((await inviteHere()).status).toBe(403);
   expect((await bootstrap(get())).status).toBe(404);
+  expect(await (await bootstrap(get(tripId))).json()).toMatchObject({
+    trip: { destinationCountry: "US", currency: "USD", transportMode: "driving" },
+  });
+  const gas = () => {
+    const form = new FormData();
+    form.set("text", "paid $123.45 for gas");
+    form.set("currency", "USD");
+    return draft(new Request("http://local/api/expenses/draft", {
+      method: "POST", headers: { "x-nippon-trip": tripId, "sec-fetch-site": "same-origin" }, body: form,
+    }));
+  };
+  expect(await (await gas()).json()).toMatchObject({ expense: { payload: { currency: "USD", totalCents: 12345 } } });
   await removeTripMember(tripId, "m-guest-b7");
+  expect((await gas()).status).toBe(404);
   expect((await accept()).status).toBe(400);
   expect((await claim()).status).toBe(200);
   expect((await bootstrap(get(tripId))).status).toBe(404);

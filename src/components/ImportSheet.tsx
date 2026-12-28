@@ -4,6 +4,7 @@ import { RenderObservation } from "./RenderObservation";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import { CITY_DAYS_MAX, type City, type ImportItem, type TripFolderDocument } from "@/lib/contract";
 import { cityLabel } from "@/lib/city-match";
+import { importedDrive } from "@/lib/import-intent";
 import { reviewBatch, reviewAttachment, reviewConnections, reviewWarnings, type ReviewEntry } from "@/lib/import-review";
 import { ImportConnections, ImportEditFields } from "./ImportReview";
 import { DocumentViewer } from "./DocumentViewer";
@@ -542,6 +543,7 @@ export function ImportSheet({
     const isChecked = pickedArray[flatIdx];
     const issues = warnings.get(key) ?? [];
     const source = docs.find(doc => doc.id === entry.docId);
+    const drive = importedDrive(item);
     const { choices: attachments, unavailable } = attachmentOptions[flatIdx]!;
     const change = (value: ImportItem) => {
       setEdits(current => ({ ...current, [key]: value }));
@@ -577,6 +579,7 @@ export function ImportSheet({
             </span>
             <span className="block break-words text-sm font-bold text-[var(--ink)]">{item.title}</span>
             <span className="block text-xs text-[var(--ink-secondary)] [overflow-wrap:anywhere]">
+              {drive && <span className="block">Driving directions · {drive.from} → {drive.to}</span>}
               {item.kind === "flight" || item.kind === "train" ? <>
                 <span className="block">{item.fromPlace || "Origin unclear"} → {item.toPlace || "Destination unclear"}</span>
                 <span className="block">{[item.departAt || (item.kind === "train" && item.checkIn) || "Departure unclear",
@@ -695,7 +698,7 @@ export function ImportSheet({
         <fieldset className="space-y-1 rounded-xl border border-[var(--border)] px-3 py-2">
           <legend className="px-1 text-sm font-bold">Share originals · optional</legend>
           <p className="text-xs leading-relaxed text-[var(--ink-secondary)]">
-            Everyone on this trip can see selected plans, including notes and links. Checked originals stay in Documents even if you undo the plans.
+            Everyone on this trip can see selected plans, including notes and links. Checked originals stay in Documents even if you undo the plans. They include hidden sheets and comments.
           </p>
           {manualSourceDocs.map(doc => (
             <div className="flex items-center gap-2" key={doc.id}>

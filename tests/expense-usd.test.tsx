@@ -35,8 +35,7 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 async function setCurrency(currency: "USD" | "JPY" | null) {
-  const trip = { ...await plan.getTrip(), currency };
-  vi.spyOn(plan, "getTrip").mockResolvedValue(trip);
+  await plan.patchTrip({ currency }, { name: "Owner", via: "app" });
 }
 
 function create(text: string, currency?: string) {
@@ -109,6 +108,7 @@ it("uses the trip setting for unmarked amounts and rejects unsupported, stale an
     loggedCount: 1, loggedTotalJpy: 0, loggedTotalUsd: 123.45, nativeUsdCents: 12345, draftCount: 0, failedCount: 0,
   }} />);
   expect(html).toContain("$123.45 for gas");
+  expect(html).toContain("Everyone on this trip can see drafts and receipt photos.");
   expect(html).not.toMatch(/¥|tracker token/i);
 });
 

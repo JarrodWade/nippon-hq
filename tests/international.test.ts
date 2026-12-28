@@ -1,4 +1,10 @@
-import { expect, test } from "vitest";
+import { listCities, listIdeas } from "@/lib/plan";
+import { blankImportItem } from "@/lib/import-evidence";
+import { importStops } from "@/lib/import-itinerary";
+import { importedDrive, prepareProposal } from "@/lib/import-intent";
+import { saveImport } from "@/lib/import-save";
+import { addTripEmail } from "@/lib/trip-documents";
+import { expect, test, vi } from "vitest";
 import { createTrip, listTripsForUser } from "@/lib/trips";
 import { runWithTrip } from "@/lib/trip-context";
 import { createCity, getTrip, patchTrip } from "@/lib/plan";
@@ -57,6 +63,41 @@ test("worldwide lookup keeps mixed stops and avoids choosing a namesake", async 
 
 
 const date = "2027-01-07";
+test("reviewed US plans keep the city clock and drive without inventing return stops", async () => {
+  const user = { id: "m-jarrod", name: "Test" };
+  const trip = await createTrip(user, { name: "Road trip", destinationCountry: "US" });
+  await runWithTrip({ tripId: trip.id, user, role: "owner" }, async () => {
+    const source = await addTripEmail({ name: "Route", text: "Drive Phoenix to Montgomery" });
+    const drive = prepareProposal(blankImportItem({
+      kind: "idea", title: "Drive Phoenix to Montgomery", category: "travel",
+      fromPlace: "Phoenix, AZ", toPlace: "Montgomery, AL", checkIn: date,
+    }), "planned");
+    expect(importedDrive({ ...drive, title: "Train" })).toBeNull();
+    expect(importedDrive({ ...drive, toPlace: null })).toBeNull();
+    const items = [drive, blankImportItem({
+      kind: "idea", title: "Cafe", city: "Montgomery, AL", category: "food", checkIn: date,
+    })];
+    const approved = [...importStops(items, [true, true], [], {}).stops.keys()];
+    vi.stubGlobal("fetch", async () => Response.json({ results: [{
+      id: 1, name: "Montgomery", admin1: "Alabama", country: "United States", country_code: "US",
+      timezone: "America/Chicago", latitude: 32.37, longitude: -86.3,
+    }] }));
+    try {
+      const review = { items, documentIds: [source.id], waiting: true, approved };
+      const receipt = await saveImport(review);
+      expect(await saveImport(review)).toEqual(receipt);
+      expect(await listCities()).toEqual([expect.objectContaining({ countryCode: "US", timeZone: "America/Chicago" })]);
+      const ideas = await listIdeas(null);
+      expect(ideas).toHaveLength(2);
+      const leg = ideas.find(row => row.title === drive.title)!;
+      expect(travelRoute(leg)).toEqual({ from: drive.fromPlace, to: drive.toPlace });
+      expect(leg.mapUrl).toContain("travelmode=driving");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 const cities = [
   {id:"az",name:"Phoenix",timeZone:"America/Phoenix"},
   {id:"al",name:"Montgomery",timeZone:"America/Chicago"},

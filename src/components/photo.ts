@@ -20,7 +20,9 @@ async function decodeToCanvas(file: File): Promise<HTMLCanvasElement> {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error("Could not read that photo."));
+      el.onerror = () => reject(new Error(/\.hei[cf]$/i.test(file.name) || /^image\/hei[cf]/i.test(file.type)
+        ? "Could not open this HEIC photo. Try a screenshot or export it as JPEG."
+        : "Could not read that photo."));
       el.src = url;
     });
     return drawScaled(img, img.naturalWidth || img.width, img.naturalHeight || img.height);

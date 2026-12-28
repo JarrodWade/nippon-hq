@@ -110,6 +110,9 @@ function ExpenseEntry({ currency, onDraft }: { currency: ExpenseCurrency; onDraf
       }}
       className="mt-3 rounded-[20px] border border-[var(--border)] bg-[var(--surface)] p-2"
     >
+      <p className="px-2 pb-1 text-xs text-[var(--ink-muted)]">
+        Everyone on this trip can see drafts and receipt photos.
+      </p>
       <label htmlFor="expense-note" className="sr-only">
         Expense note
       </label>
