@@ -9,11 +9,11 @@ export const THEME_STORAGE_KEY = "nippon-hq:theme";
 const listeners = new Set<() => void>();
 
 export function readThemeMode(): ThemeMode {
-  if (typeof window === "undefined") return "dark";
+  if (typeof window === "undefined") return "light";
   try {
-    return localStorage.getItem(THEME_STORAGE_KEY) === "light" ? "light" : "dark";
+    return localStorage.getItem(THEME_STORAGE_KEY) === "dark" ? "dark" : "light";
   } catch {
-    return "dark";
+    return "light";
   }
 }
 
@@ -42,7 +42,7 @@ export function useThemeMode(): {
   theme: ThemeMode;
   setTheme: (mode: ThemeMode) => void;
 } {
-  const [theme, setLocalTheme] = useState<ThemeMode>("dark");
+  const [theme, setLocalTheme] = useState<ThemeMode>("light");
 
   useEffect(() => {
     const sync = () => {
@@ -53,7 +53,7 @@ export function useThemeMode(): {
     listeners.add(sync);
     sync();
     const onStorage = (event: StorageEvent) => {
-      if (event.key === THEME_STORAGE_KEY) sync();
+      if (event.key === null || event.key === THEME_STORAGE_KEY) sync();
     };
     window.addEventListener("storage", onStorage);
     return () => {

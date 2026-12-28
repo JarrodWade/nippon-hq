@@ -241,7 +241,7 @@ async function prepare(trip) {
         await navigator.serviceWorker.register("/offline-sw.js", { updateViaCache: "none" });
         await Promise.race([navigator.serviceWorker.ready, new Promise((_, reject) => setTimeout(reject, 15000))]);
         const shell = await Promise.all(
-          ["/field-guide.html", "/field-guide.js", "/guide-reader.js", "/offline.html", "/reader.js", "/vault.js"].map((path) => caches.match(path)),
+          ["/field-guide.html", "/field-guide.js", "/guide-reader.js", "/offline.html", "/reader-theme.js", "/reader.js", "/vault.js"].map((path) => caches.match(path)),
         );
         if (shell.some((response) => !response)) throw Error("Reader unavailable");
         if (form !== view) return;

@@ -7,8 +7,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "Trip companion for Japan",
     start_url: "/",
     display: "standalone",
-    background_color: "#000000",
-    theme_color: "#E4432D",
+    background_color: "#f2f2f7",
+    theme_color: "#f2f2f7",
     orientation: "portrait",
     icons: [
       {

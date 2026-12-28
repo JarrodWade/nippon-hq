@@ -17,10 +17,10 @@ export const topics = [
     ],
   },
   {
-    id: "friends", title: "Add or remove a friend", tags: "friend code accept remove unfriend profile",
+    id: "friends", title: "Add or remove a friend", tags: "search display name friend request code cancel accept decline remove unfriend profile",
     steps: [
-      "Open Profile → Friends → Create friend code. Send the code privately to one approved user. The first person to accept becomes your friend.",
-      "Within 48 hours, they paste it in Profile → Friends, tap Check, verify your name and tap Accept.",
+      "Open Profile → Friends. Search for their display name, check the picture and tap Add friend. Only approved travelers with active profiles can be found.",
+      "They can accept or decline in All Trips, even before their first trip. Requests expire in 14 days. You can cancel a sent request in Profile → Friends.",
       "Friends can invite each other to trips. Removing a friend cancels pending direct invitations. To end access to an existing trip, the owner must remove that member separately.",
     ],
   },

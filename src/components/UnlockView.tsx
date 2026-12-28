@@ -94,7 +94,7 @@ function SignInTrainWindowHero() {
 
   return (
     <div
-      className="relative mx-auto w-full max-w-lg shrink-0 overflow-hidden bg-[#000000]"
+      className="relative mx-auto w-full max-w-lg shrink-0 overflow-hidden bg-[var(--bg)]"
       style={{ paddingTop: "max(14px, var(--app-safe-top, env(safe-area-inset-top, 0px)))" }}
     >
       {/* Inside-the-Shinkansen multi-window viewport */}
@@ -129,13 +129,13 @@ function SignInTrainWindowHero() {
               <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
             </linearGradient>
             <linearGradient id="cabinFadeBottom" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#09090b" stopOpacity="0" />
-              <stop offset="65%" stopColor="#000000" stopOpacity="0.88" />
-              <stop offset="100%" stopColor="#000000" stopOpacity="1" />
+              <stop offset="0%" stopColor="var(--bg)" stopOpacity="0" />
+              <stop offset="65%" stopColor="var(--bg)" stopOpacity="0.88" />
+              <stop offset="100%" stopColor="var(--bg)" stopOpacity="1" />
             </linearGradient>
             <linearGradient id="cabinHeaderFade" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#000000" stopOpacity="1" />
-              <stop offset="100%" stopColor="#09090b" stopOpacity="0" />
+              <stop offset="0%" stopColor="var(--bg)" stopOpacity="1" />
+              <stop offset="100%" stopColor="var(--bg)" stopOpacity="0" />
             </linearGradient>
             {windows.map((win, i) => (
               <clipPath key={i} id={`shinkansenWinClip-${i}`}>
@@ -177,7 +177,7 @@ function SignInTrainWindowHero() {
           ))}
 
           {/* Solid cabin interior wall with 3 rounded cutouts */}
-          <path d={wallCutoutPath} fill="#09090b" fillRule="evenodd" />
+          <path d={wallCutoutPath} fill="var(--bg)" fillRule="evenodd" />
 
           {/* Crisp brushed-metal inner bezel strokes around each window */}
           {windows.map((win, i) => (
@@ -189,7 +189,7 @@ function SignInTrainWindowHero() {
               height={win.h}
               rx={win.r}
               fill="none"
-              stroke="rgba(255,255,255,0.14)"
+              stroke="var(--border-strong)"
               strokeWidth="1.5"
             />
           ))}
@@ -197,19 +197,19 @@ function SignInTrainWindowHero() {
           {/* Clean cabin sill edge highlight */}
           <line x1="0" y1="154" x2="390" y2="154" stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
 
-          {/* Soft top and bottom melts into pure #000000 OLED */}
+          {/* Fade the window edges into the cabin */}
           <rect x="0" y="0" width="390" height="16" fill="url(#cabinHeaderFade)" />
           <rect x="0" y="154" width="390" height="22" fill="url(#cabinFadeBottom)" />
         </svg>
 
         {/* Left/right OLED edge vignette so peeking windows blend cleanly on wide screens */}
-        <div className="pointer-events-none absolute inset-y-0 left-0 z-[3] w-8 bg-gradient-to-r from-[#000000] to-transparent" />
-        <div className="pointer-events-none absolute inset-y-0 right-0 z-[3] w-8 bg-gradient-to-l from-[#000000] to-transparent" />
+        <div className="pointer-events-none absolute inset-y-0 left-0 z-[3] w-8 bg-gradient-to-r from-[var(--bg)] to-transparent" />
+        <div className="pointer-events-none absolute inset-y-0 right-0 z-[3] w-8 bg-gradient-to-l from-[var(--bg)] to-transparent" />
       </div>
 
       {/* Circular Nippon HQ crest overlapping the cabin sill */}
       <div className="relative z-10 -mt-7 flex justify-center">
-        <div className="rounded-full bg-[#000000] p-0.5 shadow-[0_6px_28px_rgba(240,90,70,0.28)]">
+        <div className="rounded-full bg-[var(--bg)] p-0.5 shadow-[0_6px_28px_rgba(240,90,70,0.28)]">
           <NipponLogoBadge size={68} />
         </div>
       </div>
@@ -242,7 +242,7 @@ function UnlockShell({
   const [showPassword, setShowPassword] = useState(false);
 
   return (
-    <div className="flex min-h-dvh w-full flex-col bg-[#000000] text-white">
+    <div className="flex min-h-dvh w-full flex-col bg-[var(--bg)] text-[var(--ink)]">
       {/* Inside-the-Shinkansen multi-window horizon hero */}
       <SignInTrainWindowHero />
 
@@ -256,14 +256,14 @@ function UnlockShell({
         <div className="flex flex-col">
           {/* Station Gate Heading */}
           <div className="mt-3 flex flex-col items-center text-center">
-            <h1 className="inline-flex items-center justify-center gap-2 text-[28px] font-extrabold leading-tight tracking-tight text-white">
+            <h1 className="inline-flex items-center justify-center gap-2 text-[28px] font-extrabold leading-tight tracking-tight text-[var(--ink)]">
               <span>Nippon HQ</span>
               <SittingNekoIcon size={32} className="-mt-0.5" />
             </h1>
-            <p className="mt-1 text-[15px] font-medium text-[#d4d4d8]">
+            <p className="mt-1 text-[15px] font-medium text-[var(--ink-secondary)]">
               Station gate
             </p>
-            <p className="mt-2.5 text-[12px] leading-snug tracking-[0.01em] text-[#b6b6be]">
+            <p className="mt-2.5 text-[12px] leading-snug tracking-[0.01em] text-[var(--ink-muted)]">
               <span>Please stand behind the yellow line</span>
               <br />
               <span lang="ja">黄色い線の内側にお下がりください</span>
@@ -274,11 +274,11 @@ function UnlockShell({
           <div className="mt-4 w-full">
             {verifyEmail ? (
               <form onSubmit={onSubmit} className="space-y-4" method="post" action="/unlock">
-                <div className="overflow-hidden rounded-[18px] border border-white/[0.08] bg-[#181818]">
+                <div className="overflow-hidden rounded-[18px] border border-[var(--border)] bg-[var(--surface)]">
                   <label htmlFor="code" className="flex min-h-[64px] items-center gap-3.5 px-4 py-2.5 focus-within:inset-ring-2 focus-within:inset-ring-[var(--tokyo)]">
-                    <MailIcon className="h-5 w-5 shrink-0 text-[#a1a1aa]" />
+                    <MailIcon className="h-5 w-5 shrink-0 text-[var(--ink-muted)]" />
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[13px] font-medium text-[#d4d4d8]">Verification code</span>
+                      <span className="block text-[13px] font-medium text-[var(--ink-secondary)]">Verification code</span>
                       <input
                         id="code"
                         name="code"
@@ -288,7 +288,7 @@ function UnlockShell({
                         placeholder="Enter 6-digit code"
                         aria-label="Verification code"
                         required
-                        className="apple-form-control mt-0.5 w-full bg-transparent text-[16px] text-white placeholder:text-[#96969e] focus:outline-none"
+                        className="apple-form-control mt-0.5 w-full bg-transparent text-[16px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
                       />
                     </span>
                   </label>
@@ -301,12 +301,12 @@ function UnlockShell({
                   <TicketIcon className="h-5 w-5" />
                   <span>{busy ? "Please wait…" : "Verify and sign in"}</span>
                 </button>
-                <div className="flex items-center justify-center gap-5 pt-1 text-[13.5px] text-[#a1a1aa]">
-                  <button type="button" onClick={onResendCode} disabled={busy} className="min-h-[44px] underline-offset-4 hover:text-white hover:underline disabled:opacity-60">
+                <div className="flex items-center justify-center gap-5 pt-1 text-[13.5px] text-[var(--ink-muted)]">
+                  <button type="button" onClick={onResendCode} disabled={busy} className="min-h-[44px] underline-offset-4 hover:text-[var(--ink)] hover:underline disabled:opacity-60">
                     Send a new code
                   </button>
                   {onRestart ? (
-                    <button type="button" onClick={onRestart} disabled={busy} className="min-h-[44px] underline-offset-4 hover:text-white hover:underline disabled:opacity-60">
+                    <button type="button" onClick={onRestart} disabled={busy} className="min-h-[44px] underline-offset-4 hover:text-[var(--ink)] hover:underline disabled:opacity-60">
                       Start over
                     </button>
                   ) : null}
@@ -314,14 +314,14 @@ function UnlockShell({
               </form>
             ) : invitation ?? (
               <form onSubmit={onSubmit} className="space-y-4" method="post" action="/unlock">
-                <div className="divide-y divide-white/[0.08] overflow-hidden rounded-[18px] border border-white/[0.08] bg-[#181818]">
+                <div className="divide-y divide-[var(--border)] overflow-hidden rounded-[18px] border border-[var(--border)] bg-[var(--surface)]">
                   <label
                     htmlFor="username"
                     className="flex min-h-[66px] cursor-text items-center gap-3.5 px-4 py-2.5 focus-within:inset-ring-2 focus-within:inset-ring-[var(--tokyo)]"
                   >
-                    <MailIcon className="h-5 w-5 shrink-0 text-[#a1a1aa]" />
+                    <MailIcon className="h-5 w-5 shrink-0 text-[var(--ink-muted)]" />
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[13px] font-medium leading-tight text-[#d4d4d8]">
+                      <span className="block text-[13px] font-medium leading-tight text-[var(--ink-secondary)]">
                         Email
                       </span>
                       <input
@@ -335,15 +335,15 @@ function UnlockShell({
                         spellCheck={false}
                         placeholder="crew@nipponhq.jp"
                         aria-label="Email"
-                        className="apple-form-control mt-0.5 w-full bg-transparent text-[16px] leading-snug text-white placeholder:text-[#96969e] focus:outline-none"
+                        className="apple-form-control mt-0.5 w-full bg-transparent text-[16px] leading-snug text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
                       />
                     </span>
                   </label>
 
                   <div className="flex min-h-[66px] items-center gap-3.5 px-4 py-2.5 focus-within:inset-ring-2 focus-within:inset-ring-[var(--tokyo)]">
-                    <KeyIcon className="h-5 w-5 shrink-0 text-[#a1a1aa]" />
+                    <KeyIcon className="h-5 w-5 shrink-0 text-[var(--ink-muted)]" />
                     <label htmlFor="password" className="min-w-0 flex-1 cursor-text">
-                      <span className="block text-[13px] font-medium leading-tight text-[#d4d4d8]">
+                      <span className="block text-[13px] font-medium leading-tight text-[var(--ink-secondary)]">
                         Password
                       </span>
                       <input
@@ -353,7 +353,7 @@ function UnlockShell({
                         autoComplete="current-password"
                         placeholder="••••••••••"
                         aria-label="Password"
-                        className="apple-form-control mt-0.5 w-full bg-transparent text-[16px] leading-snug text-white placeholder:text-[#96969e] focus:outline-none"
+                        className="apple-form-control mt-0.5 w-full bg-transparent text-[16px] leading-snug text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
                       />
                     </label>
                     <button
@@ -361,7 +361,7 @@ function UnlockShell({
                       onClick={() => setShowPassword((prev) => !prev)}
                       aria-label={showPassword ? "Hide password" : "Show password"}
                       aria-pressed={showPassword}
-                      className="inline-flex min-h-[44px] min-w-[60px] shrink-0 items-center justify-center rounded-xl bg-white/[0.08] px-3 text-[13px] font-semibold text-[#e4e4e7] active:bg-white/[0.16]"
+                      className="inline-flex min-h-[44px] min-w-[60px] shrink-0 items-center justify-center rounded-xl bg-[var(--surface-elevated)] px-3 text-[13px] font-semibold text-[var(--ink)] active:bg-[var(--border-strong)]"
                     >
                       {showPassword ? "Hide" : "Show"}
                     </button>
@@ -383,14 +383,14 @@ function UnlockShell({
             {error ? (
               <p
                 role="alert"
-                className="mt-4 rounded-2xl border border-[var(--tokyo)]/35 bg-[#261412] px-3.5 py-2.5 text-center text-[13.5px] text-[#ff8b7d]"
+                className="mt-4 rounded-2xl border border-[var(--tokyo)]/35 bg-[var(--danger-bg)] px-3.5 py-2.5 text-center text-[13.5px] text-[var(--danger)]"
               >
                 {error}
               </p>
             ) : null}
 
             {!clerkReady ? (
-              <p className="mt-3 text-center text-[12px] text-[#a1a1aa]">
+              <p className="mt-3 text-center text-[12px] text-[var(--ink-muted)]">
                 Email sign-in is not configured on this host yet.
               </p>
             ) : null}
@@ -415,14 +415,14 @@ function UnlockShell({
           }}
         />
         <div
-          className="flex items-center justify-center gap-2 border-t border-white/[0.08] bg-[#141414] pt-3 text-[11px] font-medium uppercase tracking-[0.16em] text-[#a1a1aa]"
+          className="flex items-center justify-center gap-2 border-t border-[var(--border)] bg-[var(--surface)] pt-3 text-[11px] font-medium uppercase tracking-[0.16em] text-[var(--ink-muted)]"
           style={{
             paddingBottom: "max(12px, env(safe-area-inset-bottom, 0px))",
             paddingLeft: "max(16px, env(safe-area-inset-left, 0px))",
             paddingRight: "max(16px, env(safe-area-inset-right, 0px))",
           }}
         >
-          <PassCardIcon className="h-4 w-4 text-[#a1a1aa]" />
+          <PassCardIcon className="h-4 w-4 text-[var(--ink-muted)]" />
           <span>Nippon Pass • Inside</span>
         </div>
       </footer>
@@ -444,7 +444,7 @@ const inviteFields = [
 ] as const;
 
 const inviteInputClass =
-  "apple-form-control min-h-[48px] w-full rounded-xl border border-white/[0.08] bg-[#0d0d0d] px-3.5 text-[16px] text-white placeholder:text-[#96969e] focus:ring-2 focus:ring-[var(--tokyo)]";
+  "apple-form-control min-h-[48px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-input)] px-3.5 text-[16px] text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:ring-2 focus:ring-[var(--tokyo)]";
 const inviteButtonClass =
   "min-h-[50px] w-full rounded-[16px] bg-[#c63728] px-4 text-[16px] font-bold text-white disabled:opacity-60";
 
@@ -583,11 +583,11 @@ function ClerkUnlock({ nextPath, ticket }: { nextPath: string; ticket: string })
 
   let invitation: ReactNode;
   if (ticket && invitationStatus === "opening") {
-    invitation = <p className="text-center text-sm text-[#a1a1aa]">Opening your invitation…</p>;
+    invitation = <p className="text-center text-sm text-[var(--ink-muted)]">Opening your invitation…</p>;
   } else if (ticket && invitationStatus === "failed") {
     invitation = (
       <div className="text-center">
-        <a className="text-sm text-[#d4d4d8] underline underline-offset-4" href={`/unlock?next=${encodeURIComponent(nextPath)}`}>
+        <a className="text-sm text-[var(--ink-secondary)] underline underline-offset-4" href={`/unlock?next=${encodeURIComponent(nextPath)}`}>
           Sign in to an existing account
         </a>
       </div>
@@ -629,7 +629,7 @@ function ClerkUnlock({ nextPath, ticket }: { nextPath: string; ticket: string })
     } else {
       invitation = (
         <form
-          className="space-y-3 rounded-[18px] border border-white/[0.08] bg-[#181818] p-4"
+          className="space-y-3 rounded-[18px] border border-[var(--border)] bg-[var(--surface)] p-4"
           method="post"
           action="/unlock"
           onSubmit={(event) => {
@@ -638,11 +638,11 @@ function ClerkUnlock({ nextPath, ticket }: { nextPath: string; ticket: string })
             void run(() => submitInvitation(fields));
           }}
         >
-          <p className="text-sm text-[#a1a1aa]">
+          <p className="text-sm text-[var(--ink-muted)]">
             {missing.length ? "Finish setting up your invited account." : `Verify your ${verification === "email" ? "email address" : "phone number"}.`}
           </p>
           {missing.map(({ name, label, type, autoComplete }) => (
-            <label key={name} className="block space-y-1 text-sm font-semibold text-[#e4e4e7]">
+            <label key={name} className="block space-y-1 text-sm font-semibold text-[var(--ink)]">
               <span>{label}</span>
               <input className={inviteInputClass} name={name} type={type} autoComplete={autoComplete} required />
             </label>
@@ -654,7 +654,7 @@ function ClerkUnlock({ nextPath, ticket }: { nextPath: string; ticket: string })
             <button className={inviteButtonClass} disabled={busy}>{busy ? "Please wait…" : "Continue"}</button>
           ) : null}
           {!missing.length ? (
-            <button className={sentInviteCode === verification ? "min-h-[44px] text-sm text-[#a1a1aa] underline underline-offset-4" : inviteButtonClass} type="button" disabled={busy} onClick={() => void run(sendInviteCode)}>
+            <button className={sentInviteCode === verification ? "min-h-[44px] text-sm text-[var(--ink-muted)] underline underline-offset-4" : inviteButtonClass} type="button" disabled={busy} onClick={() => void run(sendInviteCode)}>
               {sentInviteCode === verification ? "Send a new code" : "Send verification code"}
             </button>
           ) : null}

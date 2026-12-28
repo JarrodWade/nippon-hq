@@ -551,14 +551,14 @@ export function ProfileView() {
             <div className="flex min-h-[60px] items-center justify-between gap-3 px-4 py-3">
               <div className="min-w-0">
                 <p className="text-[15px] font-semibold text-[var(--ink)]">Appearance</p>
-                <p className="text-[12.5px] text-[var(--ink-muted)]">Dark default or Light</p>
+                <p className="text-[12.5px] text-[var(--ink-muted)]">Light by default</p>
               </div>
               <div
                 role="group"
                 aria-label="Appearance theme"
                 className="inline-flex shrink-0 rounded-[10px] border border-[var(--border)] bg-[var(--surface-input)] p-1"
               >
-                {(["dark", "light"] as const).map((mode) => (
+                {(["light", "dark"] as const).map((mode) => (
                   <button
                     key={mode}
                     type="button"
@@ -569,9 +569,9 @@ export function ProfileView() {
                       setError(null);
                       setNotice(mode === "light" ? "Light mode enabled." : "Dark mode enabled.");
                     }}
-                    className={`min-h-[32px] min-w-[54px] rounded-[7px] px-2.5 text-[13px] font-bold transition-colors ${
+                    className={`min-h-11 min-w-[54px] rounded-[7px] px-2.5 text-[13px] font-bold transition-colors ${
                       theme === mode
-                        ? "bg-[var(--tokyo)] text-white"
+                        ? "bg-[var(--tokyo)] text-black"
                         : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
                     }`}
                   >

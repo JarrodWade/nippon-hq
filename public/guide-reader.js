@@ -1,12 +1,5 @@
 import { bookingLinks, destination, safeTrip, searchTopics } from "./field-guide.js";
 
-try {
-  if (localStorage.getItem("nippon-hq:theme") === "light") {
-    document.documentElement.dataset.theme = "light";
-    document.querySelector('meta[name="theme-color"]').content = "#f2f2f7";
-  }
-} catch { /* Stick with the app default when storage is unavailable. */ }
-
 const params = new URLSearchParams(location.hash.slice(1));
 const trip = safeTrip(params.get("trip"));
 const main = document.querySelector("main");

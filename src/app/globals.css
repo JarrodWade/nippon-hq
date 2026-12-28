@@ -40,7 +40,7 @@
   color-scheme: dark;
 }
 
-:root[data-theme="light"] {
+:root:not([data-theme="dark"]) {
   --bg: #f2f2f7;
   --surface: #ffffff;
   --surface-elevated: #e5e5ea;
@@ -357,7 +357,7 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   /* Monochrome silhouettes with true transparent RGBA backgrounds. */
 }
 
-:root[data-theme="light"] .dark-asset-blend {
+:root:not([data-theme="dark"]) .dark-asset-blend {
   filter: invert(1);
   opacity: 0.78;
 }
@@ -366,7 +366,7 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   opacity: 0.72;
 }
 
-:root[data-theme="light"] .weather-fuji-art {
+:root:not([data-theme="dark"]) .weather-fuji-art {
   opacity: 0.28;
 }
 

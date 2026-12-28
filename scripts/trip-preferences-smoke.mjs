@@ -49,6 +49,22 @@ const sources = new Map([
     const bootstrap = { trip: ${JSON.stringify(trip)}, me: ${JSON.stringify(me)}, members: ["Emi","Hana","Rin","Kai"].map(name => ({ id:name.toLowerCase(), name })), cities: location.search === "?empty" ? [] : cities,
       weather:{enabled:location.search !== "?hidden", unit: location.search === "?fahrenheit" ? "f" : "c"},
       flights: [], trains: [], stays: [], ideas: [], pendingMail: [] };
+    if (location.search === "?ropeway") {
+      bootstrap.trip.name = "Northern Japan";
+      bootstrap.weather.enabled = false;
+      bootstrap.cities = ["Tokyo","Sapporo","Tokyo"].map((name,i) => ({
+        ...cities[0], name, id:"city"+i, startDate:null, endDate:null,
+      }));
+      bootstrap.stays = ["Asakusa Inn", "Sapporo Snow Lodge", "Ueno Garden Hotel"].map((name,i) => ({
+        id:"stay"+i, cityId:"city"+i, name, documents:[], notes:"",
+        checkIn:["2032-04-01","2032-04-03","2032-04-06"][i],
+        checkOut:["2032-04-03","2032-04-06","2032-04-08"][i],
+      }));
+      bootstrap.ideas = [{id:"ropeway", title:"Mt Moiwa Ropeway", category:"sites", area:"", notes:"", cityId:null,
+        documents:[], scheduledDate:null, startTime:null, sortOrder:1},
+        {id:"old", title:"Old plan", category:"sites", area:"", notes:"", cityId:null,
+        documents:[], scheduledDate:"2032-04-02", startTime:null, sortOrder:2}];
+    }
     export function Fixture({children}) {
       const [historyOpen,setHistoryOpen] = useState(false);
       const [namePickerOpen,setNamePickerOpen] = useState(false);
@@ -79,7 +95,7 @@ const css = output.find(file => file.fileName.endsWith(".css")).source;
 const html = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><body><div id="app"></div><script src="/fixture.js"></script></body>';
 const browser = safari ? await webkit.launch() : await chromium.launch({ channel: "chrome", args: ["--disable-background-networking"] });
 try {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme:"dark" });
   page.setDefaultTimeout(5000);
   const issues = [];
   const writes = [];
@@ -98,20 +114,27 @@ try {
   }
   const old = { fact: "Breakfast before 8 am", id: "old", saidBy: "Hana", canRemove: false };
   let memory = [old];
-  let inviteId = null, friends = [], codeId = null, incoming = [];
+  let inviteId = null, friends = [], requests = [], incoming = [];
+  const aki = {id:"selection",name:"Aki",avatar:null};
   page.on("pageerror", e => { console.error(e.message); issues.push(e.message); });
   await page.route("**/*", async route => {
     const request = route.request();
     const { pathname } = new URL(request.url());
     if (pathname === "/fixture.js") return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: js });
     if (pathname === "/fixture.css") return route.fulfill({ contentType: "text/css; charset=utf-8", body: css });
-    if (["/field-guide.html", "/field-guide.js", "/guide-reader.js"].includes(pathname)) return route.fulfill({
+    if (["/field-guide.html", "/field-guide.js", "/guide-reader.js", "/reader-theme.js"].includes(pathname)) return route.fulfill({
       contentType: (pathname.endsWith(".js") ? "text/javascript" : "text/html") + "; charset=utf-8", body: readFileSync("public" + pathname),
     });
     if (/^\/images\/[\w.-]+\.(?:png|webp|jpg)$/.test(pathname) && existsSync("public" + pathname)) {
       return route.fulfill({ path: resolve("public" + pathname) });
     }
     if (pathname === "/" || /^\/trips\/sample(?:\/(?:flights|trains|stays))?$/.test(pathname) || pathname === "/profile") return route.fulfill({ contentType: "text/html; charset=utf-8", body: html });
+    if (pathname === "/api/ideas/ropeway" || pathname === "/api/ideas/old") {
+      assert.equal(request.method(), "PATCH");
+      assert.equal(request.headers()["x-nippon-trip"], "sample");
+      writes.push(request.postDataJSON());
+      return route.fulfill({json:{idea:{id:pathname.split("/").at(-1)}, changeId:42}});
+    }
     if (pathname === "/api/trip" || pathname === "/api/ideas") {
       writes.push(request.postDataJSON());
       return route.fulfill({json:{trip, idea:{title:"Drive"}}});
@@ -120,16 +143,16 @@ try {
     if (pathname === "/api/trips/sample/invites") return route.fulfill({ json: { invites:[] } });
     if (pathname === "/api/friends") {
       if (request.method() === "GET") return route.fulfill({json:{
-        friends:friends.map(name=>({name, id:"pair", inviteId})),codeId,invitations:incoming,
+        friends:friends.map(name=>({name, id:"pair", inviteId})),requests,invitations:incoming,
       }});
-      const {action,id} = request.postDataJSON();
-      if (action === "createCode") {
-        codeId = "generated";
-        return route.fulfill({json:{codeId,code:"test-code-01234567890123"}});
+      const {action,id,name} = request.postDataJSON();
+      if (action === "search") return route.fulfill({json:{matches:name === "Aki" ? [aki] : []}});
+      if (action === "requestFriend") {
+        assert.equal(id,aki.id);
+        requests = [{...aki,id:"pending",outgoing:true}];
       }
-      if (action === "cancelCode") codeId = null;
-      if (action === "previewCode") return route.fulfill({json:{name:"Aki"}});
-      if (action === "acceptCode") friends = ["Aki"];
+      if (action === "acceptFriend") friends = ["Aki"];
+      if (["cancelFriend","acceptFriend","declineFriend"].includes(action)) requests = [];
       if (action === "invite") inviteId = "sent";
       if (action === "cancel") inviteId = null;
       if (action === "accept" || action === "decline") incoming = incoming.filter(item=>item.id !== id);
@@ -461,19 +484,57 @@ try {
   await page.goto("http://localhost/trips/sample?fahrenheit");
   await firstWeather.getByText("72°/45°").waitFor();
   console.log("Weather batch, local forecast, city switch, profile, units, averages and opt-in location passed.");
+  await page.goto("http://localhost/profile");
+  const appearance = page.getByRole("group",{name:"Appearance theme"});
+  const mode = name => appearance.getByRole("button",{name,exact:true});
+  await mode("Light").waitFor();
+  assert.equal(await mode("Light").getAttribute("aria-pressed"),"true");
+  assert.equal(await page.evaluate(()=>localStorage.getItem("nippon-hq:theme")),null);
+  for (const choice of ["Dark","Light"]) {
+    await mode(choice).tap();
+    await page.reload();
+    await page.waitForFunction(expected=>document.documentElement.dataset.theme===expected, choice.toLowerCase());
+    assert.equal(await mode(choice).getAttribute("aria-pressed"),"true");
+  }
+  console.log("Light default on dark OS and explicit dark/light choices after reload passed.");
   await page.setViewportSize({width:320,height:568});
   await page.goto("http://localhost/profile?section=friends");
   const tap = name => page.getByRole("button",{name,exact:true}).tap();
-  await tap("Create friend code");
-  await page.getByText("test-code-01234567890123").waitFor();
-  await tap("Cancel code");
-  await page.locator("#friend-code").fill("synthetic-code");
-  await tap("Check");
-  await page.getByText("Become friends with Aki?").waitFor();
+  assert.equal(await page.getByText("Create friend code").count(),0);
+  await page.locator("#friend-name").fill("Aki");
+  await tap("Search");
+  await page.getByRole("button",{name:"Add friend Aki"}).waitFor();
+  await capture("friend-search");
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await page.getByRole("button",{name:"Add friend Aki"}).waitFor({state:"detached"});
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await tap("Search");
+  await tap("Add friend Aki");
+  await page.getByText("Request sent",{exact:true}).waitFor();
   assert.deepEqual(friends,[]);
+  await capture("outgoing");
+  await tap("Cancel request to Aki");
+  await page.getByText("Request sent",{exact:true}).waitFor({state:"detached"});
+  requests = [{...aki,id:"received",outgoing:false}];
+  await page.goto("http://localhost/");
+  await page.getByText("No trips yet").waitFor();
+  await page.getByText("Aki would like to be friends.").waitFor();
+  await capture("friend-inbox-320");
+  await tap("Decline");
+  await page.getByRole("region",{name:"Friend request"}).waitFor({state:"detached"});
+  assert.deepEqual(friends,[]);
+  requests = [{...aki,id:"received2",outgoing:false}];
+  await page.setViewportSize({width:390,height:844});
+  await page.reload();
+  await page.getByText("Aki would like to be friends.").waitFor();
+  await capture("friend-inbox");
   await tap("Accept");
+  await page.getByRole("region",{name:"Friend request"}).waitFor({state:"detached"});
+  await page.getByText("No trips yet").waitFor();
+  await page.goto("http://localhost/profile?section=friends");
   await page.getByRole("button",{name:"Remove friend Aki"}).waitFor();
   await capture("friends");
+  await page.setViewportSize({width:320,height:568});
   await page.goto("http://localhost/trips/sample?panel=members");
   await tap("Invite Aki");
   await page.getByText("Pending",{exact:true}).waitFor();
@@ -495,7 +556,70 @@ try {
   page.once("dialog", dialog=>dialog.accept());
   await tap("Remove friend Aki");
   await page.getByText("Friend removed.").waitFor();
-  console.log("Friend codes, owner picker, invite link, zero-trip accept/decline and removal passed.");
+  console.log("Name search, friend requests, offline reset, owner picker, invite link, zero-trip accept/decline and removal passed.");
+  await page.goto("http://localhost/trips/sample?ropeway");
+  const backlogSchedule = page.locator("#backlog").getByRole("button",{name:"Schedule",exact:true});
+  const scheduleSheet = page.getByRole("dialog",{name:"Schedule activity"});
+  const start = writes.length;
+  await backlogSchedule.tap();
+  await scheduleSheet.getByText("Tokyo → Sapporo").waitFor();
+  for (const [width,height] of [[320,568],[390,844]]) {
+    await page.setViewportSize({width,height});
+    await page.waitForTimeout(300);
+    assert(await scheduleSheet.locator(".sheet-panel").evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.equal(await scheduleSheet.getByText("Night · Sapporo Snow Lodge").count(),2);
+    await capture("schedule-"+width);
+  }
+  await scheduleSheet.getByRole("button",{name:/Day 4,/}).tap();
+  await scheduleSheet.waitFor({state:"hidden"});
+  assert.deepEqual(writes.slice(start), [{scheduledDate:"2032-04-04"}]);
+  await page.locator("#backlog").getByRole("button",{name:/Mt Moiwa/}).tap();
+  await page.fill("#idea-title","Mt Moiwa at sunset");
+  const dateChoice = page.getByRole("button",{name:/^Date /});
+  await dateChoice.tap();
+  const picker = page.getByRole("dialog",{name:"Choose a day"});
+  await picker.getByText("Sapporo → Tokyo").waitFor();
+  await page.keyboard.press("Escape");
+  await picker.waitFor({state:"hidden"});
+  assert.equal(await page.inputValue("#idea-title"),"Mt Moiwa at sunset");
+  await dateChoice.tap();
+  await picker.getByRole("button",{name:/Day 5,/}).tap();
+  assert.equal(writes.length,start+1);
+  assert.equal(await page.inputValue("#idea-city"),"");
+  await capture("edit-activity");
+  await dateChoice.tap();
+  await picker.locator('[aria-current="date"]').getByText(/Apr 5/).waitFor();
+  await page.waitForTimeout(300);
+  await capture("selected-day");
+  await picker.getByRole("button",{name:"Close",exact:true}).tap();
+  await tap("Save");
+  await page.locator("#idea-title").waitFor({state:"hidden"});
+  assert.equal(writes.at(-1).scheduledDate,"2032-04-05");
+  assert.equal(writes.at(-1).cityId,null);
+  assert.equal(writes.at(-1).title,"Mt Moiwa at sunset");
+  await tap("Add activity on 2032-04-04");
+  await page.fill("#idea-title","Park");
+  await dateChoice.getByText("Sapporo").waitFor();
+  await tap("Clear");
+  await dateChoice.tap();
+  await picker.getByLabel("Activity date").fill("2032-04-18");
+  await picker.getByRole("button",{name:"Use date"}).tap();
+  await tap("Save");
+  await page.locator("#idea-title").waitFor({state:"hidden"});
+  assert.equal(writes.at(-1).scheduledDate,"2032-04-18");
+  assert.equal(writes.at(-1).cityId,null);
+  await page.getByRole("button",{name:/Old plan/}).tap();
+  await dateChoice.getByText("Tokyo").waitFor();
+  await tap("Clear");
+  await tap("Save");
+  await page.locator("#idea-title").waitFor({state:"hidden"});
+  assert.equal(writes.at(-1).scheduledDate,null);
+  await page.goto("http://localhost/trips/sample?empty");
+  await tap("Add activity on 2032-04-02");
+  await dateChoice.tap();
+  await picker.getByRole("button",{name:/Day 2,/}).waitFor();
+  assert.equal(await picker.getByText(/Check in|Check out|Night ·/).count(),0);
+  console.log("Trip days, Sapporo transfers, scheduling, editor draft, clear and custom date passed.");
   assert.deepEqual(issues, []);
   console.log("Trip Preferences sharing, attribution, removal, draft retention and private profile placement passed.");
 } finally {

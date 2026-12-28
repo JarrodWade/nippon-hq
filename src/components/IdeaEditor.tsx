@@ -4,7 +4,10 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { City, Idea, IdeaCategory, TripDocument } from "@/lib/contract";
 import { googleMapsSearchUrl } from "@/lib/places/links";
 import { apiJson } from "./api";
-import { IDEA_CATEGORIES, cityPickerLabel } from "./city-theme";
+import type { JourneyDay } from "@/lib/journey";
+import { activityDayContext } from "@/lib/activity-day";
+import { ActivityDayPicker } from "./ActivityDayPicker";
+import { IDEA_CATEGORIES, cityPickerLabel, formatDateWithWeekday } from "./city-theme";
 import { DocumentAttach, firstImageId } from "./DocumentAttach";
 import { FormActions, FormGroup, FormInput, FormRow, FormSelect, FormStack, FormTextarea, iosField } from "./FormBits";
 import { PlaceSuggest } from "./PlaceSuggest";
@@ -33,10 +36,12 @@ function isCreate(state: IdeaEditorState): state is { open: true; create: true; 
 
 export function IdeaEditor({
   state,
+  days = [],
   cities,
   onClose,
 }: {
   state: IdeaEditorState;
+  days?: JourneyDay[];
   cities: City[];
   onClose: () => void;
 }) {
@@ -58,6 +63,7 @@ export function IdeaEditor({
   const [ticketUrl, setTicketUrl] = useState("");
   const [documents, setDocuments] = useState<TripDocument[]>([]);
   const [startTime, setStartTime] = useState("");
+  const [choosing, setChoosing] = useState(false);
   const [date, setDate] = useState("");
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -66,6 +72,7 @@ export function IdeaEditor({
 
   useEffect(() => {
     if (!state.open) {
+      setChoosing(false);
       seededRef.current = null;
       return;
     }
@@ -112,6 +119,8 @@ export function IdeaEditor({
   if (!state.open) return null;
   if (!creating && !idea) return null;
 
+  const selected = date && days.find(day => day.date === date);
+  const context = selected ? activityDayContext(selected, cities) : null;
   const city = cities.find((c) => c.id === cityId) ?? null;
 
   const handleSave = async (e: FormEvent) => {
@@ -212,6 +221,7 @@ export function IdeaEditor({
   };
 
   return (
+    <>
     <ModalSheet
       open={state.open}
       title={creating ? "Add an activity" : "Activity"}
@@ -281,10 +291,23 @@ export function IdeaEditor({
           <FormRow label="Area" htmlFor="idea-area">
             <FormInput id="idea-area" {...iosField.words} value={area} onChange={(e) => setArea(e.target.value)} />
           </FormRow>
-          <FormRow label="Date" htmlFor="idea-date">
-            <FormInput id="idea-date" type="date" value={date} onChange={e => setDate(e.target.value)} />
-            {date ? <button type="button" onClick={() => setDate("")} className="min-h-11 text-xs font-bold">Clear</button> : null}
-          </FormRow>
+          <div className="flex min-h-12 items-center gap-2 px-3.5">
+            {days.length ? (
+              <button type="button" aria-haspopup="dialog" disabled={saving || deleting}
+                className="flex min-h-12 min-w-0 flex-1 items-center gap-2 py-2 text-left" onClick={() => setChoosing(true)}>
+                <span className="text-[15px]">Date</span>
+                <span className="min-w-0 flex-1 text-right text-sm font-semibold [overflow-wrap:anywhere]">
+                  {date ? formatDateWithWeekday(date) + ", " + date.slice(0, 4) : "Choose a trip day"}
+                  {context?.place && <span className="block text-xs text-[var(--ink-secondary)]">{context.place}</span>}
+                </span>
+                <span aria-hidden="true" className="text-lg text-[var(--ink-muted)]">›</span>
+              </button>
+            ) : <>
+              <label htmlFor="idea-date" className="text-[15px]">Date</label>
+              <FormInput id="idea-date" type="date" className="min-w-0 flex-1" value={date} onChange={e => setDate(e.target.value)} />
+            </>}
+            {date && <button type="button" onClick={() => setDate("")} className="journey-action min-w-11 justify-center">Clear</button>}
+          </div>
           <p className="px-3.5 py-2 text-xs text-[var(--ink-muted)]">{date ? "Leave time empty to move this activity between bookings." : "No date saves this activity to the backlog."}</p>
           <FormRow label="Time" htmlFor="idea-time">
             <FormInput id="idea-time" {...iosField.time} value={startTime} onChange={(e) => setStartTime(e.target.value)} />
@@ -362,5 +385,9 @@ export function IdeaEditor({
         />
       </form>
     </ModalSheet>
+    {choosing && <ActivityDayPicker days={days} cities={cities} subtitle={title.trim()} selected={date}
+      busy={saving || deleting} onClose={() => setChoosing(false)}
+      onPick={next => { setDate(next); setChoosing(false); }} />}
+    </>
   );
 }

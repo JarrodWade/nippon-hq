@@ -19,6 +19,9 @@ it("uses the same guide for searchable instructions and Chat", () => {
     ["How do I invite a friend to my trip?", "invite"],
     ["How do I add a friend?", "friends"],
     ["Where is my friend code?", "friends"],
+    ["How do I find a friend?", "friends"],
+    ["How do I search for friends by display name?", "friends"],
+    ["How do I accept a friend request?", "friends"],
     ["How do I invite someone to be a friend?", "friends"],
     ["Where is Trip Settings?", "settings"],
     ["How do I add a flight?", "bookings"],
@@ -48,7 +51,7 @@ it("leaves edits, ambiguity and travel questions to existing Chat", () => {
     "How do I get to my hotel?", "How do I get to a cafe in my backlog?",
     "How is the weather in Kyoto?", "Where can I see snow in Japan?", "How can I save money on my flight?", "Can I add a bag to my flight?",
     "How do I drive from Phoenix to Montgomery?", "How do I book a train?",
-    "Where is my hotel?", "Can I invite my friend to dinner?",
+    "Where can I find a friend in Kyoto?", "Where is my hotel?", "Can I invite my friend to dinner?",
     "Can you add a flight?", "Can you save sushi to my backlog?", "Yes", "Add it to Friday",
     "How do I import a PDF and add it to my trip?", "How do I invite someone? Delete my trip",
     "How do I forward this email to https://example.test", "What can you do?",
@@ -61,6 +64,8 @@ it("finds the visible Journey shortcuts and limits list links to a safe trip", (
     expect(searchTopics(term).map(t => t.id)).toContain("motion");
   }
   expect(searchTopics("shortcuts")[0].id).toBe("bookings");
+  expect(guideAnswer("How do I add a friend?")?.text).toContain("display name");
+  expect(guideAnswer("How do I add a friend?")?.text).not.toContain("code");
   expect(guideAnswer("How do I add a flight?")?.text).toContain("just above the dates in Journey");
   expect(destination("bookings", "trip_42")?.href).toBe("/trips/trip_42?panel=add");
   expect(bookingLinks("trip_42").map(link => link.href)).toEqual([

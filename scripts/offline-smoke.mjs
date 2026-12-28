@@ -11,7 +11,7 @@ let user = "one",
 const server = createServer((req, res) => {
   const path = req.url.split("?")[0];
   if (offline) return req.socket.destroy();
-  if (["/offline-sw.js", "/field-guide.html", "/field-guide.js", "/guide-reader.js", "/offline.html", "/reader.js", "/vault.js"].includes(path)) {
+  if (["/offline-sw.js", "/field-guide.html", "/field-guide.js", "/guide-reader.js", "/offline.html", "/reader-theme.js", "/reader.js", "/vault.js"].includes(path)) {
     res.setHeader("content-type", path.endsWith(".js") ? "application/javascript" : "text/html");
     return res.end(readFileSync("public" + path));
   }
@@ -68,6 +68,7 @@ try {
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
+    colorScheme: "dark",
     serviceWorkers: "allow",
   });
   ctx.setDefaultTimeout(7500);
@@ -119,17 +120,20 @@ try {
   // An update retires the old shell without touching unrelated storage.
   await p.goto(base + "/");
   await p.evaluate(async () => {
-    await caches.open("nhq-reader-6");
+    await caches.open("nhq-reader-7");
     await caches.open("other-app");
   });
   for (const protectedMode of [true, false]) {
+    if (!protectedMode) await p.evaluate(() => localStorage.setItem("nippon-hq:theme", "dark"));
+    const theme = async () => assert.equal(await p.locator("html").getAttribute("data-theme"), protectedMode ? "light" : "dark");
     await prepare(protectedMode);
-    assert.deepEqual(await p.evaluate(async () => (await caches.keys()).sort()), ["nhq-reader-7", "other-app"]);
+    await theme();
+    assert.deepEqual(await p.evaluate(async () => (await caches.keys()).sort()), ["nhq-reader-8", "other-app"]);
     assert.deepEqual(
       await p.evaluate(async () =>
-        (await (await caches.open("nhq-reader-7")).keys()).map((r) => new URL(r.url).pathname).sort(),
+        (await (await caches.open("nhq-reader-8")).keys()).map((r) => new URL(r.url).pathname).sort(),
       ),
-      ["/field-guide.html", "/field-guide.js", "/guide-reader.js", "/offline.html", "/reader.js", "/vault.js"],
+      ["/field-guide.html", "/field-guide.js", "/guide-reader.js", "/offline.html", "/reader-theme.js", "/reader.js", "/vault.js"],
     );
     await p.close();
     offline = true;
@@ -138,9 +142,11 @@ try {
     await p.goto(base + "/");
     await seen("Saved trip");
     await p.reload();
+    await theme();
     await snap(protectedMode ? "locked" : "personal");
     await p.getByRole("link", { name: /Field Guide/ }).click();
     await p.reload();
+    await theme();
     const search = p.getByRole("searchbox");
     await search.fill("google sheets");
     await search.press("Enter");
@@ -156,6 +162,10 @@ try {
     await search.fill("train windows");
     await p.locator("summary").click();
     await seen("turn off Reduce Motion");
+    assert.equal(await p.locator("main a:visible").count(), 0);
+    await search.fill("friend request");
+    await p.locator("summary").click();
+    await seen("Search for their display name");
     assert.equal(await p.locator("main a:visible").count(), 0);
     await search.fill("nonsense");
     await seen("No results");

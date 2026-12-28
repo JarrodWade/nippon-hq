@@ -1,21 +1,32 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-  <meta name="theme-color" content="#101114" />
+  <meta name="theme-color" content="#f2f2f7" />
   <meta name="referrer" content="no-referrer" />
   <meta
     http-equiv="Content-Security-Policy"
     content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; worker-src 'self'; img-src data:; frame-src blob:; base-uri 'none'; form-action 'none'"
   />
   <title>Offline essentials · Nippon HQ</title>
+  <script src="/reader-theme.js"></script>
   <style>
+    :root {
+      color-scheme: light;
+      --paper: #f2f2f7; --ink: #141416; --muted: #54545c; --line: #d3d3d9;
+      --card: white; --control: #f5f5f7; --accent: #ad3024;
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --paper: #101114; --ink: #faf9f6; --muted: #c6c6cb; --line: #484951;
+      --card: #1d1e22; --control: #292b30; --accent: #ffbfac;
+    }
     * {
       box-sizing: border-box;
     }
     body {
-      background: #101114;
-      color: #faf9f6;
+      background: var(--paper);
+      color: var(--ink);
       font:
         16px/1.48 system-ui,
         sans-serif;
@@ -41,12 +52,13 @@
       width: 36px;
       height: 36px;
       background: #db3926;
+      color: white;
       font: 700 21px serif;
     }
     a {
       margin-left: auto;
       text-decoration: none;
-      color: #ffa68e;
+      color: var(--accent);
       padding: 12px 0;
     }
     h1 {
@@ -64,9 +76,9 @@
     details {
       margin-top: 16px;
       padding: 16px;
-      border: 1px solid #36373b;
+      border: 1px solid var(--line);
       border-radius: 20px;
-      background: #1d1e22;
+      background: var(--card);
     }
     summary,
     label {
@@ -80,13 +92,13 @@
     p,
     output {
       font-size: 14px;
-      color: #c6c6cb;
+      color: var(--muted);
       margin: 8px 0;
       white-space: pre-line;
     }
     output {
       display: block;
-      color: #ffc5ac;
+      color: var(--accent);
     }
     button,
     select,
@@ -98,8 +110,8 @@
       min-height: 46px;
       margin-top: 12px;
       border-radius: 13px;
-      border: 1px solid #484951;
-      background: #292b30;
+      border: 1px solid var(--line);
+      background: var(--control);
       color: inherit;
     }
     button {
@@ -120,12 +132,12 @@
     article {
       white-space: pre-line;
       padding: 13px 0;
-      border-top: 1px solid #424349;
+      border-top: 1px solid var(--line);
       font-size: 15px;
     }
     article:first-line {
       font-weight: 700;
-      color: #ffbfac;
+      color: var(--accent);
     }
     img,
     iframe {
