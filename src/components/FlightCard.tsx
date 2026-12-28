@@ -2,12 +2,10 @@
 
 import { RenderObservation } from "./RenderObservation";
 import type { Flight, Member } from "@/lib/contract";
-import { assignedNames } from "@/lib/flight-people";
+import { scheduleIds } from "./booking-form";
 import { flagForAirportPlace } from "@/lib/flags";
 import { flightRouteTitle, parseFlightPlace, parseFlightWhen } from "@/lib/flight-display";
-import { DocumentThumbs } from "./DocumentAttach";
-import { MemberAvatar } from "./MemberAvatar";
-import { safeHttpUrl } from "./safe-url";
+import { ReservationList } from "./BookingFields";
 import { FlightIcon } from "./TripIcons";
 
 export function flightCode(flight: Flight): string {
@@ -50,14 +48,16 @@ function PlaceColumn({
 export function FlightCard({
   flight,
   members,
+  checkTravelers = false,
   onEdit,
 }: {
   flight: Flight;
   members: Member[];
+  checkTravelers?: boolean;
   onEdit: () => void;
 }) {
-  const confirmHref = safeHttpUrl(flight.confirmationUrl);
-  const people = assignedNames(flight.travelers, members);
+  const ids = scheduleIds(flight, members);
+  const people = members.filter(m => ids?.includes(m.id)).map(m => m.name);
   return (
     <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3">
       <RenderObservation surface="flight" id={flight.id} />
@@ -78,45 +78,21 @@ export function FlightCard({
         </div>
         <PlaceColumn place={flight.toPlace} when={flight.arriveAt} align="right" />
       </div>
-      <div className="mt-1.5 flex items-center justify-between gap-2">
-        {flight.confirmation ? (
-          <p className="min-w-0 truncate text-xs text-[var(--ink-muted)]">Confirmation {flight.confirmation}</p>
-        ) : (
-          <span />
-        )}
-        <div className="flex shrink-0 items-center -space-x-1">
-          {people.length === 0 ? (
-            <span className="text-[11px] font-semibold text-[var(--ink-muted)]">
-              {flight.travelers.trim() || "Everyone"}
-            </span>
-          ) : (
-            people.map((name) => {
-              const member = members.find((row) => row.name === name);
-              return <MemberAvatar key={name} id={member?.id} name={name} photoUrl={member?.photoUrl} size={22} />;
-            })
-          )}
-        </div>
-      </div>
       <div className="mt-0.5 flex flex-wrap items-center gap-3">
         <button
           type="button"
           onClick={onEdit}
           className="inline-flex min-h-[44px] min-w-[44px] items-center text-xs font-semibold text-[var(--osaka)]"
         >
-          Edit
+          Edit<span className="ml-1 text-[var(--ink-secondary)]" aria-hidden="true">· Reservations</span>
         </button>
-        {confirmHref ? (
-          <a
-            href={confirmHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex min-h-[44px] min-w-[44px] items-center text-xs font-semibold text-[var(--osaka)]"
-          >
-            Confirm
-          </a>
-        ) : null}
+        {(checkTravelers || people.length > 1) && (
+          <span className="ml-auto min-w-0 break-words text-right text-xs font-semibold text-[var(--ink-secondary)]">
+            {checkTravelers ? flight.travelers || "Choose travelers" : "Shared · " + people.join(", ")}
+          </span>
+        )}
       </div>
-      <DocumentThumbs documents={flight.documents ?? []} />
+      <ReservationList item={flight} members={members} showSchedule={false} />
     </div>
   );
 }

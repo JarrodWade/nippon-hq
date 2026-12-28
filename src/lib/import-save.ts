@@ -19,9 +19,11 @@ import {
 } from "./contract";
 import { daysBetween, isCalendarDate, tripDateContext, type ImportDateContext } from "./dates";
 import { transaction } from "./db";
-import { attachDocumentToCreatedTargets, attachTripDocumentIfClear, type CreatedAttachmentTarget } from "./document-attach";
+import { attachDocumentToCreatedTargets, type CreatedAttachmentTarget } from "./document-attach";
 import { categoryForImportItems, DOCUMENT_CATEGORIES } from "./document-category";
-import { sameFlightBooking } from "./flight-display";
+import { bookingItem } from "./import-booking";
+import { reviewedBooking, saveBooking } from "./import-reservation";
+import { listMembers } from "./store";
 import { createFlight, listFlights } from "./flights";
 import {
   bookingDates,
@@ -35,7 +37,7 @@ import { importedDrive } from "./import-intent";
 import { directions } from "./journey-places";
 import { createCity, createIdea, createStay, getTrip, listCities, listIdeas, listStays, patchTrip, updateCity } from "./plan";
 import { googleMapsSearchUrl } from "./places/links";
-import { overnightArriveDate, sameTrainBooking } from "./train-display";
+import { overnightArriveDate } from "./train-display";
 import { trainDateFromWhen, trainTimeFromWhen } from "./train-import";
 import { createTrain, listTrains } from "./trains";
 import { currentTripId, currentUser } from "./trip-context";
@@ -78,17 +80,21 @@ async function saveItems(
   runId: string,
   sources: string[],
 ): Promise<Map<string, CreatedAttachmentTarget[]>> {
+  const cities = await listCities();
+  const members = await listMembers();
+  const exactInBatch = new Map<string, string>();
   const flights = items.some((item) => item.kind === "flight") ? await listFlights() : [];
   const trains = items.some((item) => item.kind === "train") ? await listTrains() : [];
   const stays = items.some(item => item.kind === "hotel") ? await listStays() : [];
   const ideas = items.some(item => item.kind === "idea") ? await listIdeas(null) : [];
+  const transport = ideas.filter(row => row.category === "travel");
   const targetsByDoc = new Map<string, CreatedAttachmentTarget[]>();
 
   const recordTarget = (item: ImportItem, target: CreatedAttachmentTarget) => {
     for (const docId of [item.sourceDocumentId, item.attachmentDocumentId]) {
       if (!docId) continue;
       const list = targetsByDoc.get(docId) ?? [];
-      if (!list.some(t => t.id === target.id && t.kind === target.kind)) list.push(target);
+      if (!list.some(t => t.id === target.id && t.kind === target.kind && t.reservationId === target.reservationId)) list.push(target);
       targetsByDoc.set(docId, list);
     }
   };
@@ -103,12 +109,10 @@ async function saveItems(
     const city = assigned.get(index);
     const location = city ? null : item.city?.trim();
     const url = item.url && /^https?:\/\//i.test(item.url) ? item.url : null;
-    const booking = {
-      confirmation: item.confirmation ?? "",
-      confirmationUrl: url,
-      travelers: item.travelers ?? "",
-      notes: item.notes,
-    };
+    const booking = bookingItem(item) ? reviewedBooking(item, members) : undefined;
+    if (!booking && (item.targetId || item.reservation || item.participantIds !== undefined)) {
+      throw Object.assign(new Error("Activities are shared. Check the selected type."), { status: 400 });
+    }
 
     if (item.kind === "flight") {
       const input = flightCreateSchema.parse({
@@ -120,18 +124,11 @@ async function saveItems(
         departAt: item.departAt,
         arriveAt: item.arriveAt,
       });
-      const existing = flights.find((row) => sameFlightBooking(row, input));
-      const savedFlight = existing ?? (await createFlight(input, actor)).value;
-      if (!existing) flights.push(savedFlight);
-      await recordSave("flight", savedFlight.id, Boolean(existing));
-      const code = `${savedFlight.airline} ${savedFlight.flightNumber}`.trim();
-      const route = [savedFlight.fromPlace, savedFlight.toPlace].filter(Boolean).join(" to ");
-      recordTarget(item, {
-        kind: "flight",
-        id: savedFlight.id,
-        label: [code, route].filter(Boolean).join(" · ") || "Flight",
-        confirmation: savedFlight.confirmation || undefined,
-      });
+      const saved = await saveBooking(flights, item, booking!, cities, members, actor,
+        async () => (await createFlight(input, actor)).value, exactInBatch);
+      await recordSave("flight", saved.id, saved.reused);
+      recordTarget(item, { ...saved, kind: "flight", confirmation: booking?.reservation.confirmation, label: [input.airline, input.flightNumber,
+        input.fromPlace + " → " + input.toPlace].filter(Boolean).join(" · ") });
     } else if (item.kind === "train") {
       const date = trainDateFromWhen(item.departAt, dates) ?? calendar(item.checkIn);
       const departTime = trainTimeFromWhen(item.departAt);
@@ -144,18 +141,13 @@ async function saveItems(
         departTime,
         arriveTime,
         arriveDate: trainDateFromWhen(item.arriveAt, dates) ?? (arriveTime ? overnightArriveDate(date, departTime, arriveTime) : null),
-        seat: item.seat ?? "",
         trainName: item.trainName ?? "",
         trainNumber: item.trainNumber ?? "",
-        car: item.car ?? "",
       });
-      const existing = trains.find((row) => sameTrainBooking(row, input));
-      const savedTrain = existing ?? (await createTrain(input, actor)).value;
-      if (!existing) trains.push(savedTrain);
-      await recordSave("train", savedTrain.id, Boolean(existing));
-      recordTarget(item, {
-        kind: "train", id: savedTrain.id, label: savedTrain.origin + " → " + savedTrain.destination,
-      });
+      const saved = await saveBooking(trains, item, booking!, cities, members, actor,
+        async () => (await createTrain(input, actor)).value, exactInBatch);
+      await recordSave("train", saved.id, saved.reused);
+      recordTarget(item, { ...saved, kind: "train", label: input.origin + " → " + input.destination });
     } else if (item.kind === "hotel") {
       const input = stayCreateSchema.parse({
         cityId: city?.id ?? null,
@@ -165,20 +157,12 @@ async function saveItems(
         checkOut: calendar(item.checkOut),
         checkInTime: clockTime(item.checkInTime),
         checkOutTime: clockTime(item.checkOutTime),
-        url, confirmationUrl: url, notes: item.notes,
+        ...booking,
       });
-      const existing = stays.find(row => input.checkIn && input.checkOut && row.name === input.name &&
-        row.cityId === input.cityId && row.checkIn === input.checkIn && row.checkOut === input.checkOut &&
-        row.checkInTime === input.checkInTime && row.checkOutTime === input.checkOutTime &&
-        row.notes === input.notes && row.mapUrl === input.mapUrl && row.url === url && row.confirmationUrl === url);
-      const created = existing ?? (await createStay(input, actor)).value;
-      if (!existing) stays.push(created);
-      await recordSave("stay", created.id, Boolean(existing));
-      recordTarget(item, {
-        kind: "stay",
-        id: created.id,
-        label: created.name,
-      });
+      const saved = await saveBooking(stays, { ...item, city: city?.name ?? location ?? null }, booking!, cities, members, actor,
+        async () => (await createStay(input, actor)).value, exactInBatch);
+      await recordSave("stay", saved.id, saved.reused);
+      recordTarget(item, { ...saved, kind: "stay", label: input.name });
     } else {
       const drive = importedDrive(item);
       const mapUrl = drive ? directions(drive.to, drive.from, null, null, "driving") : null;
@@ -190,8 +174,16 @@ async function saveItems(
         category: item.category ?? "events",
         title: item.title.slice(0, 200),
         area: [item.area, location && !item.area?.includes(location) && location].filter(Boolean).join(", ").slice(0, 120),
-        notes: item.notes, url,
+        ...(booking ?? { notes: item.notes, url }),
       });
+      if (booking) {
+        const saved = await saveBooking(transport,
+          { ...item, area: input.area ?? null }, booking, cities, members, actor,
+          async () => (await createIdea(input, actor)).value, exactInBatch);
+        await recordSave("idea", saved.id, saved.reused);
+        recordTarget(item, { ...saved, kind: "idea", label: input.title });
+        continue;
+      }
       const existing = ideas.find(row => row.title === input.title &&
         row.cityId === input.cityId && row.area === input.area && row.category === input.category &&
         row.scheduledDate === input.scheduledDate && row.startTime === input.startTime &&
@@ -237,7 +229,7 @@ export async function saveImport(input: ImportSave, form?: FormData) {
     .update(
       JSON.stringify({
         ...input,
-        ...(draft && { reviewer: currentUser().id }),
+        reviewer: currentUser().id,
         documentIds: [...documentIds].sort(),
         leaveDocumentIds: [...leaveDocumentIds].sort(),
         approved: [...approved].sort(),
@@ -397,7 +389,6 @@ export async function saveImport(input: ImportSave, form?: FormData) {
           });
           if (!updated) throw Object.assign(new Error("Document not found"), { status: 404 });
         } else {
-          if (items.length > 0) await attachTripDocumentIfClear(id, actor);
           const updated = await updateTripDocument(id, {
             status: "kept",
             extractionStatus: "applied",

@@ -42,6 +42,7 @@ export async function seal(password, access, saved, data, qr) {
     trip: access.trip,
     saved,
     version: access.pass.updatedAt,
+    scope: access.scope,
     id: crypto.randomUUID(),
   };
   let key;
@@ -184,6 +185,14 @@ export function purgeLegacy() {
   }
 }
 
+// Adding an unrelated booking should not erase a previously authorized copy.
+// An older copy has no scope and must be prepared again after reconnecting.
+export function stillAllowed(saved, current) {
+  if (!Array.isArray(saved) || !Array.isArray(current)) return saved === current;
+  const allowed = new Set(current);
+  return saved.every(key => allowed.has(key));
+}
+
 export async function reconcile(owner) {
   const { records } = await readVault();
   await Promise.all(
@@ -192,7 +201,7 @@ export async function reconcile(owner) {
       await transaction((store, current) => {
         const record = current.find((row) => row.id === old.id);
         if (!record) return false;
-        if (!valid(record) || (owner && owner !== record.user) || (access && access.user !== record.user)) {
+        if (!valid(record) || (owner && owner !== record.user) || (access && (access.user !== record.user || !stillAllowed(record.scope, access.scope)))) {
           store.delete(record.trip);
           return true;
         }

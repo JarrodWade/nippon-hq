@@ -1,14 +1,12 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import type { Flight, TripDocument } from "@/lib/contract";
+import type { Flight } from "@/lib/contract";
 import { joinFlightPlace, joinFlightWhen, parseFlightPlace, parseFlightWhen } from "@/lib/flight-display";
-import { assignedNames, formatTravelers } from "@/lib/flight-people";
+import { BookingFields, SchedulePicker } from "./BookingFields";
+import { useBooking } from "./booking-form";
 import { apiJson } from "./api";
-import { DocumentAttach } from "./DocumentAttach";
-import { FormActions, FormGroup, FormInput, FormRow, FormStack, FormTextarea, iosField } from "./FormBits";
-import { MemberAvatar } from "./MemberAvatar";
-import { safeHttpUrl } from "./safe-url";
+import { FormActions, FormGroup, FormInput, FormRow, iosField } from "./FormBits";
 import { ModalSheet } from "./StationBadge";
 import { FlightIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
@@ -16,9 +14,9 @@ import { useTrip } from "./TripProvider";
 export type FlightEditorState = { open: false } | { open: true; flight?: Flight };
 
 export function FlightEditor({ state, onClose }: { state: FlightEditorState; onClose: () => void }) {
-  const { bootstrap, requireMember, toastUndo, refresh } = useTrip();
-  const members = bootstrap?.members ?? [];
+  const { requireMember, toastUndo, refresh } = useTrip();
   const flight = state.open ? state.flight : undefined;
+  const booking = useBooking("flight", state.open, flight);
   const [airline, setAirline] = useState("");
   const [flightNumber, setFlightNumber] = useState("");
   const [fromCode, setFromCode] = useState("");
@@ -29,11 +27,6 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
   const [departTime, setDepartTime] = useState("");
   const [arriveDate, setArriveDate] = useState("");
   const [arriveTime, setArriveTime] = useState("");
-  const [confirmation, setConfirmation] = useState("");
-  const [confirmationUrl, setConfirmationUrl] = useState("");
-  const [documents, setDocuments] = useState<TripDocument[]>([]);
-  const [assigned, setAssigned] = useState<string[]>([]);
-  const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -53,11 +46,6 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
     setDepartTime(depart.time);
     setArriveDate(arrive.date);
     setArriveTime(arrive.time);
-    setConfirmation(flight?.confirmation ?? "");
-    setConfirmationUrl(flight?.confirmationUrl ?? "");
-    setDocuments(flight?.documents ?? []);
-    setAssigned(assignedNames(flight?.travelers ?? "", bootstrap?.members ?? []));
-    setNotes(flight?.notes ?? "");
     setErr(null);
     // Seed once when the sheet opens. A later member poll should not wipe the form.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -67,49 +55,45 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
-    if (!requireMember()) return;
-    const fromPlace = joinFlightPlace(fromCode, fromCity);
-    const toPlace = joinFlightPlace(toCode, toCity);
+    if (!requireMember() || saving || booking.uploading) return;
+    // Keep the original wire spelling and timezone on a ticket-only edit.
+    function place(raw: string | undefined, code: string, city: string) {
+      const before = parseFlightPlace(raw);
+      return raw && code === before.code && city === before.city ? raw : joinFlightPlace(code, city);
+    }
+    function when(raw: string | null | undefined, date: string, time: string) {
+      const before = parseFlightWhen(raw);
+      return raw && date === before.date && time === before.time ? raw : joinFlightWhen(date, time);
+    }
+    const fromPlace = place(flight?.fromPlace, fromCode, fromCity);
+    const toPlace = place(flight?.toPlace, toCode, toCity);
     if (!fromPlace || !toPlace) {
       setErr("From and to are required.");
       return;
     }
-    let safeUrl: string | null = null;
-    if (confirmationUrl.trim()) {
-      safeUrl = safeHttpUrl(confirmationUrl.trim());
-      if (!safeUrl) {
-        setErr("Confirmation link must start with http:// or https://");
-        return;
-      }
-    }
     setSaving(true);
     setErr(null);
     try {
-      const body = {
+      const body = booking.payload({
         airline: airline.trim(),
         flightNumber: flightNumber.trim(),
         fromPlace,
         toPlace,
-        departAt: joinFlightWhen(departDate, departTime),
-        arriveAt: joinFlightWhen(arriveDate, arriveTime),
-        confirmation: confirmation.trim(),
-        confirmationUrl: safeUrl,
-        documents,
-        travelers: formatTravelers(assigned),
-        notes: notes.trim(),
-      };
+        departAt: when(flight?.departAt, departDate, departTime),
+        arriveAt: when(flight?.arriveAt, arriveDate, arriveTime),
+      });
       if (flight) {
         const res = await apiJson<{ changeId: number | null }>(`/api/flights/${encodeURIComponent(flight.id)}`, {
           method: "PATCH",
           body: JSON.stringify(body),
         });
-        toastUndo("Flight updated", res.changeId);
+        toastUndo("Flight updated", booking.privateEdit ? null : res.changeId);
       } else {
         const res = await apiJson<{ changeId: number | null }>("/api/flights", {
           method: "POST",
           body: JSON.stringify(body),
         });
-        toastUndo("Flight added", res.changeId);
+        toastUndo("Flight added", booking.privateEdit ? null : res.changeId);
       }
       onClose();
       void refresh();
@@ -121,7 +105,7 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
   };
 
   const remove = async () => {
-    if (!flight || !requireMember()) return;
+    if (!flight || !requireMember() || !booking.confirmDelete()) return;
     setSaving(true);
     try {
       const res = await apiJson<{ changeId: number | null }>(`/api/flights/${encodeURIComponent(flight.id)}`, {
@@ -142,14 +126,11 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
       open
       title={flight ? "Edit flight" : "Add flight"}
       icon={<FlightIcon className="h-5 w-5" />}
-      onClose={onClose}
+      dismissible={!saving && !booking.uploading}
+      onClose={() => { if (booking.allowClose()) onClose(); }}
     >
       <form onSubmit={(e) => void save(e)} className="space-y-4">
-        {err ? (
-          <div role="alert" className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]">
-            {err}
-          </div>
-        ) : null}
+        <SchedulePicker form={booking} />
         <FormGroup title="Flight" icon={<FlightIcon className="h-3.5 w-3.5" />}>
           <FormRow label="Airline" htmlFor="flight-airline">
             <FormInput id="flight-airline" {...iosField.words} value={airline} onChange={(e) => setAirline(e.target.value)} placeholder="United" />
@@ -210,59 +191,13 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
             <FormInput id="flight-arrive-time" {...iosField.time} value={arriveTime} onChange={(e) => setArriveTime(e.target.value)} />
           </FormRow>
         </FormGroup>
-        <div>
-          <p className="mb-1.5 flex items-center gap-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            <FlightIcon className="h-3.5 w-3.5" />
-            Who is on this flight
-          </p>
-          <p className="mb-2 px-1 text-xs text-[var(--ink-muted)]">Leave everyone unchecked if the flight is for the whole group.</p>
-          <div className="flex flex-wrap gap-1.5">
-            {members.map((member) => {
-              const on = assigned.includes(member.name);
-              return (
-                <button
-                  key={member.id}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() =>
-                    setAssigned((prev) => (prev.includes(member.name) ? prev.filter((name) => name !== member.name) : [...prev, member.name]))
-                  }
-                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold ${
-                    on ? "border-transparent bg-[var(--ink)] text-[var(--bg)]" : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
-                  }`}
-                >
-                  <MemberAvatar id={member.id} name={member.name} photoUrl={member.photoUrl} size={20} />
-                  {member.name}
-                </button>
-              );
-            })}
+        <BookingFields form={booking} />
+        {err ? (
+          <div role="alert" className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]">
+            {err}
           </div>
-        </div>
-        <FormGroup title="Booking" icon={<FlightIcon className="h-3.5 w-3.5" />}>
-          <FormRow label="Confirm" htmlFor="flight-confirm-code">
-            <FormInput
-              id="flight-confirm-code"
-              {...iosField.characters}
-              value={confirmation}
-              onChange={(e) => setConfirmation(e.target.value)}
-              placeholder="HX3780"
-            />
-          </FormRow>
-          <FormRow label="Link" htmlFor="flight-confirm">
-            <FormInput
-              id="flight-confirm"
-              {...iosField.url}
-              value={confirmationUrl}
-              onChange={(e) => setConfirmationUrl(e.target.value)}
-              placeholder="https://"
-            />
-          </FormRow>
-          <FormStack label="Notes" htmlFor="flight-notes">
-            <FormTextarea id="flight-notes" {...iosField.sentences} value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} />
-          </FormStack>
-        </FormGroup>
-        <DocumentAttach documents={documents} onChange={setDocuments} onError={setErr} linkFieldId="flight-confirm" />
-        <FormActions saving={saving} onDelete={flight ? () => void remove() : undefined} />
+        ) : null}
+        <FormActions saving={saving || booking.uploading} onDelete={booking.canDelete && !booking.draft ? () => void remove() : undefined} />
       </form>
     </ModalSheet>
   );

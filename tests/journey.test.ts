@@ -2,13 +2,14 @@ import { essentials } from "../src/lib/offline";
 import { describe, expect, it } from "vitest";
 import { buildJourney, connection, connectionLabel, movableRows, placement } from "../src/lib/journey";
 import { directions, ideaLocation, mapPoint } from "../src/lib/journey-places";
-import { leaveBy, transferWindow } from "../src/lib/journey-transit";
+import { currentTransfer } from "../src/lib/transit-store";
+import { leaveBy, transferSignature, transferWindow } from "../src/lib/journey-transit";
 import { journeyToday } from "../src/lib/journey-today";
 import { displayTrip } from "../src/lib/journey-range";
 import { createFlight, listFlights } from "../src/lib/flights";
 import { createTrain, listTrains } from "../src/lib/trains";
 import { createCity, createIdea, createStay, getTrip, listCities, listIdeas, listStays, updateIdea } from "../src/lib/plan";
-import { createTrip, deleteTrip, listTripCardsForUser } from "../src/lib/trips";
+import { addTripMember, createTrip, deleteTrip, listTripCardsForUser, listTripMembers } from "../src/lib/trips";
 import { currentUser, runWithTrip } from "../src/lib/trip-context";
 import { demoReply } from "../src/lib/demo";
 import { undoChange } from "../src/lib/changes";
@@ -33,6 +34,45 @@ async function data() {
 async function journey() { return buildJourney(await data()); }
 
 describe("Journey and shared trip summaries", () => {
+  it("builds personal dates, transfers, review and offline days while keeping the whole booking list", () => fixture(async id => {
+    for (const user of ["m-joel", "m-sam", "m-robby"]) await addTripMember(id, user);
+    const members = await listTripMembers(id);
+    const date = "2032-04-02";
+    const leg = { fromPlace: "HND", toPlace: "CTS", airline: "NH" };
+    await createFlight({ ...leg, flightNumber: "1", travelers: "Joel", departAt: "2032-03-30T20:00", arriveAt: "2032-03-31T01:00" }, actor);
+    await createFlight({ ...leg, flightNumber: "2", travelers: "Jarrod, Sam", departAt: date + "T09:00", arriveAt: date + "T11:00" }, actor);
+    await createFlight({ ...leg, flightNumber: "3", travelers: "Joel", departAt: date + "T10:00", arriveAt: date + "T12:00" }, actor);
+    await createFlight({ ...leg, flightNumber: "4", travelers: "UNKNOWN/PERSON" }, actor);
+    await createFlight({ ...leg, flightNumber: "5", travelers: "", departAt: "2032-04-04T13:00", arriveAt: "2032-04-04T15:00" }, actor);
+    await createTrain({ origin:"Sapporo", destination:"Otaru", trainName:"Rapid", date, departTime:"14:30", travelers:"Joel" }, actor);
+    await createStay({name:"Inn", checkIn:date, checkOut:"2032-04-03"}, actor);
+    await createIdea({title:"Drive",category:"travel",scheduledDate:date,startTime:"17:30"}, actor);
+    const source = await data();
+    const viewer = {me:currentUser(), members};
+    const {days, review} = buildJourney(source, viewer);
+    expect(days.map(d=>d.date)).toEqual([date,"2032-04-03","2032-04-04"]);
+    expect(review).toEqual([]);
+    expect(days[0].items.map(i=>i.kind)).toEqual(["flight","idea","hotel"]);
+    expect(days[0].items[0].label).toBe("NH 2");
+    expect(journeyToday(days, [], new Date("2032-04-02T00:00:00+09:00"), "Asia/Tokyo", viewer)?.next?.item.label).toBe("NH 2");
+    const [from,to] = days[0].items;
+    const signature = transferSignature(from,to,date,false,connection(from,to)!,transferWindow(from,to,date,false,[]));
+    expect(await currentTransfer(signature)).not.toBeNull();
+    expect(displayTrip(source, viewer).startDate).toBe(date);
+    expect((await listTripCardsForUser(viewer.me.id)).find(t=>t.id===id)?.startDate).toBe(date);
+    expect((await listTripCardsForUser("m-joel")).find(t=>t.id===id)?.startDate).toBe("2032-03-30");
+    const {plan} = essentials({...source,documents:[]},viewer);
+    expect(plan.days[0].date).toBe(date);
+    expect(JSON.stringify(plan)).not.toMatch(/NH [134]/);
+    for (const me of members) {
+      const rows = buildJourney(source, {me,members}).days.flatMap(d=>d.items).filter(i=>i.kind==="flight");
+      expect(rows.map(r=>r.label)).toEqual(me.name === "Joel" ? ["NH 1","NH 1","NH 3","NH 5"] :
+        me.name === "Robby" ? ["NH 5"] : ["NH 2","NH 5"]);
+    }
+    expect(buildJourney(source).review).toHaveLength(1);
+    expect(source.flights).toHaveLength(5);
+  }));
+
   it("projects offline bookings, Japanese addresses and backlog without retaining unselected documents", () => fixture(async () => {
     await createFlight({ fromPlace: "SEA", toPlace: "HND", departAt: "2027-03-01T14:30",
       arriveAt: "2027-03-02T19:20", confirmation: "AIR-ABC" }, actor);
@@ -41,7 +81,8 @@ describe("Journey and shared trip summaries", () => {
       arriveTime: "17:10", confirmation: "TRAIN-ABC" }, actor);
     await createIdea({ title: "Cafe", category: "coffee" }, actor);
     const source = await data();
-    source.stays[0].documents.push({ name: "secret.pdf", id: "image", mime: "application/pdf" });
+    const attachment = { name: "secret.pdf", id: "image", mime: "application/pdf" };
+    source.stays[0].reservations![0].documents = [attachment];
     const { plan, choices } = essentials({ ...source, documents: [] });
     expect(plan.days[1].rows.join(" ")).toContain("AIR-ABC");
     expect(plan.days[2].rows.join(" ")).toContain("TRAIN-ABC");

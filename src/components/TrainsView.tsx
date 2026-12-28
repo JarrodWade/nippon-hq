@@ -7,9 +7,8 @@ import type { Train } from "@/lib/contract";
 import { RAIL_APPS, railAppForTrain } from "@/lib/rail-apps";
 import { formatTrainLeg, overnightArriveDate } from "@/lib/train-display";
 import { BackButton } from "./BackButton";
-import { DocumentThumbs } from "./DocumentAttach";
+import { ReservationList } from "./BookingFields";
 import { ShinkansenProgressBar } from "./icons/JapanUIElements";
-import { safeHttpUrl } from "./safe-url";
 import { TrainEditor, type TrainEditorState } from "./TrainEditor";
 import { PlusIcon, ShinkansenAssetIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
@@ -25,7 +24,7 @@ function sortTrains(trains: Train[]): Train[] {
 
 export function TrainsView() {
   const tripId = useParams<{ tripId: string }>().tripId;
-  const { bootstrap, loading, error, refresh, requireMember, showToast } = useTrip();
+  const { bootstrap, loading, error, refresh, requireMember } = useTrip();
   const trains = useMemo(() => sortTrains(bootstrap?.trains ?? []), [bootstrap?.trains]);
   const [trainEditor, setTrainEditor] = useState<TrainEditorState>({ open: false });
 
@@ -90,7 +89,6 @@ export function TrainsView() {
         <div className="mt-4 space-y-2.5">
           {trains.map((train) => {
             const arrival = train.arriveDate ?? overnightArriveDate(train.date, train.departTime, train.arriveTime);
-            const ticketHref = safeHttpUrl(train.confirmationUrl);
             const railApp = railAppForTrain(train);
             const title = [train.trainName, train.trainNumber].filter(Boolean).join(" ") || "Train";
             return (
@@ -115,12 +113,12 @@ export function TrainsView() {
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--ink-muted)]">
                     {train.date && <span className="tabular-nums">{train.date}</span>}
                     {arrival && arrival !== train.date && <span className="tabular-nums">Arrives {arrival}</span>}
-                    {train.car ? (
+                    {train.car && !train.reservations?.some(r => r.riders.some(p => p.car)) ? (
                       <span className="rounded-md border border-[var(--border)] bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--ink)]">
                         Car {train.car}
                       </span>
                     ) : null}
-                    {train.seat ? (
+                    {train.seat && !train.reservations?.some(r => r.riders.some(p => p.seat)) ? (
                       <span className="rounded-md border border-[var(--border)] bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--ink)]">
                         Seat {train.seat}
                       </span>
@@ -128,44 +126,17 @@ export function TrainsView() {
                   </div>
                 </button>
 
-                <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-2.5">
-                  {train.confirmation ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard
-                          ?.writeText(train.confirmation)
-                          .then(() => showToast(`Copied ${train.confirmation}`))
-                          .catch(() => showToast("Could not copy code", { tone: "error" }));
-                      }}
-                      className="inline-flex min-h-[34px] items-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2.5 font-mono text-[11px] font-bold text-[var(--ink)] active:scale-95"
-                    >
-                      {train.confirmation}
-                    </button>
-                  ) : null}
-                  {ticketHref ? (
-                    <a
-                      href={ticketHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="ml-auto inline-flex min-h-[34px] items-center gap-1 rounded-full bg-[var(--tokyo)]/12 px-3 text-xs font-bold text-[var(--tokyo)]"
-                    >
-                      <span>Ticket</span>
-                      <span aria-hidden="true">↗</span>
-                    </a>
-                  ) : (
-                    <a
-                      href={railApp.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="ml-auto inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[var(--border)] px-3 text-xs font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)]"
-                    >
-                      <span>{railApp.name}</span>
-                      <span aria-hidden="true">↗</span>
-                    </a>
-                  )}
+                <div className="my-1 flex flex-wrap items-center justify-between gap-2">
+                  <button type="button" className="min-h-11 text-sm font-semibold text-[var(--ink-secondary)]"
+                    onClick={() => {
+                      if (requireMember()) setTrainEditor({ open:true, train });
+                    }}>Edit · Reservations</button>
+                  <a href={railApp.url} target="_blank" rel="noopener noreferrer"
+                    className="inline-flex min-h-11 items-center gap-1 rounded-full border border-[var(--border-strong)] px-3 text-xs font-semibold text-[var(--ink)]">
+                    <span>{railApp.name}</span><span aria-hidden="true">↗</span>
+                  </a>
                 </div>
-                <DocumentThumbs documents={train.documents ?? []} />
+                <ReservationList item={train} members={bootstrap?.members ?? []} />
               </div>
             );
           })}

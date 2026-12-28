@@ -1,4 +1,6 @@
 import type { Bootstrap, Trip } from "./contract";
+import { personalSchedule } from "./journey";
+import type { Viewer } from "./flight-people";
 import { daysBetween, isCalendarDate } from "./dates";
 import { overnightArriveDate } from "./train-display";
 
@@ -15,12 +17,13 @@ export function journeyRange(
   return { startDate, endDate, dayCount: startDate && endDate ? daysBetween(startDate, endDate) + 1 : 0 };
 }
 
-export function displayTrip(data: Pick<Bootstrap, "trip" | "cities" | "ideas" | "stays" | "flights" | "trains">) {
+export function displayTrip(data: Pick<Bootstrap, "trip" | "cities" | "ideas" | "stays" | "flights" | "trains">, viewer?: Viewer) {
+  const schedule = personalSchedule(data, viewer);
   const events = [
-    ...data.ideas.map(i => i.scheduledDate),
-    ...data.stays.flatMap(s => [s.checkIn, s.checkOut]),
-    ...data.flights.flatMap(f => [f.departAt?.trim().slice(0,10), f.arriveAt?.trim().slice(0,10)]),
-    ...data.trains.flatMap(t => [t.date, t.arriveDate ?? overnightArriveDate(t.date, t.departTime, t.arriveTime)]),
+    ...schedule.ideas.map(i => i.scheduledDate),
+    ...schedule.stays.flatMap(s => [s.checkIn, s.checkOut]),
+    ...schedule.flights.flatMap(f => [f.departAt?.trim().slice(0,10), f.arriveAt?.trim().slice(0,10)]),
+    ...schedule.trains.flatMap(t => [t.date, t.arriveDate ?? overnightArriveDate(t.date, t.departTime, t.arriveTime)]),
   ];
   return { ...data.trip, ...journeyRange(data.trip, events, data.cities.flatMap(c => [c.startDate, c.endDate])) };
 }

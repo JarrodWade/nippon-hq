@@ -59,18 +59,21 @@ export function extractFlightNumberFromBlock(block: string): { prefix: string | 
 }
 
 function passengerFromEmail(text: string): string | null {
+  // Multiple labels may belong to separate reservations or separate legs.
+  // Without a reliable boundary, require a reviewer to choose per leg.
+  const labels = new Set<string>();
   const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   for (let i = 0; i < lines.length; i += 1) {
     const clean = lines[i]!.replace(/^\*+|\*+$/g, "").trim();
     const inline = clean.match(
       /^(?:passenger(?:\s+name)?|travell?er|旅客|乘客)(?:\s*\/\s*(?:passenger(?:\s+name)?|旅客|乘客))?\s*[:：]\s*(.+)$/i,
     );
-    if (inline?.[1]) return inline[1].replace(/^\*+|\*+$/g, "").trim();
+    if (inline?.[1]) labels.add(inline[1].replace(/^\*+|\*+$/g, "").trim());
     if (/^(?:passenger(?:\s+name)?|旅客|乘客)$/i.test(clean) && lines[i + 1]) {
-      return lines[i + 1]!.replace(/^\*+|\*+$/g, "").trim();
+      labels.add(lines[i + 1]!.replace(/^\*+|\*+$/g, "").trim());
     }
   }
-  return null;
+  return labels.size === 1 ? [...labels][0]! : null;
 }
 
 export function flightDateExcludingIssue(text: string, dates: ImportDateContext): string | null {

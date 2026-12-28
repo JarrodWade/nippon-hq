@@ -43,7 +43,7 @@ export async function addMember(name: string): Promise<Member> {
 const IMAGE_CAP = 1000;
 const APP_IMAGE_CAP = 4000;
 
-export async function saveImage(mime: string, bytes: Buffer, filename?: string | null, scope: "trip" | "private-chat" = "trip"): Promise<string> {
+export async function saveImage(mime: string, bytes: Buffer, filename?: string | null, scope: "trip" | "original" | "private-chat" = "trip"): Promise<string> {
   const tripId = currentTripId();
   const rows = await sql<{ n: string }>("select count(*)::text as n from images where trip_id = $1", [tripId]);
   if (Number(rows[0]?.n ?? 0) >= IMAGE_CAP) {
@@ -55,7 +55,7 @@ export async function saveImage(mime: string, bytes: Buffer, filename?: string |
   }
   const id = newId();
   const name = filename?.trim() ? filename.trim().slice(0, 160) : null;
-  await sql("insert into images (id, trip_id, mime, bytes, filename, private_chat, private_owner_id) values ($1, $2, $3, $4, $5, $6, $7)", [
+  await sql("insert into images (id, trip_id, mime, bytes, filename, private_chat, private_owner_id, uploaded_by, file_scope) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)", [
     id,
     tripId,
     mime,
@@ -63,6 +63,8 @@ export async function saveImage(mime: string, bytes: Buffer, filename?: string |
     name,
     scope === "private-chat",
     scope === "private-chat" ? currentUser().id : null,
+    currentUser().id,
+    scope === "original" ? "original" : "pending",
   ]);
   return id;
 }
@@ -216,10 +218,25 @@ export async function latestMessage(): Promise<ChatMessage | null> {
   return rows[0] ? mapMessage(rows[0]) : null;
 }
 
-/** Chat photos stay with the person who sent them, unless the file is on the trip or in the old group chat. */
+/** Evaluate direct file links against live reservations, including revocations. */
 export async function imageVisibleTo(imageId: string, tripId: string, userId: string): Promise<boolean> {
   const allowed = await sql(
-    `select 1 from images where id = $1 and trip_id = $2 and (not private_chat or private_owner_id = $3)`,
+    `select 1 from images i where i.id=$1 and i.trip_id=$2
+      and exists (select 1 from trip_members where trip_id=$2 and user_id=$3)
+      and case when i.private_chat then i.private_owner_id=$3
+        when i.file_scope='original' then exists (
+          select 1 from trip_documents d where d.trip_id=$2 and d.image_id=i.id and d.created_by=$3 and d.deleted_at is null)
+        when i.file_scope='shared' or i.uploaded_by=$3 then true
+        when i.file_scope='booking' then exists (
+          select 1 from (
+            select booking_data from flights where trip_id=$2 and deleted_at is null union all
+            select booking_data from trains where trip_id=$2 and deleted_at is null union all
+            select booking_data from stays where trip_id=$2 and deleted_at is null union all
+            select booking_data from ideas where trip_id=$2 and deleted_at is null and category='travel'
+          ) a cross join lateral jsonb_array_elements(a.booking_data->'reservations') r
+          where r->'documents' @> jsonb_build_array(jsonb_build_object('id',i.id))
+            and (r->>'bookerId'=$3 or r->'holderIds' ? $3 or r->'grantIds' ? $3)
+        ) else false end`,
     [imageId, tripId, userId],
   );
   return allowed.length > 0;

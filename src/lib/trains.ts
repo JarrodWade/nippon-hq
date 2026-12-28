@@ -1,3 +1,4 @@
+import { projectBooking, withOriginals } from "./bookings";
 import { change, type Actor } from "./changes";
 import type { Train, TrainCreate, TrainPatch } from "./contract";
 import { sql } from "./db";
@@ -8,6 +9,7 @@ import { overnightArriveDate } from "./train-display";
 import { currentTripId } from "./trip-context";
 
 type TrainRow = {
+  booking_data: unknown;
   id: string;
   origin: string;
   destination: string;
@@ -27,7 +29,7 @@ type TrainRow = {
   updated_by: string | null;
 };
 
-const TRAINS = `select id, origin, destination, ride_date::text as ride_date, depart_time, arrive_time,
+const TRAINS = `select booking_data, id, origin, destination, ride_date::text as ride_date, depart_time, arrive_time,
   arrive_date::text as arrive_date, seat, train_name, train_number, car, confirmation, confirmation_url,
   documents, notes, travelers, updated_by from trains where deleted_at is null and trip_id = $1`;
 
@@ -55,12 +57,9 @@ function mapTrain(row: TrainRow): Train {
     trainName: row.train_name,
     trainNumber: row.train_number,
     car: row.car,
-    confirmation: row.confirmation,
-    confirmationUrl: row.confirmation_url,
-    documents: parseDocuments(row.documents),
-    notes: row.notes,
     travelers: row.travelers,
     updatedBy: row.updated_by,
+    ...projectBooking(row),
   };
 }
 
@@ -68,12 +67,12 @@ export async function listTrains(): Promise<Train[]> {
   const rows = await sql<TrainRow>(`${TRAINS} order by ride_date nulls last, depart_time nulls last, created_at, id`, [
     currentTripId(),
   ]);
-  return rows.map(mapTrain);
+  return withOriginals("train", rows.map(mapTrain));
 }
 
 async function getTrain(id: string): Promise<Train | null> {
   const rows = await sql<TrainRow>(`${TRAINS} and id = $2`, [currentTripId(), id]);
-  return rows[0] ? mapTrain(rows[0]) : null;
+  return rows[0] ? (await withOriginals("train", [mapTrain(rows[0])]))[0] : null;
 }
 
 function label(train: { origin: string; destination: string }): string {
@@ -101,7 +100,7 @@ export async function createTrain(input: TrainCreate, actor: Actor): Promise<Cha
       notes: input.notes ?? "",
       travelers: input.travelers ?? "",
       updated_by: actor.name,
-    });
+    }, input);
     return { summary: `Added train ${label(input)}`, result: null };
   });
   return { value: (await getTrain(id))!, changeId };
@@ -128,7 +127,7 @@ export async function updateTrain(id: string, patch: TrainPatch, actor: Actor): 
       notes: patch.notes,
       travelers: patch.travelers,
       updated_by: actor.name,
-    });
+    }, patch);
     return { summary: `Edited train ${String(before.origin)} to ${String(before.destination)}`, result: true };
   });
   if (!result) return null;

@@ -1,8 +1,8 @@
 import type { City, WeatherCity } from "../contract";
 import { addDays, calendarDateInZone } from "../dates";
 import { parseFlightPlace } from "../flight-display";
-import { traveling, type Viewer } from "../flight-people";
-import type { JourneyDay } from "../journey";
+import type { Viewer } from "../flight-people";
+import { onJourney, type JourneyDay } from "../journey";
 import { cityHint, ideaLocation, travelRoute } from "../journey-places";
 import { cityMatchesStation } from "../train-display";
 
@@ -35,6 +35,7 @@ export function weatherStops(day: JourneyDay, cities: City[], viewer?: Viewer) {
     }
   }
   for (const item of day.items) {
+    if (!onJourney(item, viewer)) continue;
     if (item.kind === "hotel") {
       const rank = item.phase === "out" ? 3 : 0;
       const city = cities.find(c => c.id === item.stay.cityId);
@@ -47,10 +48,9 @@ export function weatherStops(day: JourneyDay, cities: City[], viewer?: Viewer) {
         match(route.to, 1);
       } else match(ideaLocation(item.idea, cities).label, 2);
     } else if (item.kind === "flight") {
-      if (!traveling(item.flight.travelers, viewer)) continue;
       if (item.enter) match(parseFlightPlace(item.flight.fromPlace).city, 3);
       if (item.exit) match(parseFlightPlace(item.flight.toPlace).city, 1);
-    } else if (traveling(item.train.travelers, viewer)) {
+    } else {
       if (item.enter) match(item.train.origin, 3, true);
       if (item.exit) match(item.train.destination, 1, true);
     }

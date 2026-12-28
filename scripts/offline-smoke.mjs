@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 let user = "one",
+  scope,
   denial = 0,
   offline = false;
 const server = createServer((req, res) => {
@@ -24,6 +25,7 @@ const server = createServer((req, res) => {
     return res.end(
       JSON.stringify({
         user,
+        scope,
         trip: "tokyo",
         pass: { updatedAt: "v1", hasEntryQr: true },
         choices: [
@@ -120,7 +122,7 @@ try {
   // An update retires the old shell without touching unrelated storage.
   await p.goto(base + "/");
   await p.evaluate(async () => {
-    await caches.open("nhq-reader-7");
+    await caches.open("nhq-reader-9");
     await caches.open("other-app");
   });
   for (const protectedMode of [true, false]) {
@@ -128,10 +130,10 @@ try {
     const theme = async () => assert.equal(await p.locator("html").getAttribute("data-theme"), protectedMode ? "light" : "dark");
     await prepare(protectedMode);
     await theme();
-    assert.deepEqual(await p.evaluate(async () => (await caches.keys()).sort()), ["nhq-reader-8", "other-app"]);
+    assert.deepEqual(await p.evaluate(async () => (await caches.keys()).sort()), ["nhq-reader-10", "other-app"]);
     assert.deepEqual(
       await p.evaluate(async () =>
-        (await (await caches.open("nhq-reader-8")).keys()).map((r) => new URL(r.url).pathname).sort(),
+        (await (await caches.open("nhq-reader-10")).keys()).map((r) => new URL(r.url).pathname).sort(),
       ),
       ["/field-guide.html", "/field-guide.js", "/guide-reader.js", "/offline.html", "/reader-theme.js", "/reader.js", "/vault.js"],
     );
@@ -279,6 +281,20 @@ try {
   await click("Remove from device");
   await seen("Removed from this device");
   console.log("shipped copy, cancelled replacement, storage failure and explicit replacement passed");
+  await prepare();
+  // A new server supplies permission evidence. Legacy unscoped copies must
+  // disappear on reconnect, even when the account and trip still match.
+  scope = ["ticket1"];
+  await p.reload();
+  await seen("No saved trips");
+  await prepare();
+  scope = ["ticket1", "another"];
+  await p.reload();
+  await seen("This trip");
+  scope = ["another"];
+  await p.reload();
+  await seen("No saved trips");
+  console.log("pre-upgrade copy, unrelated ticket addition and booking revocation passed");
   await prepare();
   user = "two";
   await p.reload();

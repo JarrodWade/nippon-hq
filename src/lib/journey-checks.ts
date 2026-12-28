@@ -4,9 +4,9 @@ import { addDays, isCalendarDate } from "./dates";
 import { formatDayClock } from "./day-items";
 import { formatDurationMinutes } from "./duration";
 import { parseFlightPlace, parseFlightWhen } from "./flight-display";
-import { traveling } from "./flight-people";
+import { participates } from "./flight-people";
 import { stationFor } from "./japan-transit";
-import { connection, flexible, knownEndpoint, type JourneyDay, type JourneyItem } from "./journey";
+import { onJourney, connection, flexible, knownEndpoint, type JourneyDay, type JourneyItem } from "./journey";
 import { ideaLocation, travelRoute } from "./journey-places";
 import { journeyInstant, transferSignature, transferWindow } from "./journey-transit";
 import { isClockTime, overnightArriveDate } from "./train-display";
@@ -31,11 +31,6 @@ export function checkId(parts: unknown[]) {
   return (hash >>> 0).toString(36);
 }
 
-function mine(item: Ride, { me, members }: Context) {
-  const who = (item.kind === "flight" ? item.flight : item.train).travelers.trim();
-  return traveling(who, {me, members});
-}
-
 function timed(item: JourneyItem, date: string, source: Context): Timed | null {
   if (item.kind === "hotel") return null;
   const cityZone = (name: string) => {
@@ -47,7 +42,6 @@ function timed(item: JourneyItem, date: string, source: Context): Timed | null {
     const start = journeyInstant(date, item.time, cityZone(ideaLocation(item.idea, source.cities).label));
     return start == null ? null : { date, item, start, end: start };
   }
-  if (!mine(item, source)) return null;
   let start, end;
   if (item.kind === "flight") {
     const { fromPlace, toPlace, departAt, arriveAt } = item.flight;
@@ -105,19 +99,19 @@ export function journeyChecks(days: JourneyDay[], source: Context) {
   const estimates = source.transit?.estimates;
   const haveEstimates = estimates && Object.keys(estimates).length > 0;
   const travelNights = new Set<string>();
-  const uncertainStay = source.stays.some(s => !s.checkIn || !s.checkOut || !isCalendarDate(s.checkIn) ||
+  const staysForMe = source.stays.filter(stay => participates(stay, source));
+  const uncertainStay = staysForMe.some(s => !s.checkIn || !s.checkOut || !isCalendarDate(s.checkIn) ||
     !isCalendarDate(s.checkOut) || s.checkOut <= s.checkIn);
-  for (const { date, items } of days) {
+  const personalDays = days.map(({ date, items }) => ({ date, items: items.filter(item => onJourney(item, source)) }));
+  for (const { date, items } of personalDays) {
     let anchor: Timed | null = null;
     let required = 0;
     for (const [index, item] of items.entries()) {
       const next = timed(item, date, source);
       if (next && (next.item.kind === "idea" || !next.item.arrival)) stops.push(next);
       if (item.kind === "train" || item.kind === "flight") {
-        if (mine(item, source)) {
-          if (item.kind === "flight" || !item.enter || !item.exit || !item.time || item.time < "05:00" ||
-              !item.train.arriveTime || item.train.arriveTime >= "23:00") travelNights.add(date);
-        }
+        if (item.kind === "flight" || !item.enter || !item.exit || !item.time || item.time < "05:00" ||
+            !item.train.arriveTime || item.train.arriveTime >= "23:00") travelNights.add(date);
       } else if (item.kind === "idea" && item.idea.category === "travel") travelNights.add(date);
 
       // Add only saved, still-adjacent estimates. A flexible stop contributes
@@ -169,14 +163,14 @@ export function journeyChecks(days: JourneyDay[], source: Context) {
 
   // A single hole between known stays is actionable. Don't nag about
   // open-ended trips, airport nights or inferred trip start/end dates.
-  if (!uncertainStay && source.stays.length >= 2) {
-    for (const { date, items } of days) {
+  if (!uncertainStay && staysForMe.length >= 2) {
+    for (const { date, items } of personalDays) {
       const tomorrow = addDays(date, 1);
       if (travelNights.has(date) || travelNights.has(tomorrow) ||
           !items.some(i => i.kind === "hotel" && i.phase === "out") ||
-          source.stays.some(s => s.checkIn! <= date && date < s.checkOut!) ||
-          !source.stays.some(s => s.checkIn === tomorrow)) continue;
-      const stays = source.stays.filter(s => s.checkOut === date || s.checkIn === tomorrow);
+          staysForMe.some(s => s.checkIn! <= date && date < s.checkOut!) ||
+          !staysForMe.some(s => s.checkIn === tomorrow)) continue;
+      const stays = staysForMe.filter(s => s.checkOut === date || s.checkIn === tomorrow);
       if (stays.length !== 2) continue;
       const zone = (id: string | null) => source.cities.find(c => c.id === id)?.timeZone;
       const local = zone(stays[0].cityId);

@@ -415,7 +415,7 @@ function ChatThread({
 
   const expenseById = new Map(expenses.map((e) => [e.id, e]));
   const me = bootstrap?.me;
-  const currentTrip = bootstrap ? displayTrip(bootstrap) : null;
+  const currentTrip = bootstrap ? displayTrip(bootstrap, bootstrap) : null;
   const visibleMessages = archiveVisible ? mergeMessages(archiveMessages, messages) : messages;
   const canClearChat = messages.some((m) => !m.id.startsWith(LOCAL_MESSAGE_PREFIX));
   const tripDateText = (trip: { startDate?: string | null; endDate?: string | null; month?: number | null }) => {

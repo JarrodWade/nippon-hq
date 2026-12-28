@@ -1,5 +1,8 @@
 import type { Member, Trip, TripCreate } from "./contract";
 import { sql, transaction } from "./db";
+import { lockPlanChanges } from "./changes";
+import { revokeReservationAccess } from "./bookings";
+import { traveling } from "./flight-people";
 import { journeyRange } from "./journey-range";
 import { destination } from "./destination";
 import { newId } from "./ids";
@@ -71,22 +74,23 @@ export async function listTripCardsForUser(userId: string): Promise<TripCardSumm
        order by start_date nulls last, sort_order, created_at, id`,
       [ids],
     ),
-    sql<{ tripId: string; start: string | null; end: string | null; activity: boolean }>(
+    sql<{ tripId: string; start: string | null; end: string | null; activity: boolean; travelers: string | null; participantIds: string[] | null }>(
       `select i.trip_id as "tripId", coalesce(i.scheduled_date,
           case when i.day <= c.day_count then c.start_date + (i.day - 1) end)::text as start,
-          null::text as "end", true as activity
+          null::text as "end", true as activity, null::text as travelers,
+          case when i.category='travel' then i.booking_data->'participantIds' end as "participantIds"
        from ideas i left join cities c on c.id = i.city_id
        where i.trip_id = any($1::text[]) and i.deleted_at is null and c.deleted_at is null
        union all
-       select s.trip_id, s.check_in::text, s.check_out::text, false
+       select s.trip_id, s.check_in::text, s.check_out::text, false, null, s.booking_data->'participantIds'
        from stays s left join cities c on c.id = s.city_id
        where s.trip_id = any($1::text[]) and s.deleted_at is null and c.deleted_at is null
        union all
-       select trip_id, left(trim(depart_at),10), left(trim(arrive_at),10), false
+       select trip_id, left(trim(depart_at),10), left(trim(arrive_at),10), false, travelers, booking_data->'participantIds'
        from flights where trip_id = any($1::text[]) and deleted_at is null
        union all
        select trip_id, ride_date::text, coalesce(arrive_date, ride_date +
-           case when arrive_time < depart_time then 1 else 0 end)::text, false
+           case when arrive_time < depart_time then 1 else 0 end)::text, false, travelers, booking_data->'participantIds'
        from trains where trip_id = any($1::text[]) and deleted_at is null`,
       [ids],
     ),
@@ -96,9 +100,9 @@ export async function listTripCardsForUser(userId: string): Promise<TripCardSumm
               (count(*) filter (where extraction_status in ('idle', 'queued', 'reading')))::int as "readingDocCount",
               (count(*) filter (where extraction_status in ('ready', 'needs_attention')))::int as "readyDocCount"
        from trip_documents
-       where trip_id = any($1::text[]) and deleted_at is null and status = 'waiting'
+       where trip_id = any($1::text[]) and deleted_at is null and status = 'waiting' and created_by=$2
        group by trip_id`,
-      [ids],
+      [ids, userId],
     ),
   ]);
 
@@ -123,7 +127,10 @@ export async function listTripCardsForUser(userId: string): Promise<TripCardSumm
     const owner = tripMembers.find((m) => m.role === "owner") ?? tripMembers[0];
     const docInfo = docsByTrip.get(trip.id);
     const stops = cities.filter(c => c.tripId === trip.id);
-    const items = events.filter(e => e.tripId === trip.id);
+    const viewer = { me: tripMembers.find(m => m.id === userId) ?? null, members: tripMembers };
+    // Explicit Everyone clears the legacy label. An absent roster keeps name matching.
+    const items = events.filter(e => e.tripId === trip.id &&
+      traveling(e.travelers ?? "", viewer, e.participantIds ?? undefined));
     const span = journeyRange(trip, items.flatMap(e => [e.start, e.end]), stops.flatMap(c => [c.start, c.end]));
     return {
       ...trip,
@@ -207,6 +214,7 @@ export async function addTripMember(tripId: string, userId: string, role: "owner
 
 export async function removeTripMember(tripId: string, userId: string): Promise<void> {
   await transaction(async (q) => {
+    await lockPlanChanges();
     const [trip] = await q<{ owner_id: string }>(
       "select owner_id from trips where id = $1 and deleted_at is null for update", [tripId],
     );
@@ -219,6 +227,7 @@ export async function removeTripMember(tripId: string, userId: string): Promise<
     await q("update invites set revoked_at = now() where trip_id = $1 and revoked_at is null", [tripId]);
     // Joining through a reusable link must not leave an older direct invite usable after removal.
     await q("delete from friend_trip_invites where trip_id = $1 and recipient = $2", [tripId, userId]);
+    await revokeReservationAccess(q, tripId, userId);
     await q("delete from trip_members where trip_id = $1 and user_id = $2", [tripId, userId]);
   });
 }

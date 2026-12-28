@@ -9,6 +9,7 @@ import { parseFlightPlace, parseFlightWhen, flightDurationMinutes } from "@/lib/
 import { overnightArriveDate, trainDurationMinutes } from "@/lib/train-display";
 import { formatDurationMinutes } from "@/lib/duration";
 import { connection, flexible, knownEndpoint, movableRows, type Booking, type JourneyDay, type JourneyItem } from "@/lib/journey";
+import { bookingDocuments, myAssignments } from "@/lib/journey-reservations";
 import { tonightAt } from "@/lib/journey-today";
 import { directions, ideaLocation, placeQuery, travelRoute } from "@/lib/journey-places";
 import { formatDateWithWeekday, categoryLabel } from "./city-theme";
@@ -24,6 +25,7 @@ import { DayStationBadge } from "./StationBadge";
 import { RenderObservation } from "./RenderObservation";
 
 export type Actions = {
+  memberId?: string;
   mode?: Mode;
   country?: string;
   cities: City[];
@@ -53,6 +55,7 @@ function endpoint(place: string, date: string | null, time: string | null, air: 
 function Leg({ item, actions }: { item: Extract<JourneyItem, { kind: "train" | "flight" }>; actions: Actions }) {
   const air = item.kind === "flight";
   const booking = air ? item.flight : item.train;
+  const assignment = myAssignments(booking, actions.memberId);
   const from = air ? item.flight.fromPlace : item.train.origin;
   const to = air ? item.flight.toPlace : item.train.destination;
   const depart = air ? parseFlightWhen(item.flight.departAt) : { date: item.train.date, time: item.train.departTime };
@@ -85,13 +88,14 @@ function Leg({ item, actions }: { item: Extract<JourneyItem, { kind: "train" | "
           </span>
         )}
         {booking.travelers?.trim() && <span className="mt-1 block break-words text-xs font-semibold text-[var(--ink-secondary)]">{booking.travelers}</span>}
-        {!air && [item.train.car, item.train.seat].some(Boolean) && (
+        {assignment && <span className="mt-2 block text-sm font-bold">{assignment}</span>}
+        {!air && !("reservations" in booking) && [item.train.car, item.train.seat].some(Boolean) && (
           <span className="mt-2 block text-xs text-[var(--ink-secondary)]">
             {[item.train.car && "Car " + item.train.car, item.train.seat && "Seat " + item.train.seat].filter(Boolean).join(" · ")}
           </span>
         )}
       </button>
-      {!item.arrival && <DocumentThumbs documents={booking.documents} />}
+      {!item.arrival && <DocumentThumbs documents={bookingDocuments(booking)} />}
     </article>
   );
 }
@@ -108,13 +112,14 @@ function Hotel({ item, actions }: { item: Extract<JourneyItem, { kind: "hotel" }
             {item.time && <span className="ml-1 text-[var(--ink)]">{formatDayClock(item.time)}</span>}
           </span>
           <strong className="mt-1 block text-[15px] leading-snug">{stay.name}</strong>
+          <span className="block text-sm font-bold">{myAssignments(stay, actions.memberId)}</span>
           <span className="block text-xs text-[var(--ink-muted)]">
             {[city, phase === "in" && (stay.checkOut ? "Until " + formatDateWithWeekday(stay.checkOut) : "Checkout TBD")].filter(Boolean).join(" · ")}
           </span>
         </button>
         <a className="journey-action" target="_blank" rel="noopener noreferrer" aria-label={`Open ${stay.name} in Maps`} href={safeHttpUrl(stay.mapUrl) || directions(item.enter, undefined, stay.mapUrl, null, actions.mode)}>Map ↗</a>
       </div>
-      {(phase === "in" || phase === "out") && <DocumentThumbs documents={stay.documents} />}
+      {(phase === "in" || phase === "out") && <DocumentThumbs documents={bookingDocuments(stay)} />}
     </article>
   );
 }
@@ -126,7 +131,7 @@ export function Activity({ idea, actions, backlog = false, distance }: {
   const subtitle = [idea.area, label && !idea.area.includes(label) && label].filter(Boolean).join(" · ");
   const query = placeQuery(idea.title, idea.area, label, idea.mapUrl);
   const route = travelRoute(idea);
-  const links = [["Map", idea.mapUrl], ["Link", idea.url], ["Reserve", idea.reservationUrl], ["Ticket", idea.ticketUrl]];
+  const links = idea.category === "travel" ? [["Map", idea.mapUrl]] : [["Map", idea.mapUrl], ["Link", idea.url], ["Reserve", idea.reservationUrl], ["Ticket", idea.ticketUrl]];
   return (
     <article className="journey-card">
       <RenderObservation surface="idea" id={idea.id} />
@@ -150,7 +155,8 @@ export function Activity({ idea, actions, backlog = false, distance }: {
           return href && <a key={label} className="journey-action" target="_blank" rel="noopener noreferrer" href={href}>{label}</a>;
         })}
       </div>
-      <DocumentThumbs documents={idea.documents} />
+      {idea.category === "travel" && <span className="block text-sm font-bold">{myAssignments(idea, actions.memberId)}</span>}
+      <DocumentThumbs documents={idea.category === "travel" ? bookingDocuments(idea) : idea.documents} />
     </article>
   );
 }

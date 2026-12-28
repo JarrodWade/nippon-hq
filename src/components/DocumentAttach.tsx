@@ -108,11 +108,13 @@ export function DocumentAttach({
   onChange,
   onError,
   linkFieldId,
+  onUploading,
 }: {
   documents: TripDocument[];
   onChange: (documents: TripDocument[]) => void;
   onError: (message: string) => void;
   linkFieldId?: string;
+  onUploading?: (busy: boolean) => void;
 }) {
   const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(null);
   const [viewer, setViewer] = useState<{ index: number; opener: HTMLElement | null } | null>(null);
@@ -122,6 +124,7 @@ export function DocumentAttach({
   const addFiles = async (list: FileList | null) => {
     const files = list ? Array.from(list) : [];
     if (files.length === 0) return;
+    onUploading?.(true);
     setUploadProgress({ done: 0, total: files.length });
     const uploaded: TripDocument[] = [];
     const failed: string[] = [];
@@ -137,6 +140,7 @@ export function DocumentAttach({
     if (uploaded.length > 0) onChange([...documents, ...uploaded]);
     if (failed.length > 0) onError(failed[0] ?? "Could not save that file.");
     setUploadProgress(null);
+    onUploading?.(false);
   };
 
   return (

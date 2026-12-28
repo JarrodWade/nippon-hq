@@ -31,6 +31,8 @@ export function guideTopic(text: string) {
   if (has(/\bbacklog\b/) && !has(/\b(?:how (?:do|can) (?:i|we) (?:get|travel|walk|drive)|near|nearby|open now)\b/)) return "backlog";
   if (has(/\b(?:add|save|schedule|move)\b.*\b(?:activity|idea|activities|ideas)\b/)) return "backlog";
   if (has(/\b(?:add|enter|record|save)\b.*\b(?:drive|driving leg|road trip leg)\b|\bdriving mode\b/)) return "drive";
+  if (has(/\b(?:grant|revoke|share|manage|give|remove)\b.*\b(?:ticket access|access to (?:a |my |the )?(?:ticket|reservation|booking)|booking access)\b/)) return "bookings";
+  if (has(/\b(?:see|find|show|assign|edit|choose|change)\b.*\b(?:everyone's flights|all (?:the )?flights|flights in journey|flight passengers|travelers on (?:a |my |the )?flight)\b/)) return "bookings";
   if (has(/\b(?:add|enter|record|save) (?:a |an |the |my |our |this |new |another |return |existing |international )*(?:flight|train|stay|hotel|booking|reservation)\b/)) return "bookings";
   if (has(/\b(?:log|split|record|enter|upload|add)\b.*\b(?:expense|expenses|spending|receipt|costs)\b|\bexpenses tab\b/)) return "expenses";
   if (has(/\b(?:use (?:it |this )?offline|offline essentials|offline copy|offline mode)\b|\b(?:trip|journey|app|plans|nippon hq)\b.*\boffline\b|\boffline\b.*\btrip\b/)) return "offline";

@@ -74,6 +74,20 @@ it("gates enrollment, leases retries, deduplicates, removes expired devices and 
   await sql(`insert into trains(id,trip_id,origin,destination,ride_date,depart_time)
     values('private',$1,'Tokyo','Kyoto','2031-01-02','00:45')`, [trip]);
   session.mockResolvedValue({ status: "active", userId: "test-push" });
+  // A stale label must never opt the wrong person into the departure.
+  await sql(`update trains set travelers='Everyone', booking_data='{"participantIds":["m-joel"]}' where id='private'`);
+  expect(await (await tick()).json()).toEqual({ accepted: 0, failed: 0 });
+  expect(send).not.toHaveBeenCalled();
+  await sql(`update trains set travelers='Joel', booking_data='{"participantIds":["m-jarrod"]}' where id='private'`);
+  session.mockImplementationOnce(async () => {
+    await sql(`update trains set booking_data='{"participantIds":[]}' where id='private'`);
+    return { status: "active", userId: "test-push" };
+  });
+  await tick();
+  expect(send).not.toHaveBeenCalled();
+  await sql(`update trains set booking_data='{"participantIds":["m-jarrod"]}' where id='private'`);
+  await sql("update reminder_attempts set retry_at=now()-interval '1 second'");
+
   send.mockRejectedValueOnce({ statusCode: 503 }).mockResolvedValue({});
   expect(await (await tick()).json()).toEqual({ accepted:0, failed:1 });
   await tick();

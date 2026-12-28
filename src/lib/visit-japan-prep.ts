@@ -2,7 +2,7 @@ import { isJapaneseAirportCity, looksLikeCityPlace, lookupAirport } from "./airp
 import type { City, Flight, Member, Stay } from "./contract";
 import { daysBetween, isCalendarDate } from "./dates";
 import { parseFlightPlace } from "./flight-display";
-import { assignedNames } from "./flight-people";
+import { participates } from "./flight-people";
 
 export const VISIT_JAPAN_WEB_URL = "https://services.digital.go.jp/en/visit-japan-web/";
 export const VISIT_JAPAN_PORTAL_URL = "https://vjw-lp.digital.go.jp/en/";
@@ -182,8 +182,7 @@ function japanTime(raw: string | null): string | null {
 
 function japanVisits(flights: Flight[], me: Member | null, members: Member[]) {
   const crossings = flights.flatMap(flight => {
-    if (me && flight.travelers.trim() && !/^everyone$/i.test(flight.travelers.trim()) &&
-        !assignedNames(flight.travelers, members.length ? members : [me]).includes(me.name)) return [];
+    if (me && !participates(flight, { me, members: members.length ? members : [me] })) return [];
     const from = flightRegion(flight.fromPlace);
     const to = flightRegion(flight.toPlace);
     if (!from || !to || from === to) return [];
@@ -478,6 +477,7 @@ export function extractVisitJapanPrep(
     : null;
 
   const stayEntries = stays
+    .filter(stay => !options?.me || participates(stay, { me: options.me, members: options.members ?? [options.me] }))
     .map((stay) => {
       const city = stay.cityId ? cities.find((c) => c.id === stay.cityId) ?? null : null;
       return {

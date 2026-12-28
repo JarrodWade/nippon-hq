@@ -13,7 +13,7 @@ function words(value: string): string[] {
     .filter((word) => word && !TITLE.test(word));
 }
 
-type Named = Pick<Member, "name">;
+type Named = Pick<Member, "name"> & Partial<Pick<Member, "id">>;
 
 function memberForPassenger(raw: string, members: Named[]): Named | null {
   const parts = words(raw);
@@ -59,13 +59,31 @@ export function assignedNames(travelers: string, members: Named[]): string[] {
 export type Viewer = { me: Named | null; members: Named[] };
 
 /** Assignment affects personal prompts, never read access to the shared plan. */
-export function traveling(travelers: string | undefined, viewer?: Viewer) {
+export function traveling(travelers: string | undefined, viewer?: Viewer, participantIds?: string[] | null) {
+  if (!viewer || participantIds === null) return true;
+  if (participantIds !== undefined) {
+    const id = viewer.me?.id;
+    return !!id && participantIds.includes(id) && viewer.members.some(member => member.id === id);
+  }
   const who = travelers?.trim();
-  if (!viewer || !who || /^everyone$/i.test(who)) return true;
+  if (!who || /^everyone$/i.test(who)) return true;
   const { me, members } = viewer;
   if (!me) return false;
   const names = assignedNames(who, members);
   return names.includes(me.name) && members.filter(m => m.name.toLowerCase() === me.name.toLowerCase()).length === 1;
+}
+
+export type Participation = {
+  id?: string;
+  participantIds?: string[] | null;
+  travelers?: string | null;
+  category?: string;
+};
+
+// Personal schedule only. Neither this predicate nor a rider's seat is an access grant.
+export function participates(row: Participation, viewer?: Viewer): boolean {
+  if (!viewer || (row.category !== undefined && row.category !== "travel")) return true;
+  return traveling(row.travelers ?? "", viewer, row.participantIds);
 }
 
 export function formatTravelers(names: string[]): string {
@@ -73,33 +91,47 @@ export function formatTravelers(names: string[]): string {
 }
 
 export type FlightGroup = {
+  key: string;
   name: string;
+  member?: Member;
   flights: Flight[];
 };
 
-/** Unassigned flights sit under Everyone. A flight for two people appears under each of them. */
-export function groupFlightsByPerson(flights: Flight[], members: Member[]): FlightGroup[] {
-  const everyone: Flight[] = [];
-  const byName = new Map<string, Flight[]>();
-  for (const member of members) byName.set(member.name, []);
+export function wholeGroup(travelers: string) {
+  return !travelers.trim() || /^everyone$/i.test(travelers.trim());
+}
 
+// Keep the same booking reference under each named traveler. A blank booking
+// applies to everyone, but a non-empty unmatched ticket needs human review.
+export function groupFlightsByPerson(flights: Flight[], members: Member[], meId?: string): FlightGroup[] {
+  const everyone: FlightGroup = { key: "everyone", name: EVERYONE, flights: [] };
+  const unmatched: FlightGroup = { key: "review", name: "Check travelers", flights: [] };
+  const people = members.map(member => ({
+    key: "member:" + member.id, name: member.name, member, flights: [] as Flight[],
+  }));
+  const groups: FlightGroup[] = people.sort((a, b) => Number(b.member.id === meId) - Number(a.member.id === meId));
   for (const flight of flights) {
-    const names = assignedNames(flight.travelers, members);
-    if (names.length === 0) {
-      everyone.push(flight);
+    const { participantIds } = flight;
+    if (participantIds === null || (participantIds === undefined && wholeGroup(flight.travelers))) {
+      everyone.flights.push(flight);
       continue;
     }
-    for (const name of names) {
-      const list = byName.get(name) ?? [];
-      list.push(flight);
-      byName.set(name, list);
+    if (participantIds !== undefined) {
+      const selected = people.filter(person => participantIds.includes(person.member.id));
+      for (const person of selected) person.flights.push(flight);
+      if (!selected.length || selected.length < participantIds.length) unmatched.flights.push(flight);
+      continue;
     }
+    const names = assignedNames(flight.travelers, members);
+    const matches = groups.filter(group => names.includes(group.name));
+    if (!matches.length || matches.some(group =>
+      members.filter(m => m.name.toLowerCase() === group.name.toLowerCase()).length !== 1)) {
+      unmatched.flights.push(flight);
+      continue;
+    }
+    for (const group of matches) group.flights.push(flight);
   }
-
-  const groups: FlightGroup[] = [];
-  if (everyone.length > 0) groups.push({ name: EVERYONE, flights: everyone });
-  for (const [name, list] of byName) {
-    if (list.length > 0) groups.push({ name, flights: list });
-  }
+  if (everyone.flights.length) groups.splice(groups[0]?.member?.id === meId ? 1 : 0, 0, everyone);
+  if (unmatched.flights.length) groups.push(unmatched);
   return groups;
 }

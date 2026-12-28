@@ -6,6 +6,9 @@ import { parseExpenseNote } from "./note";
 import { createIdea, getTrip, listCities, listIdeas, listStays, updateIdea } from "./plan";
 import { listFlights } from "./flights";
 import { listTrains } from "./trains";
+import { participates } from "./flight-people";
+import { listMembers } from "./store";
+import { currentUser } from "./trip-context";
 import { buildJourney } from "./journey";
 import { ideaLocation } from "./journey-places";
 import { knownWeather } from "./weather/summary";
@@ -30,7 +33,7 @@ async function tripJourney(cities: City[]) {
   return buildJourney({
     trip: await getTrip(), cities, stays: await listStays(), ideas: await listIdeas(null),
     flights: await listFlights(), trains: await listTrains(),
-  });
+  }, { me: currentUser(), members: await listMembers() });
 }
 
 function plannedText(city: City | null, ideas: Idea[], hotels: { cityId: string | null; name: string }[]): string {
@@ -183,8 +186,10 @@ export async function demoReply(input: {
   const named = mentionedCity(cities, text);
   if (planned || named || /\b(itinerary|plan|schedule|ideas|activities)\b/.test(lower)) {
     if (named) {
+      const viewer = { me: currentUser(), members: await listMembers() };
       return {
-        text: plannedText(named, await listIdeas(null), await listStays()),
+        text: plannedText(named, (await listIdeas(null)).filter(i => participates(i, viewer)),
+          (await listStays()).filter(s => participates(s, viewer))),
         expenseId: null,
         actions: [],
       };

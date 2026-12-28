@@ -347,7 +347,7 @@ function TripDropdownMenu() {
 
   const currentTripSummary = allTrips.find((t) => t.id === tripId);
   const isOwner = currentTripSummary?.role === "owner";
-  const currentTrip = bootstrap ? displayTrip(bootstrap) : undefined;
+  const currentTrip = bootstrap ? displayTrip(bootstrap, bootstrap) : undefined;
 
   if (!tripMenuOpen) return null;
 
@@ -853,7 +853,7 @@ export function TripShell({ children }: { children: ReactNode }) {
     dismissToast,
   } = useTrip();
 
-  const trip = bootstrap ? displayTrip(bootstrap) : undefined;
+  const trip = bootstrap ? displayTrip(bootstrap, bootstrap) : undefined;
   const me = bootstrap?.me;
   const pendingMailCount = bootstrap?.pendingMail?.length ?? 0;
   const pendingDrafts = expenses.filter((e) => e.status === "draft" || (e.status === "failed" && e.canSendToTracker)).length;

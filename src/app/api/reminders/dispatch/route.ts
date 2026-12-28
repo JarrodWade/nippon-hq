@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { clerkClient } from "@clerk/nextjs/server";
 import * as webpush from "web-push";
 import { profileIdForAllowlistedEmail } from "@/lib/allowlist";
-import { traveling } from "@/lib/flight-people";
+import { participates } from "@/lib/flight-people";
 import { listTripMembers } from "@/lib/trips";
 import { sha256 } from "@/lib/auth";
 import { sql } from "@/lib/db";
@@ -32,13 +32,13 @@ async function dispatch(config: NonNullable<ReturnType<typeof pushConfig>>) {
     (select 1 from departure_reminders r where r.endpoint=d.endpoint)`, [config.publicKey]);
 
   // Only read nearby local dates for trips with opt-ins. No booking details in the payload.
-  const bookings = await sql<Booking & { trip_id: string; travelers: string }>(
+  const bookings = await sql<Booking & { trip_id: string; travelers: string; participant_ids: string[] | null }>(
     `with opted as (select distinct trip_id from departure_reminders)
-     select 'flight' as kind,id,trip_id,from_place as origin,depart_at as local,travelers
+     select 'flight' as kind,id,trip_id,from_place as origin,depart_at as local,travelers,booking_data->'participantIds' as participant_ids
        from flights join opted using(trip_id) where deleted_at is null
        and left(depart_at,10) between $1 and $2
      union all
-     select 'train',id,trip_id,origin,ride_date::text || 'T' || depart_time,travelers
+     select 'train',id,trip_id,origin,ride_date::text || 'T' || depart_time,travelers,booking_data->'participantIds'
        from trains join opted using(trip_id) where deleted_at is null
        and ride_date::text between $1 and $2`,
     [-1,1].map(n => new Date(Date.now()+n*86400000).toISOString().slice(0,10)));
@@ -51,11 +51,13 @@ async function dispatch(config: NonNullable<ReturnType<typeof pushConfig>>) {
     const devices = await sql<Device>(
       `select r.id,d.*,u.auth_sub,u.auth_email from departure_reminders r
        join reminder_devices d using(endpoint,user_id) join users u on u.id=r.user_id
+       join trip_members m on m.trip_id=r.trip_id and m.user_id=r.user_id
        join trips t on t.id=r.trip_id where r.trip_id=$1 and r.expires_at>now()
        and t.deleted_at is null and u.profile_ready_at is not null`, [booking.trip_id]);
-    const members = booking.travelers?.trim() ? await listTripMembers(booking.trip_id) : [];
+    const members = await listTripMembers(booking.trip_id);
     for (const device of devices) {
-      if (!traveling(booking.travelers, { me: members.find(m => m.id === device.user_id) ?? null, members })) continue;
+      const me = members.find(m => m.id === device.user_id);
+      if (!me || !participates({ travelers: booking.travelers, participantIds: booking.participant_ids ?? undefined }, { me, members })) continue;
       const params = [device.id, event];
       const [claim] = await sql<{ attempts: number }>(
         `insert into reminder_attempts(reminder_id,event_key,retry_at)
@@ -76,8 +78,15 @@ async function dispatch(config: NonNullable<ReturnType<typeof pushConfig>>) {
         failed++;
         continue;
       }
+      // Membership or the booking can change during session verification.
+      const table = booking.kind === "flight" ? "flights" : "trains";
       const [live] = await sql(`select 1 from departure_reminders r join trips t on t.id=r.trip_id
-        where r.id=$1 and r.expires_at>now() and t.deleted_at is null`, [device.id]);
+        join trip_members m on m.trip_id=r.trip_id and m.user_id=r.user_id
+        join ${table} b on b.trip_id=r.trip_id and b.id=$2 and b.deleted_at is null
+        where r.id=$1 and r.expires_at>now() and t.deleted_at is null
+          and b.travelers is not distinct from $3
+          and nullif(b.booking_data->'participantIds', 'null'::jsonb) is not distinct from $4::jsonb`,
+        [device.id, booking.id, booking.travelers, booking.participant_ids ? JSON.stringify(booking.participant_ids) : null]);
       const TTL = Math.min(300, Math.floor((due + 15*60000 - Date.now())/1000));
       if (!live || TTL <= 0) continue;
       let retry: Date | null = null;

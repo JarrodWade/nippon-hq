@@ -25,6 +25,7 @@ it("uses the same guide for searchable instructions and Chat", () => {
     ["How do I invite someone to be a friend?", "friends"],
     ["Where is Trip Settings?", "settings"],
     ["How do I add a flight?", "bookings"],
+    ["Where can I see everyone’s flights?", "bookings"],
     ["How do I hide weather in Journey?", "weather"],
     ["How do I add a city?", "cities"],
     ["Where can I fix the time zone?", "cities"],

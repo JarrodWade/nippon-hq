@@ -1,3 +1,4 @@
+import { passengerIds, proposalService, savedService, serviceMatch, type Service } from "./import-booking";
 import type { Bootstrap, ImportItem, TripFolderDocument } from "./contract";
 import { isCalendarDate } from "./dates";
 import { parseFlightPlace, parseFlightWhen } from "./flight-display";
@@ -35,8 +36,10 @@ export function reviewAttachment(source: TripFolderDocument | undefined, selecte
   return { choices, unavailable: Boolean(selectedId && !choices.some(doc => doc.id === selectedId)) };
 }
 
-type Context = Partial<Pick<Bootstrap, "trip">> & Pick<Bootstrap, "flights" | "trains" | "stays" | "ideas" | "cities">;
+type Context = Partial<Pick<Bootstrap, "trip" | "members">> & Pick<Bootstrap, "flights" | "trains" | "stays" | "ideas" | "cities">;
 type Fact = {
+  participants?: string[] | null;
+  service: Service;
   kind: ImportItem["kind"];
   title: string;
   city?: string | null;
@@ -50,18 +53,21 @@ type Fact = {
 };
 
 function facts(trip: Context, entries: ReviewEntry[]): Fact[] {
+  const roster = (row: { participantIds?: string[] | null; travelers?: string | null }) =>
+    row.participantIds === undefined && trip.members && row.travelers && !/^everyone$/i.test(row.travelers)
+      ? passengerIds(row.travelers, trip.members) : row.participantIds;
   return [
-    ...trip.stays.map(s => ({
+    ...trip.stays.map(s => ({ service: savedService(s, trip.cities), participants: roster(s),
       kind: "hotel" as const, title: s.name, date: s.checkIn, end: s.checkOut,
       city: trip.cities.find(c => c.id === s.cityId)?.name,
     })),
-    ...trip.ideas.map(i => ({ kind: "idea" as const, title: i.title, city: trip.cities.find(c => c.id === i.cityId)?.name, date: i.scheduledDate, time: i.startTime })),
-    ...trip.flights.map(f => ({
+    ...trip.ideas.map(i => ({ service: savedService(i, trip.cities), participants: roster(i), kind: "idea" as const, title: i.title, city: trip.cities.find(c => c.id === i.cityId)?.name, date: i.scheduledDate, time: i.startTime })),
+    ...trip.flights.map(f => ({ service: savedService(f, trip.cities), participants: roster(f),
       kind: "flight" as const, title: f.flightNumber, from: f.fromPlace, to: f.toPlace,
       date: parseFlightWhen(f.departAt).date, time: parseFlightWhen(f.departAt).time,
       end: parseFlightWhen(f.arriveAt).date, arrival: parseFlightWhen(f.arriveAt).time,
     })),
-    ...trip.trains.map(t => ({
+    ...trip.trains.map(t => ({ service: savedService(t, trip.cities), participants: roster(t),
       kind: "train" as const, title: [t.trainName, t.trainNumber].filter(Boolean).join(" "),
       from: t.origin, to: t.destination, date: t.date, time: t.departTime,
       end: t.arriveDate, arrival: t.arriveTime,
@@ -70,7 +76,7 @@ function facts(trip: Context, entries: ReviewEntry[]): Fact[] {
       const i = entry.item;
       const leg = i.kind === "train" || i.kind === "flight";
       return {
-        entry, kind: i.kind, title: i.title, city: i.city, from: i.fromPlace, to: i.toPlace,
+        entry, service: proposalService(i), participants: i.kind === "flight" ? roster(i) : i.participantIds, kind: i.kind, title: i.title, city: i.city, from: i.fromPlace, to: i.toPlace,
         date: leg ? parseFlightWhen(i.departAt).date || (i.kind === "train" ? i.checkIn : null) : i.checkIn,
         end: leg ? parseFlightWhen(i.arriveAt).date : i.checkOut,
         time: leg ? parseFlightWhen(i.departAt).time : i.startTime,
@@ -78,6 +84,11 @@ function facts(trip: Context, entries: ReviewEntry[]): Fact[] {
       };
     }),
   ];
+}
+
+function together(...facts: Pick<Fact, "participants">[]) {
+  const sets = facts.flatMap(f => f.participants ? [f.participants] : []);
+  return !sets.length || sets[0]!.some(id => sets.every(set => set.includes(id)));
 }
 
 function routePoint(place: string | null | undefined, kind: Fact["kind"]) {
@@ -112,15 +123,25 @@ export function reviewWarnings(trip: Context, entries: ReviewEntry[]) {
     if (item.notes.startsWith("Check original:")) issues.push(item.notes);
     if (!docId) issues.push("Choose the original source before saving.");
     const duplicate = all.slice(0, index).find(other => similar(fact, other));
-    if (duplicate) issues.push(duplicate.entry ? "Possible duplicate in this review." : "Similar plan already on Journey.");
+    if (duplicate) {
+      if (fact.kind !== "idea" && serviceMatch(fact.service, duplicate.service) === "same" && item.targetId !== "new") {
+        issues.push(duplicate.entry ? "Same service in this review. Select both to keep separate bookings together." :
+          "Already on this trip. Check the match and travelers before adding another booking.");
+      } else issues.push(duplicate.entry ? "Possible duplicate in this review." : "Similar plan already on Journey.");
+    }
     if (fact.kind === "hotel") {
       if (!fact.date || !fact.end || fact.end <= fact.date) issues.push("Check both stay dates.");
-      else if (all.some(other => other !== fact && other.kind === "hotel" && other.date && other.end &&
+      else if (all.some(other => other !== fact && together(fact, other) && other.kind === "hotel" && other.date && other.end &&
         other.date < fact.end! && other.end > fact.date! && !similar(fact, other))) {
         issues.push("Another stay covers the same night. Check before saving.");
       }
     }
     if (fact.kind === "flight" || fact.kind === "train") {
+      if (fact.date && fact.time && all.some(other => other !== fact && together(fact, other) &&
+        (other.kind === "flight" || other.kind === "train") && other.date === fact.date && other.time === fact.time &&
+        routePoint(fact.from, fact.kind) === routePoint(other.from, other.kind) && !similar(fact, other))) {
+        issues.push("Another departure at this time for the same traveler. Check the route.");
+      }
       if (!routePoint(fact.from, fact.kind) || !routePoint(fact.to, fact.kind)) issues.push("Check the missing endpoint.");
       if (!fact.date || !fact.time || !fact.arrival || (fact.kind === "flight" && !fact.end)) {
         issues.push("Check missing local dates or times.");
@@ -167,18 +188,18 @@ export function reviewConnections(trip: Context, selected: ReviewEntry[], pendin
   const groups: ConnectionReview[] = [];
   for (const flight of all.filter(f => f.kind === "flight" && f.end && f.to && knownEndpoint(f.to))) {
     const date = flight.end!;
-    const hotels = all.filter(s => s.kind === "hotel" && s.date === date && s.end && s.end > date);
+    const hotels = all.filter(s => together(flight, s) && s.kind === "hotel" && s.date === date && s.end && s.end > date);
     if (hotels.length !== 1 || !isCalendarDate(date)) continue;
     const hotel = hotels[0]!;
     const city = destination(hotel);
     const airport = parseFlightPlace(flight.to).code;
     const kix = airport === "KIX" || kansai.test(flight.to!);
-    const trains = all.filter(t => t.kind === "train" && t.date === date);
+    const trains = all.filter(t => together(flight, hotel, t) && t.kind === "train" && t.date === date);
     const rail = trains.filter(t => t.from && t.to &&
       (kix ? kansai.test(t.from) : airport && t.from.toUpperCase().split(/\W+/).includes(airport)) &&
       (stationCityName(t.to) === stationCityName(city) || (city === "Kyoto" && /京都/.test(t.to))));
     // Connecting flights and competing arrivals are not evidence for a specific transfer.
-    if (all.some(f => f !== flight && f.kind === "flight" &&
+    if (all.some(f => f !== flight && together(flight, hotel, f) && f.kind === "flight" &&
       (f.end === date || (f.date === date && airport && parseFlightPlace(f.from).code === airport)))) continue;
     if (rail.length > 1 || (trains.length && !rail.length)) continue;
     const train = rail[0];
@@ -192,8 +213,8 @@ export function reviewConnections(trip: Context, selected: ReviewEntry[], pendin
       if (flight.arrival && train.time && train.time <= flight.arrival) {
         group.warning = "Rail departure is at or before landing. Check both local times.";
       }
-    } else if (!all.some(t => t.kind === "train" && !t.date && kansai.test(t.from ?? "")) &&
-        !pending.some(({ item }) => item.kind === "train" && (!item.departAt || item.departAt.startsWith(date)))) {
+    } else if (!all.some(t => together(flight, hotel, t) && t.kind === "train" && !t.date && kansai.test(t.from ?? "")) &&
+        !pending.some(({ item }) => together(flight, hotel, { participants: item.participantIds }) && item.kind === "train" && (!item.departAt || item.departAt.startsWith(date)))) {
       group.option = {
         label: trip.trip?.transportMode === "driving" ? "Driving directions" : trip.trip?.transportMode === "walking" ? "Walking directions" : kix && city === "Kyoto" ? "Explore Haruka to Kyoto" : "Explore onward transit",
         href: directions(hotel.city && !hotel.title.includes(hotel.city) ? hotel.title + " " + hotel.city : hotel.title, airport ? airport + " Airport" : flight.to!, null, null, trip.trip?.transportMode),

@@ -9,6 +9,7 @@ import {
   reconcile,
   remove,
   save,
+  stillAllowed,
   seal,
   unlock,
   valid,
@@ -75,7 +76,7 @@ async function home(message = "") {
   status.textContent =
     message ||
     (records.length
-      ? "Saved copies · Read only. Changes and revocations need a connection."
+      ? "Saved copies · Read only. Access changes apply after a successful online check. Offline copies may remain readable for 7 days."
       : "No saved trips available. Copies expire after 7 days or may be cleared by iOS. Prepare from Journey while online.");
   if (!navigator.onLine) status.textContent = "Offline · " + status.textContent;
   if (target && !records.some((r) => r.trip === target)) {
@@ -188,7 +189,7 @@ async function prepare(trip) {
   element(
     card,
     "p",
-    "7 days · Journey, stay notes, confirmations and backlog. External links need internet. Refresh replaces the entire copy. Select files and QR images again each time.",
+    "7 days · Journey, stay notes, confirmations and backlog. Revoked tickets may remain readable offline until expiry or a successful online check. External links need internet. Refresh replaces the entire copy. Select files and QR images again each time.",
   );
   const selected = [];
   for (const kind of ["entry", "taxfree"]) {
@@ -247,7 +248,7 @@ async function prepare(trip) {
         if (form !== view) return;
         const saved = Date.now();
         const fresh = await accessFor(trip, true);
-        if (fresh.user !== access.user || fresh.pass.updatedAt !== access.pass.updatedAt)
+        if (fresh.user !== access.user || !stillAllowed(access.scope, fresh.scope) || fresh.pass.updatedAt !== access.pass.updatedAt)
           return home("Access or QR changed. Prepare again.");
         const files = [],
           qr = [],
@@ -288,7 +289,7 @@ async function prepare(trip) {
         }
         const check = await accessFor(trip);
         if (view !== form) return;
-        if (check.user !== access.user || check.pass.updatedAt !== access.pass.updatedAt)
+        if (check.user !== access.user || !stillAllowed(fresh.scope, check.scope) || check.pass.updatedAt !== access.pass.updatedAt)
           return home("Access or QR changed. Prepare again.");
         try {
           const result = await save(record, generation, downgrade ? previous.id : null);

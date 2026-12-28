@@ -69,7 +69,7 @@ export async function audit(id: string | null, event: Event, d: Details = {}) {
      select $1, coalesce($2, (select trace_id from document_audit
        where trip_id=$1 and document_id=$3 and event='uploaded' order by seq limit 1), $3),
        $3, $4, $5, $6, $7, $8::jsonb, $9
-     where $3::text is null or exists (select 1 from trip_documents where trip_id=$1 and id=$3)
+     where $3::text is null or exists (select 1 from trip_documents where trip_id=$1 and id=$3 and created_by=$4)
      returning seq`,
     [currentTripId(), d.traceId, id, currentUser().id, event, d.targetKind, d.targetId, JSON.stringify(details), d.fileId],
   );

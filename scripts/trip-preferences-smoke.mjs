@@ -50,6 +50,24 @@ const sources = new Map([
     const bootstrap = { trip: ${JSON.stringify(trip)}, me: ${JSON.stringify(me)}, members: ["Emi","Hana","Rin","Kai"].map(name => ({ id:name.toLowerCase(), name })), cities: location.search === "?empty" ? [] : cities,
       weather:{enabled:location.search !== "?hidden", unit: location.search === "?fahrenheit" ? "f" : "c"},
       flights: [], trains: [], stays: [], ideas: [], pendingMail: [] };
+    if (location.search.startsWith("?party")) {
+      if (location.search.includes("hana")) bootstrap.me = bootstrap.members[1];
+      if (location.search.includes("kai")) bootstrap.me = bootstrap.members[3];
+      bootstrap.weather.enabled = false;
+      bootstrap.members.reverse();
+      const leg = (id, travelers, flightNumber, fromPlace, toPlace, departAt) => ({
+        id, travelers, flightNumber, fromPlace, toPlace, departAt, airline:"NH", arriveAt:departAt && departAt.slice(0,10)+"T14:00",
+        confirmation:"", confirmationUrl:null, documents:[], notes:"",
+      });
+      bootstrap.flights = [
+        leg("both","Emi, Hana","61","HND","CTS","2032-04-03T10:00"),
+        leg("first","KATO/EMIMS","12","LAX","HND","2032-04-01T08:00"),
+        leg("other","Hana","22","SEA","HND","2032-04-01T07:00"),
+        leg("separate","Rin","61","HND","CTS","2032-04-03T10:00"),
+        leg("group","","80","CTS","HND","2032-04-11T09:30"),
+        leg("legacy","OLD/TICKET","90","HND","KIX",null),
+      ];
+    }
     if (location.search === "?ropeway") {
       bootstrap.trip.name = "Northern Japan";
       bootstrap.weather.enabled = false;
@@ -135,6 +153,12 @@ try {
       return route.fulfill({ path: resolve("public" + pathname) });
     }
     if (pathname === "/" || /^\/trips\/sample(?:\/(?:flights|trains|stays))?$/.test(pathname) || pathname === "/profile") return route.fulfill({ contentType: "text/html; charset=utf-8", body: html });
+    if (pathname.startsWith("/api/flights/")) {
+      assert.equal(request.method(),"PATCH");
+      assert.equal(request.headers()["x-nippon-trip"],"sample");
+      writes.push({path:pathname, ...request.postDataJSON()});
+      return route.fulfill({json:{changeId:42}});
+    }
     if (pathname === "/api/ideas/ropeway" || pathname === "/api/ideas/old") {
       assert.equal(request.method(), "PATCH");
       assert.equal(request.headers()["x-nippon-trip"], "sample");
@@ -422,6 +446,81 @@ try {
     await page.evaluate(() => window.scrollTo({top:0, behavior:"instant"}));
   }
   await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("http://localhost/trips/sample/flights");
+  await page.getByText(/No flights yet/).waitFor();
+  assert.equal(await page.getByText("No named flights").count(),4);
+  for (const who of ["emi","hana","kai"]) {
+    await page.goto("http://localhost/trips/sample?party&"+who);
+    await page.locator("#day-2032-04-11").getByText(/Flight · /).waitFor();
+    const firstDay = page.locator("#day-2032-04-01");
+    const sharedDay = page.locator("#day-2032-04-03");
+    assert.equal(await firstDay.getByText(/Flight · /).count(),who === "kai" ? 0 : 1);
+    assert.equal(await sharedDay.getByText(/Flight · /).count(),who === "kai" ? 0 : 1);
+    assert.equal(await page.getByText(/Review incomplete bookings/).count(),0);
+    assert.equal((await firstDay.innerText()).includes("LAX"),who === "emi");
+    assert.equal((await firstDay.innerText()).includes("SEA"),who === "hana");
+    if (who === "emi") await capture("personal-journey");
+  }
+  await page.goto("http://localhost/trips/sample/flights?party");
+  const traveler = name => page.getByRole("button",{name});
+  const emi = traveler(/Emi.*you.*2 flights/);
+  const hana = traveler(/Hana.*2 flights/);
+  const group = traveler(/Everyone.*1 flight/);
+  const review = traveler(/Check travelers.*1 flight/);
+  await emi.waitFor();
+  assert.match(await page.locator("main h2").first().innerText(),/Emi/);
+  assert.equal(await emi.getAttribute("aria-expanded"),"true");
+  assert.equal(await hana.getAttribute("aria-expanded"),"false");
+  assert.deepEqual(await page.getByText(/^NH [0-9]+$/).allTextContents(),["NH 12","NH 61"]);
+  await page.getByRole("heading",{name:/Kai.*No named flights/}).waitFor();
+  await page.getByText("Shared · Hana, Emi").waitFor();
+  await page.setViewportSize({width:390,height:844});
+  await capture("flights");
+  await emi.tap();
+  await capture("flight-groups");
+  await page.setViewportSize({width:320,height:640});
+  await capture("flight-list");
+  for (const button of [emi,hana,group,review]) assert((await button.boundingBox()).height >= 44);
+  await hana.focus();
+  await page.keyboard.press("Enter");
+  await page.getByText("NH 22").waitFor();
+  await emi.tap();
+  assert.equal(await page.getByText("Shared · Hana, Emi").count(),2);
+  await emi.tap();
+  await page.getByRole("button",{name:"Edit",exact:true}).last().tap();
+  await page.getByRole("heading",{name:"Edit flight"}).waitFor();
+  await sheet.locator('button[aria-pressed=true]').nth(1).waitFor();
+  assert.equal(await sheet.locator('button[aria-pressed=true]').count(),2);
+  await sheet.getByRole("button",{name:/Add reservation/}).tap();
+  await sheet.getByLabel("Notes",{exact:true}).fill("Private ticket");
+  const saveFlight = async () => {
+    await sheet.getByRole("button",{name:"Save",exact:true}).tap();
+    await sheet.waitFor({state:"hidden"});
+  };
+  await saveFlight();
+  assert.equal(writes.at(-1).path,"/api/flights/both");
+  assert.equal(writes.at(-1).reservation.notes,"Private ticket");
+  assert(!("notes" in writes.at(-1)));
+  assert(!("travelers" in writes.at(-1)));
+  await hana.tap();
+  await group.tap();
+  await page.getByText(/apply to everyone/).waitFor();
+  await group.tap();
+  await review.tap();
+  await page.getByText("OLD/TICKET").waitFor();
+  await page.getByRole("button",{name:"Edit",exact:true}).tap();
+  await sheet.getByText(/Ticket names/).waitFor();
+  await page.fill("#flight-number","91");
+  await saveFlight();
+  assert.equal(writes.at(-1).path,"/api/flights/legacy");
+  assert(!("travelers" in writes.at(-1)));
+  await page.getByRole("button",{name:"Edit",exact:true}).tap();
+  await sheet.getByRole("button",{name:/Kai/}).tap();
+  await saveFlight();
+  assert.deepEqual(writes.at(-1).participantIds,["kai"]);
+  assert(!("reservation" in writes.at(-1)));
+  console.log("Traveler disclosures, connections, shared editing, empty and legacy flights passed.");
+  await page.setViewportSize({width:375,height:667});
   await page.goto("http://localhost/field-guide.html#trip=sample&topic=bookings");
   const guide = page.locator("details[open]");
   await guide.getByRole("link", { name: "Flights" }).waitFor();

@@ -1,15 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { City, Stay, TripDocument } from "@/lib/contract";
+import type { City, Stay } from "@/lib/contract";
 import { addDays } from "@/lib/dates";
 import { monthHintDate } from "@/lib/date-range";
 import { googleMapsSearchUrl } from "@/lib/places/links";
 import { cityPickerLabel, getCityTheme } from "./city-theme";
+import { BookingFields, SchedulePicker } from "./BookingFields";
+import { useBooking } from "./booking-form";
 import { apiJson } from "./api";
 import { DateRangeField } from "./DateRangeField";
-import { DocumentAttach, firstImageId } from "./DocumentAttach";
-import { FormActions, FormGroup, FormInput, FormRow, FormSelect, FormStack, FormTextarea, iosField } from "./FormBits";
+import { FormActions, FormGroup, FormInput, FormRow, FormSelect, iosField } from "./FormBits";
 import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
 import { CityLineMark, ModalSheet } from "./StationBadge";
@@ -25,6 +26,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
   const { bootstrap, requireMember, upsertStayLocal, removeStayLocal, toastUndo, refresh } = useTrip();
   const cities = bootstrap?.cities ?? [];
   const stay = state.open && state.mode === "edit" ? state.stay : null;
+  const booking = useBooking("stay", state.open, stay);
   const [cityId, setCityId] = useState("");
   const [name, setName] = useState("");
   const [nameEdited, setNameEdited] = useState(false);
@@ -32,11 +34,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
   const [checkOut, setCheckOut] = useState("");
   const [checkInTime, setCheckInTime] = useState("");
   const [checkOutTime, setCheckOutTime] = useState("");
-  const [url, setUrl] = useState("");
   const [mapUrl, setMapUrl] = useState("");
-  const [confirmationUrl, setConfirmationUrl] = useState("");
-  const [documents, setDocuments] = useState<TripDocument[]>([]);
-  const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -60,11 +58,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
       setCheckOut(stay.checkOut ?? "");
       setCheckInTime(stay.checkInTime ?? "");
       setCheckOutTime(stay.checkOutTime ?? "");
-      setUrl(stay.url ?? "");
       setMapUrl(stay.mapUrl ?? "");
-      setConfirmationUrl(stay.confirmationUrl ?? "");
-      setDocuments(stay.documents ?? []);
-      setNotes(stay.notes);
     } else {
       setName("");
       const night = state.mode === "create" ? state.night : null;
@@ -72,11 +66,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
       setCheckOut(night ? addDays(night, 1) : "");
       setCheckInTime("");
       setCheckOutTime("");
-      setUrl("");
       setMapUrl("");
-      setConfirmationUrl("");
-      setDocuments([]);
-      setNotes("");
     }
     setErr(null);
   }, [state.open, stay, state, cities]);
@@ -87,19 +77,11 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
-    if (!requireMember()) return;
+    if (!requireMember() || saving || booking.uploading) return;
     const trimmed = name.trim();
     if (!trimmed) {
       setErr("Name is required.");
       return;
-    }
-    let safeUrl: string | null = null;
-    if (url.trim()) {
-      safeUrl = safeHttpUrl(url.trim());
-      if (!safeUrl) {
-        setErr("Link must start with http:// or https://");
-        return;
-      }
     }
     const filledMap = mapUrl.trim() || googleMapsSearchUrl(trimmed, city?.name ?? "");
     const safeMap = safeHttpUrl(filledMap);
@@ -107,41 +89,32 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
       setErr("Map link must start with http:// or https://");
       return;
     }
-    if (confirmationUrl.trim() && !safeHttpUrl(confirmationUrl.trim())) {
-      setErr("Confirmation link must start with http:// or https://");
-      return;
-    }
     setSaving(true);
     setErr(null);
     try {
-      const body = {
+      const body = booking.payload({
         cityId: city?.id ?? null,
         name: trimmed,
         checkIn: checkIn || null,
         checkOut: checkOut || null,
         checkInTime: checkInTime || null,
         checkOutTime: checkOutTime || null,
-        url: safeUrl,
-        mapUrl: safeMap,
-        confirmationUrl: confirmationUrl.trim() ? safeHttpUrl(confirmationUrl.trim()) : null,
-        confirmationImageId: firstImageId(documents),
-        documents,
-        notes: notes.trim(),
-      };
+        mapUrl: stay && mapUrl === (stay.mapUrl ?? "") ? stay.mapUrl : safeMap,
+      });
       if (state.mode === "edit") {
         const res = await apiJson<{ stay: Stay; changeId: number | null }>(
           `/api/stays/${encodeURIComponent(state.stay.id)}`,
           { method: "PATCH", body: JSON.stringify(body) },
         );
         upsertStayLocal(res.stay);
-        toastUndo("Hotel updated", res.changeId);
+        toastUndo("Hotel updated", booking.privateEdit ? null : res.changeId);
       } else {
         const res = await apiJson<{ stay: Stay; changeId: number | null }>("/api/stays", {
           method: "POST",
           body: JSON.stringify(body),
         });
         upsertStayLocal(res.stay);
-        toastUndo(`Added ${res.stay.name}`, res.changeId);
+        toastUndo(`Added ${res.stay.name}`, booking.privateEdit ? null : res.changeId);
       }
       onClose();
       void refresh();
@@ -154,6 +127,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
 
   const handleDelete = async () => {
     if (state.mode !== "edit" || deleting) return;
+    if (!booking.confirmDelete()) return;
     setDeleting(true);
     try {
       const res = await apiJson<{ ok: boolean; changeId: number | null }>(
@@ -176,14 +150,11 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
       open={state.open}
       title={state.mode === "edit" ? "Edit hotel" : "Add a hotel"}
       icon={city ? <CityLineMark name={city.name} size={28} /> : <BedIcon className="h-5 w-5 text-[var(--ink)]" />}
-      onClose={onClose}
+      dismissible={!saving && !booking.uploading}
+      onClose={() => { if (booking.allowClose()) onClose(); }}
     >
       <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
-        {err ? (
-          <div role="alert" className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]">
-            {err}
-          </div>
-        ) : null}
+        <SchedulePicker form={booking} />
         <FormGroup
           title="Hotel"
           icon={<BedIcon className="h-3.5 w-3.5" />}
@@ -273,30 +244,20 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
           </FormRow>
         </FormGroup>
         <FormGroup title="Links" icon={<BedIcon className="h-3.5 w-3.5" />}>
-          <FormRow label="Link" htmlFor="stay-url">
-            <FormInput id="stay-url" {...iosField.url} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />
-          </FormRow>
-          <FormRow label="Confirm" htmlFor="stay-confirm">
-            <FormInput
-              id="stay-confirm"
-              {...iosField.url}
-              value={confirmationUrl}
-              onChange={(e) => setConfirmationUrl(e.target.value)}
-              placeholder="https://"
-            />
-          </FormRow>
           <FormRow label="Map" htmlFor="stay-map">
             <FormInput id="stay-map" {...iosField.url} value={mapUrl} onChange={(e) => setMapUrl(e.target.value)} placeholder="https://" />
           </FormRow>
-          <FormStack label="Notes" htmlFor="stay-notes">
-            <FormTextarea id="stay-notes" {...iosField.sentences} rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
-          </FormStack>
         </FormGroup>
-        <DocumentAttach documents={documents} onChange={setDocuments} onError={setErr} linkFieldId="stay-confirm" />
+        <BookingFields form={booking} />
+        {err ? (
+          <div role="alert" className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]">
+            {err}
+          </div>
+        ) : null}
         <FormActions
-          saving={saving}
+          saving={saving || booking.uploading}
           deleting={deleting}
-          onDelete={state.mode === "edit" ? () => void handleDelete() : undefined}
+          onDelete={booking.canDelete && !booking.draft ? () => void handleDelete() : undefined}
         />
       </form>
     </ModalSheet>

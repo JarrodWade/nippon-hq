@@ -13,7 +13,7 @@ export const topics = [
     steps: [
       "In Journey, tap the traveler pictures beside Add. The owner can tap Invite beside a friend, or Create invite link and send it privately.",
       "Friends have 14 days to accept or decline in All Trips. Cancel a pending invite in Trip members. A link works separately. Each traveler needs an approved account.",
-      "Trip members can see the plan, documents and expenses. Your Chat stays private. Revoke unused links in Trip members.",
+      "Members share the schedule and expenses. Booking documents need separate access. Your Chat stays private. Revoke unused links in Trip members.",
     ],
   },
   {
@@ -38,14 +38,18 @@ export const topics = [
       "In Journey, tap Add → Import bookings or Review documents. Add a clear photo of each page, a PDF, a .docx or an .xlsx, or paste text. Remove private details before sending to the assistant.",
       "Export Google Docs or Sheets as Word, Excel or PDF first. A shared link alone won’t work. For an unreadable iPhone photo, try a screenshot.",
       "Tap Review. Check each date, traveler and stop. Select only the plans you want, then save. Leave uncertain ideas undated.",
-      "Review up to 8 sources and 40 plans at once. Share originals only if everyone can see the entire file, including hidden sheets.",
+      "Review up to 8 sources and 40 plans at once. Original booking uploads stay with the uploader. Share a separate ticket file only with the people who should see its entire contents.",
     ],
   },
   {
     id: "bookings", title: "Find or add flights, trains and stays", tags: "shortcuts booking lists hotel manual tickets airline stations arrival overnight stay reservation passengers solo",
     steps: [
       "In Journey, tap Add and choose Flight, Train or Hotel. Use local dates and times at each end. Check the arrival date on overnight trips.",
-      "For a solo flight or train, select the traveler. Everyone can still see it on the shared plan.",
+      "Journey shows your flights, trains, stays and other transport. Food, coffee, events, sights and their backlog are shared.",
+      "Open Flights and tap a traveler’s name to see their flights. A shared booking appears under each selected name. Edits apply to the same booking.",
+      "Choose Everyone or individual travelers for the schedule. For another ticket on the same service, add a separate reservation. The booker controls who can see its confirmation and documents.",
+      "Being on the schedule or having a seat does not grant ticket access. Removing access cannot erase downloaded files or immediately clear offline copies.",
+      "Choose the traveler when a flight import is uncertain. Manual flights start with you. Trains, stays and other transport start with Everyone. Review the selection before saving.",
       "To see saved bookings, tap Flights, Trains or Stays just above the dates in Journey.",
     ],
   },
@@ -116,7 +120,7 @@ export const topics = [
     steps: [
       "While online, open Journey → Offline → Prepare this trip on the phone you’ll carry. Choose what to save, then tap Save encrypted copy.",
       "An extra passphrase cannot be recovered. Without one, anyone using your unlocked phone can open the copy.",
-      "Test in airplane mode. Copies expire after 7 days. Use Refresh online after changes and reselect files and QR images. Chat and edits need a connection.",
+      "Test in airplane mode. Copies expire after 7 days. Revoked tickets may remain readable until the next successful online check or expiry. Use Refresh online after changes and reselect files and QR images. Chat and edits need a connection.",
     ],
   },
   {

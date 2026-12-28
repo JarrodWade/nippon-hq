@@ -4,13 +4,15 @@ import { addDays } from "./dates";
 import { sql } from "./db";
 import { buildJourney, connection } from "./journey";
 import { leaveBy, transferSignature, transferWindow, japanTransfer } from "./journey-transit";
+import type { Viewer } from "./flight-people";
+import { listTripMembers } from "./trips";
 import { listFlights } from "./flights";
 import { getTrip, listCities, listIdeas, listStays } from "./plan";
 import { listTrains } from "./trains";
 import { currentTripId, currentUser } from "./trip-context";
 
-function* transfers(source: Parameters<typeof buildJourney>[0]) {
-  const { days } = buildJourney(source);
+function* transfers(source: Parameters<typeof buildJourney>[0], viewer: Viewer) {
+  const { days } = buildJourney(source, viewer);
   for (const [index, { date, items }] of days.entries()) {
     const next = days[index + 1];
     for (const [i, from] of items.entries()) {
@@ -31,7 +33,8 @@ function* transfers(source: Parameters<typeof buildJourney>[0]) {
 export async function currentTransfer(key: string) {
   const source = { trip: await getTrip(), cities: await listCities(), stays: await listStays(),
     flights: await listFlights(), trains: await listTrains(), ideas: await listIdeas(currentUser().id) };
-  for (const transfer of transfers(source)) if (transfer.key === key) return transfer;
+  const viewer = { me: currentUser(), members: await listTripMembers(currentTripId()) };
+  for (const transfer of transfers(source, viewer)) if (transfer.key === key) return transfer;
   return null;
 }
 
@@ -43,7 +46,7 @@ export async function personalEstimates(source: Bootstrap) {
   const result: Record<string, ManualEstimate> = {};
   if (!rows.length) return result;
   const bySignature = new Map(rows.map(row => [row.signature, row]));
-  for (const { key, signature } of transfers(source)) {
+  for (const { key, signature } of transfers(source, source)) {
     const row = bySignature.get(signature);
     if (row) result[key] = { travel: row.travel, buffer: row.buffer, confirmed: row.confirmed };
   }

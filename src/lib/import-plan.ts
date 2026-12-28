@@ -6,7 +6,7 @@ import { extractFlightNumberFromBlock, flightDateExcludingIssue, flightPlaceLabe
 import { cityLabel, findCity, mentionedCity } from "./city-match";
 import { ideaCategorySchema, type City, type ImportItem, type Member } from "./contract";
 import { blankImportItem, eventFromEvidence, resolveImportEvidence, stayDatesFromEvidence } from "./import-evidence";
-import { assignedNames, formatTravelers } from "./flight-people";
+import { assignmentsProperty, assignmentsSchema, passengerInstructions, withPassengers, type Assignments } from "./import-passengers";
 import {
   normalizeImportDate,
   parseLabeledStayDates,
@@ -39,6 +39,7 @@ import { deleteXaiFile, uploadXaiFile, xaiRespond, type XaiContentPart } from ".
 
 const itemSchema = z.object({
   kind: z.enum(["hotel", "idea", "flight", "train"]),
+  assignments: assignmentsSchema,
   intent: intentSchema,
   bookingEvidence: z.string().nullish(),
   sourceIndex: z.number().int().nullish().catch(null),
@@ -201,16 +202,17 @@ export async function previewImport(input: {
     whatsapp: sources.some(source => source.whatsapp),
     truncated: sources.some(source => source.truncated),
   };
-  function normalize(items: (ImportItem & { intent?: z.infer<typeof intentSchema>; bookingEvidence?: string | null })[]) {
+  function normalize(items: (ImportItem & { assignments?: Assignments; intent?: z.infer<typeof intentSchema>; bookingEvidence?: string | null })[]) {
     input.observeOriginal?.(items, prepared.text);
-    return items.map(({ intent, bookingEvidence, ...item }) => {
+    return items.map(({ assignments, intent, bookingEvidence, ...item }) => {
       const index = sources.length > 1 ? item.sourceIndex : 0;
       const source = index == null ? undefined : sources[index];
       const visual = source?.imageDataUrl || source?.scannedPdf || (!indexed && imageDataUrls.length);
       const evidence = visual ? bookingEvidence?.slice(0, 400) : null;
       const text = [evidence, source?.text].filter(Boolean).join("\n");
       const draft = prepareProposal({ ...item, sourceIndex: source ? index : null }, intent);
-      return placeItem(draft, cities, members, dates, intent === "planned" || intent === "tentative" ? "" : text);
+      const placed = placeItem(draft, cities, members, dates, intent === "planned" || intent === "tentative" ? "" : text);
+      return assignments?.length ? withPassengers(placed, members, assignments) : placed;
     });
   }
   if (!llmConfigured()) {
@@ -271,6 +273,7 @@ export async function previewImport(input: {
         "Access advice, airport codes, seat assignments and station pairs alone do not prove a booking. Keep airport express rail tickets like Haruka separate from flights.",
         "Use null for unknown fields. Do not invent times, dates, transfers, overnight stays, tickets, confirmation numbers, or prices. Use show start (開演), never doors (開場), for event startTime.",
         planInstructions,
+        passengerInstructions,
       ].join(" "),
     },
   ];
@@ -326,6 +329,7 @@ function requestPreview(content: XaiContentPart[]) {
               required: [
                 "kind",
                 "sourceIndex",
+                "assignments",
                 "intent",
                 "bookingEvidence",
                 "title",
@@ -353,6 +357,7 @@ function requestPreview(content: XaiContentPart[]) {
                 "car",
               ],
               properties: {
+                assignments: assignmentsProperty,
                 intent: intentProperty,
                 bookingEvidence: { type: ["string", "null"] },
                 sourceIndex: { type: ["integer", "null"] },
@@ -403,8 +408,7 @@ function placeItem(
     checkOut: normalizeImportDate(item.checkOut, dates) ?? labeled.checkOut,
   }, sourceText, dates);
   if (dated.kind === "flight") {
-    const matched = assignedNames(dated.travelers ?? "", members);
-    return matched.length > 0 ? { ...dated, travelers: formatTravelers(matched) } : dated;
+    return withPassengers(dated, members);
   }
   if (dated.kind === "train") return normalizeTrainItem(dated, dates, sourceText);
 

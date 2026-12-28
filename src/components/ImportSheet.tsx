@@ -6,7 +6,8 @@ import { CITY_DAYS_MAX, type City, type ImportItem, type TripFolderDocument } fr
 import { cityLabel } from "@/lib/city-match";
 import { importedDrive } from "@/lib/import-intent";
 import { reviewBatch, reviewAttachment, reviewConnections, reviewWarnings, type ReviewEntry } from "@/lib/import-review";
-import { ImportConnections, ImportEditFields } from "./ImportReview";
+import { bookingItem, reviewParticipants } from "@/lib/import-booking";
+import { ImportConnections, ImportEditFields, ImportTravelers } from "./ImportReview";
 import { DocumentViewer } from "./DocumentViewer";
 import { daysBetween } from "@/lib/dates";
 import { categoryForImportItems } from "@/lib/document-category";
@@ -136,7 +137,7 @@ export function ImportSheet({
 
   const docs = reviewingFolder ? folderBatch : manualSourceDocs;
   const activeEntries = useMemo(() => (reviewingFolder ? folderEntries : manualEntries).map(entry => {
-    const item = edits[entry.key] ?? entry.item;
+    const item = reviewParticipants(edits[entry.key] ?? entry.item, bootstrap?.members ?? []);
     if (item.kind === "idea" && item.departAt) {
       // Older previews used departAt for an activity. Edit the same date that will be saved.
       const { date, time } = parseFlightWhen(item.departAt);
@@ -145,7 +146,7 @@ export function ImportSheet({
       } };
     }
     return { ...entry, docId: item.sourceDocumentId ?? entry.docId, item };
-  }), [reviewingFolder, folderEntries, manualEntries, edits]);
+  }), [reviewingFolder, folderEntries, manualEntries, edits, bootstrap?.members]);
 
   const revokeAllBlobUrls = () => {
     for (const url of blobUrlsRef.current) URL.revokeObjectURL(url);
@@ -255,7 +256,7 @@ export function ImportSheet({
     reviewAttachment(docs.find(d => d.id === docId), item.attachmentDocumentId, waitingDocuments));
   const pickedArray = activeEntries.map(({ key, docId }, index) => {
     const doc = docs.find(d => d.id === docId);
-    if (!doc || doc.extractionStatus === "reading" || attachmentOptions[index]!.unavailable) return false;
+    if (activeItems[index]?.participantIds?.length === 0 || !doc || doc.extractionStatus === "reading" || attachmentOptions[index]!.unavailable) return false;
     return pickedByKey[key] ?? (!doc.isDuplicate && !warnings.has(key) && doc.extractionStatus !== "needs_attention");
   });
   const { stops } = importStops(activeItems, pickedArray, cities, {});
@@ -521,7 +522,7 @@ export function ImportSheet({
       toastUndo(
         remainingWaiting > 0
           ? `Saved · ${remainingWaiting} ${remainingWaiting === 1 ? "document" : "documents"} still waiting`
-          : shared.length ? "Originals shared in Documents" : "Imported",
+          : shared.length ? "Originals kept in Documents" : "Imported",
         changeId,
       );
       if (remainingWaiting === 0) {
@@ -546,6 +547,10 @@ export function ImportSheet({
     const drive = importedDrive(item);
     const { choices: attachments, unavailable } = attachmentOptions[flatIdx]!;
     const change = (value: ImportItem) => {
+      if (bookingItem(item) !== bookingItem(value)) {
+        value = { ...value, participantIds: undefined, reservation: undefined, targetId: undefined,
+          confirmation: null, notes: "", url: null };
+      }
       setEdits(current => ({ ...current, [key]: value }));
       if (!isChecked) setPickedByKey(current => ({ ...current, [key]: false }));
       setApproved({});
@@ -557,7 +562,7 @@ export function ImportSheet({
           <input
             type="checkbox"
             checked={isChecked}
-            disabled={busy || !source || unavailable || !!retryingDocId}
+            disabled={busy || !source || unavailable || !!retryingDocId || item.participantIds?.length === 0}
             onChange={(e) => {
               setApproved({});
               setPickedByKey((current) => ({ ...current, [key]: e.target.checked }));
@@ -626,13 +631,18 @@ export function ImportSheet({
             {attachments.map(doc => <option key={doc.id} value={doc.id}>{doc.name}</option>)}
           </select>
         </label>}
-        <ImportEditFields item={item} disabled={busy || !!retryingDocId} onChange={change} />
+        {bootstrap && bookingItem(item) && <ImportTravelers item={item} trip={bootstrap}
+          disabled={busy || !!retryingDocId} onChange={change} />}
+        <ImportEditFields item={item} disabled={busy || !!retryingDocId} onChange={value => change({ ...value, targetId: undefined })} />
       </div>
     );
   };
 
   const renderProposalsAndFooter = () => (
     <div className="space-y-3 pt-1">
+      {activeEntries.some(e => bookingItem(e.item)) && <p className="text-xs text-[var(--ink-secondary)]">
+        The group sees schedules, participants, seats and rooms. Your booking codes, links and notes stay private until you grant access in the booking. Activity notes and links are shared.
+      </p>}
       <datalist id="import-cities">{cities.map(city => <option key={city.id} value={cityLabel(cities, city)} />)}</datalist>
       {effectiveSelectedEntries.length > IMPORT_ITEM_MAX && <p role="alert" className="text-sm text-[var(--danger)]">Select up to {IMPORT_ITEM_MAX} plans per save. Review remaining documents separately.</p>}
       {activeEntries.length > 0 && !effectiveSelectedEntries.length && <p className="text-xs text-[var(--ink-secondary)]">Select an item to save it to Journey.</p>}
@@ -696,9 +706,9 @@ export function ImportSheet({
 
       {!reviewingFolder && (
         <fieldset className="space-y-1 rounded-xl border border-[var(--border)] px-3 py-2">
-          <legend className="px-1 text-sm font-bold">Share originals · optional</legend>
+          <legend className="px-1 text-sm font-bold">Keep originals privately · optional</legend>
           <p className="text-xs leading-relaxed text-[var(--ink-secondary)]">
-            Everyone on this trip can see selected plans, including notes and links. Checked originals stay in Documents even if you undo the plans. They include hidden sheets and comments.
+            Only you can open these originals in Documents. They stay there if you undo the import.
           </p>
           {manualSourceDocs.map(doc => (
             <div className="flex items-center gap-2" key={doc.id}>
@@ -708,10 +718,10 @@ export function ImportSheet({
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   {doc.name}{doc.isDuplicate && " · Duplicate"}
                   {officeMime(doc.name, doc.mime) && <span className="block text-xs font-normal text-[var(--amber-ink)]">
-                    Shares the entire file, including hidden content.
+                    Keeps the entire file, including hidden content.
                   </span>}
                   {doc.kind === "email" && <span className="block text-xs font-normal text-[var(--amber-ink)]">
-                    Shares the full text, including any names, messages and timestamps.
+                    Keeps the full text, including any names, messages and timestamps.
                   </span>}
                 </span>
               </label>
@@ -730,7 +740,7 @@ export function ImportSheet({
         >
           {busy
             ? "Saving…"
-            : shared.length ? `Save · Share ${shared.length} original${shared.length === 1 ? "" : "s"}` : `Save selected (${effectiveSelectedEntries.length})`}
+            : shared.length ? `Save · Keep ${shared.length} original${shared.length === 1 ? "" : "s"}` : `Save selected (${effectiveSelectedEntries.length})`}
         </button>
       ) : null}
 
@@ -772,8 +782,8 @@ export function ImportSheet({
       subtitle={
         reviewingFolder
           ? "Check each original. Only selected items are added. Unselected documents stay waiting."
-          : manualItems ? "Check dates and times. Your group sees the plans you save."
-          : "Review sends files and text to the trip assistant. Remove private details first. Trip members only see what you save or share."
+          : manualItems ? "Check travelers and local times. The group sees schedules and assignments."
+          : "Review sends files and text to the trip assistant. Remove private details first. Originals stay private."
       }
       onClose={onClose}
       dismissible={!busy || (!reviewingFolder && manualItems === null)}

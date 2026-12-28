@@ -1,6 +1,7 @@
 import type { Mode } from "@/lib/destination";
 import type { Bootstrap, City, Flight, Idea, Stay, Train } from "./contract";
 import { addDays, daysBetween, isCalendarDate } from "./dates";
+import { participates, type Viewer } from "./flight-people";
 import { flightDayCode } from "./day-items";
 import { stationMapsQuery } from "./day-hops";
 import { parseFlightPlace, parseFlightWhen } from "./flight-display";
@@ -71,7 +72,22 @@ function arrange(items: JourneyItem[]) {
   return [...(groups.get("start") ?? []), ...anchors.flatMap(a => [a, ...(groups.get(a.key) ?? [])])];
 }
 
-export function buildJourney({ trip, cities, stays, ideas, flights, trains }: Source) {
+export function personalSchedule<T extends Pick<Source, "stays" | "ideas" | "flights" | "trains">>(source: T, viewer?: Viewer) {
+  if (!viewer) return source;
+  const mine = (row: Booking | Idea) => participates(row, viewer);
+  return { ...source, stays: source.stays.filter(mine), ideas: source.ideas.filter(mine),
+    flights: source.flights.filter(mine), trains: source.trains.filter(mine) };
+}
+
+export function onJourney(item: JourneyItem, viewer?: Viewer) {
+  return participates(item.kind === "hotel" ? item.stay : item.kind === "flight" ? item.flight :
+    item.kind === "train" ? item.train : item.idea, viewer);
+}
+
+// Apply the viewer before creating dates, review rows, day anchors and transfers.
+// Shared consumers (e.g. trip-wide research) can still build the complete plan.
+export function buildJourney(source: Source, viewer?: Viewer) {
+  const { trip, cities, stays, ideas, flights, trains } = personalSchedule(source, viewer);
   const dates = new Map<string, JourneyItem[]>();
   const review: Booking[] = [];
   const backlog: Idea[] = [];

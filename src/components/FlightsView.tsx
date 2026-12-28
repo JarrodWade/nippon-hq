@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { compareFlightsByDeparture } from "@/lib/flight-display";
-import { groupFlightsByPerson } from "@/lib/flight-people";
+import type { Flight, Member } from "@/lib/contract";
+import { groupFlightsByPerson, type FlightGroup } from "@/lib/flight-people";
 import type { VisitJapanPassSummary } from "@/lib/visit-japan-prep";
 import { apiJson } from "./api";
 import { BackButton } from "./BackButton";
@@ -20,6 +21,9 @@ export function FlightsView() {
   const { bootstrap, loading, error, refresh, requireMember } = useTrip();
   const flights = [...(bootstrap?.flights ?? [])].sort(compareFlightsByDeparture);
   const members = bootstrap?.members ?? [];
+  const groups = groupFlightsByPerson(flights, members, bootstrap?.me?.id);
+  const mine = groups.find(group => group.member && group.member.id === bootstrap?.me?.id);
+  const initial = mine?.flights.length ? mine : groups.find(group => group.flights.length);
   const [flightEditor, setFlightEditor] = useState<FlightEditorState>({ open: false });
   const [hasEntryQr, setHasEntryQr] = useState(false);
 
@@ -85,42 +89,71 @@ export function FlightsView() {
             Retry
           </button>
         </div>
-      ) : flights.length === 0 ? (
-        <p className="mt-6 text-sm text-[var(--ink-muted)]">No flights yet</p>
       ) : (
-        <div className="mt-4 space-y-4">
-          {groupFlightsByPerson(flights, members).map((group) => (
-            <div key={group.name}>
-              <div className="mb-1.5 flex items-center gap-2">
-                {group.name === "Everyone" ? null : (
-                  <MemberAvatar
-                    id={members.find((member) => member.name === group.name)?.id}
-                    name={group.name}
-                    photoUrl={members.find((member) => member.name === group.name)?.photoUrl}
-                    size={22}
-                  />
-                )}
-                <h2 className="text-xs font-bold uppercase tracking-wide text-[var(--ink-muted)]">{group.name}</h2>
-              </div>
-              <div className="space-y-2">
-                {group.flights.map((flight) => (
-                  <FlightCard
-                    key={`${group.name}-${flight.id}`}
-                    flight={flight}
-                    members={members}
-                    onEdit={() => {
-                      if (!requireMember()) return;
-                      setFlightEditor({ open: true, flight });
-                    }}
-                  />
-                ))}
-              </div>
-            </div>
+        <div className="mt-4 space-y-2">
+          {!flights.length && <p className="text-sm text-[var(--ink-muted)]">No flights yet. Tap + to add a flight.</p>}
+          {groups.map(group => (
+            <TravelerFlights
+              key={tripId + ":" + group.key + ":" + (group.flights.length > 0)}
+              group={group}
+              members={members}
+              mine={group === mine}
+              initiallyOpen={group === initial}
+              onEdit={flight => {
+                if (requireMember()) setFlightEditor({ open: true, flight });
+              }}
+            />
           ))}
         </div>
       )}
 
       <FlightEditor state={flightEditor} onClose={() => setFlightEditor({ open: false })} />
     </main>
+  );
+}
+
+function TravelerFlights({ group, members, mine, initiallyOpen, onEdit }: {
+  group: FlightGroup;
+  members: Member[];
+  mine: boolean;
+  initiallyOpen: boolean;
+  onEdit: (flight: Flight) => void;
+}) {
+  const [expanded, setExpanded] = useState(initiallyOpen);
+  const region = useId();
+  const { member, flights } = group;
+  const count = flights.length;
+  const label = <>
+    {member && <span aria-hidden="true"><MemberAvatar id={member.id} name={member.name} photoUrl={member.photoUrl} size={28} /></span>}
+    <span className="min-w-0 flex-1 break-words font-bold">
+      {group.name}{mine && <span className="ml-1.5 text-xs text-[var(--ink-secondary)]">(you)</span>}
+    </span>
+    <span className="text-xs font-medium tabular-nums text-[var(--ink-secondary)]">
+      {count ? count + (count === 1 ? " flight" : " flights") : "No named flights"}
+    </span>
+  </>;
+  const row = "flex min-h-14 w-full items-center gap-2 rounded-2xl bg-[var(--surface)] px-3 py-2 text-left text-sm text-[var(--ink)]";
+  if (!count) return <h2 className={row}>{label}</h2>;
+  return (
+    <section>
+      <h2>
+        <button type="button" className={row} aria-expanded={expanded} aria-controls={region} onClick={() => setExpanded(!expanded)}>
+          {label}
+          <svg className={expanded ? "rotate-180" : ""} width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+          </svg>
+        </button>
+      </h2>
+      <div id={region} hidden={!expanded} className="mt-2 space-y-2 pb-2">
+        {expanded && <>
+          {!member && <p className="px-2 text-xs text-[var(--ink-secondary)]">
+            {group.key === "everyone" ? "These flights apply to everyone and are shown here once." :
+              "We couldn’t match the ticket names. Edit a flight to check who’s flying."}
+          </p>}
+          {flights.map(flight => <FlightCard key={flight.id} flight={flight} members={members}
+            checkTravelers={group.key === "review"} onEdit={() => onEdit(flight)} />)}
+        </>}
+      </div>
+    </section>
   );
 }
