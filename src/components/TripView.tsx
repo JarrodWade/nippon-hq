@@ -5,6 +5,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Idea, IdeaPatch } from "@/lib/contract";
 import { buildJourney, type Booking } from "@/lib/journey";
+import { journeyChecks } from "@/lib/journey-checks";
 import { addDays } from "@/lib/dates";
 import { apiJson } from "./api";
 import { formatDateWithWeekday, cityPickerLabel } from "./city-theme";
@@ -47,7 +48,8 @@ export function TripView() {
   const [showCities, setShowCities] = useState(false);
   const [showTools, setShowTools] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
-  const summary = useJourneyToday(days, cities);
+  const { summary, now } = useJourneyToday(days, cities);
+  const checks = useMemo(() => bootstrap?.me ? journeyChecks(days, bootstrap) : undefined, [days, bootstrap]);
   const earlier = summary ? days.findIndex(day => day.date === summary.today) : 0;
   const foldEarlier = earlier >= 2 && !showEarlier;
   const [busy, setBusy] = useState(false);
@@ -172,6 +174,7 @@ export function TripView() {
   };
   const actions: Actions = {
     cities, edit, move, busy, savingOrder, schedule: setSchedule,
+    addStay: night => requireMember() && setStayEditor({ open: true, mode: "create", night }),
     reorder: (day, id, index) => {
       if (busy || !requireMember()) return;
       // Retire the prior Undo before this slot starts changing again.
@@ -292,7 +295,7 @@ export function TripView() {
               setShowEarlier(!showEarlier);
             }}>{showEarlier ? "Hide" : "Show"} {earlier} earlier days {showEarlier ? "▴" : "▾"}</button>}
             <TransitContext.Provider value={bootstrap?.me && bootstrap.transit ? {
-              scope: JSON.stringify([tripId, bootstrap.me.id]), ...bootstrap.transit,
+              scope: JSON.stringify([tripId, bootstrap.me.id]), ...bootstrap.transit, now, checks,
               saved: (key, value) => {
                 setEstimateLocal(key, value);
                 showToast(value ? "Estimate saved for you" : "Estimate reset");

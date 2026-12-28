@@ -1,6 +1,6 @@
 import { airportTimeZone } from "./airports";
 import type { City } from "./contract";
-import { addDays } from "./dates";
+import { addDays, isCalendarDate } from "./dates";
 import { parseFlightPlace, parseFlightWhen, zonedLocalToUtcMs } from "./flight-display";
 import type { JourneyItem } from "./journey";
 import { ideaLocation, travelRoute } from "./journey-places";
@@ -41,6 +41,8 @@ export function transferWindow(from: JourneyItem, to: JourneyItem, date: string,
   if ((from.kind === "flight" || from.kind === "train") && !isClockTime(earliest)) return null;
   const startZone = zoneAt(from, false, cities), endZone = zoneAt(to, true, cities);
   if (startZone && endZone && startZone !== endZone) return null;
+  if (from.kind === "flight" && startZone && journeyInstant(date, earliest, startZone, from.flight.arriveAt) == null) return null;
+  if (to.kind === "flight" && endZone && journeyInstant(tomorrow ? addDays(date, 1) : date, target, endZone, to.flight.departAt) == null) return null;
   return {
     date, targetDate: tomorrow ? addDays(date, 1) : date, target,
     earliest,
@@ -53,6 +55,7 @@ export type TransferWindow = NonNullable<ReturnType<typeof transferWindow>>;
 // Wall-clock subtraction is safe only across an unchanged local clock.
 // Avoid ambiguous or missing times near daylight-saving transitions.
 function stableClock(date: string, zone: string) {
+  if (zone === "Asia/Tokyo") return true;
   try {
     const noon = (offset: number) => zonedLocalToUtcMs(addDays(date, offset), "12:00", zone);
     const before = noon(-2), after = noon(1);
@@ -60,6 +63,22 @@ function stableClock(date: string, zone: string) {
   } catch {
     return false;
   }
+}
+
+export function journeyInstant(date: string | null, time: string | null, zone?: string, raw?: string | null) {
+  if (!date || !time || !zone || !isCalendarDate(date) || !isClockTime(time)) return null;
+  if (zone !== "Asia/Tokyo" && !stableClock(date, zone)) return null;
+  const ms = zone === "Asia/Tokyo" ? Date.parse(date + "T" + time + ":00+09:00") : zonedLocalToUtcMs(date, time, zone);
+  // A saved offset contradicting the displayed airport clock is not a reliable anchor.
+  if (ms !== null && raw && /(?:Z|[+-]\d\d:?\d\d)$/i.test(raw) && Math.floor(Date.parse(raw) / 60000) !== ms / 60000) return null;
+  return ms;
+}
+
+export function transferMinutes(plan: TransferWindow, confirmed: boolean) {
+  if (!plan.earliest || (plan.confirmClock && !confirmed) || (plan.zone && !stableClock(plan.targetDate, plan.zone))) return null;
+  const start = Date.parse(plan.date + "T" + plan.earliest + ":00Z");
+  const end = Date.parse(plan.targetDate + "T" + plan.target + ":00Z");
+  return (end - start) / 60000;
 }
 
 export function leaveBy(plan: TransferWindow, travel: string, buffer: string, confirmed: boolean) {
@@ -70,7 +89,7 @@ export function leaveBy(plan: TransferWindow, travel: string, buffer: string, co
   // UTC here is just a calendar scale, independent of the viewer's device.
   const deadline = Date.parse(plan.targetDate + "T" + plan.target + ":00Z");
   const leave = new Date(deadline - (Number(travel) + Number(buffer)) * 60_000).toISOString();
-  if (plan.earliest && leave < plan.date + "T" + plan.earliest) return "conflict";
+  if (plan.earliest && leave.slice(0, 16) < plan.date + "T" + plan.earliest) return "conflict";
   return { date: leave.slice(0, 10), time: leave.slice(11, 16) };
 }
 

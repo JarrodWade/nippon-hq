@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { City, Stay, TripDocument } from "@/lib/contract";
+import { addDays } from "@/lib/dates";
 import { monthHintDate } from "@/lib/date-range";
 import { googleMapsSearchUrl } from "@/lib/places/links";
 import { cityPickerLabel, getCityTheme } from "./city-theme";
@@ -17,7 +18,7 @@ import { useTrip } from "./TripProvider";
 
 export type StayEditorState =
   | { open: false }
-  | { open: true; mode: "create"; city?: City | null }
+  | { open: true; mode: "create"; city?: City | null; night?: string }
   | { open: true; mode: "edit"; city: City | null; stay: Stay };
 
 export function StayEditor({ state, onClose }: { state: StayEditorState; onClose: () => void }) {
@@ -66,8 +67,9 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
       setNotes(stay.notes);
     } else {
       setName("");
-      setCheckIn("");
-      setCheckOut("");
+      const night = state.mode === "create" ? state.night : null;
+      setCheckIn(night ?? "");
+      setCheckOut(night ? addDays(night, 1) : "");
       setCheckInTime("");
       setCheckOutTime("");
       setUrl("");

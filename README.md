@@ -95,10 +95,12 @@ Rail lookup is off by default. Configure both server-only variables to enable it
 
 | Variable | Purpose |
 | --- | --- |
-| `EKISPERT_API_KEY` | A key licensed for [Ekispert timetable route searches](https://docs.ekispert.com/v1/api/search/course/extreme.html) and display in this app. Check the account's display and attribution terms before enabling. |
+| `EKISPERT_API_KEY` | A key licensed for [Ekispert timetable route searches](https://docs.ekispert.com/v1/api/search/course/extreme.html) and display in this app. Confirm the display terms and [transport operator licenses and charges for Standard Plan timetable data](https://docs.ekispert.com/v1/faq/) before enabling. |
 | `EKISPERT_DAILY_LIMIT` | Maximum lookup attempts per Japan calendar day across the database, from 1 to 9999. Start small. Missing, zero or invalid values disable lookup. Timeouts and unsuccessful searches count. |
 
-**Check timetable** makes one request for the selected stations, date and time in Japan. Browsing, editing and saving estimates do not call Ekispert. The app uses a limited station list, including Kansai Airport and Kyoto. Select the nearest stations for a hotel or activity. Allow time for walking, airport formalities and reaching the platform. The timetable excludes live delays, cancellations and availability. Maps remains available for other routes.
+**Check timetable** makes one request for the selected stations, date and time in Japan. Browsing, editing and saving estimates do not call Ekispert. The curated rail list accepts Japanese and English station names. Check the terminal and operator, especially at Haneda. Narita T3 uses the T2/3 station. Select the nearest stations for a hotel or activity. Allow time for walking, airport formalities and reaching the platform. The timetable excludes live delays, cancellations and availability. Maps remains available for other routes. Tap the suggested transit link even when timetable lookup is disabled. Train results are temporary and separate from personal estimates. Check station signs for platform changes.
+
+Journey checks run locally for upcoming stops. They compare known transit times and saved transfer minutes, flag likely duplicate tickets and show isolated single-night gaps between stays. They skip uncertain clocks, hotel arrival windows and other travelers’ assigned legs. Dismissals apply on this device per member and trip. No booking is changed.
 
 The app discards provider results on a changed query, closing the transfer panel, departure or after five minutes. It stores only personal inputs and a digest for the connection, plus the aggregate counter. Avoid logging external request URLs because the provider uses a query-string key. No real key is needed to run `npm test -- tests/ekispert.test.ts tests/journey-estimate.test.ts tests/journey-drag.test.ts`.
 

@@ -2,9 +2,12 @@
 
 import { createContext, useContext, useState } from "react";
 import type { City, ManualEstimate } from "@/lib/contract";
+import type { JourneyCheck } from "@/lib/journey-checks";
+import { stationFor } from "@/lib/japan-transit";
+import { formatDurationMinutes } from "@/lib/duration";
 import { formatDayClock } from "@/lib/day-items";
 import { connectionLabel, type JourneyItem } from "@/lib/journey";
-import { arrivalBound, leaveBy, transferSignature, transferWindow, japanTransfer } from "@/lib/journey-transit";
+import { arrivalBound, journeyInstant, leaveBy, transferMinutes, transferSignature, transferWindow, japanTransfer } from "@/lib/journey-transit";
 import { formatDateWithWeekday } from "./city-theme";
 import { TrainIcon } from "./TripIcons";
 import { apiJson, ApiClientError } from "./api";
@@ -12,6 +15,8 @@ import { JapanTimetable } from "./JapanTimetable";
 
 export const TransitContext = createContext<{
   scope: string;
+  now?: number;
+  checks?: Map<string, JourneyCheck[]>;
   enabled: boolean;
   estimates: Record<string, ManualEstimate>;
   saved: (key: string, value: ManualEstimate | null) => void;
@@ -63,32 +68,50 @@ function TransferControls({ plan, from, to, link, tomorrow, identity, saved, dat
   }
 
   const result = plan && leaveBy(plan, travel, buffer, confirmed);
-  const leave = result && typeof result === "object" ? "Leave by " + formatDayClock(result.time) +
+  const gap = open && plan ? transferMinutes(plan, confirmed) : null;
+  const at = result && typeof result === "object" ? journeyInstant(result.date, result.time, plan?.zone ?? undefined) : null;
+  const passed = !!at && !!context?.now && at < context.now;
+  const leave = result && typeof result === "object" ? (passed ? "Planned " : "Leave by ") + formatDayClock(result.time) +
     (result.date !== plan?.date ? " · " + formatDateWithWeekday(result.date) : "") : null;
   const valid = plan ? !!leave : /^\d{1,4}$/.test(travel) && Number(travel) > 0 && Number(travel) <= 1440;
   const value = { travel: Number(travel), buffer: plan ? Number(buffer) : 0, confirmed };
   const changed = !saved || saved.travel !== value.travel || saved.buffer !== value.buffer || saved.confirmed !== confirmed;
-  const summary = plan ? leave || "Leave by" : valid ? value.travel + " min" : "Plan";
-  const toggle = open ? "Close" : context && valid && changed ? summary + " · Unsaved" : summary;
+  const summary = plan ? leave || "Leave by" : valid ? formatDurationMinutes(value.travel) : "Plan";
+  const toggle = open ? "Close" : valid ? summary + (context && changed ? " · Unsaved" : " · Your estimate") : summary;
+  const short = gap == null ? null : Number(travel) + Number(buffer) - gap;
+  const origin = from.kind === "flight" && stationFor(from.flight.toPlace) ? from.flight.toPlace : from.exit;
+  const target = to.kind === "flight" && stationFor(to.flight.fromPlace) ? to.flight.fromPlace : to.enter;
   const inputStyle = "mt-1 block min-h-11 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-base tabular-nums";
   return (
     <div className="journey-suggestion">
       <div className="flex items-center gap-2">
         <a target="_blank" rel="noopener noreferrer" href={link}
+          aria-label={"Transit directions in Google Maps from " + connectionLabel(from, "exit") + " to " + destination}
           className="flex min-h-11 min-w-0 flex-1 items-center gap-1.5 py-1 text-xs font-medium text-[var(--ink-secondary)]">
           <TrainIcon className="size-3.5 shrink-0" />
-          <span>Suggested transit{tomorrow && " to next day"} · {connectionLabel(from, "exit")} → {destination} ↗</span>
+          <span className="min-w-0 break-words">Suggested transit{tomorrow && " to next day"} · {connectionLabel(from, "exit")} → {destination} ↗</span>
         </a>
         {(plan || context) && <button type="button" className="journey-action max-w-[42%] text-right" aria-expanded={open}
           aria-label={toggle + " · Plan departure for " + destination}
           onClick={() => setOpen(!open)}>
-          {toggle} <span aria-hidden>{open ? "▴" : "▾"}</span>
+          {open || !valid ? toggle : <span>
+            <span className="block text-[10px] font-semibold text-[var(--ink-secondary)]">
+              {context && changed ? "Unsaved" : "Your estimate"}
+            </span>
+            {summary.replace(/(\d) (AM|PM)/, "$1\u00a0$2")}
+          </span>} <span aria-hidden>{open ? "▴" : "▾"}</span>
         </button>}
       </div>
       {open && (
         <div className="mb-2 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-3 text-xs">
           {plan && <p className="font-bold">{to.kind === "idea" ? "Starts" : "Departs"} at {formatDayClock(plan.target)} · {formatDateWithWeekday(plan.targetDate)}</p>}
-          <p className="mt-1 text-[var(--ink-secondary)]">Check schedules in Maps. Include time for transfers{to.kind === "flight" && ", security and boarding"}.</p>
+          {gap != null && gap >= 0 && (from.kind === "train" || from.kind === "flight") &&
+            <p className="mt-1">{gap === 0 ? "No time" : formatDurationMinutes(gap)} from scheduled arrival at {formatDayClock(plan?.earliest)}.</p>}
+          <p className="mt-1 text-[var(--ink-secondary)]">
+            {from.kind === "idea" && from.time && "Only the activity start is known. "}
+            {from.kind === "flight" && "Allow time for airport formalities. "}
+            {to.kind === "flight" ? "Include security and boarding in your buffer." : "Include walking and transfers."}
+          </p>
           <fieldset disabled={busy} className="mt-3 grid grid-cols-2 gap-2">
             <label>Travel (min)<input inputMode="numeric" className={inputStyle}
               value={travel} onChange={e => setTravel(e.target.value)} /></label>
@@ -102,7 +125,8 @@ function TransferControls({ plan, from, to, link, tomorrow, identity, saved, dat
           <p role="status" className="mt-2 font-semibold">
             {!plan ? valid ? "Your estimate · Travel time only" : "Enter 1 to 1,440 travel minutes." :
               leave ? leave + " · Your estimate" :
-              result === "conflict" ? "Too little time after the previous stop. Check your plans." :
+              result === "conflict" ? (short && short > 0 ? formatDurationMinutes(short) + " short. Check the previous stop." :
+                "Too little time after the previous stop. Check your plans.") :
               result === "clock" ? "Check local clock changes in Maps before leaving." :
               travel && buffer && plan.confirmClock && !confirmed ? "Confirm the local clock to see your estimate." :
               travel && buffer ? "Use whole minutes, at least 1 for travel and up to 24 hours total." :
@@ -114,7 +138,7 @@ function TransferControls({ plan, from, to, link, tomorrow, identity, saved, dat
             {saved && <button type="button" className="journey-action" disabled={busy} onClick={() => save(null)}>Reset</button>}
           </div>}
           {message && <p role="alert">{message}</p>}
-          {japan && <JapanTimetable key={buffer} identity={identity} from={from.exit} to={to.enter} date={date}
+          {japan && <JapanTimetable identity={identity} from={origin} to={target} date={date} now={context?.now}
             tomorrow={tomorrow} plan={plan} buffer={buffer} earliest={arrivalBound(from)} />}
         </div>
       )}
