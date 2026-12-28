@@ -425,10 +425,16 @@ try {
     output: [{ type: "message", content: [{ type: "output_text", text: first + second + "\n\n" + done }] }] } }));
   const result = await parsed;
   saved.push({ ...message("reply", result.output[0].content[0].text, 21), requestId,
-    actions: [{ kind: "undo-change", itemId: "42", label: "Undo" }] });
+    actions: [{ kind: "undo-change", itemId: "42", label: "Undo" },
+      { kind: "field-guide", itemId: "forward", label: "Unsafe" },
+      { kind: "field-guide", itemId: "https://example.test", label: "Unsafe" }] });
   pending = false;
   res.end();
   await page.getByRole("button", { name: "Undo" }).waitFor();
+  assert.equal(await page.getByRole("link", {name:"Forwarding Emails"}).getAttribute("href"),
+    "/profile?section=forwarding&return=%2Ftrips%2Fsynthetic%2Fchat");
+  assert.equal(await page.getByRole("link", {name:"Field Guide"}).getAttribute("href"),
+    "/field-guide.html#trip=synthetic&topic=forward");
   const reconciledMs = Math.round(performance.now() - start);
   await pause(160);
   assert.equal(await page.evaluate(() => document.querySelector(".chat-content").scrollTop), reading.history);

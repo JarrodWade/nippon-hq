@@ -1,0 +1,161 @@
+// Public, offline-safe instructions. Keep private values and actual trip data out.
+export const topics = [
+  {
+    id: "start", title: "Create your first trip", tags: "getting started setup new dates country destination",
+    steps: [
+      "On All Trips, tap New Trip. Give it a name and add dates if you know them.",
+      "Choose the destination, travel mode and currency. Check the defaults before saving.",
+      "Open Journey → Tools → Cities → + City. Choose a matching result for local time and weather.",
+    ],
+  },
+  {
+    id: "invite", title: "Invite someone to a trip", tags: "friend family join share sharing member guest invitation link",
+    steps: [
+      "In Journey, tap the traveler pictures beside Add. The owner can tap Create invite link and copy it.",
+      "Send the link privately. Each person needs their own approved Nippon HQ account before joining.",
+      "Trip members can see the plan, documents and expenses. Your Chat stays private. Revoke unused links in Trip members.",
+    ],
+  },
+  {
+    id: "forward", title: "Forward a booking email", tags: "hotel flight train confirmation verification verify sender address missing mail inbox",
+    steps: [
+      "Open Profile → Forwarding Emails. Add your sending address and confirm it from your inbox. If you sent mail before verification, forward it again.",
+      "In Journey, tap + beside Documents. Copy the address under Forward bookings to. Forward the confirmation there from your verified address.",
+      "Review the waiting email, choose the trip and approve sharing. Everyone on that trip can see the email and attachments. Review and save the proposed plans separately.",
+    ],
+  },
+  {
+    id: "import", title: "Import photos, files or a daily plan", tags: "handwritten notes camera screenshot HEIC scan document upload itinerary Word Excel xlsx docx PDF Google Sheets Docs spreadsheet review booking",
+    steps: [
+      "In Journey, tap Add → Import bookings or Review documents. Add a clear photo of each page, a PDF, a .docx or an .xlsx, or paste text. Remove private details before sending to the assistant.",
+      "Export Google Docs or Sheets as Word, Excel or PDF first. A shared link alone won’t work. For an unreadable iPhone photo, try a screenshot.",
+      "Tap Review. Check each date, traveler and stop. Select only the plans you want, then save. Leave uncertain ideas undated.",
+      "Review up to 8 sources and 40 plans at once. Share originals only if everyone can see the entire file, including hidden sheets.",
+    ],
+  },
+  {
+    id: "bookings", title: "Enter a flight, train or hotel", tags: "manual tickets airline stations arrival overnight stay reservation passengers solo",
+    steps: [
+      "In Journey, tap Add and choose Flight, Train or Hotel. Use local dates and times at each end. Check the arrival date on overnight trips.",
+      "For a solo flight or train, select the traveler. Everyone can still see it on the shared plan.",
+      "Find the booking again in Journey → Tools → Flights, Trains or Stays.",
+    ],
+  },
+  {
+    id: "backlog", title: "Save an idea and schedule it", tags: "backlog activity activities place restaurant cafe unscheduled move date day",
+    steps: [
+      "Tap Journey → Add → Activity. Give it a title and leave Date empty to save it in Backlog.",
+      "In Backlog, tap Schedule and choose a day. Leave Time blank for a flexible stop.",
+    ],
+  },
+  {
+    id: "drive", title: "Plan a drive", tags: "driving car road trip directions route legs map",
+    steps: [
+      "In Journey → Settings, set Travel to Driving and save.",
+      "Tap Add → Activity and choose Travel. Enter a title, From and To. Use the departure city’s local date and time.",
+      "Save one activity per driving day as stops become known. Open the map for directions and allow time for breaks.",
+    ],
+  },
+  {
+    id: "settings", title: "Change trip settings and preferences", tags: "shared notes dates transport destination currency change walking transit",
+    steps: [
+      "Open Journey → Settings or tap the trip name → Trip Settings. Check travel mode and currency after changing the destination.",
+      "In Trip Preferences, enter a note and tap Share with everyone on this trip. Chat can use it. Keep private information out of shared notes.",
+    ],
+  },
+  {
+    id: "chat", title: "Use Chat to update the plan", tags: "assistant grok capabilities suggestions undo changes limits private",
+    steps: [
+      "Ask Chat for ideas or help with your itinerary. For a clear offer to save a place, reply yes or name the places and day.",
+      "Review any confirmation prompt. Look for a saved result before assuming a change went through. Check Journey before retrying.",
+      "Your conversation is private. Saved changes are shared. Log spending in Expenses.",
+    ],
+  },
+  {
+    id: "expenses", title: "Log or split an expense", tags: "costs money spending receipt photo draft dollars yen USD JPY tracker payment",
+    steps: [
+      "Choose USD or JPY in Trip Settings. In Expenses, type an amount and description and tap Draft, or add a receipt photo.",
+      "Check the total, payer and shares before logging. Drafts and photos are visible to everyone on the trip.",
+      "USD stays in Nippon HQ. Tracker delivery is only available for eligible yen expenses on a JPY trip.",
+    ],
+  },
+  {
+    id: "offline", title: "Keep a trip available offline", tags: "no internet airplane plane wifi download passphrase refresh device copy",
+    steps: [
+      "While online, open Journey → Offline → Prepare this trip on the phone you’ll carry. Choose what to save, then tap Save encrypted copy.",
+      "An extra passphrase cannot be recovered. Without one, anyone using your unlocked phone can open the copy.",
+      "Test in airplane mode. Copies expire after 7 days. Use Refresh online after changes and reselect files and QR images. Chat and edits need a connection.",
+    ],
+  },
+  {
+    id: "entry", title: "Find Japan Entry QR", tags: "visit japan web arrival immigration customs airport QR code",
+    steps: [
+      "Open Journey → Entry QR on a trip that includes Japan. Follow the Visit Japan Web instructions there.",
+      "Check each traveler’s code before arrival. Offline QR images expire after 24 hours. Refresh and check them on this device before arrival.",
+    ],
+  },
+  {
+    id: "history", title: "Check or undo a trip change", tags: "history mistake restore accidentally delete wrong day",
+    steps: [
+      "Tap the trip name at the top, then History. Check who made the change and which items it affected.",
+      "Use Undo when offered. If a later edit prevents undo, check the current itinerary before correcting it manually.",
+    ],
+  },
+  {
+    id: "phone", title: "Install on iPhone or fix a stale view", tags: "Safari home screen PWA app refresh reload update missing stuck sign in trouble troubleshooting",
+    steps: [
+      "In Safari, open Nippon HQ and tap Share → Add to Home Screen. Open the icon and sign in there too.",
+      "If plans look outdated, reconnect and check the trip name and account. Reopen the app before entering anything twice.",
+      "Refresh any offline copy separately. Avoid clearing website data if you rely on saved copies.",
+    ],
+  },
+];
+
+export function findTopic(id) {
+  return topics.find(topic => topic.id === id);
+}
+
+export function searchTopics(query) {
+  const words = query.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  if (query.trim() && !words.length) return [];
+  const terms = words.filter(word => !/^(how|can|do|i|we|the|a|an|my|our|in|to|on|is|where|you|please|with)$/.test(word));
+  return topics.filter(({title, tags, steps}) => {
+    const text = [title, tags, ...steps].join(" ").toLowerCase();
+    return terms.every(word => text.includes(word));
+  });
+}
+
+// Fragments keep trip context out of HTTP requests and service worker cache keys.
+export function safeTrip(id) {
+  return typeof id === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(id) ? id : "";
+}
+
+export function guideHref(trip, topic) {
+  const params = new URLSearchParams();
+  if (safeTrip(trip)) params.set("trip", trip);
+  if (findTopic(topic)) params.set("topic", topic);
+  return "/field-guide.html" + (params.size ? "#" + params : "");
+}
+
+// Only navigation. Never accept a URL, command or label from chat text or an action payload.
+export function destination(id, trip, fromChat = false) {
+  if (!findTopic(id)) return null;
+  const base = safeTrip(trip) ? "/trips/" + trip : "";
+  if (id === "forward") return { label: "Forwarding Emails", href: "/profile?section=forwarding" +
+    (base && fromChat ? "&return=" + encodeURIComponent(base + "/chat") : "") };
+  if (id === "offline") return { label: "Offline essentials", href: "/offline.html" + (base ? "?trip=" + trip : "") };
+  if (!base || id === "start" || id === "phone") return { label: "All Trips", href: "/" };
+  const links = {
+    history: ["History", "?panel=history"],
+    invite: ["Trip members", "?panel=members"],
+    import: ["Review imports", "?panel=import"],
+    bookings: ["Add a booking", "?panel=add"],
+    backlog: ["Backlog", "?jump=backlog"],
+    settings: ["Trip Settings", "?panel=settings"],
+    drive: ["Trip Settings", "?panel=settings"],
+    expenses: ["Expenses", "/expenses"],
+    chat: ["Chat", "/chat"],
+  };
+  const [label, path] = links[id] ?? ["Journey", ""];
+  return { label, href: base + path };
+}

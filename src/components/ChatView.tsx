@@ -1,5 +1,6 @@
 "use client";
 
+import { destination as guideDestination, guideHref } from "../../public/field-guide.js";
 import { formatMinor } from "@/lib/money";
 
 import { displayTrip } from "@/lib/journey-range";
@@ -877,6 +878,18 @@ function ChatThread({
                         {msg.actions.map((action) => {
                           const key = `${action.kind}:${action.itemId}`;
                           const done = doneActions[key];
+                          if (action.kind === "field-guide") {
+                            const target = guideDestination(action.itemId, tripId, true);
+                            if (msg.role !== "assistant" || (!target && action.itemId !== "index")) return null;
+                            const style = "inline-flex min-h-11 items-center rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 text-sm font-semibold";
+                            return (
+                              <div key={key} className="flex flex-wrap gap-2">
+                                {target && action.itemId !== "chat" &&
+                                  <a className={style} href={target.href}>{target.label}</a>}
+                                <a className={style} href={guideHref(tripId, action.itemId)}>Field Guide</a>
+                              </div>
+                            );
+                          }
                           if (action.kind === "confirm-change") return (
                             <div key={key} className="w-full min-w-0 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3">
                               <p className="whitespace-pre-line break-words text-sm text-[var(--ink)]">{action.label}</p>

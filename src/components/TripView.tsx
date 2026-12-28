@@ -39,7 +39,7 @@ export function TripView() {
   const searchParams = useSearchParams();
   const {
     bootstrap, loading, error, refresh, reorder, savingOrder, setEstimateLocal, requireMember,
-    toastUndo, showToast, dismissToast, setNamePickerOpen, setTripEditorOpen,
+    toastUndo, showToast, dismissToast, setNamePickerOpen, setTripEditorOpen, setHistoryOpen,
   } = useTrip();
   const { days, review, backlog } = useMemo(() => bootstrap ? buildJourney(bootstrap) : { days: [], review: [], backlog: [] }, [bootstrap]);
   const { cities = [], members = [], documents = [] } = bootstrap ?? {};
@@ -86,12 +86,15 @@ export function TripView() {
   const [reviewOpen, setReviewOpen] = useState(false);
   const reviewPrompted = useRef(false);
   const jump = searchParams.get("jump");
+  const requestedPanel = searchParams.get("panel");
+  const panel = requestedPanel && ["history", "settings", "members", "import", "add"].includes(requestedPanel)
+    ? requestedPanel : null;
 
   useEffect(() => {
     if (!bootstrap || reviewPrompted.current || waitingDocuments.length === 0) return;
     reviewPrompted.current = true;
-    setReviewOpen(true);
-  }, [bootstrap, waitingDocuments.length]);
+    if (!panel && jump !== "backlog") setReviewOpen(true);
+  }, [bootstrap, waitingDocuments.length, panel, jump]);
 
   // Recover any queued/idle waiting documents in the background when opening the trip.
   useEffect(() => {
@@ -127,6 +130,19 @@ export function TripView() {
   }
 
   const ready = !!bootstrap && summary !== undefined;
+  // One navigation hint per arrival, after membership and trip data are loaded.
+  const opened = useRef<string | null>(null);
+  useEffect(() => {
+    if (!panel) { opened.current = null; return; }
+    if (!bootstrap?.me || opened.current === panel) return;
+    opened.current = panel;
+    if (panel === "history") setHistoryOpen(true);
+    if (panel === "settings") setTripEditorOpen(true);
+    if (panel === "members") setNamePickerOpen(true);
+    if (panel === "import") setReviewOpen(true);
+    if (panel === "add") setAddChoiceOpen(true);
+  }, [panel, bootstrap?.me, setTripEditorOpen, setNamePickerOpen, setHistoryOpen]);
+
   const dateParam = searchParams.get("date");
   const earlierTarget = !!(dateParam && summary && dateParam < summary.today);
   useEffect(() => {

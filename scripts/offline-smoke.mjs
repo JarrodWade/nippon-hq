@@ -11,7 +11,7 @@ let user = "one",
 const server = createServer((req, res) => {
   const path = req.url.split("?")[0];
   if (offline) return req.socket.destroy();
-  if (["/offline-sw.js", "/offline.html", "/reader.js", "/vault.js"].includes(path)) {
+  if (["/offline-sw.js", "/field-guide.html", "/field-guide.js", "/guide-reader.js", "/offline.html", "/reader.js", "/vault.js"].includes(path)) {
     res.setHeader("content-type", path.endsWith(".js") ? "application/javascript" : "text/html");
     return res.end(readFileSync("public" + path));
   }
@@ -119,17 +119,17 @@ try {
   // An update retires the old shell without touching unrelated storage.
   await p.goto(base + "/");
   await p.evaluate(async () => {
-    await caches.open("nhq-reader-2");
+    await caches.open("nhq-reader-3");
     await caches.open("other-app");
   });
   for (const protectedMode of [true, false]) {
     await prepare(protectedMode);
-    assert.deepEqual(await p.evaluate(async () => (await caches.keys()).sort()), ["nhq-reader-3", "other-app"]);
+    assert.deepEqual(await p.evaluate(async () => (await caches.keys()).sort()), ["nhq-reader-4", "other-app"]);
     assert.deepEqual(
       await p.evaluate(async () =>
-        (await (await caches.open("nhq-reader-3")).keys()).map((r) => new URL(r.url).pathname).sort(),
+        (await (await caches.open("nhq-reader-4")).keys()).map((r) => new URL(r.url).pathname).sort(),
       ),
-      ["/offline.html", "/reader.js", "/vault.js"],
+      ["/field-guide.html", "/field-guide.js", "/guide-reader.js", "/offline.html", "/reader.js", "/vault.js"],
     );
     await p.close();
     offline = true;
@@ -139,6 +139,23 @@ try {
     await seen("Saved trip");
     await p.reload();
     await snap(protectedMode ? "locked" : "personal");
+    await p.getByRole("link", { name: /Field Guide/ }).click();
+    await p.reload();
+    const search = p.getByRole("searchbox");
+    await search.fill("google sheets");
+    await search.press("Enter");
+    assert.equal(await search.evaluate(el => document.activeElement === el), false);
+    await p.locator("summary").click();
+    await seen("Export Google Docs");
+    assert.equal(await p.locator("main a:visible").count(), 0);
+    assert.equal(await p.locator("body").innerText().then(text => text.includes("Saved trip")), false);
+    await search.fill("nonsense");
+    await seen("No results");
+    await search.fill("");
+    await p.locator("summary").last().click();
+    assert(await p.evaluate(() => scrollY > 0 && document.documentElement.scrollWidth <= innerWidth));
+    await p.getByRole("link", { name: /Back/ }).click();
+    await seen("Saved trip");
     if (protectedMode) {
       await p.getByPlaceholder("Offline passphrase").fill("bad password");
       await click("Unlock");

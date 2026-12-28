@@ -22,8 +22,10 @@ export type AssistantTurnInput = {
 
 export async function finishAssistantReply(input: AssistantTurnInput, timing: ChatTiming, settled: () => void, live?: LiveChat) {
   let committed = false;
+  let guide = false;
   try {
     const reply = await assistantTurn(input, timing, live);
+    guide = reply.actions.some(action => action.kind === "field-guide");
     const commitStart = performance.now();
     await transaction(async (q) => {
       const claimed = await q(
@@ -45,5 +47,5 @@ export async function finishAssistantReply(input: AssistantTurnInput, timing: Ch
     settled();
     timing.report(committed);
   }
-  if (committed) await compactPrivateChat(input.sessionHash);
+  if (committed && !guide) await compactPrivateChat(input.sessionHash);
 }
