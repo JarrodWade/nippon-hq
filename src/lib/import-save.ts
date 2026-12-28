@@ -243,9 +243,10 @@ export async function saveImport(input: ImportSave, form?: FormData) {
   const picked = items.map(() => true);
   const planned = importStops(items, picked, await listCities(), {});
   const places = new Map<string, Awaited<ReturnType<typeof locateCity>>>();
+  const { destinationCountry } = await getTrip();
   for (const [key, stop] of planned.stops) {
     if (!stop.city && approved.includes(key)) {
-      places.set(key, await locateCity(stop.name));
+      places.set(key, await locateCity(stop.name, fetch, destinationCountry));
     }
   }
 
@@ -336,6 +337,7 @@ export async function saveImport(input: ImportSave, form?: FormData) {
                 longitude: place?.longitude,
                 region: place?.region,
                 timeZone: place?.timeZone,
+                countryCode: place?.countryCode,
               }),
               actor,
             )

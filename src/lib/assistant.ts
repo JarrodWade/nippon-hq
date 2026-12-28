@@ -569,7 +569,7 @@ async function runTool(
     const args = cityCreateSchema.pick({ name: true, startDate: true, dayCount: true, notes: true }).parse(raw);
     let located = null;
     try {
-      located = await locateCity(args.name);
+      located = await locateCity(args.name, fetch, (await getTrip()).destinationCountry);
     } catch {
       located = null;
     }
@@ -580,6 +580,7 @@ async function runTool(
         latitude: located?.latitude ?? null,
         longitude: located?.longitude ?? null,
         timeZone: located?.timeZone,
+        countryCode: located?.countryCode,
         startDate: args.startDate ?? null,
         dayCount: args.dayCount,
         notes: args.notes,

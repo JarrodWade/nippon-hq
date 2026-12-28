@@ -32,7 +32,8 @@ export function CityEditor({
   const [region, setRegion] = useState("");
   const [latitude, setLatitude] = useState<number | null>(null);
   const [longitude, setLongitude] = useState<number | null>(null);
-  const [timeZone, setTimeZone] = useState("Asia/Tokyo");
+  const [timeZone, setTimeZone] = useState("");
+  const [countryCode, setCountryCode] = useState<string | null>(null);
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [dayCount, setDayCount] = useState("");
@@ -62,7 +63,8 @@ export function CityEditor({
       setRegion(city.region);
       setLatitude(city.latitude);
       setLongitude(city.longitude);
-      setTimeZone(city.timeZone || "Asia/Tokyo");
+      setTimeZone(city.timeZone);
+      setCountryCode(city.countryCode ?? null);
       setStartDate(city.startDate ?? "");
       setEndDate(city.endDate ?? "");
       setDayCount(city.dayCount ? String(city.dayCount) : "");
@@ -72,7 +74,8 @@ export function CityEditor({
       setRegion("");
       setLatitude(null);
       setLongitude(null);
-      setTimeZone("Asia/Tokyo");
+      setTimeZone("");
+      setCountryCode(null);
       setStartDate("");
       setEndDate("");
       setDayCount("");
@@ -91,15 +94,17 @@ export function CityEditor({
       return;
     }
     if (geocodeTimer.current) clearTimeout(geocodeTimer.current);
+    let active = true;
     geocodeTimer.current = setTimeout(() => {
-      void apiJson<{ results: GeocodeResult[] }>(`/api/geocode?q=${encodeURIComponent(q)}`)
-        .then((data) => setSuggestions(data.results.slice(0, 6)))
-        .catch(() => setSuggestions([]));
+      void apiJson<{ results: GeocodeResult[] }>(`/api/geocode?q=${encodeURIComponent(q)}&country=${bootstrap?.trip.destinationCountry ?? "JP"}`)
+        .then((data) => active && setSuggestions(data.results.slice(0, 6)))
+        .catch(() => active && setSuggestions([]));
     }, 280);
     return () => {
+      active = false;
       if (geocodeTimer.current) clearTimeout(geocodeTimer.current);
     };
-  }, [name, nameEdited, state.open]);
+  }, [name, nameEdited, state.open, bootstrap?.trip.destinationCountry]);
 
   if (!state.open) return null;
 
@@ -109,7 +114,8 @@ export function CityEditor({
     setRegion(hit.region);
     setLatitude(hit.latitude);
     setLongitude(hit.longitude);
-    setTimeZone(hit.timeZone || "Asia/Tokyo");
+    setTimeZone(hit.timeZone);
+    setCountryCode(hit.countryCode ?? null);
     setSuggestions([]);
   };
 
@@ -148,7 +154,7 @@ export function CityEditor({
         region: region.trim(),
         latitude,
         longitude,
-        timeZone,
+        timeZone, countryCode,
         notes: notes.trim(),
         startDate: startDate || null,
       };
@@ -258,9 +264,11 @@ export function CityEditor({
               onChange={(e) => {
                 setName(e.target.value);
                 setNameEdited(true);
+                setCountryCode(null); setTimeZone(""); setLatitude(null); setLongitude(null); setRegion("");
               }}
             />
           </FormRow>
+          <p className="px-3.5 py-2 text-xs text-[var(--ink-muted)]">{timeZone ? [region, timeZone].filter(Boolean).join(" · ") : "Select a city result for local times and weather. Without a match, check times on your device."}</p>
           {suggestions.length > 0 ? (
             <ul className="bg-[var(--bg)]">
               {suggestions.map((hit) => (

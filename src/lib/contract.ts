@@ -1,3 +1,4 @@
+import { countries } from "./destination";
 import { z } from "zod";
 import { isCalendarDate } from "./dates";
 
@@ -12,7 +13,11 @@ export const memberSchema = z.object({
 export type Member = z.infer<typeof memberSchema>;
 
 export const calendarDateSchema = z.string().refine(isCalendarDate, "Date must be YYYY-MM-DD");
+const countrySchema = z.string().refine(code => countries.includes(code));
 const tripDates = {
+  destinationCountry: countrySchema.optional(),
+  transportMode: z.enum(["transit", "driving", "walking"]).optional(),
+  currency: z.enum(["JPY", "USD"]).nullable().optional(),
   startDate: calendarDateSchema.nullable().optional(),
   endDate: calendarDateSchema.nullable().optional(),
 };
@@ -146,6 +151,7 @@ export type TripFolderDocument = z.infer<typeof tripFolderDocumentSchema>;
  * startDate + dayCount - 1. Days are numbered from 1 inside each city.
  */
 export const citySchema = z.object({
+  countryCode: countrySchema.nullable().optional(),
   id: z.string(),
   name: z.string(),
   region: z.string(),
@@ -452,6 +458,7 @@ export type TripPatch = z.infer<typeof tripPatchSchema>;
 
 export const CITY_DAYS_MAX = 60;
 const cityFields = {
+  countryCode: countrySchema.nullable().optional(),
   name: z.string().trim().min(1).max(80),
   region: z.string().max(120).optional(),
   latitude: z.number().min(-90).max(90).nullable().optional(),
@@ -623,6 +630,7 @@ export type Coordinates = z.infer<typeof coordinatesSchema>;
 export const weatherHereResponseSchema = z.object({ here: weatherCitySchema });
 
 export const geocodeResultSchema = z.object({
+  countryCode: countrySchema.optional(),
   name: z.string(),
   region: z.string(),
   country: z.string(),

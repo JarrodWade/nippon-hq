@@ -1,5 +1,6 @@
 "use client";
 
+import { includesJapan } from "@/lib/destination";
 import { DepartureReminders } from "./DepartureReminders";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
@@ -65,7 +66,9 @@ export function TripView() {
   const pendingMail = bootstrap?.pendingMail ?? [];
   const [hasEntryQr, setHasEntryQr] = useState(false);
 
+  const japan = !!bootstrap && includesJapan(bootstrap.trip, cities);
   useEffect(() => {
+    if (!japan) return;
     let active = true;
     apiJson<VisitJapanPassSummary>("/api/visit-japan")
       .then((summary) => {
@@ -77,7 +80,7 @@ export function TripView() {
     return () => {
       active = false;
     };
-  }, [tripId]);
+  }, [tripId, japan]);
   const [pendingOpen, setPendingOpen] = useState(false);
   const [tripChoices, setTripChoices] = useState<PendingMailTripChoice[]>([]);
   const extractionKickRef = useRef<string>("");
@@ -219,7 +222,7 @@ export function TripView() {
             <button className="journey-action" aria-expanded={showTools} aria-controls="journey-tools" aria-label="Trip tools" onClick={() => setShowTools(!showTools)}>
               Tools {showTools ? "▴" : "▾"}
             </button>
-            <Link href={`/trips/${tripId}/entry`} className="journey-action relative">
+            {japan && <Link href={`/trips/${tripId}/entry`} className="journey-action relative">
               <svg
                 viewBox="0 0 24 24"
                 className="hidden min-[390px]:block h-4 w-4 shrink-0 text-[var(--ink-secondary)]"
@@ -243,7 +246,7 @@ export function TripView() {
                   aria-hidden="true"
                 />
               ) : null}
-            </Link>
+            </Link>}
             <a className="journey-action" aria-label="Offline essentials" href={`/offline.html?trip=${encodeURIComponent(tripId)}`}>
               Offline
             </a>

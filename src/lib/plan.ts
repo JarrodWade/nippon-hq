@@ -38,6 +38,7 @@ type CityRow = {
   latitude: number | null;
   longitude: number | null;
   time_zone: string;
+  country_code: string | null;
   start_date: string | null;
   day_count: number;
   notes: string;
@@ -54,6 +55,7 @@ function mapCity(row: CityRow): City {
     latitude: row.latitude,
     longitude: row.longitude,
     timeZone: row.time_zone,
+    countryCode: row.country_code,
     startDate: row.start_date,
     endDate: row.start_date && row.day_count > 0 ? addDays(row.start_date, row.day_count - 1) : null,
     dayCount: row.day_count,
@@ -64,7 +66,7 @@ function mapCity(row: CityRow): City {
   };
 }
 
-const CITY_COLUMNS = `id, name, region, latitude, longitude, time_zone, start_date::text, day_count, notes, sort_order,
+const CITY_COLUMNS = `id, name, region, latitude, longitude, country_code, time_zone, start_date::text, day_count, notes, sort_order,
   is_sample, updated_by`;
 
 export async function listCities(): Promise<City[]> {
@@ -216,12 +218,12 @@ export async function getIdea(id: string, memberId: string | null = null): Promi
 }
 
 export async function getTrip(): Promise<Trip> {
-  const rows = await sql<{ name: string; window_note: string; month: number | null; start_date: string | null; end_date: string | null }>(
-    "select name, window_note, month, start_date, end_date from trips where id = $1",
+  const rows = await sql<Trip>(
+    `select name, window_note as "windowNote", month, start_date as "startDate", end_date as "endDate",
+            destination_country as "destinationCountry", transport_mode as "transportMode", currency from trips where id = $1`,
     [currentTripId()],
   );
-  const row = rows[0];
-  return { name: row?.name ?? "Trip", windowNote: row?.window_note ?? "", startDate: row?.start_date, endDate: row?.end_date, month: row?.month ?? null };
+  return rows[0] ?? { name: "Trip", windowNote: "", month: null };
 }
 
 export async function patchTrip(patch: TripPatch, actor: Actor): Promise<Changed<Trip>> {
@@ -229,6 +231,9 @@ export async function patchTrip(patch: TripPatch, actor: Actor): Promise<Changed
     await w.update("trip", currentTripId(), {
       name: patch.name,
       window_note: patch.windowNote,
+      destination_country: patch.destinationCountry,
+      transport_mode: patch.transportMode,
+      currency: patch.currency,
       start_date: patch.startDate,
       end_date: patch.endDate,
       month: patch.startDate ? Number(patch.startDate.slice(5, 7)) : patch.startDate === null ? null : patch.month,
@@ -262,7 +267,8 @@ function cityFromRow(row: Row): City {
     region: String(row.region ?? ""),
     latitude: (row.latitude as number | null) ?? null,
     longitude: (row.longitude as number | null) ?? null,
-    time_zone: String(row.time_zone ?? "Asia/Tokyo"),
+    time_zone: String(row.time_zone ?? ""),
+    country_code: row.country_code as string | null,
     start_date: (row.start_date as string | null) ?? null,
     day_count: Number(row.day_count ?? 0),
     notes: String(row.notes ?? ""),
@@ -349,7 +355,8 @@ export async function createCity(input: CityCreate, actor: Actor): Promise<Chang
       region: input.region ?? "",
       latitude: input.latitude ?? null,
       longitude: input.longitude ?? null,
-      time_zone: input.timeZone || "Asia/Tokyo",
+      time_zone: input.timeZone ?? "",
+      country_code: input.countryCode ?? null,
       start_date: start,
       day_count: dayCount,
       notes: input.notes ?? "",
@@ -389,6 +396,7 @@ export async function updateCity(id: string, patch: CityPatch, actor: Actor): Pr
       latitude: patch.latitude,
       longitude: patch.longitude,
       time_zone: patch.timeZone,
+      country_code: patch.countryCode,
       start_date: start,
       day_count: days,
       notes: patch.notes,
