@@ -53,6 +53,42 @@ export const tripDocumentSchema = z.object({
 export type TripDocument = z.infer<typeof tripDocumentSchema>;
 export const tripDocumentsSchema = z.array(tripDocumentSchema).max(30);
 
+const memberKey = z.string().trim().min(1).max(256);
+const memberKeys = z.array(memberKey).max(100);
+const riderSchema = z.object({
+  memberId: memberKey,
+  seat: z.string().trim().max(120).optional(),
+  car: z.string().trim().max(120).optional(),
+  room: z.string().trim().max(120).optional(),
+});
+export type Rider = z.infer<typeof riderSchema>;
+export const reservationInputSchema = z.object({
+  id: memberKey.optional(),
+  revision: memberKey.optional(),
+  riders: z.array(riderSchema).max(100),
+  confirmation: z.string().trim().max(500).optional(),
+  confirmationUrl: httpUrlSchema.nullable().optional(),
+  documents: tripDocumentsSchema.optional(),
+  notes: z.string().max(20000).optional(),
+  grantIds: memberKeys.optional(),
+  holderIds: memberKeys.optional(),
+});
+export type ReservationInput = z.infer<typeof reservationInputSchema>;
+export const reservationSchema = reservationInputSchema.extend({
+  id: memberKey, revision: memberKey, bookerId: memberKey,
+  canManage: z.boolean(), canView: z.boolean(),
+});
+export type Reservation = z.infer<typeof reservationSchema>;
+const bookingInput = {
+  participantIds: memberKeys.min(1).nullable().optional(),
+  reservation: reservationInputSchema.optional(),
+};
+const bookingOutput = {
+  participantIds: memberKeys.nullable().optional(),
+  reservations: z.array(reservationSchema).optional(),
+  canDelete: z.boolean().optional(),
+};
+
 export const extractionStatusSchema = z.enum([
   "idle",
   "queued",
@@ -91,6 +127,8 @@ export const ideaCategorySchema = z.preprocess(
 );
 
 export const importItemSchema = z.object({
+  ...bookingInput,
+  targetId: memberKey.optional(),
   kind: z.enum(["hotel", "idea", "flight", "train"]),
   title: z.string(),
   city: z.string().nullable(),
@@ -173,6 +211,7 @@ const clockTimeSchema = z
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Time must be HH:MM");
 
 export const staySchema = z.object({
+  ...bookingOutput,
   id: z.string(),
   cityId: z.string().nullable(),
   name: z.string(),
@@ -200,6 +239,7 @@ const placement = {
 
 /** Journey uses local dates. day remains available for legacy city-relative plans. */
 export const ideaSchema = z.object({
+  ...bookingOutput,
   ...placement,
   id: z.string(),
   cityId: z.string().nullable(),
@@ -377,6 +417,7 @@ export const appStatusSchema = z.object({
 export type AppStatus = z.infer<typeof appStatusSchema>;
 
 export const flightSchema = z.object({
+  ...bookingOutput,
   id: z.string(),
   airline: z.string(),
   flightNumber: z.string(),
@@ -404,6 +445,7 @@ export const unmatchedMailSchema = z.object({
 export type UnmatchedMail = z.infer<typeof unmatchedMailSchema>;
 
 export const trainSchema = z.object({
+  ...bookingOutput,
   id: z.string(),
   origin: z.string(),
   destination: z.string(),
@@ -495,6 +537,7 @@ export type CityCreate = z.infer<typeof cityCreateSchema>;
 export type CityPatch = z.infer<typeof cityPatchSchema>;
 
 const stayFields = {
+  ...bookingInput,
   cityId: z.string().min(1).nullable().optional(),
   name: z.string().trim().min(1).max(160),
   checkIn: calendarDateSchema.nullable().optional(),
@@ -514,6 +557,7 @@ export type StayCreate = z.infer<typeof stayCreateSchema>;
 export type StayPatch = z.infer<typeof stayPatchSchema>;
 
 const ideaFields = {
+  ...bookingInput,
   ...placement,
   cityId: z.string().min(1).nullable().optional(),
   category: ideaCategorySchema,
@@ -547,6 +591,7 @@ export type IdeaCreate = z.infer<typeof ideaCreateSchema>;
 export type IdeaPatch = z.infer<typeof ideaPatchSchema>;
 
 const flightFields = {
+  ...bookingInput,
   airline: z.string().max(80).optional(),
   flightNumber: z.string().max(20).optional(),
   fromPlace: z.string().trim().min(1).max(80),
@@ -565,6 +610,7 @@ export type FlightCreate = z.infer<typeof flightCreateSchema>;
 export type FlightPatch = z.infer<typeof flightPatchSchema>;
 
 const trainFields = {
+  ...bookingInput,
   origin: z.string().trim().min(1).max(80),
   destination: z.string().trim().min(1).max(80),
   date: calendarDateSchema.nullable().optional(),
