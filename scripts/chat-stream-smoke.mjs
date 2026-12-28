@@ -24,7 +24,7 @@ const sources = new Map([
     import { createRoot } from "react-dom/client";
     import { ChatView } from "@/components/ChatView";
     import "@/app/globals.css";
-    createRoot(document.getElementById("app-scroll")).render(<ChatView />);
+    createRoot(document.getElementById("fixture")).render(<ChatView />);
   `],
   ["next/navigation", 'export const useParams = () => ({tripId: "synthetic"});'],
   ["next/link", 'export default "a";'],
@@ -53,8 +53,14 @@ const { output } = Array.isArray(bundle) ? bundle[0] : bundle;
 const js = output.find(file => file.type === "chunk").code;
 const css = output.find(file => file.fileName.endsWith(".css")).source;
 const html = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-  <link rel="stylesheet" href="/chat.css"><body class="trip-shell" style="--app-header-h:0px;--trip-tabs-offset:0px">
-  <div id="app-scroll"></div><script src="/chat.js"></script></body>`;
+  <link rel="stylesheet" href="/chat.css"><body style="--app-safe-top:59px;--app-safe-bottom:34px">
+  <div class="trip-shell flex min-h-dvh flex-col">
+    <header class="app-top-bar shrink-0 border-b"><div class="h-13">Synthetic trip</div></header>
+    <div id="app-scroll" class="flex flex-1 flex-col">
+      <div id="fixture" class="mx-auto flex w-full max-w-lg flex-1 flex-col"></div>
+    </div>
+    <nav class="trip-bottom-tabs fixed inset-x-0 bottom-0 border-t safe-bottom"><div class="h-13">Tabs</div></nav>
+  </div><script src="/chat.js"></script></body>`;
 
 const message = (id, text, n) => ({
   id, text, role: "assistant", author: null, actions: [], expenseId: null, imageUrl: null, isDemo: false,
@@ -71,6 +77,7 @@ const request = "Where can we see the river in Kyoto?";
 const first = "**鴨川** is a peaceful choice.";
 const second = "\n\n- Start at Sanjō Bridge.\n- Follow the east bank. [Map](https://example.test/river)";
 const done = "Check the forecast before setting out.";
+history.push(message("long", "Long reply. " + "Walk along the river and return to Kyoto Station. ".repeat(32), 15));
 const ready = Promise.withResolvers();
 const errors = [];
 let posts = 0;
@@ -126,7 +133,116 @@ try {
   await page.goto(origin + "/trips/synthetic/chat");
   await page.getByText(history.at(-1).text).waitFor();
   assert.doesNotMatch(await page.locator("body").innerText(), /shared notes|grok usage/i);
-  await page.getByLabel("Chat message").fill(request);
+  // Desktop retains document scrolling and the original fixed composer.
+  const desktop = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await desktop.route("**/*", route => route.request().url().startsWith(origin + "/") ? route.continue() : route.abort());
+  await desktop.goto(origin + "/trips/synthetic/chat");
+  await desktop.waitForFunction(() => scrollY > 150);
+  assert.equal(await desktop.evaluate(() => getComputedStyle(document.querySelector(".chat-composer")).position), "fixed");
+  assert.equal(await desktop.evaluate(() => document.querySelector(".chat-content").scrollTop), 0);
+  await desktop.close();
+
+  // The viewport ends at the top of the simulated keyboard and accessory.
+  // Exercise iOS focus panning independently of height and transcript scroll.
+  const input = page.getByLabel("Chat message");
+  const draft = "駅まで歩けますか？";
+  await input.fill(draft);
+  const measure = (height, top, scroll) => page.evaluate(async ({ height, top, scroll }) => {
+    const vv = visualViewport;
+    const resize = vv.height !== height;
+    Object.defineProperties(vv, {
+      height: { configurable: true, value: height },
+      offsetTop: { configurable: true, value: top },
+    });
+    if (resize) vv.dispatchEvent(new Event("resize"));
+    vv.dispatchEvent(new Event("scroll"));
+    window.scrollBy(0, scroll);
+    window.dispatchEvent(new Event("scroll"));
+    const main = document.querySelector(".chat-content");
+    main.scrollTop += scroll;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const rect = selector => document.querySelector(selector).getBoundingClientRect();
+    const tabs = document.querySelector(".trip-bottom-tabs");
+    return {
+      header: rect("header").top - top, composer: rect(".chat-composer").bottom - top - height,
+      send: rect('[aria-label="Send message"]').bottom - top - height,
+      tabs: getComputedStyle(tabs).visibility, documentY: scrollY, history: main.scrollTop,
+      composerHeight: rect(".chat-composer").height, gap: main.scrollHeight - main.clientHeight - main.scrollTop,
+    };
+  }, { height, top, scroll });
+  const states = [];
+  for (const [height, top, scroll] of [[650, 60, 0], [454, 0, -150], [454, 155, -120],
+    [454, 378, 95], [454, 0, -180], [454, 360, 100], [454, 0, 100]]) {
+    states.push(await measure(height, top, scroll));
+  }
+  console.log("Keyboard offsets (px)", states.map(({header, composer}) => [header, composer]));
+  for (const state of states) {
+    assert.ok(Math.abs(state.header) < 1 && Math.abs(state.composer) < 1 && state.send <= 0);
+    assert.equal(state.tabs, "hidden");
+    assert.equal(state.documentY, 0);
+  }
+  assert.ok(states[1].history > states[2].history && states[3].history > states[2].history);
+  assert.equal(await input.inputValue(), draft);
+  await shot("keyboard");
+  await input.fill(draft.repeat(25));
+  const expanded = await measure(454, 0, 0);
+  assert.ok(expanded.composerHeight > states.at(-1).composerHeight && expanded.send <= 0);
+  await input.fill(draft);
+  // Playwright WebKit cannot inject a trusted iOS swipe. Send the touch
+  // sequence, then apply the native scroll only if the move was not cancelled.
+  const swipe = (distance, dx = 0) => page.evaluate(({ distance, dx }) => {
+    const main = document.querySelector(".chat-content");
+    const touch = (type, x, y) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "touches", { value: type === "touchend" ? [] : [{ clientX: x, clientY: y }] });
+      return main.dispatchEvent(event);
+    };
+    touch("touchstart", 110, 240);
+    if (!touch("touchmove", 110 + dx, 240 + distance)) throw new Error("Swipe cancelled");
+    if (Math.abs(distance) >= 12 && Math.abs(distance) > Math.abs(dx)) main.scrollTop -= distance;
+    touch("touchend", 0, 0);
+    return document.activeElement === document.querySelector("textarea");
+  }, { distance, dx });
+  assert.equal(await swipe(3), true, "tap");
+  assert.equal(await swipe(15, 80), true, "horizontal swipe");
+  await input.dispatchEvent("compositionstart");
+  assert.equal(await swipe(40), true, "IME");
+  await input.dispatchEvent("compositionend");
+  await input.evaluate(el => el.setSelectionRange(0, 2));
+  assert.equal(await swipe(30), true, "selection");
+  await input.evaluate(el => el.setSelectionRange(2, 2));
+  const bottom = await measure(454, 0, 100000);
+  assert.equal(await swipe(80), false, "release draft on the first swipe to history");
+  const moved = await measure(454, 0, 0);
+  assert.equal(bottom.history - moved.history, 80);
+  for (const height of [480, 515, 578, 640, 700, 752, 804, 825]) {
+    await measure(height, Math.min(85, 844 - height), 0);
+  }
+  const closed = await measure(844, 0, 0);
+  assert.equal(closed.gap, 80, "keyboard collapse lost the swipe");
+  assert.equal(closed.tabs, "visible");
+  assert.equal(closed.composer, -87);
+  assert.equal(await input.inputValue(), draft);
+  // Chromium also supports native input injection on this fixture.
+  if (!safari) {
+    await input.focus();
+    const before = await measure(454, 0, 100000);
+    const session = await page.context().newCDPSession(page);
+    const touch = (type, y) => session.send("Input.dispatchTouchEvent", {
+      type, touchPoints: y ? [{ x: 190, y }] : [],
+    });
+    await touch("touchStart", 230);
+    for (let y = 240; y <= 350; y += 10) await touch("touchMove", y);
+    await pause(100);
+    await touch("touchEnd");
+    await session.detach();
+    const after = await measure(844, 0, 0);
+    assert.ok(after.gap > before.gap + 30);
+    assert.equal(await input.evaluate(el => el === document.activeElement), false);
+    assert.equal(await input.inputValue(), draft);
+  }
+  await input.fill(request);
+  await measure(454, 0, 0);
   const start = performance.now();
   await page.getByRole("button", { name: "Send message" }).click();
   const { res, requestId } = await Promise.race([
@@ -135,6 +251,8 @@ try {
   const line = data => JSON.stringify({ requestId, ...data }) + "\n";
   res.write(line({ type: "status", label: "Checking itinerary" }));
   await page.getByText("Checking itinerary", { exact: true }).waitFor();
+  await input.blur();
+  await measure(844, 0, 0);
   await shot("status");
   res.write(line({ type: "status", label: null }));
   // Gate the upstream SSE stream on what the browser actually paints.
@@ -170,6 +288,9 @@ try {
   assert.equal(await page.getByText("Checking itinerary", { exact: true }).count(), 0);
   assert.equal(await preview.locator("li").count(), 0);
   await shot("first");
+  // Returning to the end should re-enable following the next chunk.
+  assert.ok((await measure(844, 0, -180)).gap >= 175);
+  assert.ok((await measure(844, 0, 100000)).gap <= 3);
   await pause(200);
   await writer.write(delta(second));
   await preview.locator("li").nth(1).waitFor();
@@ -180,13 +301,18 @@ try {
   await page.waitForFunction(() => document.querySelector("[data-chat-preview]").getBoundingClientRect().bottom <= document.querySelector(".chat-composer").getBoundingClientRect().top);
   await shot("preview");
   // The server cannot end the response until both intermediate renders pass.
-  assert.ok(await page.evaluate(() => scrollY > 150), "The synthetic history must scroll");
-  await page.evaluate(() => scrollTo(0, 0));
+  assert.ok(await page.evaluate(() => document.querySelector(".chat-content").scrollTop > 150), "The synthetic history must scroll");
+  await input.fill(draft);
+  await measure(454, 0, 0);
+  assert.equal(await swipe(170), false);
+  await measure(454, 0, -240);
+  const reading = await measure(844, 0, 0);
+  assert.ok(reading.history > 0);
   await pause(120);
   await writer.write(Buffer.concat([delta("\n\n[Unsafe](javascript:alert)"), delta("\n\n" + done)]));
   await preview.getByText(done).waitFor();
   assert.equal(await preview.locator("a").count(), 0);
-  assert.equal(await page.evaluate(() => scrollY), 0);
+  assert.equal(await page.evaluate(() => document.querySelector(".chat-content").scrollTop), reading.history);
   await pause(300);
   const completeMs = Math.round(performance.now() - start);
   await writer.write(event({ type: "response.completed", response: { status: "completed",
@@ -199,13 +325,15 @@ try {
   await page.getByRole("button", { name: "Undo" }).waitFor();
   const reconciledMs = Math.round(performance.now() - start);
   await pause(160);
-  assert.equal(await page.evaluate(() => scrollY), 0);
+  assert.equal(await page.evaluate(() => document.querySelector(".chat-content").scrollTop), reading.history);
+  assert.equal(await input.inputValue(), draft);
   assert.equal(await preview.count(), 0);
+  console.log("Short swipe", closed.gap, "px. History held through saved reply at", reading.history);
   assert.equal(await page.getByText(request).count(), 1);
   assert.equal(await page.locator("strong", { hasText: "鴨川" }).count(), 1);
   assert.equal(await page.getByRole("link", { name: "Map" }).getAttribute("href"), "https://example.test/river");
   assert.doesNotMatch(await page.locator("body").innerText(), /Unsafe/);
-  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  await page.evaluate(() => document.querySelector(".chat-content").scrollTo(0, 100000));
   await shot("final");
   assert.equal(posts, 1);
   assert.deepEqual(errors, []);
