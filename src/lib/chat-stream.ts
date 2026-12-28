@@ -1,0 +1,78 @@
+import { turnStillPending } from "./chat-turn";
+import { isExcludedUrl, type XaiResult } from "./xai";
+
+export type LiveEvent =
+  | { type: "delta"; text: string }
+  | { type: "status"; label: "Checking itinerary" | "Checking weather" | "Reading documents" | "Researching" | null }
+  | { type: "reset" };
+
+export type LiveChat = (event: LiveEvent) => void;
+
+// Grok doesn't guarantee a final phase on ordinary deltas. Only take tools
+// out of a turn for self-contained language requests and simple conversation.
+// Anything that could depend on trip records or fresh information keeps them.
+export function directAnswer(text: string) {
+  const value = text.trim();
+  if (/^(?:hi|hello|hey|thanks|thank you|good morning|こんにちは|ありがとう)[!?.。、\s]*$/i.test(value)) return true;
+  if (/\b(?:our|my|we|itinerary|tomorrow|yesterday|recent|new|this week|this month|near|available|availability|visa|rules|law|restrictions|safety|safe|medical|exchange|rate|site|source|review|news|202[0-9]|trip|today|current|latest|now|nearby|recommend\w*|best|good|top|places?|restaurants?|cafes?|shops?|directions?|routes?|options?|events?|visit|go|see|stay|eat|before|after|next|search|look up|find|booking|tickets?|documents?|reservations?|hotels?|weather|forecast|flights?|trains?|save|add|remove|update|delete|change|schedule|price|cost|hours|open|website)\b|https?:|予定|予約|調べ|天気|おすすめ/i.test(value)) return false;
+  return /^(?:(?:please|can you|could you)\s+)?(?:translate\b|how (?:do (?:i|you)|would (?:i|you)|can i|to) say\b|what does .+ mean\b|explain\b|tell me (?:about|a joke)\b|rewrite\b|rephrase\b|write (?:a|an)\b|teach me\b|what (?:is|are) (?:a |an |the meaning of |the difference between )|why (?:is|are|do)\b|日本語で|英語で)/i.test(value);
+}
+
+const sensitive = /vpt_|\bxai-|\bsk-(?:proj-)?[a-z0-9]|\bBearer\s|\b(?:api[_ -]?key|password|access[_-]?token|secret)\s*[:=]|<\/?(?:think|reasoning)>|encrypted_content/i;
+const actionClaim = /\b(?:added|saved|updated|deleted|removed|booked|logged|scheduled|changed|confirmed|paid|sent)\b|保存しました|変更しました|追加しました|削除しました/i;
+
+// Keep possible credential prefixes and action verbs behind the boundary
+// until they are complete, even if split across provider frames.
+export function previewWriter(requestId: string, emit: LiveChat) {
+  let checkedAt = -Infinity;
+  let pending = "";
+  let recent = "";
+  let stopped = false;
+  return async (delta: string) => {
+    if (stopped) return;
+    pending += delta;
+    const window = recent + delta;
+    recent = window.slice(-128);
+    if (sensitive.test(window) || actionClaim.test(window) || pending.length > 16384) {
+      stopped = true;
+      emit({ type: "reset" });
+      return;
+    }
+    // Keep only the unfinished word (URLs and split credential prefixes
+    // included). Avoid scanning backwards through arbitrarily long URLs.
+    let end = pending.length;
+    while (end && /[a-zA-Z0-9_:./?&=%#@+<>-]/.test(pending[end - 1])) end--;
+    const text = pending.slice(0, end);
+    if (!text) return;
+    pending = pending.slice(text.length);
+    if (performance.now() - checkedAt >= 750) {
+      // A transient database error disables previews without interrupting
+      // inference. The final transaction still checks access independently.
+      if (!await turnStillPending(requestId).catch(() => false)) {
+        stopped = true;
+        emit({ type: "reset" });
+        return;
+      }
+      checkedAt = performance.now();
+    }
+    emit({ type: "delta", text });
+  };
+}
+
+export function answerText(result: XaiResult, pendingChange: boolean, hasChanges: boolean) {
+  // An unfulfilled write request can end with an ordinary clarification.
+  // Replace a success claim if the corresponding tool never committed.
+  if (pendingChange && /(?:^|[.!?]\s+|\n)(?:(?:i|we)(?:['’]ve| have)?\s+)?(?:successfully\s+)?(?:added|saved|updated|deleted|removed|booked|logged|scheduled|changed|confirmed|paid|sent|done)\b|保存しました|変更しました|追加しました|削除しました/i.test(result.text)) {
+    return hasChanges ? "Only the changes with Undo below were saved." : "No trip change was made. Please check the details and try again.";
+  }
+  if (sensitive.test(result.text)) return "I withheld a reply that may contain private credentials.";
+  const sources: string[] = [];
+  for (const raw of result.citations) {
+    if (sources.length === 5 || isExcludedUrl(raw) || sensitive.test(raw)) continue;
+    const url = new URL(raw);
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password || result.text.includes(raw)) continue;
+    if (!sources.includes(url.href)) sources.push(url.href);
+  }
+  const text = result.text || (hasChanges ? "Check the saved changes below." : "Grok returned no answer. Please try again.");
+  return sources.length ? text + "\n\n**Sources**\n" + sources.map(href => "- " + href).join("\n") : text;
+}

@@ -1,3 +1,4 @@
+import { openChatStream, type Delivery } from "./chat-stream-reader";
 import type { ChatMessage } from "@/lib/contract";
 import { ApiClientError, apiJson, apiResponse, tripIdFromPath } from "./api";
 
@@ -70,27 +71,9 @@ export function isTransientChatFailure(err: unknown): boolean {
   );
 }
 
-// The stream contains only an acknowledgement. Close or failure is a hint
-// to re-read the turn, never evidence that a change succeeded.
-async function acknowledgement(response: Response, wake: AbortController): Promise<ChatApiResult> {
-  if (!response.headers.get("content-type")?.startsWith("application/x-ndjson") || !response.body) {
-    return response.json();
-  }
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let line = "";
-  while (!line.includes("\n")) {
-    const part = await reader.read();
-    if (part.done) throw new Error("Missing chat acknowledgement");
-    line += decoder.decode(part.value, { stream: true });
-  }
-  void reader.read().then(() => wake.abort(), () => wake.abort());
-  return JSON.parse(line.split("\n", 1)[0]);
-}
-
 // iOS can suspend both timers and connections. Pause hidden reads and check
 // immediately on resume, including when the completion signal was missed.
-function waitForCheck(delay: number, deadline: number, wake?: AbortSignal): Promise<void> {
+function waitForCheck(delay: number, deadline: number, wake?: AbortSignal, stop?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     const page = typeof document === "undefined" ? undefined : document;
     const hidden = () => page?.visibilityState === "hidden";
@@ -100,6 +83,7 @@ function waitForCheck(delay: number, deadline: number, wake?: AbortSignal): Prom
       clearTimeout(timer);
       page?.removeEventListener("visibilitychange", resume);
       wake?.removeEventListener("abort", resume);
+      stop?.removeEventListener("abort", finish);
       resolve();
     }
     function resume() {
@@ -107,16 +91,20 @@ function waitForCheck(delay: number, deadline: number, wake?: AbortSignal): Prom
     }
     page?.addEventListener("visibilitychange", resume);
     wake?.addEventListener("abort", resume);
-    if (wake?.aborted) resume();
+    stop?.addEventListener("abort", finish);
+    if (stop?.aborted) finish();
+    else if (wake?.aborted) resume();
   });
 }
 
 // A progress GET may still be hanging when EOF arrives. Give a healthy
 // response time to finish, then cancel only that read. The next iteration
 // consumes the wake signal and fetches the saved reply with fresh permission.
-async function readProgress(url: string, headers: HeadersInit | undefined, wake?: AbortSignal) {
+async function readProgress(url: string, headers: HeadersInit | undefined, wake?: AbortSignal, stop?: AbortSignal) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10_000);
+  const cancel = () => controller.abort();
+  stop?.addEventListener("abort", cancel);
+  const timeout = setTimeout(cancel, 10_000);
   let grace: ReturnType<typeof setTimeout> | undefined;
   const onClose = () => { grace = setTimeout(() => controller.abort(), 300); };
   wake?.addEventListener("abort", onClose, { once: true });
@@ -124,6 +112,7 @@ async function readProgress(url: string, headers: HeadersInit | undefined, wake?
     return await apiJson<ChatApiResult>(url, { headers, signal: controller.signal });
   } finally {
     wake?.removeEventListener("abort", onClose);
+    stop?.removeEventListener("abort", cancel);
     clearTimeout(grace);
     clearTimeout(timeout);
   }
@@ -137,7 +126,26 @@ export async function sendChatTurn(
   onAccepted?: (messages: ChatMessage[]) => void,
   onProgress?: (progress: ChatProgress | null, startedAt?: number) => void,
   tripId = tripIdFromPath(),
+  delivery?: Delivery,
 ): Promise<ChatApiResult> {
+  const post = new AbortController();
+  const cancel = () => post.abort();
+  delivery?.signal.throwIfAborted();
+  delivery?.signal.addEventListener("abort", cancel);
+  try {
+    return await deliver(form, requestId, tripId, post, onAccepted, onProgress, delivery);
+  } finally {
+    delivery?.signal.removeEventListener("abort", cancel);
+    cancel();
+  }
+}
+
+async function deliver(
+  form: FormData, requestId: string, tripId: string | null, post: AbortController,
+  onAccepted?: (messages: ChatMessage[]) => void,
+  onProgress?: (progress: ChatProgress | null, startedAt?: number) => void,
+  delivery?: Delivery,
+) {
   const headers = tripId ? { "x-nippon-trip": tripId } : undefined;
   form.set("requestId", requestId);
   const matching = (result: ChatApiResult) => {
@@ -147,18 +155,31 @@ export async function sendChatTurn(
   let accepted: ChatApiResult | null = null;
   const started = performance.now();
   const wake = new AbortController();
-  let streamed = false;
+  let stream: Awaited<ReturnType<typeof openChatStream>> | undefined;
+  let firstTextMs: number | undefined;
+  const ackTimeout = setTimeout(() => post.abort(), 30_000);
   let acceptedStartedAt = Date.now();
   try {
     const response = await apiResponse("/api/messages", {
-      method: "POST", headers: { ...headers, accept: "application/x-ndjson" },
-      body: form, signal: AbortSignal.timeout(30_000),
+      method: "POST", headers: { ...headers, accept: "application/x-ndjson", ...(delivery && { "x-chat-stream": "1" }) },
+      body: form, signal: post.signal,
     });
-    accepted = matching(await acknowledgement(response, wake));
-    streamed = !!accepted && !!response.headers.get("content-type")?.startsWith("application/x-ndjson");
+    if (response.body && response.headers.get("content-type")?.startsWith("application/x-ndjson")) {
+      stream = await openChatStream(response);
+      accepted = matching(stream.ack);
+      if (!accepted) {
+        stream.cancel();
+        stream = undefined;
+      }
+    } else accepted = matching(await response.json());
   } catch (err) {
+    stream?.cancel();
+    stream = undefined;
     if (err instanceof ApiClientError && !isTransientChatFailure(err)) throw err;
+  } finally {
+    clearTimeout(ackTimeout);
   }
+  delivery?.signal.throwIfAborted();
 
   const deadline = Date.now() + REPLY_WAIT_MS;
   const url = `/api/messages?requestId=${encodeURIComponent(requestId)}`;
@@ -171,21 +192,33 @@ export async function sendChatTurn(
     }
     if (!accepted) throw new Error("Delivery unconfirmed. Retry this message to check or send it.");
   }
+  delivery?.signal.throwIfAborted();
   const acknowledged = performance.now();
   onAccepted?.(accepted.messages);
   if (accepted.progress !== undefined || !accepted.pending) {
     onProgress?.(accepted.pending ? normalizeChatProgress(accepted.progress) : null, acceptedStartedAt);
   }
+  let streamed = !!stream;
+  if (stream) {
+    post.signal.addEventListener("abort", stream.cancel, { once: true });
+    const preview: Delivery["preview"] = frame => {
+      if (!delivery || post.signal.aborted || delivery.signal.aborted) return;
+      if (frame?.text) firstTextMs ??= Math.round(performance.now() - started);
+      delivery.preview(frame);
+    };
+    void stream.consume(requestId, preview).catch(() => preview(null)).finally(() => wake.abort());
+  }
   let polls = 0;
   while (accepted.pending && Date.now() < deadline) {
     const delay = streamed ? (polls === 0 ? 1000 : 2000) : FALLBACK_DELAYS[polls] ?? 1500;
-    await waitForCheck(delay, deadline, streamed ? wake.signal : undefined);
+    await waitForCheck(delay, deadline, streamed ? wake.signal : undefined, delivery?.signal);
+    delivery?.signal.throwIfAborted();
     if (typeof document !== "undefined" && document.visibilityState === "hidden") continue;
     if (wake.signal.aborted) streamed = false;
     polls++;
     const pollStartedAt = Date.now();
     try {
-      const result = await readProgress(url, headers, streamed ? wake.signal : undefined);
+      const result = await readProgress(url, headers, streamed ? wake.signal : undefined, delivery?.signal);
       // A different tab may have cleared this private turn after acceptance.
       if (!result.pending && result.messages.length === 0) return result;
       const matched = matching(result);
@@ -203,7 +236,7 @@ export async function sendChatTurn(
   }
   if (process.env.NEXT_PUBLIC_CHAT_TIMINGS === "1") {
     console.info("chat.delivery", {
-      ackMs: Math.round(acknowledged - started), totalMs: Math.round(performance.now() - started), polls,
+      ...(firstTextMs !== undefined && { firstTextMs }), ackMs: Math.round(acknowledged - started), totalMs: Math.round(performance.now() - started), polls,
     });
   }
   return accepted;

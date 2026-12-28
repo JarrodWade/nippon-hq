@@ -93,7 +93,7 @@ describe("private chat", () => {
     expect((await mutation(memoryPost, jarrod, remove)).status).toBe(200);
     expect(await listTripMemory()).toEqual([]);
     const notes = await memoryGet(new Request("http://local/api/messages/memory", { headers: mutateHeaders(robby) }));
-    expect(await notes.json()).toMatchObject({ memory: [], usage: { used: 0, limit: 80 } });
+    expect(await notes.json()).toEqual({ memory: [] });
   });
 
   it("deletes only the requesting member's private chat when calling DELETE /api/messages", async () => {

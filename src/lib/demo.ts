@@ -163,7 +163,7 @@ export async function demoReply(input: {
   }
 
   if (/^(?:please\s+)?remember(?:\s+that)?[:\s]+/i.test(text)) {
-    return { text: "This stays in your private chat. Open Shared notes to share with the trip.", expenseId: null, actions: [] };
+    return { text: "This stays in your private chat. Open Trip Settings → Trip Preferences to share with the trip.", expenseId: null, actions: [] };
   }
 
   if (/\bweather\b/.test(lower)) {

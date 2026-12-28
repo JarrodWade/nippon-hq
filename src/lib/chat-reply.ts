@@ -1,5 +1,7 @@
 import { assistantTurn } from "./assistant";
 import { compactPrivateChat } from "./chat-memory";
+import type { LiveChat } from "./chat-stream";
+import { activeThread } from "./chat-turn";
 import { ChatTiming } from "./chat-timing";
 import { transaction } from "./db";
 import { currentTripId, currentUser } from "./trip-context";
@@ -18,16 +20,16 @@ export type AssistantTurnInput = {
   here?: { latitude: number; longitude: number } | null;
 };
 
-export async function finishAssistantReply(input: AssistantTurnInput, timing: ChatTiming, settled: () => void) {
+export async function finishAssistantReply(input: AssistantTurnInput, timing: ChatTiming, settled: () => void, live?: LiveChat) {
   let committed = false;
   try {
-    const reply = await assistantTurn(input, timing);
+    const reply = await assistantTurn(input, timing, live);
     const commitStart = performance.now();
     await transaction(async (q) => {
       const claimed = await q(
         `update chat_messages set turn_status = 'completed', progress_stage = null
          where trip_id = $1 and thread_user_id = $2 and request_id = $3
-           and turn_status = 'pending' and reply_deadline > clock_timestamp() returning id`,
+           and turn_status = 'pending' and reply_deadline > clock_timestamp() and ${activeThread} returning id`,
         [currentTripId(), currentUser().id, input.requestId],
       );
       if (!claimed.length) throw new Error("Chat turn expired");
@@ -36,6 +38,7 @@ export async function finishAssistantReply(input: AssistantTurnInput, timing: Ch
     committed = true;
     timing.record("commit", commitStart);
   } catch {
+    live?.({ type: "reset" });
     // Independent of inserting another message, including when that insert failed.
     await failChatTurn(input.requestId);
   } finally {

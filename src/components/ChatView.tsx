@@ -9,7 +9,7 @@ import type { ChatAction, ChatMessage, Expense } from "@/lib/contract";
 import { useJourneyClock } from "./useJourneyClock";
 import type { TripCardSummary } from "@/lib/trips";
 import { apiJson } from "./api";
-import { SharedNotes } from "./SharedNotes";
+import type { Preview } from "./chat-stream-reader";
 import { ChatComposer } from "./ChatComposer";
 import { ChatMarkdown } from "./ChatMarkdown";
 import {
@@ -17,7 +17,6 @@ import {
   pendingStatusCopy,
   type ChatApiResult,
   type ChatProgress,
-  type TripMemoryFact,
 } from "./chat-wait";
 import { formatDateRange, monthLabel } from "./city-theme";
 import { DocumentViewer } from "./DocumentViewer";
@@ -25,7 +24,6 @@ import { LazyThumb } from "./LazyThumb";
 import { DarumaLoader, WavingNekoIcon, WavingNekoLoader } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
 import { isTripChatArchived, partitionTripsForChatSwitcher } from "./chat-switcher";
-import { preferredScrollBehavior } from "./scroll-behavior";
 import { useTrip } from "./TripProvider";
 
 function BotAvatar({ size = 20, className = "" }: { size?: number; className?: string }) {
@@ -45,13 +43,12 @@ const CHAT_POLL_MS = 15000;
 const CHAT_PENDING_POLL_MS = 1000;
 const LOCAL_MESSAGE_PREFIX = "local-";
 
+const messageTime = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
+
 function formatMessageTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return new Intl.DateTimeFormat("en-US", {
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(d);
+  return messageTime.format(d);
 }
 
 function mergeMessages(prev: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
@@ -127,7 +124,13 @@ export function LegacyExpenseChip({
   );
 }
 
-export function ChatView({
+export function ChatView(props: { initialMessages?: ChatMessage[]; initialPending?: boolean; initialProgress?: ChatProgress | null }) {
+  const { tripId } = useParams<{ tripId: string }>();
+  const { bootstrap } = useTrip();
+  return <ChatThread key={JSON.stringify([tripId, bootstrap?.me?.id])} {...props} />;
+}
+
+function ChatThread({
   initialMessages,
   initialPending = false,
   initialProgress = null,
@@ -149,8 +152,10 @@ export function ChatView({
   const [progress, setProgress] = useState<ChatProgress | null>(() =>
     initialPending ? normalizeChatProgress(initialProgress) : null,
   );
-  const [memory, setMemory] = useState<TripMemoryFact[]>([]);
-  const notesVersion = useRef(0);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const followReply = useRef(false);
+  const frame = useRef<number | null>(null);
+  const nextPreview = useRef<Preview | null>(null);
   const [hasArchive, setHasArchive] = useState(false);
   const [archiveVisible, setArchiveVisible] = useState(false);
   const [archiveLoading, setArchiveLoading] = useState(false);
@@ -256,10 +261,30 @@ export function ChatView({
     if (window.scrollY >= previousScrollEnd - 24) scrollToLatest("instant");
   }, [composerHeight, keyboardOffset]);
 
+  // Follow new text only while the reader stays near the end of the thread.
+  useEffect(() => {
+    function track() {
+      followReply.current = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 64;
+    }
+    window.addEventListener("scroll", track, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", track);
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (followReply.current && document.visibilityState === "visible") scrollToLatest("instant");
+  }, [preview, messages]);
+
   const setWaiting = useCallback((pending: boolean) => {
     awaitingReplyRef.current = pending;
     setAwaitingReply(pending);
     if (!pending) {
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      frame.current = null;
+      nextPreview.current = null;
+      setPreview(null);
       activeRequestIdRef.current = null;
       lastProgressPollAtRef.current = 0;
       setProgress(null);
@@ -329,7 +354,6 @@ export function ChatView({
     if (incremental && (loadingRef.current || waitLoop.current)) return;
     loadingRef.current = true;
     const sequence = ++generation.current;
-    const notesAtStart = notesVersion.current;
     const pollStartedAt = Date.now();
     // A stalled mobile read would otherwise block every later poll.
     const controller = new AbortController();
@@ -339,8 +363,6 @@ export function ChatView({
       const res = await apiJson<ChatApiResult>(`/api/messages${after}`, { signal: controller.signal });
       if (sequence !== generation.current) return;
       applyMessages(res.messages, incremental && !res.reset, res.pending, res.progress, pollStartedAt);
-      // An older poll cannot restore a note just removed in Shared notes.
-      if (res.memory && notesVersion.current === notesAtStart) setMemory(res.memory);
       if (typeof res.hasArchive === "boolean") setHasArchive(res.hasArchive);
       setError(null);
     } catch (err) {
@@ -460,7 +482,12 @@ export function ChatView({
   const currentTripDate = currentTrip ? tripDateText(currentTrip) : null;
   const isCurrentTripPast = currentTrip ? isTripChatArchived(currentTrip, today) : false;
   const canSwitchTrips = activeTrips.length + pastTrips.length > 1;
-  const pendingCopy = pendingStatusCopy(progress);
+  const pendingCopy = preview?.label ? {
+    label: preview.label, sublabel: {
+      "Checking itinerary": "旅程を確認中…", "Reading documents": "書類を確認中…",
+      "Checking weather": "天気を確認中…", Researching: "調べています…",
+    }[preview.label],
+  } : pendingStatusCopy(progress);
 
   const toggleArchive = async () => {
     if (archiveVisible) {
@@ -611,7 +638,7 @@ export function ChatView({
                 className="sheet-panel mt-2 rounded-2xl border border-[var(--danger)]/35 bg-[var(--surface)] p-3.5 shadow-lg"
               >
                 <p className="text-xs leading-relaxed text-[var(--ink)]">
-                  Clear your <strong>{currentTrip.name}</strong> chat? Your messages, private chat photos and summary will be deleted. Shared notes, the trip plan and other members’ chats stay intact.
+                  Clear your <strong>{currentTrip.name}</strong> chat? Your messages, private chat photos and summary will be deleted. Trip Preferences, the trip plan and other members’ chats stay intact.
                 </p>
                 <div className="mt-3 flex items-center justify-end gap-2">
                   <button
@@ -785,11 +812,6 @@ export function ChatView({
           </p>
         ) : null}
 
-        <SharedNotes key={tripId} memory={memory} onChange={notes => {
-          notesVersion.current++;
-          setMemory(notes);
-        }} />
-
         {hasArchive ? (
           <div className="mb-3 flex justify-center">
             <button
@@ -955,9 +977,15 @@ export function ChatView({
                   <BotAvatar size={20} />
                   <span>Nippon HQ</span>
                 </div>
-                <div className="flex max-w-[92%] items-center gap-2.5 rounded-2xl rounded-tl-md border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-[15px] text-[var(--ink)] shadow-xs">
-                  <DarumaLoader label={pendingCopy.label} sublabel={pendingCopy.sublabel} size={28} />
-                </div>
+                {preview?.text ? (
+                  <div data-chat-preview className="min-w-0 max-w-[92%] rounded-2xl rounded-tl-md border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-[15px] leading-relaxed text-[var(--ink)] shadow-xs [overflow-wrap:anywhere]">
+                    <ChatMarkdown text={preview.text} preview />
+                  </div>
+                ) : (
+                  <div className="flex max-w-[92%] items-center gap-2.5 rounded-2xl rounded-tl-md border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-[15px] text-[var(--ink)] shadow-xs">
+                    <DarumaLoader label={pendingCopy.label} sublabel={pendingCopy.sublabel} size={22} />
+                  </div>
+                )}
               </div>
             ) : null}
           </div>
@@ -979,6 +1007,7 @@ export function ChatView({
           waiting={awaitingReply || clearingChat || clearConfirmOpen}
           onSendStart={(draft) => {
             waitLoop.current = true;
+            followReply.current = true;
             if (!loading) {
               generation.current++;
               loadingRef.current = false;
@@ -1001,13 +1030,20 @@ export function ChatView({
             setProgress(null);
             localSendRef.current = true;
             setWaiting(true);
-            setTimeout(() => {
-              scrollToLatest(preferredScrollBehavior());
-            }, 60);
           }}
           onAccepted={(accepted) => {
             localSendRef.current = false;
             applyMessages(accepted, true, true);
+          }}
+          onPreview={(id, value) => {
+            if (id !== activeRequestIdRef.current || !awaitingReplyRef.current) return;
+            nextPreview.current = value;
+            if (frame.current === null) {
+              frame.current = requestAnimationFrame(() => {
+                frame.current = null;
+                if (activeRequestIdRef.current === id) setPreview(nextPreview.current);
+              });
+            }
           }}
           onProgress={(nextProgress, startedAt) => {
             if (awaitingReplyRef.current) {
@@ -1018,11 +1054,8 @@ export function ChatView({
             waitLoop.current = false;
             localSendRef.current = false;
             setMessages((prev) => prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX)));
-            applyMessages(sent, true, false, null);
+            applyMessages(sent, sent.length > 0, false, null);
             void loadMessages(true);
-            setTimeout(() => {
-              scrollToLatest(preferredScrollBehavior());
-            }, 60);
           }}
           onSendFailed={() => {
             waitLoop.current = false;

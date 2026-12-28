@@ -39,8 +39,8 @@ export async function listTripMemory(): Promise<TripMemoryFact[]> {
 }
 
 export function tripMemoryBrief(facts: TripMemoryFact[]): string {
-  if (facts.length === 0) return "Trip memory: none yet.";
-  return `Trip memory: ${facts.map((row) => `${row.fact} (${row.saidBy})`).join("; ")}.`;
+  if (facts.length === 0) return "Trip preferences: none yet.";
+  return `Trip preferences: ${facts.map((row) => `${row.fact} (${row.saidBy})`).join("; ")}.`;
 }
 
 /** Only the explicit share button writes this table. Private messages and
@@ -57,7 +57,7 @@ export async function shareTripFact(raw: string) {
     const existing = await listTripMemory();
     if (existing.some(row => row.fact.toLowerCase() === fact.toLowerCase())) return existing;
     if (existing.length >= TRIP_MEMORY_MAX) {
-      throw Object.assign(new Error("Trip memory is full. Remove a shared note first."), { status: 409 });
+      throw Object.assign(new Error(`This trip has ${TRIP_MEMORY_MAX} preferences. Remove one before sharing another.`), { status: 409 });
     }
     await q(
       "insert into trip_memory (id, trip_id, fact, said_by, said_by_id) values ($1, $2, $3, $4, $5)",
@@ -72,7 +72,7 @@ export async function removeTripFact(id: string) {
     "delete from trip_memory where trip_id = $1 and id = $2 and (said_by_id = $3 or $4) returning id",
     [currentTripId(), id, currentUser().id, currentTrip().role === "owner"],
   );
-  if (!rows.length) throw Object.assign(new Error("Note unavailable."), { status: 404 });
+  if (!rows.length) throw Object.assign(new Error("Preference unavailable."), { status: 404 });
   return listTripMemory();
 }
 

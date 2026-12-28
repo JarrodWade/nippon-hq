@@ -1,0 +1,122 @@
+// From the repo root with playwright-core on NODE_PATH. Optional --webkit and SHOTS.
+// Requests are intercepted in the browser. No account, server or API credentials.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+import { build } from "vite";
+
+const { chromium, webkit } = createRequire(import.meta.url)("playwright-core");
+const safari = process.argv.includes("--webkit");
+const trip = { id: "sample", name: "Kyoto in spring", startDate: "2032-04-01", endDate: "2032-04-05", windowNote: "" };
+const me = { id: "emi", name: "Emi", hasPhoto: false };
+const entry = resolve("scripts/synthetic-preferences-entry.jsx");
+const sources = new Map([
+  [entry, `
+    import { createRoot } from "react-dom/client";
+    import { TripShell } from "@/components/TripShell";
+    import { ProfileView } from "@/components/ProfileView";
+    import { Fixture } from "./TripProvider";
+    import "@/app/globals.css";
+    createRoot(document.getElementById("app")).render(location.pathname === "/profile"
+      ? <ProfileView /> : <Fixture><TripShell><p>Trip</p></TripShell></Fixture>);
+  `],
+  ["next/navigation", `
+    export const useParams = () => ({tripId:"sample"});
+    export const useSearchParams = () => new URLSearchParams(location.search);
+    export const usePathname = () => location.pathname;
+    export const useRouter = () => ({});
+  `],
+  ["next/link", 'export default "a";'],
+  ["./TripProvider", `
+    import { createContext, createElement, useContext, useState } from "react";
+    const context = createContext(null);
+    export const useTrip = () => useContext(context);
+    const bootstrap = { trip: ${JSON.stringify(trip)}, me: ${JSON.stringify(me)}, members: [], cities: [],
+      flights: [], trains: [], stays: [], ideas: [], pendingMail: [] };
+    export function Fixture({children}) {
+      const [tripMenuOpen,setTripMenuOpen] = useState(false);
+      const [tripEditorOpen,setTripEditorOpen] = useState(false);
+      return createElement(context.Provider, {
+        value: {bootstrap, expenses: [], tripMenuOpen, setTripMenuOpen, tripEditorOpen, setTripEditorOpen}
+      }, children);
+    }
+  `],
+]);
+const bundle = await build({
+  define: { "process.env.NODE_ENV": JSON.stringify("production") },
+  configFile: false, envFile: false, logLevel: "error", resolve: { alias: { "@": resolve("src") } },
+  plugins: [{
+    name: "preferences-fixtures", enforce: "pre",
+    resolveId(id) { return sources.has(id) ? id : null; },
+    load(id) { return sources.get(id); },
+  }],
+  build: { write: false, lib: { entry, formats: ["iife"], name: "Fixture" } },
+});
+const { output } = Array.isArray(bundle) ? bundle[0] : bundle;
+const js = output.find(file => file.type === "chunk").code;
+const css = output.find(file => file.fileName.endsWith(".css")).source;
+const html = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"><body><div id="app"></div><script src="/fixture.js"></script></body>';
+const browser = safari ? await webkit.launch() : await chromium.launch({ channel: "chrome", args: ["--disable-background-networking"] });
+try {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  page.setDefaultTimeout(5000);
+  const issues = [];
+  const writes = [];
+  const old = { fact: "Breakfast before 8 am", id: "old", saidBy: "Hana", canRemove: false };
+  let memory = [old];
+  page.on("pageerror", e => { console.error(e.message); issues.push(e.message); });
+  await page.route("**/*", async route => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === "/fixture.js") return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: js });
+    if (pathname === "/fixture.css") return route.fulfill({ contentType: "text/css; charset=utf-8", body: css });
+    if (pathname === "/trips/sample" || pathname === "/profile") return route.fulfill({ contentType: "text/html; charset=utf-8", body: html });
+    if (pathname === "/api/trips") return route.fulfill({ json: { trips: [trip] } });
+    if (pathname === "/api/profile") return route.fulfill({ json: {
+      profile: me, emails: [], trips: [trip], pendingMail: [], usage: { used: 7, limit: 80 },
+    } });
+    if (pathname === "/api/messages/memory") {
+      assert.equal(request.headers()["x-nippon-trip"], trip.id);
+      if (request.method() === "POST") {
+        const data = request.postDataJSON();
+        writes.push(data);
+        memory = data.action === "share" ? [old, { fact: data.fact, id: "new", saidBy: me.name, canRemove: true }] : [old];
+      }
+      return route.fulfill({ json: { memory } });
+    }
+    return route.abort();
+  });
+  async function capture(name) {
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    if (process.env.SHOTS) await page.screenshot({ path: resolve(process.env.SHOTS, `${name}-${safari ? "webkit" : "chrome"}.png`) });
+  }
+  await page.goto("http://localhost/trips/sample");
+  await page.getByRole("button", { name: "Trip menu for Kyoto in spring" }).click();
+  await page.getByRole("menuitem", { name: "Trip Settings" }).click();
+  await page.getByRole("button", { name: "Trip Preferences" }).click();
+  await page.getByText("Shared by Hana").waitFor();
+  assert.equal(await page.getByRole("button", { name: /Remove preference/ }).count(), 0);
+  assert.equal(await page.getByText(/Grok usage/i).count(), 0);
+  const fact = "Quiet hotels near a station";
+  await page.getByRole("textbox", { name: "New trip preference" }).fill(fact);
+  await page.getByRole("button", { name: "Details", exact: true }).click();
+  await page.getByRole("button", { name: "Trip Preferences" }).click();
+  assert.deepEqual(writes, []);
+  await page.getByRole("button", { name: "Share with everyone on this trip" }).click();
+  await page.getByText("Shared by Emi").waitFor();
+  await page.getByText("Shared preferences · 2").waitFor();
+  await capture("trip-preferences");
+  await page.getByRole("button", { name: "Remove preference " + fact }).click();
+  await page.getByText("Shared by Emi").waitFor({ state: "detached" });
+  assert.deepEqual(writes, [{ action: "share", fact }, { action: "remove", id: "new" }]);
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("link", { name: "My profile" }).click();
+  await page.getByText("7 of 80 requests").waitFor();
+  assert.equal(await page.getByText("Trip Preferences").count(), 0);
+  assert.equal(await page.getByText("Shared by Hana").count(), 0);
+  await capture("profile-usage");
+  assert.deepEqual(issues, []);
+  console.log("Trip Preferences sharing, attribution, removal, draft retention and private profile placement passed.");
+} finally {
+  await browser.close();
+}
