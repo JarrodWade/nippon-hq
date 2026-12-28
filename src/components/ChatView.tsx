@@ -553,9 +553,9 @@ function ChatThread({
           style={{ top: "calc(var(--app-header-h) + var(--app-toast-h))" }}
         >
           <div className="relative mx-auto max-w-lg safe-x py-2">
-            <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+            <div className="flex items-center justify-between gap-1.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5">
               <div className="flex min-w-0 items-center gap-2.5">
-                <BotAvatar size={32} className="ring-2 ring-[var(--tokyo)]/40" />
+                <BotAvatar size={32} className="max-[359px]:hidden ring-2 ring-[var(--tokyo)]/40" />
                 <div className="min-w-0 leading-tight">
                   <p className="flex items-center gap-1.5 truncate text-sm font-bold text-[var(--ink)]">
                     <span className="truncate">{currentTrip.name} chat</span>
@@ -583,7 +583,7 @@ function ChatThread({
                       setPastTripsOpen(false);
                       setTripSwitcherOpen((prev) => !prev);
                     }}
-                    className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-3 text-xs font-semibold text-[var(--ink)] transition active:scale-95"
+                    className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-3 text-xs font-semibold text-[var(--ink)] transition active:scale-95"
                   >
                     <span>Switch</span>
                     <svg
@@ -611,7 +611,7 @@ function ChatThread({
                     setPastTripsOpen(false);
                     setClearConfirmOpen((prev) => !prev);
                   }}
-                  className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--ink-muted)] transition hover:text-[var(--danger)] active:scale-95 disabled:opacity-40"
+                  className="inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--ink-muted)] transition hover:text-[var(--danger)] active:scale-95 disabled:opacity-40"
                 >
                   <svg
                     viewBox="0 0 24 24"
@@ -863,10 +863,10 @@ function ChatThread({
           <div className="my-auto flex flex-col items-center rounded-3xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)] px-5 py-8 text-center">
             <WavingNekoIcon size={46} />
             <p className="mt-2.5 text-base font-bold text-[var(--ink)]">
-              {currentTrip ? `Start a conversation about ${currentTrip.name}` : "Start a conversation"}
+              Private chat
             </p>
             <p className="mt-1 text-sm text-[var(--ink-muted)]">
-              Ask about a city, translate a menu, or update the plan.
+              Ask about a booking or translate a menu. Trip edits are shared with your group.
             </p>
           </div>
         ) : (
@@ -1002,7 +1002,7 @@ function ChatThread({
         className="chat-composer fixed inset-x-0 z-30 border-t border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur-md"
       >
         <ChatComposer
-          placeholder={isCurrentTripPast ? "Ask about this archived trip" : "Ask or update the trip"}
+          placeholder={isCurrentTripPast ? "Ask about this archived trip" : "Ask about this trip"}
           key={tripId}
           waiting={awaitingReply || clearingChat || clearConfirmOpen}
           onSendStart={(draft) => {

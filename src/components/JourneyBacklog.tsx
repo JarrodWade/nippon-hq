@@ -78,7 +78,7 @@ export function JourneyBacklog({ backlog, actions }: { backlog: Idea[]; actions:
               type="text"
               value={quickTitle}
               onChange={(e) => setQuickTitle(e.target.value)}
-              placeholder="Search a place or add an activity"
+              placeholder="Place or activity"
               autoComplete="off"
               className="min-h-[46px] min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-base text-[var(--ink)]"
             />
@@ -153,7 +153,7 @@ export function JourneyBacklog({ backlog, actions }: { backlog: Idea[]; actions:
         </div>
       )}
       {near.fix ? <NearbyResults entries={filtered} actions={actions} near={near} /> : <div className="mt-3 space-y-2">
-        {!filtered.length && <p className="text-sm text-[var(--ink-muted)]">{backlog.length ? "No matching activities." : "No unscheduled activities."}</p>}
+        {!!backlog.length && !filtered.length && <p className="text-sm text-[var(--ink-muted)]">No matching activities.</p>}
         {filtered.map(({ idea }) => <Activity key={idea.id} idea={idea} actions={actions} backlog />)}
       </div>}
     </section>

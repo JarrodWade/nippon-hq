@@ -396,7 +396,9 @@ describe("Option B: Chat stays conversational and renders legacy expenseId rows 
 
   it("updates Chat copy so it no longer invites sending a receipt or logging expenses", () => {
     const emptyChatHtml = renderToStaticMarkup(React.createElement(ChatView, { initialMessages: [] }));
-    expect(emptyChatHtml).toContain("Ask about a city, translate a menu, or update the plan.");
+    expect(emptyChatHtml).toContain("Private chat");
+    expect(emptyChatHtml).toContain("Ask about a booking or translate a menu. Trip edits are shared with your group.");
+    expect(emptyChatHtml).toContain('placeholder="Ask about this trip"');
     expect(emptyChatHtml).not.toContain("drop a receipt");
     expect(emptyChatHtml).not.toContain("draft an expense");
 

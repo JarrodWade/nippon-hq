@@ -517,7 +517,7 @@ export function ProfileView() {
             <div className="rounded-[20px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-[15px] font-semibold text-[var(--ink)]">Last 24 hours</span>
-                <span className="text-sm font-bold tabular-nums text-[var(--tokyo)]">{usage.used} of {usage.limit} requests</span>
+                <span className="text-sm font-bold tabular-nums text-[var(--ink)]">{usage.used} of {usage.limit} requests</span>
               </div>
               <div role="meter" aria-label="Grok requests" aria-valuemin={0} aria-valuemax={usage.limit} aria-valuenow={usage.used}
                 className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--border)]">

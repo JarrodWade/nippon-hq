@@ -725,12 +725,12 @@ function TripEditorModal() {
         {(["Details", "Trip Preferences"] as const).map(label => (
           <button key={label} type="button" aria-pressed={section === label}
             disabled={saving} onClick={() => setSection(label)}
-            className="min-h-11 rounded-xl px-1 text-sm font-semibold text-[var(--ink-muted)] aria-pressed:bg-[var(--surface)] aria-pressed:text-[var(--tokyo)] aria-pressed:shadow-sm">
+            className="min-h-11 rounded-xl px-1 text-sm font-semibold text-[var(--ink-muted)] aria-pressed:bg-[var(--surface)] aria-pressed:text-[var(--ink)] aria-pressed:shadow-sm">
             {label}
           </button>
         ))}
       </div>
-      <TripPreferences key={tripId} tripId={tripId} active={section === "Trip Preferences"} />
+      <TripPreferences key={tripId + ":" + bootstrap?.me?.id} tripId={tripId} active={section === "Trip Preferences"} />
       <form hidden={section !== "Details"} onSubmit={(e) => void handleSave(e)} className="space-y-4">
         {err ? (
           <div
@@ -814,8 +814,8 @@ export function TripShell({ children }: { children: ReactNode }) {
     };
     apply();
     const observer = new ResizeObserver(apply);
-    if (headerRef.current) observer.observe(headerRef.current);
-    if (toastRef.current) observer.observe(toastRef.current);
+    if (headerRef.current) observer.observe(headerRef.current, { box: "border-box" });
+    if (toastRef.current) observer.observe(toastRef.current, { box: "border-box" });
     return () => {
       observer.disconnect();
       root.style.removeProperty("--app-header-h");

@@ -69,7 +69,7 @@ export function TripPreferences({ tripId, active }: { tripId: string; active: bo
               aria-label="New trip preference" placeholder="We prefer quiet hotels near a station."
               className="apple-form-control block w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-base placeholder:text-[var(--ink-muted)] focus:border-[var(--tokyo)] focus:outline-none" />
             <button type="submit" disabled={!!saving || !draft.trim()}
-              className="min-h-11 w-full rounded-xl bg-[var(--tokyo)] px-3 font-semibold text-white disabled:opacity-50">
+              className="min-h-11 w-full rounded-xl bg-[var(--tokyo)] px-3 font-semibold text-black disabled:opacity-50">
               {saving?.action === "share" ? "Sharing…" : "Share with everyone on this trip"}
             </button>
           </form>

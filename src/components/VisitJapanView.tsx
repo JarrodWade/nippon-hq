@@ -538,9 +538,9 @@ function EntryPass({ tripId, initialPass }: { tripId: string; initialPass?: Visi
 
   return (
     <main className="flex-1 safe-x pt-4 pb-12">
-      <div className="min-w-0">
+      <div className="flex min-w-0 items-center gap-3">
         <BackButton href={`/trips/${tripId}/`} label="Trip" />
-        <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-[var(--ink)]">
+        <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--ink)]">
           Visit Japan Web
         </h1>
       </div>
@@ -600,7 +600,7 @@ function EntryPass({ tripId, initialPass }: { tripId: string; initialPass?: Visi
                         : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
                     }`}
                   >
-                    <span className="truncate">{tab.label}</span>
+                    <span className="min-w-0 text-center text-balance">{tab.label}</span>
                     {tab.hasQr ? (
                       <span
                         className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--rail-green)]"
@@ -648,7 +648,7 @@ function EntryPass({ tripId, initialPass }: { tripId: string; initialPass?: Visi
                   type="button"
                   disabled={!activeQrSrc}
                   onClick={() => setFullScreen(true)}
-                  className="mt-4 inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[var(--tokyo)] px-4 text-sm font-bold text-white transition-opacity active:opacity-90"
+                  className="mt-4 inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[var(--tokyo)] px-4 text-sm font-bold text-black transition-opacity active:opacity-90"
                 >
                   <QrSvgIcon className="h-4 w-4" />
                   <span>Show full screen</span>
@@ -695,7 +695,7 @@ function EntryPass({ tripId, initialPass }: { tripId: string; initialPass?: Visi
                   type="button"
                   disabled={uploading}
                   onClick={triggerUpload}
-                  className="mt-4 inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[var(--tokyo)] px-5 text-sm font-bold text-white transition-opacity active:opacity-90 disabled:opacity-60"
+                  className="mt-4 inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[var(--tokyo)] px-5 text-sm font-bold text-black transition-opacity active:opacity-90 disabled:opacity-60"
                 >
                   {uploading ? "Saving…" : "Save QR screenshot"}
                 </button>

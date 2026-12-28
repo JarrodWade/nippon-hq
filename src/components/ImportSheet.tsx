@@ -1,7 +1,7 @@
 "use client";
 
 import { RenderObservation } from "./RenderObservation";
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import { CITY_DAYS_MAX, type City, type ImportItem, type TripFolderDocument } from "@/lib/contract";
 import { cityLabel } from "@/lib/city-match";
 import { reviewBatch, reviewAttachment, reviewConnections, reviewWarnings, type ReviewEntry } from "@/lib/import-review";
@@ -233,6 +233,16 @@ export function ImportSheet({
     }, 2500);
     return () => window.clearInterval(timer);
   }, [open, reviewingFolder, readingDocs.length, poll]);
+
+  // Review replaces a long upload form. Don't land at Save with the
+  // first booking and its warnings hidden beneath the sticky header.
+  const reviewStart = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const start = reviewStart.current;
+    if (!open || !start) return;
+    start.closest(".sheet-panel")?.scrollTo(0, 0);
+    start.focus({ preventScroll: true });
+  }, [open, manualItems]);
 
   if (!open) return null;
 
@@ -699,7 +709,7 @@ export function ImportSheet({
           type="button"
           disabled={busy || !!retryingDocId || !!leavingDocId}
           onClick={() => void save(false)}
-          className="min-h-[44px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-white disabled:opacity-50"
+          className="min-h-[44px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-black disabled:opacity-50"
         >
           {busy
             ? "Saving…"
@@ -741,10 +751,11 @@ export function ImportSheet({
   return (
     <ModalSheet
       open
-      title={reviewingFolder ? "Review documents" : "Add documents"}
+      title={reviewingFolder ? "Review documents" : manualItems ? "Review plans" : "Add documents"}
       subtitle={
         reviewingFolder
           ? "Check each original. Only selected items are added. Unselected documents stay waiting."
+          : manualItems ? "Check dates and times. Your group sees the plans you save."
           : "Review sends files and text to the trip assistant. Remove private details first. Trip members only see what you save or share."
       }
       onClose={onClose}
@@ -909,6 +920,7 @@ export function ImportSheet({
               }
             }}
             rows={6}
+            aria-label="Booking or activity text"
             placeholder="Hotel confirmation, flight, train ticket, activities, email, or a WhatsApp export"
             className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base"
           />
@@ -1048,13 +1060,13 @@ export function ImportSheet({
           <button
             type="submit"
             disabled={busy || preparing}
-            className="min-h-[44px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-white disabled:opacity-50"
+            className="min-h-[44px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-black disabled:opacity-50"
           >
             {busy ? "Reading..." : "Review"}
           </button>
         </form>
       ) : (
-        <div className="space-y-3">
+        <div ref={reviewStart} tabIndex={-1} role="group" aria-label="Review imported plans" className="space-y-3 outline-none">
           <ImportConnections groups={connections} docs={docs} />
           {original && <DocumentViewer documents={[{
             ...original.doc, url: previewUrls[manualSourceDocs.indexOf(original.doc)] ?? null,

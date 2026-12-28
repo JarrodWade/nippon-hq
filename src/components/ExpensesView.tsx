@@ -124,7 +124,7 @@ function ExpenseEntry({ onDraft }: { onDraft: () => void }) {
           disabled={sending || preparing}
           onClick={() => fileRef.current?.click()}
           aria-label="Add a receipt photo"
-          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg)] text-[var(--ink-secondary)] transition active:scale-95 disabled:opacity-50"
+          className="inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg)] text-[var(--ink-secondary)] transition active:scale-95 disabled:opacity-50"
         >
           {preparing ? (
             <span className="h-4 w-4 animate-spin rounded-full border-2 border-[var(--ink-muted)] border-t-transparent" />
@@ -140,13 +140,13 @@ function ExpenseEntry({ onDraft }: { onDraft: () => void }) {
           rows={1}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="¥9,600 for ramen…"
-          className="apple-form-control min-h-[40px] min-w-0 flex-1 resize-none bg-transparent px-1 py-2 text-base leading-snug text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+          placeholder="¥900 ramen"
+          className="apple-form-control min-h-11 min-w-0 flex-1 resize-none bg-transparent px-1 py-2 text-base leading-snug text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
         />
         <button
           type="submit"
           disabled={sending || preparing || !text.trim()}
-          className="inline-flex h-10 shrink-0 items-center rounded-full bg-[var(--tokyo)] px-4 text-sm font-bold text-white transition active:scale-95 disabled:opacity-40"
+          className="inline-flex min-h-11 shrink-0 items-center rounded-full bg-[var(--tokyo)] px-4 text-sm font-bold text-black transition active:scale-95 disabled:opacity-40"
         >
           {sending ? "…" : "Draft"}
         </button>
@@ -279,7 +279,7 @@ export function ExpensesView({
           onAnimationEnd={() => setKobanSpinning(false)}
           aria-label="Flip lucky koban coin"
           title="金運アップ"
-          className="inline-flex h-10 w-10 items-center justify-center rounded-full transition active:scale-90"
+          className="inline-flex size-11 items-center justify-center rounded-full transition active:scale-90"
         >
           <KobanCoinIcon size={28} className={kobanSpinning ? "koban-spin" : ""} />
         </button>
@@ -297,7 +297,7 @@ export function ExpensesView({
           className="mt-3 rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] p-4 text-sm text-[var(--danger)]"
         >
           <p className="font-bold">Could not load expense summary</p>
-          <p className="mt-1 text-xs">{summaryError}</p>
+          {!/^Could not load expense(?: summary|s)\.?$/i.test(summaryError) && <p className="mt-1 text-xs">{summaryError}</p>}
           <button
             type="button"
             onClick={() => {
@@ -329,7 +329,7 @@ export function ExpensesView({
               type="button"
               aria-pressed={active}
               onClick={() => setFilter(f.key)}
-              className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-bold transition active:scale-95 ${
+              className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-bold transition active:scale-95 ${
                 active
                   ? "border-transparent bg-[var(--ink)] text-[var(--bg)]"
                   : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink)]"
@@ -360,7 +360,7 @@ export function ExpensesView({
           className="mt-4 rounded-2xl border border-[var(--danger)]/30 bg-[var(--danger-bg)] p-4 text-sm text-[var(--danger)]"
         >
           <p className="font-bold">Could not load expenses</p>
-          <p className="mt-1 text-xs">{expensesError}</p>
+          {expensesError !== "Could not load expenses." && <p className="mt-1 text-xs">{expensesError}</p>}
           <button
             type="button"
             onClick={() => void refreshExpenses()}
@@ -413,7 +413,7 @@ export function ExpensesView({
                   href={trackerUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex min-h-[36px] shrink-0 items-center whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--osaka)] transition active:scale-95"
+                  className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[11px] font-bold text-[var(--osaka)] transition active:scale-95"
                 >
                   Open tracker ↗
                 </a>
