@@ -73,8 +73,8 @@ export function applyStayYear(item: ImportItem, year: number): ImportItem {
   if (!dates) return item;
   const next = { ...item, ...dates, yearRequired: false };
   // A yearless February stay can resolve to one extra night on leap years.
-  const nights = item.notes.match(/^Nights: (\d{1,3})(?:\s*nights?|泊)?$/im);
-  if (nights && Number(nights[1]) !== daysBetween(dates.checkIn, dates.checkOut) && !item.notes.includes("verify nights")) {
+  const nights = nightCount(item.notes.match(/^Nights: (.+)$/im)?.[1]);
+  if (Number.isFinite(nights) && nights !== daysBetween(dates.checkIn, dates.checkOut) && !item.notes.includes("verify nights")) {
     next.optionalPlan = true;
     next.notes = "Check original: verify nights against the dates.\n" + item.notes;
   }
@@ -130,8 +130,22 @@ function rawDates(row: Row) {
   return row.start && row.end ? row.start + "–" + row.end : row.range ?? "";
 }
 
-function nightCount(row: Row) {
-  return Number(row.nights?.match(/^(\d{1,3})(?:\s*nights?|泊)?$/i)?.[1]);
+function nightCount(value?: string) {
+  // Numeric spreadsheet cells can serialize whole counts with trailing zeros.
+  // Do not round fractional nights or accept a numeric prefix of a price.
+  return Number(value?.match(/^(\d{1,3})(?:\.0+)?(?:\s*nights?|泊)?$/i)?.[1]);
+}
+
+function hasStayEvidence(row: Row) {
+  // A worksheet can continue below the stays with unrelated payment tables.
+  // A blank separator alone isn't a boundary: more stays may follow it.
+  const dates = [row.range, row.start, row.end].filter(Boolean).join(" ").normalize("NFKC");
+  if (readRange(rawDates(row), "md") || readRange(rawDates(row), "dm")) return true;
+  // Keep incomplete or malformed dates for explicit review.
+  if (/\d\s*[/年月-]\s*\d/.test(dates)) return true;
+  if (/\d/.test(dates) && /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i.test(dates)) return true;
+  if (dates && usable(dates)) return false;
+  return nightCount(row.nights) > 0 || /^[1-9]\d{0,2}(?:\.0+)?(?:\s*rooms?|室)?$/i.test(row.rooms ?? "");
 }
 
 function matchesNights(range: Range, nights: number) {
@@ -150,7 +164,7 @@ function tableOrder(rows: Row[]) {
     const md = readRange(raw, "md"), dm = readRange(raw, "dm");
     if (!!md !== !!dm) orders.add(md ? "md" : "dm");
     else if (md && dm && row.nights) {
-      const nights = nightCount(row);
+      const nights = nightCount(row.nights);
       const a = matchesNights(md, nights), b = matchesNights(dm, nights);
       if (a !== b) durations.add(a ? "md" : "dm");
     }
@@ -225,7 +239,7 @@ function lodging(row: Row, order: Order | undefined, yearHint: number | undefine
       item.yearRequired = true;
       if (yearHint) item.yearHint = yearHint;
     } else problems.push("check date order");
-    if (row.nights && !matchesNights(range, nightCount(row))) problems.push("verify nights against the dates");
+    if (usable(row.nights) && !matchesNights(range, nightCount(row.nights))) problems.push("verify nights against the dates");
     if (row.range && (row.start || row.end) && row.range !== raw) {
       const other = readRange(row.range, order ?? "md");
       if (!other || JSON.stringify(range) !== JSON.stringify(other)) problems.push("compare both date columns");
@@ -263,10 +277,12 @@ export function parseHotelSheet(text: string, dates: ImportDateContext, hint?: n
     }
     const hotel = usable(row.hotel);
     if (!hotel || !/\p{L}/u.test(hotel) || /^(?:total|subtotal|grand total|hotel|tba|unknown|tbd hotel|hotel\s*\(?tbd\)?)$/i.test(hotel) ||
-        !(row.range || row.start || row.end || row.nights || row.rooms)) {
+        !hasStayEvidence(row)) {
       skipped = true;
       continue;
     }
+    if (row.nights) row.nights = row.nights.replace(/^(\d{1,3})\.0+$/, "$1");
+    if (row.rooms) row.rooms = row.rooms.replace(/^(\d{1,3})\.0+$/, "$1");
     if (++count > IMPORT_ITEM_MAX) { overflow = true; break; }
     tables[tables.length - 1]!.push(row);
   }
