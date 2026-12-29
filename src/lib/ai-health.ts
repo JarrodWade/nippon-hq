@@ -2,22 +2,41 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac, randomUUID } from "node:crypto";
 import { after } from "next/server";
 import { z } from "zod";
+import { currentTripId } from "./trip-context";
 import type { Session } from "./auth";
 import { outsideTransaction, sql } from "./db";
 import {
-  aiFeatures, aiMetrics, aiStatuses, type AiEvent, type AiEvidence, type AiFeature, type AiStatus,
+  aiFeatures,
+  aiMetrics,
+  aiStatuses,
+  type AiEvent,
+  type AiEvidence,
+  type AiFeature,
+  type AiStatus,
 } from "./ai-health-types";
 
 const number = z.number().int().min(0).max(10_000_000);
-const model = z.string().regex(/^(?:other|grok-\d(?:\.\d{1,2})?(?:-(?:fast|mini|reasoning|non-reasoning|latest))?)$/);
+const model = z
+  .string()
+  .regex(/^(?:other|grok-\d(?:\.\d{1,2})?(?:-(?:fast|mini|reasoning|non-reasoning|latest))?)$/);
 const schema = z.object({
-  traceId: z.uuid(), at: z.iso.datetime(), kind: z.enum(["call","outcome"]),
-  feature: z.enum(aiFeatures), status: z.enum(aiStatuses),
-  operationId: z.string().regex(/^[a-f0-9]{32}$/).optional(),
-  model: model.optional(), latencyMs: number.optional(), searches: number.optional(),
-  inputTokens: number.optional(), outputTokens: number.optional(),
-  cachedTokens: number.optional(), reasoningTokens: number.optional(),
-  evidence: z.partialRecord(z.enum(aiMetrics),z.union([number,z.boolean()])),
+  traceId: z.uuid(),
+  at: z.iso.datetime(),
+  kind: z.enum(["call", "outcome"]),
+  feature: z.enum(aiFeatures),
+  status: z.enum(aiStatuses),
+  operationId: z
+    .string()
+    .regex(/^[a-f0-9]{32}$/)
+    .optional(),
+  model: model.optional(),
+  latencyMs: number.optional(),
+  searches: number.optional(),
+  inputTokens: number.optional(),
+  outputTokens: number.optional(),
+  cachedTokens: number.optional(),
+  reasoningTokens: number.optional(),
+  evidence: z.partialRecord(z.enum(aiMetrics), z.union([number, z.boolean()])),
 });
 
 type Scope = {
@@ -41,11 +60,16 @@ export function isAiPilotActive() {
 
 export function withAiPilot<T>(session: Session, run: () => T): T {
   if (!isAiPilot(session)) return scope.run(undefined, run);
-  return scope.run({
-    traceId: randomUUID(),
-    key: createHmac("sha256",session.tokenHash).update("nippon/ai-health/v1").digest(),
-    pending: [], count: 0, scheduled: false,
-  }, run);
+  return scope.run(
+    {
+      traceId: randomUUID(),
+      key: createHmac("sha256", session.tokenHash).update("nippon/ai-health/v1").digest(),
+      pending: [],
+      count: 0,
+      scheduled: false,
+    },
+    run,
+  );
 }
 
 // Never use a plan transaction or retain a connection while the provider runs.
@@ -56,12 +80,15 @@ async function drain(ctx: Scope): Promise<void> {
   if (!batch.length) return;
   try {
     await outsideTransaction(async () => {
-      await sql(`with expired as (
+      await sql(
+        `with expired as (
           delete from ai_health_events where recorded_at < now() - interval '14 days'
           or seq <= (select seq from ai_health_events order by seq desc offset 9999 limit 1)
         )
         insert into ai_health_events(event)
-        select value from jsonb_array_elements($1::jsonb)`, [JSON.stringify(batch)]);
+        select value from jsonb_array_elements($1::jsonb)`,
+        [JSON.stringify(batch)],
+      );
     });
   } catch {
     // Observation cannot affect the underlying action or print provider data.
@@ -73,15 +100,61 @@ export async function flushAiEvents() {
   if (ctx) await drain(ctx);
 }
 
-function append(fields: Omit<AiEvent,"traceId"|"at"|"operationId">, operation?: string) {
+// Extra lookups needed for review evidence belong off the save path too.
+// Bind both pilot and trip contexts, even when the callback runs after POST.
+export async function afterAiResponse(observe: () => Promise<void>) {
+  if (!isAiPilotActive()) return;
+  const run = AsyncLocalStorage.bind(async () => {
+    try {
+      await observe();
+    } catch {
+      // Missing evidence is preferable to changing a user action.
+    } finally {
+      await flushAiEvents();
+    }
+  });
+  if (process.env.VITEST === "true") return run();
+  try {
+    after(run);
+  } catch {
+    // No request lifecycle available.
+  }
+}
+
+// Request IDs can be reused in another trip or for a different operation.
+function operationKey(ctx: Scope, feature: AiFeature, id: string) {
+  let trip: string | null = null;
+  try {
+    trip = currentTripId();
+  } catch {
+    /* account-level operation */
+  }
+  const family = feature === "selection" ? "chat" : feature;
+  return createHmac("sha256", ctx.key)
+    .update(JSON.stringify([trip, family, id]))
+    .digest("hex")
+    .slice(0, 32);
+}
+
+function append(fields: Omit<AiEvent, "traceId" | "at" | "operationId">, operation?: string) {
   const ctx = scope.getStore();
   if (!ctx || ctx.count >= 128) return;
   try {
-    const operationId = typeof operation === "string" && operation.length > 0 && operation.length <= 256
-      ? createHmac("sha256",ctx.key).update(operation).digest("hex").slice(0,32) : undefined;
+    const operationId =
+      typeof operation === "string" && operation.length > 0 && operation.length <= 256
+        ? operationKey(ctx, fields.feature, operation)
+        : undefined;
     // Optional measurements may be omitted (for example final-only answers).
-    const evidence = Object.fromEntries(Object.entries(fields.evidence).filter(([,value]) => value !== undefined));
-    const event = schema.safeParse({ ...fields, evidence, operationId, traceId:ctx.traceId, at:new Date().toISOString() });
+    const evidence = Object.fromEntries(
+      Object.entries(fields.evidence).filter(([, value]) => value !== undefined),
+    );
+    const event = schema.safeParse({
+      ...fields,
+      evidence,
+      operationId,
+      traceId: ctx.traceId,
+      at: new Date().toISOString(),
+    });
     if (!event.success) return;
     ctx.count++;
     ctx.pending.push(event.data);
@@ -94,27 +167,42 @@ function append(fields: Omit<AiEvent,"traceId"|"at"|"operationId">, operation?: 
   }
 }
 
-export function recordAiOutcome(feature: AiFeature, status: AiStatus, evidence: AiEvidence, operationId?: string) {
+export function recordAiOutcome(
+  feature: AiFeature,
+  status: AiStatus,
+  evidence: AiEvidence,
+  operationId?: string,
+) {
   if (!isAiPilotActive()) return;
-  append({kind:"outcome",feature,status,evidence},operationId);
+  append({ kind: "outcome", feature, status, evidence }, operationId);
 }
 
 function count(n: unknown) {
   return typeof n === "number" && number.safeParse(n).success ? n : undefined;
 }
-function object(value: unknown): Record<string,unknown> {
-  return value && typeof value === "object" ? value as Record<string,unknown> : {};
+function object(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
-export function recordAiCall(feature: AiFeature | undefined, requestedModel: string, status: AiStatus,
-  started: number, usage: unknown, searches?: number) {
+export function recordAiCall(
+  feature: AiFeature | undefined,
+  requestedModel: string,
+  status: AiStatus,
+  started: number,
+  usage: unknown,
+  searches?: number,
+) {
   if (!feature || !isAiPilotActive()) return;
   const u = object(usage);
   append({
-    kind:"call", feature, status, evidence:{},
+    kind: "call",
+    feature,
+    status,
+    evidence: {},
     model: model.safeParse(requestedModel).success ? requestedModel : "other",
-    latencyMs: Math.max(0,Math.round(performance.now()-started)),
-    inputTokens: count(u.input_tokens), outputTokens: count(u.output_tokens),
+    latencyMs: Math.max(0, Math.round(performance.now() - started)),
+    inputTokens: count(u.input_tokens),
+    outputTokens: count(u.output_tokens),
     cachedTokens: count(object(u.input_tokens_details).cached_tokens),
     reasoningTokens: count(object(u.output_tokens_details).reasoning_tokens),
     searches: count(searches),
@@ -122,10 +210,10 @@ export function recordAiCall(feature: AiFeature | undefined, requestedModel: str
 }
 
 export async function readAiEvents(session: Session): Promise<AiEvent[]> {
-  if (!isAiPilot(session)) throw Object.assign(new Error("Not found"), {status:404});
-  const rows = await sql<{event:unknown}>(`select event from ai_health_events
+  if (!isAiPilot(session)) throw Object.assign(new Error("Not found"), { status: 404 });
+  const rows = await sql<{ event: unknown }>(`select event from ai_health_events
     where recorded_at >= now() - interval '14 days' order by recorded_at desc, seq desc limit 2000`);
-  return rows.flatMap(row => {
+  return rows.flatMap((row) => {
     const parsed = schema.safeParse(row.event);
     return parsed.success ? [parsed.data] : [];
   });

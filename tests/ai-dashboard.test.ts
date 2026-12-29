@@ -81,6 +81,10 @@ test("mock review distinguishes conversational friction, deterministic failure, 
     semantic: "abstain",
     signals: ["slow-preview", "long-reply", "tool-error"],
   });
+  expect(judge(row(40, { kind: "call", status: "limited" })).observable).toBe("fail");
+  expect(judge(row(40, { feature: "selection", evidence: {
+    saveIntent: true, requested: 4, saved: 1, existing: 1, hasReceipt: true,
+  } }))).toMatchObject({ observable: "concern", signals: ["save-receipt", "check-partial-save"] });
   expect(judge(row(40, { feature: "expense", evidence: { balanced: false } })).observable).toBe("fail");
   expect(
     judge(row(40, { feature: "selection", evidence: { saveIntent: true, saved: 1, hasReceipt: true } }))

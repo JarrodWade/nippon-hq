@@ -1,4 +1,4 @@
-import { isAiPilotActive } from "./ai-health";
+import { afterAiResponse, isAiPilotActive } from "./ai-health";
 import { observeReview, type ImportObservation } from "./ai-import-review";
 import { publishSources, readApprovedSources } from "./import-sources";
 import { newId } from "./ids";
@@ -210,10 +210,10 @@ export async function saveImport(input: ImportSave, form?: FormData) {
   if (!isAiPilotActive()) return commitImport(input, form);
   const observation: ImportObservation = { originals: new Map(), reused: new Set() };
   const result = await commitImport(input, form, observation).catch(async error => {
-    await observeReview(input, observation, { error }).catch(() => {});
+    await afterAiResponse(() => observeReview(input, observation, { error }));
     throw error;
   });
-  await observeReview(input, observation).catch(() => {});
+  await afterAiResponse(() => observeReview(input, observation));
   return result;
 }
 

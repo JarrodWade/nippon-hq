@@ -8,7 +8,7 @@ const frame = (event: { type: string; [k: string]: unknown }) =>
   "event: " + event.type + "\r\ndata: " + JSON.stringify(event) + "\r\n\r\n";
 const finish = (...items: unknown[]) => frame({ type: "response.completed", response: completed(items) });
 const observers = () => ({ onText: vi.fn(), onSearch: vi.fn() });
-const options = { input: [], tools: [webSearchTool()] };
+const options = { feature: "chat" as const, input: [], tools: [webSearchTool()] };
 beforeEach(() => {
   vi.stubEnv("XAI_API_KEY", "mock");
   vi.stubEnv("XAI_BASE_URL", "http://127.0.0.1:1/v1");

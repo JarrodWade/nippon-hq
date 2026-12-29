@@ -2,6 +2,16 @@
 
 Use only after the pilot is deployed and the owner authorizes a private Codex review. No new paid model calls or backend writes. The reviewer is the scheduled Codex run itself. Keep results in the owner's private automation inbox. Never publish a report, open a ticket, modify the app or send external messages.
 
+## Activation and scope
+
+A future deployment must apply migration 045 to the app database. The runtime role needs to read, insert and purge rows and use the identity sequence. Existing Clerk verification, ready profile binding and the server allowlist must still identify the established Jarrod account. There is no separate pilot switch or new provider key. Recording starts after deployment for that account alone. Reports have no historical backfill. Missing storage drops observations without delaying or failing the action. The dashboard requires a live connection.
+
+Calls cover Chat, selection, memory, places, expense drafts, direct imports and document extraction. One request can also produce multiple app outcomes or none at all. Some outcomes, including retries, confirmations and exact local saves, need no new model call. A provider call is a Responses attempt, excluding ancillary file transfers. Model labels refer to the requested model. Token totals require reported input and output usage. Search results and token counts do not establish a dollar cost.
+
+Observations are best effort and capped at 128 per request. On insert the app prunes expired rows and trims older records around 10,000 rows, before adding the next batch. Dashboard and packet reads always exclude observations 14 days old or older. Local browser User Timing entries `chat.firstContent` and `chat.finalReply` measure an opportunity to render visible Chat content on an eligible stream. They are never uploaded. Server measurements cannot establish what reached a device after a disconnect.
+
+The deployment does not install an automation. For an authorized private scheduled run, give Codex the instructions and rubric in this file, an already signed-in owner browser and expiring private memory. A daily run is a reasonable starting point for the small pilot. An unavailable browser or memory means the run must abstain. No dashboard writeback is expected.
+
 ## Scheduler instructions
 
 1. Use the owner's already signed-in browser on the trusted device. Open a fresh tab directly at https://nipponhq.app/api/ai-health?review=1&page=0 and read only the rendered JSON. The same entry point is under Profile → Your Grok usage → AI Health · Private pilot → Open latest review packet. Prefer direct navigation to avoid unrelated profile data. No shell command, exported cookies, auth tokens, database, dashboard admin access or screenshots are needed. If browser access is unavailable, the session is locked, a redirect occurs, access is denied or the response isn't a version 1 packet, stop and report that private review was unavailable. Never automate sign-in or change accounts.
@@ -10,7 +20,7 @@ Use only after the pilot is deployed and the owner authorizes a private Codex re
 
 ## Reading the evidence
 
-Only the server-verified pilot can read the newest 2,000 retained events from the past 14 days. Coverage is best effort. Only cases idle for at least 30 minutes appear. One turn is an HTTP trace and can include several calls. Sessions approximate periods of activity across trips and features separated by 30 minutes of inactivity. Recent turn aliases and events are ordered oldest to newest within a case. Avoid double-counting overlapping sessions and turns. A session chain links outcomes for a matching opaque operation across requests. A time gap alone cannot prove linkage. A case can be incomplete at a retention or sample boundary.
+Only the server-verified pilot can read the newest 2,000 retained events from the past 14 days. Coverage is best effort. Older records are purged during pilot writes, so inactive storage can retain expired records outside the read window. A provider failure only fails that call. A retry or fallback can still deliver a useful result. Only cases idle for at least 30 minutes appear. One turn is an HTTP trace and can include several calls. Sessions approximate periods of activity across trips and features separated by 30 minutes of inactivity. Recent turn aliases and events are ordered oldest to newest within a case. Avoid double-counting overlapping sessions and turns. A session chain links outcomes for a matching opaque operation across requests. A time gap alone cannot prove linkage. A case can be incomplete at a retention or sample boundary.
 
 ## Rubric
 
@@ -25,6 +35,7 @@ Grade each dimension separately as pass, concern, fail or abstain. A pass requir
 
 - Chat published a preview at 4,100 ms and returned 230 words after one tool error. Concern for delay and length. Abstain on relevance. Test slow tools with a short synthetic answer.
 - Expense draft failed its balance check. A linked edit changed the amount and a later reviewed action committed successfully but delivery explicitly failed. Fail the original balance check and delivery. Confirm only the local commit. Test corrected drafts with a failing mock delivery.
+- Four hikes were requested. The first receipt accounts for only one new hike and none existing, so flag a possible partial save. Another receipt accounts for three new hikes plus one existing. Pass that count check. Without a shared operation, abstain on whether the second action resolved the first. Reproduce locally with `npm test -- tests/ai-scheduled-review.test.ts`.
 - A selection requested clarification and saved nothing. Abstain on success and intent. A later unlinked save cannot resolve it.
 
 For a separate opt-in semantic review, the owner can privately author a fictionalized paraphrase of their own request, expected behavior and observed response with invented details. Exclude other travelers, originals, private links, identifiers, amounts and booking codes. Review only that example in an explicitly requested one-off conversation. Never pull text from the app or add it to scheduled evidence. Paraphrases cannot establish the exact wording of a live reply.

@@ -103,7 +103,7 @@ export function reviewPacket(events: AiEvent[], page = 0, now = Date.now()) {
 export function assess(e: AiEvent) {
   const d = e.evidence;
   const flags: string[] = [];
-  if (e.kind === "call") return flags;
+  if (e.kind === "call") return e.status === "ok" ? [] : ["provider-call-failed"];
   if (e.status === "failed" || e.status === "invalid" || e.status === "timeout") flags.push("operation-failed");
   if (e.feature === "chat") {
     if (typeof d.firstTextMs === "number" && d.firstTextMs > 3000) flags.push("slow-preview");
@@ -113,7 +113,11 @@ export function assess(e: AiEvent) {
     if (d.committed === false) flags.push("message-not-committed");
   }
   if (e.feature === "selection" && d.saveIntent && !d.clarification && !d.duplicate) {
-    if (typeof d.saved === "number" && d.saved > 0 && d.hasReceipt === true) flags.push("save-receipt");
+    if (typeof d.saved === "number" && d.saved > 0 && d.hasReceipt === true) {
+      flags.push("save-receipt");
+      if (typeof d.requested === "number" && typeof d.existing === "number" &&
+          d.saved + d.existing < d.requested) flags.push("check-partial-save");
+    }
     if (typeof d.saved === "number" && d.saved > 0 && d.hasReceipt === false) flags.push("check-missing-receipt");
   }
   if (e.feature === "expense") {
@@ -128,6 +132,7 @@ export function assess(e: AiEvent) {
 export function judge(event: AiEvent) {
   const signals = assess(event);
   const failures = [
+    "provider-call-failed",
     "operation-failed",
     "message-not-committed",
     "amount-check-failed",

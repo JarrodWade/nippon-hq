@@ -43,7 +43,7 @@ export function HealthReport({ data }: { data: Health }) {
                 ["Calls", ...columns.map((c) => c.calls)],
                 ["Failed calls", ...columns.map((c) => (c.calls ? c.failures : "—"))],
                 ["Retried turns", ...columns.map((c) => (c.calls + c.checks ? c.retries : "—"))],
-                ["Checks OK", ...columns.map((c) => (c.checks ? c.passed + "/" + c.checks : "—"))],
+                ["Outcomes marked OK", ...columns.map((c) => (c.checks ? c.passed + "/" + c.checks : "—"))],
                 ["Call median", ...columns.map((c) => duration(c.medianMs))],
                 ["Call p95", ...columns.map((c) => duration(c.p95Ms))],
                 ["Completion¹", ...columns.map((c) => duration(c.completionMs))],
@@ -83,7 +83,7 @@ export function HealthReport({ data }: { data: Health }) {
               {duration(row.p95Ms)} p95
               <p>
                 {[...row.models, ...row.flags].join(" · ")}{" "}
-                {row.checks > 0 && " · " + row.passed + "/" + row.checks + " checks OK"}
+                {row.checks > 0 && " · " + row.passed + "/" + row.checks + " outcomes marked OK"}
               </p>
             </div>
           ))}

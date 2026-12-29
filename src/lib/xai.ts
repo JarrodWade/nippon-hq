@@ -143,7 +143,7 @@ function readOutput(body: RawResponse, chatStream: boolean): XaiResult {
 }
 
 export async function xaiRespond(input: {
-  feature?: AiFeature;
+  feature: AiFeature;
   input: XaiInputItem[];
   tools: XaiTool[];
   stream?: XaiStream;
