@@ -74,7 +74,7 @@ export async function saveBooking<T extends BookingRow>(
     const merged = old === null || draft.participantIds === null ? null : [...new Set([...old, ...draft.participantIds])];
     const changed = merged === null ? old !== null : merged.length !== old?.length;
     const booked = item.kind === "hotel" && "proposedStay" in existing && existing.proposedStay &&
-      (item.proposedStay === false || !!draft.reservation.confirmation?.trim());
+      (item.proposedStay === false || (item.proposedStay === undefined && !!draft.reservation.confirmation?.trim()));
     const patch = {
       ...(booked && { proposedStay: false }),
       ...(changed && { participantIds: merged }),

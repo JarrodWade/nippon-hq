@@ -278,7 +278,7 @@ export function parseHotelSheet(text: string, dates: ImportDateContext, hint?: n
     ? "Year hints disagree. Confirm the year for the first stay."
     : "Confirm the year for stays without a printed year.");
   if (items.some(item => item.optionalPlan)) warnings.push("Check flagged stays against the original before selecting them.");
-  if (skipped) warnings.push("Only named stays from lodging tables were read. Check other rows and sheets separately.");
+  if (skipped) warnings.push("Check other rows and sheets separately. Some entries may be missing.");
   if (overflow) warnings.push("Only the first " + IMPORT_ITEM_MAX + " stays are shown. Review the remaining rows separately.");
   return { items, warnings };
 }

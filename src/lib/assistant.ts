@@ -825,7 +825,7 @@ async function tripBrief(cityList: Promise<City[]>) {
           const clocks = [stay.checkInTime && `in ${stay.checkInTime}`, stay.checkOutTime && `out ${stay.checkOutTime}`]
             .filter(Boolean)
             .join(", ");
-          return `${stay.name} in ${cityName(stay.cityId)} (${dates}${clocks ? `, ${clocks}` : ""})`;
+          return `${stay.proposedStay ? "Proposed, unconfirmed: " : ""}${stay.name} in ${cityName(stay.cityId)} (${dates}${clocks ? `, ${clocks}` : ""})`;
         })
         .join("; ") || "none yet"
     }.`,

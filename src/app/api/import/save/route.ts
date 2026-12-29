@@ -2,6 +2,8 @@ import { ZodError } from "zod";
 import { error, issue, json, readJson, withTrip } from "@/lib/http";
 import { importSaveSchema, saveImport } from "@/lib/import-save";
 
+export const maxDuration = 300;
+
 export async function POST(request: Request) {
   return withTrip(request, { mutate: true }, async () => {
     try {

@@ -24,6 +24,7 @@ type Input = {
   sessionHash: string;
   userId?: string | null;
   feature: "document" | "import";
+  deadline?: number;
   previous?: SectionCheckpoint;
   checkpoint?: (value: SectionCheckpoint) => Promise<void>;
 };
@@ -322,7 +323,7 @@ export async function extractSections(input: Input) {
     .flatMap((lines, i) => (done[keys[i]] ? [] : [{ lines, key: keys[i] }]))
     .sort((a, b) => Number(failed.has(a.key)) - Number(failed.has(b.key)))
     .slice(0, MAX_CALLS);
-  const deadline = performance.now() + 145000;
+  const deadline = Math.min(input.deadline ?? Infinity, performance.now() + 145000);
   let limited = false,
     stopped = false;
   let persistence = Promise.resolve();

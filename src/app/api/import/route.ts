@@ -139,6 +139,7 @@ export async function POST(request: Request) {
         original = items;
         preparedText = prepared;
       },
+      files: pendingFiles.map(({ name, mime }) => ({ name, mime })),
       text: previewText,
       sources,
       sessionHash: session.tokenHash,
@@ -151,9 +152,11 @@ export async function POST(request: Request) {
     });
     // Observe only. Direct previews do not run the folder retry policy.
     const signals = scanDocumentSignals(preparedText);
-    const check = verifyDocumentExtraction(preparedText, signals, preview.items, preview);
+    const check = preview.warnings
+      ? { ok: !preview.warnings.length && !!preview.items.length, issues: preview.warnings }
+      : verifyDocumentExtraction(preparedText, signals, preview.items, preview);
     await classification(null, {
-      traceId, source: preview.demo ? "demo" : "llm", attempt: "first",
+      traceId, source: preview.parserOnly ? "parser" : preview.demo ? "demo" : "llm", attempt: "first",
       original, items: preview.items, issues: check.issues,
       evidence: {
         hasEventSignal: signals.hasEventSignal, hasTrainSignal: signals.hasTrainSignal,
@@ -166,7 +169,7 @@ export async function POST(request: Request) {
     const sourceOf = (item: ImportItem) => sources.length === 1 ? 0 : item.sourceIndex;
     const documents = await previewSources(traceId, pendingFiles, text, preview.whatsapp ? "WhatsApp export" : filename);
     await audit(null, "review_offered", { traceId, items: preview.items });
-    if (!preview.demo) {
+    if (!preview.demo && !preview.parserOnly) {
       const missing = documents.filter((_, i) => !preview.items.some(item => sourceOf(item) === i)).length;
       const checks = proposalChecks(preview.items, check.issues.length, missing, preview.truncated);
       recordAiOutcome("import", checks.verified ? "ok" : "partial", {
@@ -175,13 +178,14 @@ export async function POST(request: Request) {
       }, traceId);
     }
     return json({
-      ...preview,
+      demo: preview.demo, whatsapp: preview.whatsapp, truncated: preview.truncated,
+      warnings: preview.warnings, sectionProgress: preview.sectionProgress,
       incomplete: !check.ok || documents.some((_, i) => !preview.items.some(item => sourceOf(item) === i)),
       items: preview.items.map(item => {
         const index = sourceOf(item);
         return { ...item, attachmentDocumentId: null, sourceDocumentId: index == null ? null : documents[index]?.id ?? null };
       }),
-      documents,
+      documents: documents.map((doc, i) => ({ ...doc, sectionProgress: preview.progressBySource?.[i] })),
     });
   });
 }
