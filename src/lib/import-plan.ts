@@ -1,5 +1,7 @@
+import { officeProposal } from "./office-proposals";
+import type { SectionProgress } from "./contract";
 import { parseProposalJson } from "./ai-review-checks";
-import { IMPORT_ITEM_MAX } from "./import-itinerary";
+import { IMPORT_ITEM_MAX, IMPORT_SINGLE_RESPONSE_MAX } from "./import-itinerary";
 import { outlineIdeas } from "./import-outline";
 import { intentSchema, intentProperty, planInstructions, prepareProposal } from "./import-intent";
 import { z } from "zod";
@@ -16,7 +18,7 @@ import {
   type ImportDateContext,
 } from "./dates";
 import { BOOKING_TEXT_MAX, modelBookingText, prepareBookingDocumentText } from "./document-text";
-import { hotelTitleFromText, inferDestinationCityName, parseAirlineEticket } from "./document-extract";
+import { placeExtractedItem, hotelTitleFromText, inferDestinationCityName, parseAirlineEticket } from "./document-extract";
 import { LLM_LIMIT_MESSAGE, reserveLlmCall } from "./llm-budget";
 import { getTrip, listCities } from "./plan";
 import { listMembers, llmConfigured } from "./store";
@@ -69,7 +71,7 @@ const itemSchema = z.object({
   car: z.string().nullable().optional().default(null),
 });
 
-const resultSchema = z.object({ items: z.array(itemSchema).max(IMPORT_ITEM_MAX) });
+const resultSchema = z.object({ items: z.array(itemSchema).max(IMPORT_SINGLE_RESPONSE_MAX) });
 
 function parseFlightsFallback(text: string, dates: ImportDateContext): ImportItem[] {
   const { cleaned, legs, sharedAirline, confirmation, travelers } = parseFlightSections(text, dates);
@@ -177,7 +179,12 @@ export async function previewImport(input: {
   sessionHash: string;
   userId?: string | null;
   filename?: string;
-}): Promise<{ items: ImportItem[]; demo: boolean; whatsapp: boolean; truncated: boolean }> {
+  files?: { name: string; mime: string }[];
+}): Promise<{
+  items: ImportItem[]; demo: boolean; whatsapp: boolean; truncated: boolean;
+  parserOnly?: boolean; warnings?: string[]; sectionProgress?: SectionProgress;
+  progressBySource?: Record<number, SectionProgress>;
+}> {
   const cities = await listCities();
   const members = await listMembers();
   const trip = await getTrip();
@@ -187,6 +194,72 @@ export async function previewImport(input: {
     tripStartDate: trip.startDate,
     tripEndDate: trip.endDate,
   });
+  // Office plans are independent sources. Only the unhandled remainder goes
+  // through the existing mixed-media booking pipeline, with indices remapped.
+  if (input.files?.length && input.sources) {
+    const proposals: ImportItem[] = [];
+    const warnings = new Set<string>();
+    const progressBySource: Record<number, SectionProgress> = {};
+    const remaining: number[] = [];
+    const batch = input.files.map(f => f.name);
+    const deadline = performance.now() + 145000;
+    let handled = false;
+    let parserOnly = true;
+    let truncated = false;
+    let whatsapp = false;
+    for (const [index, source] of input.sources.entries()) {
+      const file = input.files[index];
+      const result = file && source.text ? await officeProposal({
+        ...file, text: source.text, dates, feature: "import",
+        sessionHash: input.sessionHash, userId: input.userId, batch, deadline,
+      }) : null;
+      if (!result) {
+        remaining.push(index);
+        continue;
+      }
+      handled = true;
+      if (!result.parser) parserOnly = false;
+      if (result.progress) progressBySource[index] = result.progress;
+      for (const message of [...result.warnings, ...result.issues]) warnings.add(message);
+      for (const item of result.items) proposals.push({
+        ...placeExtractedItem(item, cities, members, dates, ""), sourceIndex: index,
+      });
+    }
+    if (handled) {
+      if (remaining.length) {
+        parserOnly = false;
+        const sources = remaining.map(index => input.sources![index]!);
+        try {
+          const extra = await previewImport({
+            ...input, files: undefined, sources, observeOriginal: undefined,
+            text: sources.map(s => s.text).join("\n\n"),
+          });
+          whatsapp = extra.whatsapp;
+          truncated = extra.truncated;
+          proposals.push(...extra.items.map(item => ({
+            ...item, sourceIndex: item.sourceIndex == null ? null : remaining[item.sourceIndex] ?? null,
+          })));
+        } catch (error) {
+          if (!proposals.length) throw error;
+          warnings.add("Could not read the other files. Review them separately in Documents.");
+        }
+      }
+      if (proposals.length > IMPORT_ITEM_MAX) {
+        warnings.add("Review limit reached. Split the files to review the remaining items.");
+        truncated = true;
+      }
+      const items = proposals.sort((a, b) => (a.sourceIndex ?? Infinity) - (b.sourceIndex ?? Infinity))
+        .slice(0, IMPORT_ITEM_MAX);
+      input.observeOriginal?.(items, input.text);
+      const progress = Object.values(progressBySource);
+      const sectionProgress = progress.length ? progress.reduce((a, b) => ({
+        total: a.total + b.total, completed: a.completed + b.completed,
+        failed: a.failed + b.failed, pending: a.pending + b.pending,
+      })) : undefined;
+      return { items, whatsapp, truncated, demo: !parserOnly && !llmConfigured(), parserOnly,
+        sectionProgress, progressBySource, warnings: [...warnings] };
+    }
+  }
   const imageDataUrls = [...(input.imageDataUrls ?? []), ...(input.imageDataUrl ? [input.imageDataUrl] : [])];
   const indexed = Boolean(input.sources?.length);
   const raw = input.sources?.length ? input.sources : [{ text: input.text, imageDataUrl: undefined }];
@@ -301,7 +374,7 @@ export async function previewImport(input: {
       items: normalize(parsed.data.items),
       demo: false,
       whatsapp: prepared.whatsapp,
-      truncated: prepared.truncated,
+      truncated: prepared.truncated || parsed.data.items.length === IMPORT_SINGLE_RESPONSE_MAX,
     };
   } finally {
     await Promise.all(uploaded.map(id => deleteXaiFile(id)));

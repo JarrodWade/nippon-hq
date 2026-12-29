@@ -9,7 +9,7 @@ const lines = (...parts: (string | null | undefined)[]) => parts.filter(Boolean)
 function ticketText(row: Parameters<typeof visibleTickets>[0], viewer?: Viewer) {
   return lines(myAssignments(row, viewer?.me?.id), ...visibleTickets(row).map(r => lines(r.confirmation, r.notes)));
 }
-const hotel = (stay: Stay, viewer?: Viewer) => lines(stay.name, mapText(stay.mapUrl),
+const hotel = (stay: Stay, viewer?: Viewer) => lines(stay.name, stay.proposedStay ? "Proposed stay · booking unconfirmed" : null, mapText(stay.mapUrl),
   ticketText(stay, viewer) || "No hotel notes saved");
 const idea = (row: Idea, viewer?: Viewer) => {
   const route = travelRoute(row);

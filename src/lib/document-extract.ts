@@ -1,8 +1,9 @@
 import { flushAiEvents, recordAiOutcome } from "./ai-health";
 import { failureStatus, parseProposalJson, proposalChecks } from "./ai-review-checks";
-import { IMPORT_ITEM_MAX } from "./import-itinerary";
+import { IMPORT_ITEM_MAX, IMPORT_SINGLE_RESPONSE_MAX } from "./import-itinerary";
 import { hasPlanOutline, outlineIdeas } from "./import-outline";
 import { intentSchema, intentProperty, planInstructions, prepareProposal } from "./import-intent";
+import { officeProposal } from "./office-proposals";
 import { officeMime, OFFICE_HELP } from "./office";
 import { extractOfficeText } from "./office-text";
 import { newId } from "./ids";
@@ -126,7 +127,7 @@ const llmItemSchema = z.object({
   car: z.string().nullable().optional().default(null),
 });
 
-const llmResultSchema = z.object({ items: z.array(llmItemSchema).max(IMPORT_ITEM_MAX) });
+const llmResultSchema = z.object({ items: z.array(llmItemSchema).max(IMPORT_SINGLE_RESPONSE_MAX) });
 
 export type AirportPair = { from: string; to: string };
 
@@ -949,7 +950,7 @@ async function loadUnitPayload(unit: ExtractionUnit): Promise<{
 
 export async function extractDocumentUnit(
   unit: ExtractionUnit,
-  options: { sessionHash: string; userId?: string | null; force?: boolean },
+  options: { sessionHash: string; userId?: string | null; force?: boolean; deadline?: number },
 ): Promise<TripFolderDocument | null> {
   const claimedPrimary = await claimDocumentForExtraction(unit.primary.id, { force: options.force });
   if (!claimedPrimary) return null;
@@ -1038,7 +1039,23 @@ export async function extractDocumentUnit(
         ? parseTrainTicket(prepared.text, dates)
         : null;
 
-    if (fastTrain) {
+    const office = claimedPrimary.kind === "file" && !claimedSiblings.length && textSections[0] &&
+      officeMime(claimedPrimary.name, claimedPrimary.mime) ? await officeProposal({
+        name: claimedPrimary.name, mime: claimedPrimary.mime, text: textSections[0].text, dates,
+        feature: "document", deadline: options.deadline, stored: { id: primaryId, attempt: claimedPrimary.attempt },
+        sessionHash: options.sessionHash, userId: options.userId,
+      }) : null;
+    if (office) {
+      source = office.parser ? "parser" : "llm";
+      attempted = !office.parser;
+      // Individual sections have their own dates. Do not verify a list of
+      // alternatives or "Hotel TBD" as if it were one confirmed ticket.
+      items = office.items.map(item => placeExtractedItem(item, cities, members, dates, ""));
+      verification = {
+        ok: !office.issues.length && !office.warnings.length,
+        issues: office.issues, warnings: office.warnings,
+      };
+    } else if (fastTrain) {
       source = "parser";
       items = [{ ...placeExtractedItem(fastTrain, cities, members, dates, prepared.text), sourceIndex: textSections[0]?.index }];
       verification = verifyDocumentExtraction(prepared.text, signals, items, prepared);
@@ -1139,12 +1156,12 @@ export async function extractDocumentUnit(
       }
     }
 
-    if (source !== "llm") {
+    if (office || source !== "llm") {
       await classification(primaryId, { runId, source, attempt: "first", items, issues: verification.issues, evidence });
     }
     await observeExtraction(primaryId, "selected", { runId, attempt: winner, items });
     // Even if verification failed, never offer a concert notice as a rail booking.
-    if (!verification.ok && signals.hasEventSignal && !evidence.explicitRail) {
+    if (!office && !verification.ok && signals.hasEventSignal && !evidence.explicitRail) {
       items = items.map(item => item.kind === "train" && !item.sourceIndex
         ? placeExtractedItem(item, cities, members, dates, sourceTexts.get(0) ?? "")
         : item);
@@ -1157,7 +1174,8 @@ export async function extractDocumentUnit(
     const category = categoryForImportItems(taggedItems);
     const warnings = [...verification.warnings, ...(verification.ok ? [] : verification.issues)];
     const missingSource = items.some(item => item.sourceIndex && !claimedSiblings[item.sourceIndex - 1]);
-    if (items.length >= IMPORT_ITEM_MAX) warnings.push(`Review covers up to ${IMPORT_ITEM_MAX} plans. Check the original for more.`);
+    const reviewLimit = office ? IMPORT_ITEM_MAX : IMPORT_SINGLE_RESPONSE_MAX;
+    if (items.length >= reviewLimit) warnings.push(`Review covers up to ${reviewLimit} plans. Check the original for more.`);
     if (missingSource) warnings.push("Could not match a source attachment. Check the original before saving.");
     if (items.length === 0 && verification.ok) warnings.push("No plans found. Check the original.");
     const uncovered = new Map<string, string>();
@@ -1171,7 +1189,8 @@ export async function extractDocumentUnit(
       }
     }
     if (failedUploads.has(0)) warnings.push("Could not upload this scan. Review the original.");
-    const extractionStatus = verification.ok && items.length > 0 && items.length < IMPORT_ITEM_MAX && !prepared.truncated && !missingSource && !uncovered.size && !failedUploads.size
+    const failedSections = office?.progress && !items.length && (office.progress.failed || office.progress.pending);
+    const extractionStatus = failedSections ? "failed" : verification.ok && items.length > 0 && items.length < reviewLimit && !prepared.truncated && !missingSource && !uncovered.size && !failedUploads.size
       ? "ready" : "needs_attention";
 
     const saved = await saveDocumentExtraction(claimedPrimary.id, {
@@ -1179,6 +1198,7 @@ export async function extractDocumentUnit(
       extractionStatus,
       extractedItems: taggedItems,
       extractionMeta: {
+        sectionProgress: office?.progress,
         charCount: prepared.charCount,
         truncated: prepared.truncated,
         warnings,
@@ -1186,7 +1206,7 @@ export async function extractDocumentUnit(
         source,
         mergedDocumentIds: claimedSiblings.map((s) => s.id),
       },
-      extractionError: null,
+      extractionError: failedSections ? "No sections could be read. Retry the unfinished sections." : null,
       category,
     });
 
@@ -1201,7 +1221,7 @@ export async function extractDocumentUnit(
     }
     if (attempted) {
       const ready = saved && extractionStatus === "ready";
-      recordAiOutcome("document", !saved ? "skipped" : ready ? "ok" : "partial", {
+      recordAiOutcome("document", !saved ? "skipped" : failedSections ? "failed" : ready ? "ok" : "partial", {
         ...proposalChecks(items, verification.issues.length, uncovered.size + Number(missingSource), prepared.truncated),
         verified: !!ready, committed: !!saved, retried, failed: retryFailed,
         corrected: winner === "retry" && verification.ok, manual: !!options.force,
@@ -1217,8 +1237,8 @@ export async function extractDocumentUnit(
     const failed = await saveDocumentExtraction(claimedPrimary.id, {
       attempt: claimedPrimary.attempt, runId, primaryId,
       extractionStatus: "failed",
-      extractedItems: [],
-      extractionMeta: { warnings: [message] },
+      extractedItems: claimedPrimary.extractedItems ?? [],
+      extractionMeta: { warnings: [message], sectionProgress: claimedPrimary.sectionProgress },
       extractionError: message,
     });
     for (const sib of claimedSiblings) {
@@ -1264,6 +1284,7 @@ export async function extractTripDocuments(
 
     if (targets.length === 0) return [];
     const units = groupIntoExtractionUnits(targets);
+    const deadline = performance.now() + 145000;
     const results: TripFolderDocument[] = [];
 
     let cursor = 0;
@@ -1273,7 +1294,7 @@ export async function extractTripDocuments(
         cursor += 1;
         const unit = units[idx];
         if (!unit) continue;
-        const result = await extractDocumentUnit(unit, options);
+        const result = await extractDocumentUnit(unit, { ...options, deadline });
         if (result) results.push(result);
       }
     };

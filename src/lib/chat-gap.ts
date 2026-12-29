@@ -126,7 +126,7 @@ export function gapContext(opts: GapOptions): string {
         if (departed == null || departed > now.getTime()) continue;
         const at = end.date && localInstant(end.date, end.time, zoneAt(to) || (item.kind === "train" ? trainFallback : device));
         if (at && at > now.getTime()) arrival = Math.max(arrival, at);
-      } else if (item.kind === "hotel" && (item.phase === "out" || item.phase === "in")) {
+      } else if (item.kind === "hotel" && !item.stay.proposedStay && (item.phase === "out" || item.phase === "in")) {
         stop(item.phase === "out" ? "checkout" : "checkin", item.label, item.time, item.city, zoneFor(item.city));
       } else if (item.kind === "idea" && item.time) {
         const city = cities.find(c => c.id === item.idea.cityId)?.name || ideaLocation(item.idea, cities).label;

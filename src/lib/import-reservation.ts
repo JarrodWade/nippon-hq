@@ -73,11 +73,14 @@ export async function saveBooking<T extends BookingRow>(
     if (old && !old.length) invalid("Resolve the existing travelers before linking, or save separately.", 409);
     const merged = old === null || draft.participantIds === null ? null : [...new Set([...old, ...draft.participantIds])];
     const changed = merged === null ? old !== null : merged.length !== old?.length;
+    const booked = item.kind === "hotel" && "proposedStay" in existing && existing.proposedStay &&
+      (item.proposedStay === false || (item.proposedStay === undefined && !!draft.reservation.confirmation?.trim()));
     const patch = {
+      ...(booked && { proposedStay: false }),
       ...(changed && { participantIds: merged }),
       ...(!repeat && { reservation: draft.reservation }),
     };
-    if (!changed && repeat) saved = existing;
+    if (!changed && !booked && repeat) saved = existing;
     else {
       const result = item.kind === "flight" ? await updateFlight(existing.id, patch, actor)
         : item.kind === "train" ? await updateTrain(existing.id, patch, actor)

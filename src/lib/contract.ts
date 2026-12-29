@@ -127,7 +127,21 @@ export const ideaCategorySchema = z.preprocess(
   z.enum(IDEA_CATEGORY_VALUES),
 );
 
+export const sectionProgressSchema = z.object({
+  total: z.number().int().nonnegative(),
+  completed: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  pending: z.number().int().nonnegative(),
+});
+export type SectionProgress = z.infer<typeof sectionProgressSchema>;
+
 export const importItemSchema = z.object({
+  proposedStay: z.boolean().optional(),
+  stayRange: z.string().max(180).optional(),
+  yearHint: z.number().int().min(1900).max(2200).optional(),
+  yearRequired: z.boolean().optional(),
+  optionalPlan: z.boolean().optional(),
+  sectionKey: z.string().max(100).optional(),
   ...bookingInput,
   targetId: memberKey.optional(),
   kind: z.enum(["hotel", "idea", "flight", "train"]),
@@ -177,6 +191,7 @@ export const tripFolderDocumentSchema = z.object({
   extractionStartedAt: z.string().nullable().optional(),
   extractedItems: z.array(importItemSchema).optional(),
   extractionWarnings: z.array(z.string()).optional(),
+  sectionProgress: sectionProgressSchema.optional(),
   extractionError: z.string().nullable().optional(),
   isDuplicate: z.boolean().optional(),
   sourceInboundId: z.string().nullable().optional(),
@@ -212,6 +227,7 @@ const clockTimeSchema = z
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Time must be HH:MM");
 
 export const staySchema = z.object({
+  proposedStay: z.boolean().optional(),
   ...bookingOutput,
   id: z.string(),
   cityId: z.string().nullable(),
@@ -538,6 +554,7 @@ export type CityCreate = z.infer<typeof cityCreateSchema>;
 export type CityPatch = z.infer<typeof cityPatchSchema>;
 
 const stayFields = {
+  proposedStay: z.boolean().optional(),
   ...bookingInput,
   cityId: z.string().min(1).nullable().optional(),
   name: z.string().trim().min(1).max(160),

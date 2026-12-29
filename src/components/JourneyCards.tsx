@@ -108,7 +108,7 @@ function Hotel({ item, actions }: { item: Extract<JourneyItem, { kind: "hotel" }
       <RenderObservation surface="stay" id={stay.id} />
       <div className="flex items-center gap-1">
         <button onClick={() => actions.edit(stay)} className="min-h-11 min-w-0 flex-1 text-left">
-          <span className="journey-kind"><BedIcon className="size-4" />{caption}
+          <span className="journey-kind"><BedIcon className="size-4" />{stay.proposedStay && "Proposed · "}{caption}
             {item.time && <span className="ml-1 text-[var(--ink)]">{formatDayClock(item.time)}</span>}
           </span>
           <strong className="mt-1 block text-[15px] leading-snug">{stay.name}</strong>
@@ -170,7 +170,8 @@ function daySummary(day: JourneyDay, rows: JourneyItem[]) {
   return [
     legs.length > 1 ? legs.length + " legs" : leg && (leg.arrival ? "Arrive " : "") + leg.label,
     activities > 0 && (activities === 1 ? "1 activity" : activities + " activities"),
-    stay ? "Night at " + stay.label : leave && "Checkout · " + leave.label,
+    stay ? (stay.stay.proposedStay ? "Proposed night · " : "Night at ") + stay.label :
+      leave?.kind === "hotel" && (leave.stay.proposedStay ? "Proposed checkout · " : "Checkout · ") + leave.label,
   ].filter(Boolean).join(" · ");
 }
 

@@ -81,7 +81,7 @@ export function JourneyToday({ summary, onJump, mode }: {
                 <span className="block font-bold text-[color-mix(in_srgb,var(--osaka)_70%,var(--ink))]">
                   Up next · {next.date !== today && formatShortDate(next.date) + " · "}{formatDayClock(next.time)}
                 </span>
-                <span className="line-clamp-2 text-sm font-semibold [overflow-wrap:anywhere]">{checkingIn ? "Tonight · " : ""}{planName(next.item, next.arrival)}</span>
+                <span className="line-clamp-2 text-sm font-semibold [overflow-wrap:anywhere]">{checkingIn ? "Tonight · " : ""}{next.item.kind === "hotel" && next.item.stay.proposedStay && "Proposed · "}{planName(next.item, next.arrival)}</span>
               </button>
               <Shortcuts mode={mode} item={next.item} arrival={next.arrival} open={open} />
             </> : <span className="text-[var(--ink-secondary)]">No upcoming timed plans</span>}
@@ -90,7 +90,7 @@ export function JourneyToday({ summary, onJump, mode }: {
             <button type="button" className="flex min-h-11 min-w-0 flex-1 flex-wrap items-center gap-x-1 py-1 text-left"
               onClick={() => onJump({ date: today, itemKey: tonight.key })}>
               <BedIcon className="size-4 shrink-0 text-[var(--rail-amber)]" />
-              <span className="text-[var(--ink-secondary)]">Tonight</span>
+              <span className="text-[var(--ink-secondary)]">Tonight{tonight.stay.proposedStay && " · Proposed"}</span>
               <strong className="line-clamp-2 [overflow-wrap:anywhere]">{tonight.label}</strong>
             </button>
             <Shortcuts mode={mode} item={tonight} open={open} />

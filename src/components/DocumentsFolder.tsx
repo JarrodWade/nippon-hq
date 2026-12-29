@@ -5,6 +5,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useId, useMemo, useState } from "react";
 import type { TripFolderDocument } from "@/lib/contract";
 import { apiJson } from "./api";
+import { sectionSummary, unfinished } from "./import-draft";
 import { documentBadgeInfo } from "./document-viewer-helpers";
 import { DocumentViewer, folderDocToViewable } from "./DocumentViewer";
 import { KabukiYoooPeek } from "./icons/JapanUIElements";
@@ -49,6 +50,7 @@ function waitingSummaryLabel(waiting: TripFolderDocument[]): string {
 function rowSubtitle(doc: TripFolderDocument, fallbackLabel: string): string {
   if (doc.status === "waiting") {
     const status = doc.extractionStatus ?? "idle";
+    if (doc.sectionProgress?.total) return sectionSummary(doc.sectionProgress);
     if (status === "reading") return "Reading…";
     if (status === "queued" || status === "idle") return "Queued to read";
     if (status === "ready") return "Ready to review";
@@ -314,10 +316,10 @@ function DocumentEntries({
                         type="button"
                         disabled={rereadId !== null || busyId !== null}
                         onClick={() => void reread(doc)}
-                        aria-label={`Re-read ${doc.name}`}
-                        className="inline-flex min-h-[36px] items-center rounded-lg border border-[var(--border)] px-2 text-xs font-semibold text-[var(--osaka)] disabled:opacity-50"
+                        aria-label={(unfinished(doc.sectionProgress) ? "Retry unfinished sections of " : "Re-read ") + doc.name}
+                        className="inline-flex min-h-11 items-center rounded-lg border border-[var(--border)] px-2 text-xs font-semibold text-[var(--osaka)] disabled:opacity-50"
                       >
-                        {rereading ? "…" : "Re-read"}
+                        {rereading ? "…" : unfinished(doc.sectionProgress) ? "Retry" : "Re-read"}
                       </button>
                     ) : null}
                     <button

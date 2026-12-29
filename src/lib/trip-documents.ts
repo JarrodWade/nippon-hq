@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { lockPlanChanges } from "./changes";
 import {
   extractionStatusSchema,
+  sectionProgressSchema,
+  type SectionProgress,
   importItemSchema,
   type ExtractionStatus,
   type ImportItem,
@@ -28,6 +30,7 @@ export type ExtractionMeta = {
   retried?: boolean;
   source?: "parser" | "llm" | "demo";
   mergedDocumentIds?: string[];
+  sectionProgress?: SectionProgress;
 };
 
 type DocumentRow = {
@@ -142,6 +145,7 @@ export function hashFileDocument(bytes: Buffer): string {
 
 export function folderDocumentFromRow(row: DocumentRow, includeBody = false): TripFolderDocument {
   const meta = parseExtractionMeta(row.extraction_meta);
+  const progress = sectionProgressSchema.safeParse(meta?.sectionProgress);
   const warnings = Array.isArray(meta?.warnings)
     ? meta.warnings.filter((w): w is string => typeof w === "string" && w.trim().length > 0)
     : [];
@@ -162,6 +166,7 @@ export function folderDocumentFromRow(row: DocumentRow, includeBody = false): Tr
     extractionStartedAt: row.extraction_started_at ? new Date(row.extraction_started_at).toISOString() : null,
     extractedItems: parseExtractedItems(row.extracted_items),
     extractionWarnings: warnings,
+    ...(progress.success && { sectionProgress: progress.data }),
     extractionError: row.extraction_error ?? null,
     isDuplicate: Boolean(row.is_duplicate),
     sourceInboundId: row.source_inbound_id ?? null,
@@ -360,7 +365,12 @@ export async function saveDocumentExtraction(
       `update trip_documents
        set extraction_status = $3,
            extracted_items = $4::jsonb,
-           extraction_meta = $5::jsonb,
+           extraction_meta = case
+             when $8::integer is null then coalesce(extraction_meta,'{}'::jsonb) || $5::jsonb
+             when ($5::jsonb ? 'sectionProgress' or $3='failed')
+               and extraction_meta ? 'resume'
+               then coalesce($5::jsonb, '{}'::jsonb) || jsonb_build_object('resume', extraction_meta->'resume')
+             else $5::jsonb end,
            extraction_error = $6,
            extracted_at = now(),
            category = coalesce($7, category)

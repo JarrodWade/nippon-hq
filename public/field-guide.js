@@ -33,12 +33,14 @@ export const topics = [
     ],
   },
   {
-    id: "import", title: "Import photos, files or a daily plan", tags: "handwritten notes camera screenshot HEIC scan document upload itinerary Word Excel xlsx docx PDF Google Sheets Docs spreadsheet review booking",
+    id: "import", title: "Import photos, files or a daily plan", tags: "handwritten notes camera screenshot HEIC scan document upload itinerary Word Excel xlsx docx PDF Google Sheets Docs spreadsheet review booking retry failed sections proposed stay hotel date range year",
     steps: [
       "In Journey, tap Add → Import bookings or Review documents. Add a clear photo of each page, a PDF, a .docx or an .xlsx, or paste text. Remove private details before sending to the assistant.",
       "Export Google Docs or Sheets as Word, Excel or PDF first. A shared link alone won’t work. For an unreadable iPhone photo, try a screenshot.",
-      "Tap Review. Check each date, traveler and stop. Select only the plans you want, then save. Leave uncertain ideas undated.",
-      "Review up to 8 sources and 40 plans at once. Original booking uploads stay with the uploader. Share a separate ticket file only with the people who should see its entire contents.",
+      "Tap Review. If hotel ranges omit the year, check the suggested year or enter the starting year, then tap Apply. For older activity rows choose Review as hotel or Edit type & details → Hotel.",
+      "Proposed stays are unconfirmed. Check dates, travelers and optional plans before selecting what to save. Mark a proposed stay booked later in Stays.",
+      "In Review documents, tap Retry unfinished sections to keep completed sections. For a partial Import bookings preview, paste the missing part separately.",
+      "Review up to 8 sources and 180 plans at once. Original booking uploads stay with the uploader. Share a separate ticket file only with the people who should see its entire contents.",
     ],
   },
   {

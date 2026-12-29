@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { changeKind } from "./import-draft";
 import { ParticipantPicker } from "./ParticipantPicker";
 import type { Bootstrap, Rider } from "@/lib/contract";
 import { bookingItem, bookingRiders, proposalService, savedService, serviceMatch } from "@/lib/import-booking";
@@ -9,25 +11,15 @@ import { TrainIcon } from "./TripIcons";
 
 const field = "mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-base font-normal";
 
-function changeKind(item: ImportItem, kind: ImportItem["kind"]): ImportItem {
-  // An apparent departure on a misread ticket may be doors opening or a pickup deadline.
-  // Keep the source and notes, but never turn a guessed clock into a new booking.
-  return {
-    ...item, kind, participantIds: undefined, reservation: undefined, targetId: undefined,
-    travelers: null, confirmation: null, url: null, notes: bookingItem(item) && kind === "idea" ? "" : item.notes,
-    category: kind === "idea" ? "events" : null,
-    checkIn: null, checkOut: null, checkInTime: null, checkOutTime: null, startTime: null,
-    departAt: null, arriveAt: null, airline: null, flightNumber: null, trainName: null,
-    trainNumber: null, fromPlace: null, toPlace: null, seat: null, car: null,
-  };
-}
+type TextKey = { [K in keyof ImportItem]-?: ImportItem[K] extends string | null | undefined ? K : never }[keyof ImportItem];
 
 export function ImportEditFields({ item, onChange, disabled }: {
   item: ImportItem;
   onChange: (item: ImportItem) => void;
   disabled: boolean;
 }) {
-  const input = (key: Exclude<keyof ImportItem, "reservation" | "participantIds">, label: string, type = "text", maxLength = 80) => (
+  const [expanded, setExpanded] = useState(false);
+  const input = (key: TextKey, label: string, type = "text", maxLength = 80) => (
     <label className="block min-w-0">{label}
       <input className={field} type={type} maxLength={maxLength} value={item[key] ?? ""}
         onChange={e => onChange({ ...item, [key]: e.target.value || (key === "title" ? "" : null) })} />
@@ -46,16 +38,16 @@ export function ImportEditFields({ item, onChange, disabled }: {
     </div>;
   };
   return (
-    <details className="mt-1 text-xs font-semibold">
-      <summary className="cursor-pointer py-3 text-[var(--osaka)]">Edit type &amp; details</summary>
-      <fieldset disabled={disabled} className="min-w-0 space-y-2">
+    <details className="mt-1 text-xs font-semibold" onToggle={e => setExpanded(e.currentTarget.open)}>
+      <summary className="min-h-11 cursor-pointer py-3 text-[var(--osaka)]">Edit type &amp; details</summary>
+      {expanded && <fieldset disabled={disabled} className="min-w-0 space-y-2">
         <label className="block">Type
           <select className={field} value={item.kind} onChange={e => onChange(changeKind(item, e.target.value as ImportItem["kind"]))}>
             <option value="idea">Activity</option><option value="hotel">Hotel</option>
             <option value="flight">Flight</option><option value="train">Train</option>
           </select>
         </label>
-        <p className="font-normal text-[var(--ink-secondary)]">Changing type clears dates, times and transport fields. Use local times from the original.</p>
+        <p className="font-normal text-[var(--ink-secondary)]">Check local dates after changing type. Times and ticket details are cleared.</p>
         {item.kind === "idea" || item.kind === "hotel" ? <>
           {input("title", "Name", "text", item.kind === "hotel" ? 160 : 200)}
           <label className="block">City (optional)
@@ -72,6 +64,13 @@ export function ImportEditFields({ item, onChange, disabled }: {
             <div className="grid grid-cols-2 gap-2">{input("checkIn", "Date", "date")}{input("startTime", "Start", "time")}</div>
             <p className="font-normal text-[var(--ink-secondary)]">Leave the date empty for Backlog.</p>
           </> : <>
+            <label className="block">Stay status
+              <select className={field} value={item.proposedStay ? "proposed" : "confirmed"}
+                onChange={e => onChange({ ...item, proposedStay: e.target.value === "proposed" })}>
+                <option value="proposed">Proposed · not booked</option>
+                <option value="confirmed">Confirmed booking</option>
+              </select>
+            </label>
             {input("confirmation", "Confirmation")}
             <div className="grid grid-cols-2 gap-2">{input("checkIn", "Check-in", "date")}{input("checkInTime", "Check-in time", "time")}</div>
             <div className="grid grid-cols-2 gap-2">{input("checkOut", "Checkout", "date")}{input("checkOutTime", "Checkout time", "time")}</div>
@@ -87,7 +86,7 @@ export function ImportEditFields({ item, onChange, disabled }: {
         {input("url", bookingItem(item) ? "Private booking link" : "Shared link", "url", 2000)}
         <label className="block">{bookingItem(item) ? "Private reservation notes" : "Shared notes"}<textarea className={field} maxLength={4000} value={item.notes}
           onChange={e => onChange({ ...item, notes: e.target.value })} /></label>
-      </fieldset>
+      </fieldset>}
     </details>
   );
 }

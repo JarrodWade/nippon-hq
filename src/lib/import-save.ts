@@ -154,6 +154,7 @@ async function saveItems(
       recordTarget(item, { ...saved, kind: "train", label: input.origin + " → " + input.destination });
     } else if (item.kind === "hotel") {
       const input = stayCreateSchema.parse({
+        proposedStay: item.proposedStay,
         cityId: city?.id ?? null,
         mapUrl: googleMapsSearchUrl(item.title, city?.name ?? location ?? ""),
         name: item.title.slice(0, 160),
@@ -220,6 +221,12 @@ export async function saveImport(input: ImportSave, form?: FormData) {
 async function commitImport(input: ImportSave, form?: FormData, observation?: ImportObservation) {
   const { approved } = input;
   let { items, documentIds } = input;
+  for (const item of items) {
+    if (item.kind !== "hotel" || !item.yearRequired) continue;
+    if (!calendar(item.checkIn) || !calendar(item.checkOut) || item.checkIn! >= item.checkOut!) {
+      throw Object.assign(new Error("Confirm the year or enter both stay dates before saving."), { status: 400 });
+    }
+  }
   const draft = documentIds.some(id => id.startsWith("preview:"));
   const share = input.shareOriginals ?? [];
   if ((draft && (documentIds.length > IMPORT_FILE_MAX || input.waiting || input.leaveDocumentIds?.length || input.deferredDocuments?.length ||
