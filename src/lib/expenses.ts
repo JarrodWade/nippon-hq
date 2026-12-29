@@ -1,3 +1,6 @@
+import { isAiPilotActive, recordAiOutcome } from "./ai-health";
+import { expenseChanges, expenseChecks, failureStatus } from "./ai-review-checks";
+import type { AiEvidence } from "./ai-health-types";
 import { z } from "zod";
 import { expensePayloadSchema, yenPayloadSchema, usdPayloadSchema, expenseSplitSchema, type Expense, type ExpensePayload } from "./contract";
 import { calendarDateInZone, isCalendarDate } from "./dates";
@@ -12,6 +15,7 @@ import { clearMemberNotesToken, getNotesConnection } from "./notes-tokens";
 import { formatPaymentNote, requestIdFor, sendToTracker, TrackerSendError } from "./tracker";
 
 type ExpenseRow = {
+  created_by: string | null;
   revision: string;
   id: string;
   status: Expense["status"];
@@ -24,7 +28,7 @@ type ExpenseRow = {
   tracker_error_code: string | null;
 };
 
-const fields = `id, extract(epoch from updated_at)::text as revision, status, payload, error, confirmed_by, tracker_note, tracker_request_id,
+const fields = `id, created_by, extract(epoch from updated_at)::text as revision, status, payload, error, confirmed_by, tracker_note, tracker_request_id,
   tracker_retry_at, tracker_error_code`;
 
 const permanent = new Set(["invalid_json", "invalid_text", "invalid_request_id", "method_not_allowed",
@@ -218,7 +222,8 @@ export async function patchExpense(
   name: string | null = null,
   expectedRevision?: string,
 ): Promise<Expense | null> {
-  return transaction(async q => {
+  let changes: AiEvidence | undefined;
+  const result = await transaction(async q => {
     const [row] = await q<ExpenseRow>(
       `select ${fields} from expenses where id = $1 and trip_id = $2 for update`, [id, currentTripId()],
     );
@@ -236,12 +241,16 @@ export async function patchExpense(
     );
     if (!saved) return current;
     await logOnly({ name, via: "app" }, "expense", `Edited the draft for ${label(merged)}`);
+    if (isAiPilotActive() && row.created_by === currentUser().id) changes = expenseChanges(current.payload, merged);
     return mapExpense(saved);
   });
+  if (changes && result) recordAiOutcome("expense", "ok", { ...changes, ...expenseChecks(result.payload) }, id);
+  return result;
 }
 
 export async function discardExpense(id: string, name: string | null, expectedRevision: string): Promise<Expense | null> {
-  return transaction(async q => {
+  let discarded = false;
+  const result = await transaction(async q => {
     const [row] = await q<ExpenseRow>(
       `update expenses set status = 'discarded', updated_at = now()
        where id = $1 and trip_id = $2 and status = 'draft' and extract(epoch from updated_at)::text = $3
@@ -255,8 +264,11 @@ export async function discardExpense(id: string, name: string | null, expectedRe
     }
     const expense = mapExpense(row);
     await logOnly({ name, via: "app" }, "expense", `Discarded ${label(expense.payload)}`);
+    discarded = isAiPilotActive() && row.created_by === currentUser().id;
     return expense;
   });
+  if (discarded) recordAiOutcome("expense", "ok", { discarded: true }, id);
+  return result;
 }
 
 /** Claim locally before the HTTP call. An interrupted attempt can be retried
@@ -267,11 +279,14 @@ export async function confirmExpense(
 ): Promise<Expense | null> {
   const member = currentUser();
   const tripId = currentTripId();
+  let own = false;
+  let accepted = false;
   const delivery = await transaction(async q => {
     const [row] = await q<ExpenseRow & { edited: boolean }>(
       `select ${fields}, created_at <> updated_at as edited from expenses where id = $1 and trip_id = $2 for update`, [id, tripId],
     );
     if (!row) return;
+    own = isAiPilotActive() && row.created_by === member.id;
     const expense = mapExpense(row);
     if ((options.send || options.retry) && (expense.payload.schema !== "nippon-hq.expense.v1" ||
         (expense.payload.currency ?? "JPY") !== "JPY" || expenseCurrency(await getTrip()) !== "JPY")) {
@@ -306,6 +321,7 @@ export async function confirmExpense(
                where id = $1 and trip_id = $2`, [id, tripId, member.id]);
       await logOnly({ name: member.name, via: "app" }, "expense", `Logged ${label(expense.payload)}`);
     }
+    accepted = true;
     if (!options.send) return;
 
     const connection = await getNotesConnection(member.id);
@@ -332,6 +348,11 @@ export async function confirmExpense(
              tracker_error_code = null, error = null, updated_at = now()
              where id = $1 and trip_id = $2`, [id, tripId, note, requestId, attempt]);
     return { connection, note, requestId, attempt };
+  }).catch(error => {
+    if (own) recordAiOutcome("expense", failureStatus(error), {
+      reviewed: true, committed: false, retried: !!options.retry, requested: options.send,
+    }, id);
+    throw error;
   });
 
   if (delivery) {
@@ -362,5 +383,14 @@ export async function confirmExpense(
       }
     });
   }
-  return getExpense(id);
+  const result = await getExpense(id);
+  if (own && accepted && result) {
+    const posted = result.status === "sent";
+    const failed = result.status === "failed";
+    recordAiOutcome("expense", failed ? "failed" : options.send && !posted ? "partial" : "ok", {
+      ...expenseChecks(result.payload), reviewed: true, confirmed: !options.retry,
+      committed: true, requested: options.send, retried: !!options.retry, posted, failed,
+    }, id);
+  }
+  return result;
 }

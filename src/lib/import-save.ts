@@ -1,3 +1,5 @@
+import { afterAiResponse, isAiPilotActive } from "./ai-health";
+import { observeReview, type ImportObservation } from "./ai-import-review";
 import { publishSources, readApprovedSources } from "./import-sources";
 import { newId } from "./ids";
 import { audit } from "./document-audit";
@@ -79,6 +81,7 @@ async function saveItems(
   dates: ImportDateContext,
   runId: string,
   sources: string[],
+  observation?: ImportObservation,
 ): Promise<Map<string, CreatedAttachmentTarget[]>> {
   const cities = await listCities();
   const members = await listMembers();
@@ -101,6 +104,7 @@ async function saveItems(
 
   for (const [index, item] of items.entries()) {
     const recordSave = async (targetKind: "train" | "flight" | "stay" | "idea", targetId: string, reused = false) => {
+      if (reused) observation?.reused.add(index);
       for (const id of item.sourceDocumentId ? [item.sourceDocumentId, item.attachmentDocumentId] : sources) {
         if (!id) continue;
         await audit(id, reused ? "reused" : "created", { runId, index, targetKind, targetId, items: [item] });
@@ -203,6 +207,17 @@ async function saveItems(
 }
 
 export async function saveImport(input: ImportSave, form?: FormData) {
+  if (!isAiPilotActive()) return commitImport(input, form);
+  const observation: ImportObservation = { originals: new Map(), reused: new Set() };
+  const result = await commitImport(input, form, observation).catch(async error => {
+    await afterAiResponse(() => observeReview(input, observation, { error }));
+    throw error;
+  });
+  await afterAiResponse(() => observeReview(input, observation));
+  return result;
+}
+
+async function commitImport(input: ImportSave, form?: FormData, observation?: ImportObservation) {
   const { approved } = input;
   let { items, documentIds } = input;
   const draft = documentIds.some(id => id.startsWith("preview:"));
@@ -307,6 +322,7 @@ export async function saveImport(input: ImportSave, form?: FormData) {
       const actedIds = new Set([...appliedDocIds, ...skippedDocIds]);
       for (const id of actedIds) {
         const doc = await getTripDocument(id);
+        if (!draft && doc?.extractedItems) observation?.originals.set(id, doc.extractedItems);
         if (!doc || (input.waiting && doc.status !== "waiting")) {
           throw Object.assign(new Error("These documents changed. Reopen the review."), { status: 409 });
         }
@@ -371,7 +387,7 @@ export async function saveImport(input: ImportSave, form?: FormData) {
           runId, items: items.filter(item => legacySources.length || item.sourceDocumentId === id || item.attachmentDocumentId === id),
         });
       }
-      const targetsByDoc = await saveItems(items, assigned, actor, dates, runId, legacySources);
+      const targetsByDoc = await saveItems(items, assigned, actor, dates, runId, legacySources, observation);
 
       // 4. Attach and transition ONLY the acted-upon documents.
       const fallbackCategory = categoryForImportItems(items) ?? input.leaveCategory;
@@ -430,6 +446,7 @@ export async function saveImport(input: ImportSave, form?: FormData) {
       return null;
     });
     if (prior) {
+      if (observation) observation.replay = true;
       for (const id of documentIds) await audit(id, "replayed", { runId, changeId: prior.changeId });
       return prior;
     }

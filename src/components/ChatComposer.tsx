@@ -25,6 +25,7 @@ export function ChatComposer({
   onAccepted,
   onProgress,
   onPreview,
+  onMeasure,
   onSent,
   onSendFailed,
 }: {
@@ -33,6 +34,7 @@ export function ChatComposer({
   onSendStart?: (draft: { requestId: string; text: string; imageUrl: string | null }) => void;
   onAccepted?: (messages: ChatMessage[]) => void;
   onProgress?: (progress: ChatProgress | null, startedAt?: number) => void;
+  onMeasure?: (requestId: string, start: number) => void;
   onPreview?: (id: string, frame: Preview | null) => void;
   onSent?: (messages: ChatMessage[]) => void;
   onSendFailed?: () => void;
@@ -106,6 +108,7 @@ export function ChatComposer({
     }
 
     if (delivery.current) return;
+    const start = performance.now();
     const controller = new AbortController();
     delivery.current = controller;
     setSending(true);
@@ -150,7 +153,11 @@ export function ChatComposer({
         },
         onProgress,
         tripId,
-        { signal: controller.signal, preview: frame => onPreview?.(requestId, frame) },
+        {
+          signal: controller.signal,
+          preview: frame => onPreview?.(requestId, frame),
+          measure: () => onMeasure?.(requestId, start),
+        },
       );
       if (controller.signal.aborted) return;
       if (waited.pending) setError("Message sent. Check chat for the reply before sending again.");

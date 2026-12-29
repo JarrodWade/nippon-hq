@@ -1,5 +1,6 @@
 "use client";
 
+import { AiHealth } from "./AiHealth";
 import { ProfileFriends } from "./Friends";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -115,6 +116,7 @@ function SignOutIcon({ className }: { className?: string }) {
 }
 
 export function ProfileView() {
+  const [pilot, setPilot] = useState(false);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -167,6 +169,7 @@ export function ProfileView() {
   const load = async () => {
     const data = await apiJson<{
       profile: { id: string; name: string; hasPhoto: boolean; journeyWeather?: boolean; temperatureUnit?: unknown } | null;
+      aiHealth?: boolean;
       usage: Usage | null;
       emails: EmailRow[];
       pendingMail: Pending[];
@@ -174,6 +177,7 @@ export function ProfileView() {
       grokEmail?: string;
     }>("/api/profile");
     setProfileId(data.profile?.id ?? null);
+    setPilot(data.aiHealth === true);
     setUsage(data.profile ? data.usage : null);
     setName(data.profile?.name ?? "");
     setJourneyWeather(data.profile?.journeyWeather ?? true);
@@ -538,6 +542,7 @@ export function ProfileView() {
               <p className="mt-2 text-[12.5px] leading-relaxed text-[var(--ink-muted)]">
                 Only your requests across trips and imports count here. One reply can use several requests.
               </p>
+              {pilot && <AiHealth key={profileId} />}
             </div>
           </section>
         )}

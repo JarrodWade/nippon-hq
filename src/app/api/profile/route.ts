@@ -1,3 +1,4 @@
+import { isAiPilot } from "@/lib/ai-health";
 import { assertSameSite, requirePerson, speculative } from "@/lib/auth";
 import { error, handleError, json, readJson } from "@/lib/http";
 import {
@@ -23,6 +24,7 @@ export async function GET(request: Request) {
       grokName: person.name,
       grokEmail: person.email,
       profile,
+      aiHealth: !!profile?.ready && isAiPilot({ tokenHash: person.sub, member: { id: profile.id, name: profile.name } }),
       usage: profile?.ready ? await personalLlmUsage(profile.id) : null,
       canCreate: !profile && await canSetUpProfile(person.email),
       unbound: [], // Old clients must never offer a profile picker.

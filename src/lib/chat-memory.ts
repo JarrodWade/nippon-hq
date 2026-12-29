@@ -3,6 +3,8 @@ import { newId } from "./ids";
 import { reserveLlmCall } from "./llm-budget";
 import { currentTrip, currentTripId, currentUser } from "./trip-context";
 import { llmConfigured } from "./store";
+import { recordAiOutcome } from "./ai-health";
+import type { AiStatus } from "./ai-health-types";
 import { xaiRespond } from "./xai";
 
 /** Keep this many recent private messages in the live Grok prompt. */
@@ -98,11 +100,13 @@ function fallbackSummary(previous: string, lines: string[]): string {
   return clipSummary([previous, ...lines].filter(Boolean).join(" "));
 }
 
-async function summarizeOlderTurns(previous: string, lines: string[], sessionHash: string): Promise<string> {
-  if (!llmConfigured() || lines.length === 0) return fallbackSummary(previous, lines);
-  if (!(await reserveLlmCall(sessionHash, currentUser().id))) return fallbackSummary(previous, lines);
+async function summarizeOlderTurns(previous: string, lines: string[], sessionHash: string) {
+  const fallback = (status: AiStatus) => ({ summary: fallbackSummary(previous, lines), status });
+  if (!llmConfigured() || lines.length === 0) return fallback("skipped");
+  if (!(await reserveLlmCall(sessionHash, currentUser().id))) return fallback("limited");
   try {
     const result = await xaiRespond({
+      feature: "memory",
       input: [
         {
           role: "system",
@@ -116,9 +120,10 @@ async function summarizeOlderTurns(previous: string, lines: string[], sessionHas
       ],
       tools: [],
     });
-    return clipSummary(result.text || fallbackSummary(previous, lines));
+    if (!result.text.trim()) return fallback("fallback");
+    return { summary: clipSummary(result.text), status: "ok" as const };
   } catch {
-    return fallbackSummary(previous, lines);
+    return fallback("fallback");
   }
 }
 
@@ -142,25 +147,32 @@ export async function compactPrivateChat(sessionHash: string): Promise<void> {
   const fresh = messages.slice(0, -CHAT_RECENT_WINDOW);
   if (fresh.length < CHAT_COMPACT_AFTER - CHAT_RECENT_WINDOW) return;
   const lines = fresh.map((message) => `${message.role === "user" ? "Person" : "Assistant"}: ${message.text || "(photo)"}`);
-  const summary = await summarizeOlderTurns(previous, lines, sessionHash);
+  const { summary, status } = await summarizeOlderTurns(previous, lines, sessionHash);
   const lastId = fresh[fresh.length - 1].id;
   // A clear may have finished during the model request. Lock an original
   // message through commit so clear either runs after us or wins outright.
-  await transaction(async (q) => {
+  const committed = await transaction(async (q) => {
     const live = await q(
       "select id from chat_messages where trip_id = $1 and thread_user_id = $2 and id = $3 for update",
       [tripId, userId, lastId],
     );
-    if (!live.length) return;
-    await q(
+    if (!live.length) return false;
+    const rows = await q(
       `insert into chat_summaries (trip_id, user_id, summary, compacted_through, updated_at)
        values ($1, $2, $3, $4, now())
        on conflict (trip_id, user_id) do update
          set summary = excluded.summary,
              compacted_through = excluded.compacted_through,
              updated_at = now()
-       where chat_summaries.compacted_through is not distinct from $5`,
+       where chat_summaries.compacted_through is not distinct from $5 returning 1`,
       [tripId, userId, summary, lastId, through],
     );
+    return rows.length > 0;
+  }).catch(error => {
+    if (status !== "skipped") recordAiOutcome("memory", "failed", { committed: false });
+    throw error;
+  });
+  if (status !== "skipped") recordAiOutcome("memory", committed ? status : "skipped", {
+    committed, items: fresh.length, summary: status === "ok", characters: summary.length,
   });
 }

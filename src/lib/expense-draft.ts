@@ -1,3 +1,5 @@
+import { isAiPilotActive, recordAiOutcome } from "./ai-health";
+import { expenseChecks, failureStatus } from "./ai-review-checks";
 import { z } from "zod";
 import type { Expense } from "./contract";
 import { calendarDateInZone, isCalendarDate, parseNoteDate } from "./dates";
@@ -139,6 +141,7 @@ async function runDraftExpense(input: {
 }): Promise<ExpenseDraftResult> {
   const existing = await getDraftByRequestId(input.requestId, input.userId);
   if (existing) {
+    if (llmConfigured()) recordAiOutcome("expense", "skipped", { duplicate: true, reused: true }, existing.id);
     return { expense: existing, isDemo: !llmConfigured() };
   }
 
@@ -202,6 +205,7 @@ async function runDraftExpense(input: {
   }
 
   if (!(await reserveLlmCall(input.sessionHash, input.userId))) {
+    recordAiOutcome("expense", "limited", { proposal: true });
     throw Object.assign(new Error(LLM_LIMIT_MESSAGE), { status: 429 });
   }
 
@@ -227,15 +231,17 @@ async function runDraftExpense(input: {
 
   const extraction = usd ? usdExtractionSchema : draftExtractionSchema;
   const schema = draftJsonSchema(currency);
+  const modality = { proposal: true, hasReceipt: hasPhoto, hasImage: hasPhoto, hasText: !!text };
   let resultText = "";
   try {
     const result = await xaiRespond({
-      input: items,
+      feature: "expense", input: items,
       tools: [],
       format: { name: "expense_draft", schema },
     });
     resultText = result.text;
-  } catch {
+  } catch (error) {
+    recordAiOutcome("expense", failureStatus(error), modality);
     throw Object.assign(
       new Error("Could not reach the assistant to read that expense. Try again in a moment."),
       { status: 502 },
@@ -246,6 +252,7 @@ async function runDraftExpense(input: {
   try {
     parsedJson = JSON.parse(resultText || "{}");
   } catch {
+    recordAiOutcome("expense", "invalid", modality);
     throw Object.assign(
       new Error(`Could not read that expense. Try again or add a short note with the ${unit} total.`),
       { status: 502 },
@@ -254,6 +261,7 @@ async function runDraftExpense(input: {
 
   const checked = extraction.safeParse(parsedJson);
   if (!checked.success) {
+    recordAiOutcome("expense", "invalid", modality);
     throw Object.assign(
       new Error(`Could not read that expense. Try again or add a short note with the ${unit} total.`),
       { status: 502 },
@@ -263,6 +271,7 @@ async function runDraftExpense(input: {
   const extracted = checked.data;
   const total = "totalCents" in extracted ? extracted.totalCents : extracted.totalJpy;
   if (!extracted.ok || total === null || total <= 0) {
+    recordAiOutcome("expense", "invalid", { ...modality, verified: false, refusal: !extracted.ok });
     throw Object.assign(
       new Error(
         extracted.error?.trim() ||
@@ -273,6 +282,7 @@ async function runDraftExpense(input: {
   }
 
   if (!hasPhoto && parsed && "totalCents" in parsed && total !== parsed.totalCents) {
+    recordAiOutcome("expense", "invalid", { ...modality, matched: false, verified: false });
     throw Object.assign(new Error("The total doesn't match the note. Enter one USD amount."), { status: 422 });
   }
 
@@ -304,12 +314,30 @@ async function runDraftExpense(input: {
     notes: extracted.notes.trim().slice(0, 1000),
     submittedBy: input.me,
     timeZone: input.timeZone,
+  }).catch(error => {
+    recordAiOutcome("expense", failureStatus(error), { ...modality, committed: false });
+    throw error;
   });
 
   const expense = await createDraft(payload, "app", {
     requestId: input.requestId,
     createdBy: input.userId,
+  }).catch(error => {
+    recordAiOutcome("expense", "failed", { ...modality, committed: false });
+    throw error;
   });
+  if (!isAiPilotActive()) return { expense, isDemo: false };
+  const checks = expenseChecks(payload);
+  const matched = !hasPhoto && parsed ? total === ("totalCents" in parsed ? parsed.totalCents : parsed.totalJpy) : undefined;
+  const dateValid = !givenDate || isCalendarDate(givenDate);
+  const corrected = !dateValid || ("taxCents" in extracted ? extracted.taxCents : extracted.taxJpy) < 0 ||
+    extracted.lineItems.some(line => line.quantity <= 0);
+  const verified = checks.balanced && matched !== false && !corrected;
+  const duplicate = expense.id !== payload.id;
+  recordAiOutcome("expense", duplicate ? "skipped" : verified ? "ok" : "partial", {
+    ...modality, ...checks, dateValid, corrected, verified, duplicate, created: !duplicate,
+    ...(matched !== undefined && { matched }),
+  }, expense.id);
   return { expense, isDemo: false };
 }
 

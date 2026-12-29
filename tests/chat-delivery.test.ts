@@ -134,7 +134,9 @@ it("interrupts a stalled progress read after EOF without retrying the POST", asy
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
     if (init.method === "POST") {
       posts++;
-      return stream(1500);
+      const response = stream(1500);
+      response.headers.set("x-chat-measure", "1");
+      return response;
     }
     reads.push(Date.now() - start);
     if (reads.length === 1) {
@@ -152,6 +154,19 @@ it("interrupts a stalled progress read after EOF without retrying the POST", asy
   expect(posts).toBe(1);
   expect(log.mock.calls).toEqual([["chat.delivery", { ackMs: 0, totalMs: 1860, polls: 2 }]]);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("does not log or start local timing without the authenticated pilot response header", async () => {
+  vi.stubEnv("NEXT_PUBLIC_CHAT_TIMINGS", "1");
+  const log = vi.spyOn(console, "info").mockImplementation(() => {});
+  const measure = vi.fn();
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) =>
+    init.method === "POST" ? stream(5) : Response.json(completed));
+  await sendChatTurn(new FormData(), "one", undefined, undefined, null, {
+    signal: new AbortController().signal, preview: () => {}, measure,
+  });
+  expect(log).not.toHaveBeenCalled();
+  expect(measure).not.toHaveBeenCalled();
 });
 
 it("keeps a healthy in-flight read when the signal arrives first", async () => {

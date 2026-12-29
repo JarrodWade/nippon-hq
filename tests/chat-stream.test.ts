@@ -64,6 +64,12 @@ async function fixture(text: string, id: string) {
 it("passes real unphased answer deltas through the HTTP route and client before authoritative completion", async () => {
   const f = await fixture("Translate 鴨川 into English.", "live-text");
   expect(f.calls[0].tools).toEqual([]);
+  const rules = (f.calls[0].input[0] as { content: string }).content;
+  expect(rules).toContain("under 80 words");
+  expect(rules).toContain("more detail for explicit requests");
+  expect(rules).toContain("best 2–3");
+  expect(rules).toContain("**Place name** · coffee · Area");
+  expect(rules).toContain("source link per place");
   const feed = f.feeds[0];
   feed.enqueue(sse("response.reasoning_summary_text.delta", { delta: "hidden" }));
   feed.enqueue(delta("**鴨川** "));
