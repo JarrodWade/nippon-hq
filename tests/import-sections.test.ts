@@ -211,3 +211,194 @@ test("a lost storage lease stops both workers without starting more requests", a
   ).rejects.toThrow("changed");
   expect(call).toHaveBeenCalledTimes(2);
 });
+
+function proposal(line: number, title: string, type = "sites") {
+  return { line, title, type, optional: false, city: "" };
+}
+
+test("mixed rows survive schema, evidence and coverage failures with only bad positions retried", async () => {
+  const text = [
+    "Day 1 Harbor 5/1",
+    "Gate",
+    "Bridge",
+    "Tower",
+    "Pier",
+    "Day 2 Harbor 5/2",
+    "Lookout",
+    "Booked train: Harbor to Hill",
+    "Day 3 Harbor 5/3",
+    "Lake",
+    "# ORIGINAL",
+  ].join("\n");
+  let previous: SectionCheckpoint | undefined;
+  const checkpoint = async (value: SectionCheckpoint) => {
+    previous = JSON.parse(JSON.stringify(value));
+  };
+  call.mockResolvedValueOnce(
+    response({
+      items: [
+        proposal(2, "Gate"),
+        proposal(3, "X".repeat(181)),
+        proposal(4, "Unrelated"),
+        proposal(7, "Lookout"),
+        proposal(8, "Harbor to Hill", "sites"),
+        proposal(10, "Lake"),
+      ],
+      skip: [1, 6, 9],
+    }),
+  );
+  const first = await extractSections({ ...input, text, checkpoint });
+  expect(first?.progress).toEqual({ total: 1, failed: 1, completed: 0, pending: 0 });
+  expect(first?.failureCounts).toEqual({ schema: 1, evidence: 1, coverage: 1, booking: 1 });
+  expect(first?.items.map((i) => i.title)).toEqual(["Gate", "Lookout", "Lake"]);
+  call.mockRejectedValueOnce(new Error("xAI timed out with private detail"));
+  const timed = await extractSections({ ...input, text, checkpoint, previous });
+  expect(timed?.items).toEqual(first?.items);
+  expect(timed?.failureCounts).toEqual({ timeout: 1 });
+  expect(JSON.stringify([timed, previous])).not.toMatch(/private detail|Unrelated|XXXXX/);
+  const retry = await extractSections({ ...input, text, checkpoint, previous });
+  expect(rows(call.mock.calls.at(-1)![0]).map((r) => r[1])).toEqual([
+    "Bridge",
+    "Tower",
+    "Pier",
+    "Booked train: Harbor to Hill",
+  ]);
+  expect(retry?.progress).toEqual({ total: 1, failed: 0, completed: 1, pending: 0 });
+  expect(retry?.items.map((i) => i.title)).toEqual([
+    "Gate",
+    "Bridge",
+    "Tower",
+    "Pier",
+    "Lookout",
+    "Harbor to Hill",
+    "Lake",
+  ]);
+  expect(retry?.items.every((i) => i.sectionKey === "section-1")).toBe(true);
+  expect(retry?.items[5]).toMatchObject({
+    kind: "train",
+    fromPlace: "Harbor",
+    toPlace: "Hill",
+    departAt: "2026-05-02",
+  });
+  await extractSections({ ...input, text, previous });
+  expect(call).toHaveBeenCalledTimes(3);
+});
+
+test("mixed proposals on a single line retain accepted siblings without replay duplicates", async () => {
+  const text = "Day 1 Harbor 5/1\nBay and Fort\nDay 2 Harbor 5/2\nPier\n# ORIGINAL";
+  let previous: SectionCheckpoint | undefined;
+  call.mockResolvedValueOnce(
+    response({ items: [proposal(2, "Bay"), proposal(2, "Bad"), proposal(4, "Pier")], skip: [1, 3] }),
+  );
+  const first = await extractSections({
+    ...input,
+    text,
+    checkpoint: async (value) => {
+      previous = value;
+    },
+  });
+  expect(first?.items.map((i) => i.title)).toEqual(["Bay", "Pier"]);
+  call.mockResolvedValueOnce(response({ items: [proposal(1, "Bay"), proposal(1, "Fort")], skip: [] }));
+  const retry = await extractSections({ ...input, text, previous });
+  expect(retry?.items.map((i) => i.title)).toEqual(["Bay", "Fort", "Pier"]);
+  expect(rows(call.mock.calls.at(-1)![0])).toHaveLength(1);
+});
+
+test("inline optional dates do not move meals, and sensitive log and obsolete lines stay out of requests", async () => {
+  const text = [
+    "Day 1 Northport 5/1",
+    "Hotel (TBD) near station",
+    "Optional Lantern Festival (5/9)",
+    "Lunch at Fern",
+    "Day 2 Northport 5/2",
+    "Cafe South",
+    "# Email log",
+    "Sent | Subject | Sender",
+    "5/3 | Hidden message | Hidden sender",
+    "# ORIGINAL PLAN",
+    "Day 3 Northport 5/4",
+    "Hidden visit",
+  ].join("\n");
+  const result = await extractSections({ ...input, text });
+  expect(result?.items.map((i) => [i.title, i.checkIn])).toEqual([
+    ["Lantern Festival (5/9)", null],
+    ["Lunch at Fern", "2026-05-01"],
+    ["Cafe South", "2026-05-02"],
+  ]);
+  expect(JSON.stringify(call.mock.calls)).not.toMatch(/Hidden|TBD|Sender/);
+});
+
+test("table dates stay local, empty columns do not shift private fields, and safe times survive", async () => {
+  const text = [
+    "Day 1 Northport 5/1",
+    "Date | Restaurant | Details | Confirmation",
+    "5/4 | Cafe Blue | 7:30 PM | PRIVATE01",
+    "5/5 | Cafe Blue | | PRIVATE02",
+    "Lunch at Fern",
+    "# Document References",
+    "Secret memo",
+  ].join("\n");
+  call.mockImplementationOnce(async (req) => {
+    expect(JSON.stringify(req.input)).not.toMatch(/PRIVATE|Secret memo/);
+    return response({
+      items: [proposal(2, "Cafe Blue", "food"), proposal(3, "Cafe Blue", "food"), proposal(4, "Lunch at Fern", "food")],
+      skip: [1],
+    });
+  });
+  const result = await extractSections({ ...input, text });
+  expect(result?.items.map((i) => [i.title, i.checkIn, i.startTime])).toEqual([
+    ["Cafe Blue", "2026-05-04", "19:30"],
+    ["Cafe Blue", "2026-05-05", null],
+    ["Lunch at Fern", "2026-05-01", null],
+  ]);
+});
+
+test("diagnostic categories for provider, privacy, budget and deadline contain no private strings", async () => {
+  const text = "Day 1 Harbor 5/1\nPier\n# ORIGINAL";
+  call.mockRejectedValueOnce(new Error("Confidential"));
+  expect((await extractSections({ ...input, text }))?.failureCounts).toEqual({ provider: 1 });
+  call.mockResolvedValueOnce(response({ items: [proposal(2, "password")], skip: [1] }));
+  expect((await extractSections({ ...input, text }))?.failureCounts).toEqual({ privacy: 1 });
+  reserve.mockResolvedValueOnce(false);
+  expect((await extractSections({ ...input, text }))?.failureCounts).toEqual({ budget: 1 });
+  expect((await extractSections({ ...input, text, deadline: 0 }))?.failureCounts).toEqual({ deadline: 1 });
+  expect(call).toHaveBeenCalledTimes(2);
+});
+
+test("time labels and explicit clocks survive without prices, seat details or model-invented cities", async () => {
+  const text = [
+    "Day 1 Harbor 5/1",
+    "Morning Cafe Fern | Price: 100",
+    "Cafe May at 7 PM | Seat: Sensitive",
+    "Hotel (TBD)",
+    "# ORIGINAL",
+  ].join("\n");
+  call.mockResolvedValueOnce(
+    response({
+      items: [{ ...proposal(2, "Cafe Fern", "coffee"), city: "Guess" }, proposal(3, "Cafe May", "food")],
+      skip: [1],
+    }),
+  );
+  const result = await extractSections({ ...input, text });
+  expect(result?.items[0]).toMatchObject({ title: "Cafe Fern", city: null, notes: "Morning", startTime: null });
+  expect(result?.items[1]).toMatchObject({ title: "Cafe May", startTime: "19:00" });
+  expect(JSON.stringify(call.mock.calls)).not.toMatch(/Sensitive|100|TBD/);
+});
+
+test("fully checked legacy checkpoints resume without adding a paid request", async () => {
+  let previous: SectionCheckpoint | undefined;
+  const first = await extractSections({
+    ...input,
+    checkpoint: async (value) => {
+      previous = structuredClone(value);
+    },
+  });
+  for (const result of Object.values(previous!.done)) {
+    delete result.positions;
+    delete result.retry;
+  }
+  call.mockClear();
+  const resumed = await extractSections({ ...input, previous });
+  expect(call).not.toHaveBeenCalled();
+  expect(resumed?.items).toEqual(first?.items);
+});

@@ -85,6 +85,7 @@ export function HealthReport({ data }: { data: Health }) {
                 {[...row.models, ...row.flags].join(" · ")}{" "}
                 {row.checks > 0 && " · " + row.passed + "/" + row.checks + " outcomes marked OK"}
               </p>
+              {!!row.sectionIssues?.length && <p>Itinerary checks · {row.sectionIssues.join(" · ")}</p>}
             </div>
           ))}
           <p>

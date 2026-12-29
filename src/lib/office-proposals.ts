@@ -1,3 +1,5 @@
+import { parseTripArchive } from "./import-archive";
+import { sectionFailures, type FailureCounts } from "./import-diagnostics";
 import type { ImportItem, SectionProgress } from "./contract";
 import type { ImportDateContext } from "./dates";
 import { sql } from "./db";
@@ -15,6 +17,7 @@ export type OfficeProposal = {
   issues: string[];
   progress?: SectionProgress;
   parser: boolean;
+  failureCounts?: FailureCounts;
 };
 
 // The Documents route inserts each upload batch and immutable upload audit
@@ -141,7 +144,10 @@ export async function officeProposal(input: {
         : [],
     };
   }
-  if (type !== WORD || !llmConfigured()) return null;
+  if (type !== WORD) return null;
+  const archive = parseTripArchive(input.text, input.name);
+  if (archive) return archive;
+  if (!llmConfigured()) return null;
   const resume = input.stored ? await sectionStorage(input.stored.id, input.stored.attempt) : {};
   const sections = await extractSections({
     text: input.text,
@@ -157,5 +163,6 @@ export async function officeProposal(input: {
   const { progress, warnings, items } = sections;
   const issues = progress.failed || progress.pending ? ["Some itinerary sections still need review."] : [];
   if (items.length > IMPORT_ITEM_MAX) issues.push("Split this itinerary to review the remaining plans.");
-  return { items: items.slice(0, IMPORT_ITEM_MAX), progress, warnings, issues, parser: false };
+  const failureCounts = sectionFailures(sections.failureCounts);
+  return { items: items.slice(0, IMPORT_ITEM_MAX), progress, warnings, issues, parser: false, failureCounts };
 }

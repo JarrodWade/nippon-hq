@@ -3,6 +3,7 @@ import { failureStatus, parseProposalJson, proposalChecks } from "./ai-review-ch
 import { IMPORT_ITEM_MAX, IMPORT_SINGLE_RESPONSE_MAX } from "./import-itinerary";
 import { hasPlanOutline, outlineIdeas } from "./import-outline";
 import { intentSchema, intentProperty, planInstructions, prepareProposal } from "./import-intent";
+import { sectionEvidence } from "./import-diagnostics";
 import { officeProposal } from "./office-proposals";
 import { officeMime, OFFICE_HELP } from "./office";
 import { extractOfficeText } from "./office-text";
@@ -1198,7 +1199,7 @@ export async function extractDocumentUnit(
       extractionStatus,
       extractedItems: taggedItems,
       extractionMeta: {
-        sectionProgress: office?.progress,
+        sectionProgress: office?.progress, sectionFailures: office?.failureCounts,
         charCount: prepared.charCount,
         truncated: prepared.truncated,
         warnings,
@@ -1223,7 +1224,8 @@ export async function extractDocumentUnit(
       const ready = saved && extractionStatus === "ready";
       recordAiOutcome("document", !saved ? "skipped" : failedSections ? "failed" : ready ? "ok" : "partial", {
         ...proposalChecks(items, verification.issues.length, uncovered.size + Number(missingSource), prepared.truncated),
-        verified: !!ready, committed: !!saved, retried, failed: retryFailed,
+        ...sectionEvidence(office?.failureCounts),
+        verified: !!ready, committed: !!saved, retried: retried || claimedPrimary.attempt > 1, failed: retryFailed || !!failedSections,
         corrected: winner === "retry" && verification.ok, manual: !!options.force,
         hasImage: !!imageDataUrls.length, hasText: !!prepared.text, hasFile: !!pdfCount,
       }, primaryId);

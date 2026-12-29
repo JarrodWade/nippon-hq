@@ -112,3 +112,59 @@ it("checks nights again after applying a leap year, without treating dismissed s
   expect(result.items[1].notes).toContain("ABC123");
   expect(parseHotelSheet(sheet(["Dates | Hotel", "8/28-8/31 | 12345"]), {})).toBeNull();
 });
+
+it("handles numeric whole counts and ignores payment footers without discarding later lodging", async () => {
+  const rows = [
+    ["Dates", "City", "Hotel", "Breakfast?", "# of Nights", "# of Rooms", "Room Type", "Price", "Per person", "Total", "Link"],
+    ...["6/19-6/22", "6/22-6/24", "6/24-6/27", "6/27-6/29", "6/29-7/1", "7/1-7/5"].map((dates, i) =>
+      [dates, "Town", "Lodge " + i, "TRUE", ["3.0", "2.000", "3.000", "2.0", "2.0", "4.0"][i], "2.0", "Twin", "123", "123", "123", "Link"]),
+    [], ["", "", "", "", "", "", "", "", "Shared:", "$999"], [], ["Payments"],
+    ["$999.00", "", "Group A:", "Due:", "Share:"],
+    ["$99", "Fee", "$99", "$99", "$99"], ["$900"],
+    ["900.00", "", "Group B:", "Paid:", "Share:", "", "Balance:"],
+    ["", "", "Group C:", "Paid:", "Balance:"],
+    [], ["7/5-7/7", "Port", "Beach Inn"],
+    ["Hotel", "Check In", "Check Out"], ["Hill Lodge", "7/7", "7/8"],
+  ];
+  const xml = rows.map((row, i) => "<row>" + row.map((value, j) => {
+    const ref = String.fromCharCode(65 + j) + (i + 1);
+    if (!value) return "";
+    if (/^\d+\.\d+$/.test(value)) return '<c r="' + ref + '"><v>' + value + '</v></c>';
+    return '<c t="inlineStr" r="' + ref + '"><is><t>' + value + "</t></is></c>";
+  }).join("") + "</row>").join("");
+  const bytes = packageXml({
+    "[Content_Types].xml": '<Types><Override PartName="/xl/workbook.xml" ContentType="' + EXCEL + '.main+xml"/></Types>',
+    "xl/workbook.xml": '<workbook xmlns:r="urn:rels"><sheets><sheet name="Plan" r:id="s"/></sheets></workbook>',
+    "xl/_rels/workbook.xml.rels": '<Relationships><Relationship Id="s" Target="worksheets/sheet1.xml"/></Relationships>',
+    "xl/worksheets/sheet1.xml": "<worksheet><sheetData>" + xml + "</sheetData></worksheet>",
+  });
+  const parsed = parseHotelSheet(await extractOfficeText(bytes, EXCEL), {})!;
+  const stays = applyStayYears(parsed.items, 2031);
+  expect(stays.map(item => item.title)).toEqual(["Lodge 0", "Lodge 1", "Lodge 2", "Lodge 3", "Lodge 4", "Lodge 5", "Beach Inn", "Hill Lodge"]);
+  expect(stays.slice(0, 6).every(item => !item.optionalPlan && !item.notes.includes("verify nights"))).toBe(true);
+  expect(stays[0].notes).toContain("Nights: 3\nRooms: 2\n");
+  expect(stays[5].checkOut).toEqual("2031-07-05");
+});
+
+it("retains real mismatches, fractional nights, and leap-year checks with decimal counts", () => {
+  const { items } = parseHotelSheet(sheet([range,
+    "A: 2/28-3/1 | B: Inn One | C: 1.000",
+    "A: 3/1-3/4 | B: Inn Two | C: 3.01",
+    "A: 3/4-3/7 | B: Inn Three | C: 2.0",
+    "B: Inn Four | C: 3.000",
+  ]), {})!;
+  expect(items).toHaveLength(4);
+  expect(items[0].optionalPlan).toBeUndefined();
+  for (const item of applyStayYears(items, 2032).slice(0, 3))
+    expect(item).toMatchObject({ optionalPlan: true, notes: expect.stringContaining("verify nights") });
+  expect(items[3].notes).toContain("enter both stay dates");
+});
+
+it("keeps a dated hotel when optional counts are unknown and avoids importing price columns", () => {
+  const { items } = parseHotelSheet(sheet([
+    range + " D: Rooms | E: Price",
+    "A: 11/25-11/27 | B: Park Inn | C: TBD | D: N/A | E: $350",
+  ]), {})!;
+  expect(items[0]).toMatchObject({ title: "Park Inn", kind: "hotel", stayRange: "11/25-11/27", notes: "" });
+  expect(items[0].optionalPlan).toBeUndefined();
+});

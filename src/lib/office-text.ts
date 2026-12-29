@@ -73,22 +73,48 @@ function parse(xml: string | undefined, root: string, visitor: Visitor) {
 
 type Emit = (value: string) => void;
 function word(xml: string, emit: Emit) {
-  let cell = false;
+  let cellDepth = 0;
+  let span = 1;
+  let after = 0;
   let deleted = 0;
+  const lineBreak = () => emit(cellDepth ? " " : "\n");
+  function columns(attrs: Attributes) {
+    const n = Number(attrs["w:val"]);
+    if (!Number.isInteger(n) || n < 0 || n > 16384) invalid();
+    return n;
+  }
   parse(xml, "document", {
-    open(name, attrs) {
+    open(name, attrs, parent) {
       if (name === "del") deleted++;
-      if (name === "tc") cell = true;
+      if (deleted) return;
+      if (name === "tc") cellDepth++;
+      // Preserve grid positions even where Word omits or merges cells.
+      if (!cellDepth && parent === "trPr") {
+        if (name === "gridBefore") emit(" | ".repeat(columns(attrs)));
+        if (name === "gridAfter") after = columns(attrs);
+      }
+      if (cellDepth === 1 && parent === "tcPr" && name === "gridSpan") span = Math.max(1, columns(attrs));
       if (name === "pStyle" && /heading|title/i.test(attrs["w:val"] ?? "")) emit("# ");
-      if (name === "br" || name === "tab") emit(" ");
+      if (name === "br" || name === "cr") lineBreak();
+      if (name === "tab") emit(" ");
     },
     text(name, value) {
-      if (name === "t" && !deleted) emit(value);
+      // Literal pipes and embedded newlines must not create columns or rows.
+      if (name === "t" && !deleted) emit(cellDepth ? value.replace(/[|｜]/g, "¦").replace(/[\r\n]/g, " ") : value);
     },
     close(name) {
-      if (name === "del") deleted--;
-      if (name === "tc") { cell = false; emit(" | "); }
-      if (name === "tr" || name === "p") emit(cell ? " " : "\n");
+      if (name === "del") { deleted--; return; }
+      if (deleted) return;
+      if (name === "tc") {
+        cellDepth--;
+        if (cellDepth) emit(" ; ");
+        else { emit(" | ".repeat(span)); span = 1; }
+      }
+      if (name === "tr" && !cellDepth) {
+        emit(" | ".repeat(after));
+        after = 0;
+      }
+      if (name === "tr" || name === "p") lineBreak();
     },
   });
 }

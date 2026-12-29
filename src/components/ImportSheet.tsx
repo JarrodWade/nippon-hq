@@ -6,7 +6,7 @@ import { CITY_DAYS_MAX, type City, type ImportItem, type SectionProgress, type T
 import { cityLabel } from "@/lib/city-match";
 import { importedDrive } from "@/lib/import-intent";
 import { reviewBatch, reviewAttachment, reviewConnections, reviewWarnings, type ReviewEntry } from "@/lib/import-review";
-import { bookingItem, reviewParticipants } from "@/lib/import-booking";
+import { bookingItem, repeatedStayPlan, reviewParticipants } from "@/lib/import-booking";
 import { ImportConnections, ImportEditFields, ImportTravelers } from "./ImportReview";
 import { DocumentViewer } from "./DocumentViewer";
 import { ImportYear } from "./ImportYear";
@@ -306,6 +306,9 @@ export function ImportSheet({
     effectiveSelectedEntries.flatMap((entry) => bookingDates(entry.item)),
   );
 
+  const excludedFlightDay = tripDates && activeItems.flatMap((item, i) =>
+    item.kind === "flight" && !pickedArray[i] ? bookingDates(item) : []
+  ).filter(day => day < tripDates.startDate || day > tripDates.endDate).sort()[0];
   const uncheckedDateChanges =
     Boolean(tripDates && !approved.trip) ||
     proposals.some(({ key, city, range }) => Boolean(city && range && !approved[key]));
@@ -585,7 +588,8 @@ export function ImportSheet({
   const renderItemRow = (entry: ReviewEntry, flatIdx: number) => {
     const { item, key } = entry;
     const isChecked = pickedArray[flatIdx];
-    const issues = (warnings.get(key) ?? []).filter(issue => !item.yearRequired || issue !== "Check both stay dates.");
+    const copies = item.kind === "hotel" ? activeEntries.filter(e => repeatedStayPlan(item, e.item)) : [];
+    const issues = (warnings.get(key) ?? []).filter(issue => !copies.length || !issue.startsWith("Same service in this review")).filter(issue => !item.yearRequired || issue !== "Check both stay dates.");
     const source = docs.find(doc => doc.id === entry.docId);
     const drive = importedDrive(item);
     const proposed = item.kind === "hotel" && item.proposedStay;
@@ -622,7 +626,10 @@ export function ImportSheet({
             onChange={(e) => {
               setApproved({});
               setSelectionEdited(true);
-              setPickedByKey((current) => ({ ...current, [key]: e.target.checked }));
+              const checked = e.target.checked;
+              setPickedByKey((current) => ({ ...current,
+                ...(checked ? Object.fromEntries(copies.map(e => [e.key, false])) : {}),
+                [key]: checked }));
             }}
             className="mt-1"
           />
@@ -661,6 +668,11 @@ export function ImportSheet({
             </span>
           </span>
         </label>
+        {copies.length > 0 && <p className="text-xs text-[var(--ink-secondary)]">
+          {copies.some(e => e.item.proposedStay === false) ? "A confirmed copy is available." : "Also listed in another file."} Selecting this stay replaces its other copy.
+        </p>}
+        {item.sectionKey === "archive-trains" && item.notes.match(/^\d+ passengers/) &&
+          <p className="text-xs text-[var(--ink-secondary)]">{item.notes.split("\n")[0]}</p>}
         {needsDates(item) && (!item.stayRange || manualDates[key]) && <p className="mt-1 text-xs font-semibold text-[var(--amber-ink)]">
           Enter both dates below. Checkout must follow check-in.
         </p>}
@@ -820,6 +832,9 @@ export function ImportSheet({
         </label>
       ) : null}
 
+      {excludedFlightDay && <p className="text-xs text-[var(--ink-secondary)]">
+        An unselected flight on {excludedFlightDay} falls outside these dates. Select the flight to include it.
+      </p>}
       {uncheckedDateChanges ? (
         <p className="text-xs text-[var(--ink-muted)]">
           Journey keeps each item’s date even if you leave trip or city dates unchanged.
@@ -938,6 +953,9 @@ export function ImportSheet({
               const docEntries = activeEntries
                 .map((entry, flatIdx) => ({ entry, flatIdx }))
                 .filter(({ entry }) => entry.docId === doc.id);
+              const stillMissingDates = docEntries.some(({ entry }) => needsDates(entry.item));
+              const visibleWarnings = (doc.extractionWarnings ?? []).filter(message =>
+                stillMissingDates || !/^(?:Confirm the year for stays|Hotel dates need review)/.test(message));
               const status = doc.extractionStatus ?? "idle";
               const isReading = status === "idle" || status === "queued" || status === "reading";
               const stale = status === "reading" && (!doc.extractionStartedAt ||
@@ -989,9 +1007,9 @@ export function ImportSheet({
                     <p className="mt-2 text-xs text-[var(--danger)]">{doc.extractionError}</p>
                   ) : null}
 
-                  {(doc.extractionWarnings ?? []).length > 0 ? (
+                  {visibleWarnings.length > 0 ? (
                     <ul className="mt-2 space-y-1">
-                      {(doc.extractionWarnings ?? []).map((warning, i) => (
+                      {visibleWarnings.map((warning, i) => (
                         <li
                           key={i}
                           className="rounded-lg border border-[var(--amber-border)] bg-[var(--amber-bg)] px-2.5 py-1.5 text-xs text-[var(--amber-ink)]"

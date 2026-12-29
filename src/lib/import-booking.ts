@@ -106,6 +106,15 @@ export function savedService(row: BookingRow, cities: City[]): Service {
   return { kind: "idea", name: row.title, city: city ?? undefined, day: row.scheduledDate, time: row.startTime, from: row.area };
 }
 
+// A schedule in a consolidated archive can repeat a spreadsheet plan.
+// Keep independent tickets and deliberately separate bookings available.
+export function repeatedStayPlan(a: ImportItem, b: ImportItem) {
+  if (a.kind !== "hotel" || b.kind !== "hotel" || a.sourceDocumentId === b.sourceDocumentId ||
+      a.targetId === "new" || b.targetId === "new" || (!a.proposedStay && !b.proposedStay) ||
+      (a.sectionKey !== "archive-overview" && b.sectionKey !== "archive-overview")) return false;
+  return serviceMatch(proposalService(a), proposalService(b)) === "same";
+}
+
 function flightCode(service: Service) {
   const number = key(service.number).replace(/[\s-]/g, "");
   if (/^[a-z\d]{2}\d{1,4}[a-z]?$/.test(number) && /[a-z]/.test(number.slice(0, 2))) return number;
