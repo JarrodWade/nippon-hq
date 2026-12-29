@@ -437,6 +437,7 @@ function tripSnapshot(
         id: stay.id,
         cityId: stay.cityId,
         name: stay.name,
+        ...(stay.proposedStay && { status: "Proposed stay only. Not a confirmed booking." }),
         checkIn: stay.checkIn,
         checkOut: stay.checkOut,
         checkInTime: stay.checkInTime,

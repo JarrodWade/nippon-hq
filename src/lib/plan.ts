@@ -90,6 +90,7 @@ export async function getCity(id: string): Promise<City | null> {
 }
 
 type StayRow = {
+  proposed_stay: boolean | null;
   booking_data: unknown;
   id: string;
   city_id: string | null;
@@ -107,13 +108,14 @@ type StayRow = {
   updated_by: string | null;
 };
 
-const STAYS = `select s.booking_data, s.id, s.city_id, s.name, s.check_in::text, s.check_out::text, s.check_in_time, s.check_out_time, s.url, s.map_url,
+const STAYS = `select s.proposed_stay, s.booking_data, s.id, s.city_id, s.name, s.check_in::text, s.check_out::text, s.check_in_time, s.check_out_time, s.url, s.map_url,
     s.confirmation_url, s.confirmation_image_id, s.documents, s.notes, s.updated_by
   from stays s left join cities c on c.id = s.city_id
   where s.deleted_at is null and s.trip_id = $1 and (s.city_id is null or c.deleted_at is null)`;
 
 function mapStay(row: StayRow): Stay {
   return {
+    ...(row.proposed_stay && { proposedStay: true }),
     id: row.id,
     cityId: row.city_id,
     name: row.name,
@@ -494,6 +496,7 @@ export async function createStay(input: StayCreate, actor: Actor): Promise<Chang
       trip_id: currentTripId(),
       city_id: cityId,
       name: input.name,
+      proposed_stay: input.proposedStay ?? null,
       check_in: input.checkIn ?? null,
       check_out: input.checkOut ?? null,
       check_in_time: input.checkInTime ?? null,
@@ -548,6 +551,7 @@ export async function updateStay(id: string, patch: StayPatch, actor: Actor): Pr
     await w.update("stay", id, {
       city_id: cityId,
       name: patch.name,
+      proposed_stay: patch.proposedStay,
       check_in: patch.checkIn,
       check_out: patch.checkOut,
       check_in_time: patch.checkInTime,

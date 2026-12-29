@@ -227,6 +227,7 @@ const clockTimeSchema = z
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Time must be HH:MM");
 
 export const staySchema = z.object({
+  proposedStay: z.boolean().optional(),
   ...bookingOutput,
   id: z.string(),
   cityId: z.string().nullable(),
@@ -553,6 +554,7 @@ export type CityCreate = z.infer<typeof cityCreateSchema>;
 export type CityPatch = z.infer<typeof cityPatchSchema>;
 
 const stayFields = {
+  proposedStay: z.boolean().optional(),
   ...bookingInput,
   cityId: z.string().min(1).nullable().optional(),
   name: z.string().trim().min(1).max(160),
