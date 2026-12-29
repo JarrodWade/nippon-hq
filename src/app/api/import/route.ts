@@ -1,3 +1,5 @@
+import { recordAiOutcome } from "@/lib/ai-health";
+import { failureStatus, proposalChecks } from "@/lib/ai-review-checks";
 import { audit, classification } from "@/lib/document-audit";
 import { newId } from "@/lib/ids";
 import { hasExplicitRailSignal } from "@/lib/train-import";
@@ -143,6 +145,7 @@ export async function POST(request: Request) {
       userId: session.member.id,
       filename,
     }).catch(async (err) => {
+      if (llmConfigured()) recordAiOutcome("import", failureStatus(err), { proposal: true }, traceId);
       await audit(null, "preview_failed", { traceId });
       throw err;
     });
@@ -163,6 +166,14 @@ export async function POST(request: Request) {
     const sourceOf = (item: ImportItem) => sources.length === 1 ? 0 : item.sourceIndex;
     const documents = await previewSources(traceId, pendingFiles, text, preview.whatsapp ? "WhatsApp export" : filename);
     await audit(null, "review_offered", { traceId, items: preview.items });
+    if (!preview.demo) {
+      const missing = documents.filter((_, i) => !preview.items.some(item => sourceOf(item) === i)).length;
+      const checks = proposalChecks(preview.items, check.issues.length, missing, preview.truncated);
+      recordAiOutcome("import", checks.verified ? "ok" : "partial", {
+        ...checks, hasFile: pendingFiles.length > 0, hasText: !!previewText, hasImage: !!imageDataUrls.length,
+        corrected: original.some((item, index) => item.kind !== preview.items[index]?.kind),
+      }, traceId);
+    }
     return json({
       ...preview,
       incomplete: !check.ok || documents.some((_, i) => !preview.items.some(item => sourceOf(item) === i)),

@@ -1,3 +1,5 @@
+import { flushAiEvents, recordAiOutcome } from "./ai-health";
+import { failureStatus, parseProposalJson, proposalChecks } from "./ai-review-checks";
 import { IMPORT_ITEM_MAX } from "./import-itinerary";
 import { hasPlanOutline, outlineIdeas } from "./import-outline";
 import { intentSchema, intentProperty, planInstructions, prepareProposal } from "./import-intent";
@@ -831,12 +833,13 @@ async function callGrokForSingleDocument(input: {
 
     if (!source.trim() && content.length === 1) throw new Error("Could not read the attached document.");
     const result = await xaiRespond({
+      feature: "document",
       input: [{ role: "system", content: instructions }, { role: "user", content }],
       tools: [],
       format: { name: "trip_document_extract", schema: buildSingleDocumentSchema() },
     });
-    const parsed = llmResultSchema.safeParse(JSON.parse(result.text || '{"items":[]}'));
-    if (!parsed.success) throw Object.assign(new Error("Could not read that document"), { status: 502 });
+    const parsed = llmResultSchema.safeParse(parseProposalJson(result.text));
+    if (!parsed.success) throw Object.assign(new Error("Could not read that document"), { status: 502, code: "INVALID_MODEL_OUTPUT" });
     const visuals = new Set([...input.imageIndexes, ...scans.filter(file => !failedUploads.has(file.index)).map(file => file.index)]);
     return {
       failedUploads,
@@ -953,6 +956,8 @@ export async function extractDocumentUnit(
 
   const runId = newId();
   const primaryId = claimedPrimary.id;
+  let attempted = false;
+  let retryFailed = false;
   await observeExtraction(primaryId, "extract_started", { runId });
   const claimedSiblings: (TripFolderDocument & { attempt: number })[] = [];
   for (const sibling of unit.siblings) {
@@ -1076,6 +1081,7 @@ export async function extractDocumentUnit(
       }
       verification = verifyDocumentExtraction(prepared.text, signals, items, prepared);
     } else {
+      attempted = true;
       const first = await callGrokForSingleDocument({
         text: prepared.text, sourceTexts,
         imageDataUrls, imageIndexes,
@@ -1121,6 +1127,7 @@ export async function extractDocumentUnit(
             verification = retryCheck;
           }
         } catch {
+          retryFailed = true;
           await observeExtraction(primaryId, "retry_failed", { runId });
           const retryMsg = "Could not verify all details. Check the original.";
           verification = {
@@ -1192,8 +1199,20 @@ export async function extractDocumentUnit(
         category,
       });
     }
+    if (attempted) {
+      const ready = saved && extractionStatus === "ready";
+      recordAiOutcome("document", !saved ? "skipped" : ready ? "ok" : "partial", {
+        ...proposalChecks(items, verification.issues.length, uncovered.size + Number(missingSource), prepared.truncated),
+        verified: !!ready, committed: !!saved, retried, failed: retryFailed,
+        corrected: winner === "retry" && verification.ok, manual: !!options.force,
+        hasImage: !!imageDataUrls.length, hasText: !!prepared.text, hasFile: !!pdfCount,
+      }, primaryId);
+    }
     return saved;
   } catch (err) {
+    if (attempted) recordAiOutcome("document", failureStatus(err), {
+      proposal: true, verified: false, manual: !!options.force,
+    }, primaryId);
     const message = err instanceof Error ? err.message : "Could not read this document.";
     const failed = await saveDocumentExtraction(claimedPrimary.id, {
       attempt: claimedPrimary.attempt, runId, primaryId,
@@ -1290,9 +1309,9 @@ export function scheduleDocumentExtraction(
   const work = extractTripDocuments(scope, documentIds, {
     sessionHash: options.sessionHash,
     userId: options.userId,
-  }).catch((err) => {
-    console.error("Background document extraction failed", err instanceof Error ? err.message : "");
-  });
+  }).catch(() => {
+    console.error("Background document extraction failed");
+  }).finally(flushAiEvents);
 
   try {
     after(() => work);
