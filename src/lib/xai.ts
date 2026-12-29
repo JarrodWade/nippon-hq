@@ -191,6 +191,7 @@ export async function xaiRespond(input: {
       throw new Error(timedOut ? "xAI timed out" : "xAI could not be reached");
     }
     if (response.status === 429) status = "limited";
+    if (response.status === 408 || response.status === 504) status = "timeout";
     if (!response.ok) throw new Error(`xAI returned ${response.status}`);
     try {
       const mime = input.stream && response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
@@ -198,8 +199,8 @@ export async function xaiRespond(input: {
         ? await readXaiStream(response.body, input.stream)
         : await response.json();
       if (input.stream && !validStreamOutput(body?.output)) throw new Error("Invalid completion");
-    } catch {
-      status = "invalid";
+    } catch (err) {
+      status = err instanceof Error && err.name === "TimeoutError" ? "timeout" : "invalid";
       throw new Error("xAI returned an unreadable response");
     }
     if (!body || body.error) throw new Error("xAI reported an error");

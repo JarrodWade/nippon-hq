@@ -79,7 +79,9 @@ function append(fields: Omit<AiEvent,"traceId"|"at"|"operationId">, operation?: 
   try {
     const operationId = typeof operation === "string" && operation.length > 0 && operation.length <= 256
       ? createHmac("sha256",ctx.key).update(operation).digest("hex").slice(0,32) : undefined;
-    const event = schema.safeParse({ ...fields, operationId, traceId:ctx.traceId, at:new Date().toISOString() });
+    // Optional measurements may be omitted (for example final-only answers).
+    const evidence = Object.fromEntries(Object.entries(fields.evidence).filter(([,value]) => value !== undefined));
+    const event = schema.safeParse({ ...fields, evidence, operationId, traceId:ctx.traceId, at:new Date().toISOString() });
     if (!event.success) return;
     ctx.count++;
     ctx.pending.push(event.data);
