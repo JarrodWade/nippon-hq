@@ -14,6 +14,8 @@ it("uses the same guide for searchable instructions and Chat", () => {
     ["How do I forward my hotel confirmation?", "forward"],
     ["Where can I verify my email?", "forward"],
     ["How can I upload a Google Sheet?", "import"],
+    ["How can I retry unfinished sections?", "import"],
+    ["How do I change the year on a hotel spreadsheet?", "import"],
     ["Can I import photos of handwritten notes?", "import"],
     ["How do I share this trip?", "invite"],
     ["How do I invite a friend to my trip?", "invite"],

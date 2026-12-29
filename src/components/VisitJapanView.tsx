@@ -259,7 +259,7 @@ function EntryPass({ tripId, initialPass }: { tripId: string; initialPass?: Visi
     () =>
       extractVisitJapanPrep(
         bootstrap?.flights ?? [],
-        bootstrap?.stays ?? [],
+        bootstrap?.stays.filter(stay => !stay.proposedStay) ?? [],
         bootstrap?.cities ?? [],
         { me: bootstrap?.me ?? null, members: bootstrap?.members ?? [], arrivalId },
       ),
