@@ -249,6 +249,11 @@ it("warns on mixed workbooks, retains explicit visits and withholds conflicting 
   expect(result?.warnings.join(" ")).toMatch(/other rows/i);
   expect(result?.warnings.join(" ")).toMatch(/different years/i);
   expect(JSON.stringify(result)).not.toMatch(/123456|@/);
+  const ambiguous = await officeProposal({
+    name: "Hotels.xlsx", mime: EXCEL, text, dates: { windowStart: "2030-08-28" },
+    batch: ["Tour 2030-2031.docx"], sessionHash: "test", feature: "import",
+  });
+  expect(ambiguous?.items[0].yearHint).toBeUndefined();
 });
 
 it("never borrows a year from a separate upload and never runs sections after the shared deadline", async () => {

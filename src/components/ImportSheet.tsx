@@ -712,6 +712,15 @@ export function ImportSheet({
   const dirty = (manualItems && selectionEdited) || activeEntries.some(e => edits[e.key] || (reviewingFolder && e.key in pickedByKey)) ||
     Object.values(approved).some(Boolean) || shared.length;
   const discard = () => !dirty || window.confirm("Discard the edits and selections in this review?");
+  const planGroups = docs.flatMap(doc => {
+    if (doc.isDuplicate || doc.extractionStatus === "failed" || readingDocs.includes(doc) ||
+      unfinished(doc.sectionProgress) || (!reviewingFolder && unfinished(manualProgress))) return [];
+    const plans = activeEntries.filter(({ key, docId, item }, index) =>
+      docId === doc.id && item.sectionKey && item.kind === "idea" && !item.optionalPlan &&
+      !item.proposedStay && !recoverableKeys.has(key) && !warnings.has(key) &&
+      item.participantIds?.length !== 0 && !attachmentOptions[index]!.unavailable);
+    return plans.length >= 10 ? [{ doc, plans }] : [];
+  });
   const reviewHeader = (
     <>
       {activeEntries.length > 0 && <div className="flex items-center justify-between gap-2 text-xs font-semibold">
@@ -721,6 +730,17 @@ export function ImportSheet({
           reviewEnd.current?.scrollIntoView({ block: "start" });
         }}>Review &amp; save ↓</button>
       </div>}
+      {planGroups.map(({ doc, plans }) => {
+        const clear = plans.every(({ key }) => pickedByKey[key]);
+        return <div key={doc.id} className="text-xs text-[var(--ink-secondary)]">
+          <button type="button" className="journey-action" disabled={locked} onClick={() => {
+            setPickedByKey(current => ({ ...current, ...Object.fromEntries(plans.map(({ key }) => [key, !clear])) }));
+            setSelectionEdited(true);
+            setApproved({});
+          }}>{clear ? "Clear" : "Select"} {plans.length} plans</button>
+          <p className="[overflow-wrap:anywhere]">{doc.name} · Optional plans, bookings and flagged rows stay as selected.</p>
+        </div>;
+      })}
       {recoverable.length > 1 && <section className="rounded-xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3 py-2 text-xs">
         <p>Found date ranges in {recoverable.length} activity notes. Check the source before treating these as hotel stays.</p>
         <button type="button" disabled={locked} className="journey-action" onClick={() => {

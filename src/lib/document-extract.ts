@@ -1,6 +1,6 @@
 import { flushAiEvents, recordAiOutcome } from "./ai-health";
 import { failureStatus, parseProposalJson, proposalChecks } from "./ai-review-checks";
-import { IMPORT_ITEM_MAX } from "./import-itinerary";
+import { IMPORT_ITEM_MAX, IMPORT_SINGLE_RESPONSE_MAX } from "./import-itinerary";
 import { hasPlanOutline, outlineIdeas } from "./import-outline";
 import { intentSchema, intentProperty, planInstructions, prepareProposal } from "./import-intent";
 import { officeProposal } from "./office-proposals";
@@ -127,7 +127,7 @@ const llmItemSchema = z.object({
   car: z.string().nullable().optional().default(null),
 });
 
-const llmResultSchema = z.object({ items: z.array(llmItemSchema).max(IMPORT_ITEM_MAX) });
+const llmResultSchema = z.object({ items: z.array(llmItemSchema).max(IMPORT_SINGLE_RESPONSE_MAX) });
 
 export type AirportPair = { from: string; to: string };
 
@@ -1174,7 +1174,8 @@ export async function extractDocumentUnit(
     const category = categoryForImportItems(taggedItems);
     const warnings = [...verification.warnings, ...(verification.ok ? [] : verification.issues)];
     const missingSource = items.some(item => item.sourceIndex && !claimedSiblings[item.sourceIndex - 1]);
-    if (items.length >= IMPORT_ITEM_MAX) warnings.push(`Review covers up to ${IMPORT_ITEM_MAX} plans. Check the original for more.`);
+    const reviewLimit = office ? IMPORT_ITEM_MAX : IMPORT_SINGLE_RESPONSE_MAX;
+    if (items.length >= reviewLimit) warnings.push(`Review covers up to ${reviewLimit} plans. Check the original for more.`);
     if (missingSource) warnings.push("Could not match a source attachment. Check the original before saving.");
     if (items.length === 0 && verification.ok) warnings.push("No plans found. Check the original.");
     const uncovered = new Map<string, string>();
@@ -1189,7 +1190,7 @@ export async function extractDocumentUnit(
     }
     if (failedUploads.has(0)) warnings.push("Could not upload this scan. Review the original.");
     const failedSections = office?.progress && !items.length && (office.progress.failed || office.progress.pending);
-    const extractionStatus = failedSections ? "failed" : verification.ok && items.length > 0 && items.length < IMPORT_ITEM_MAX && !prepared.truncated && !missingSource && !uncovered.size && !failedUploads.size
+    const extractionStatus = failedSections ? "failed" : verification.ok && items.length > 0 && items.length < reviewLimit && !prepared.truncated && !missingSource && !uncovered.size && !failedUploads.size
       ? "ready" : "needs_attention";
 
     const saved = await saveDocumentExtraction(claimedPrimary.id, {

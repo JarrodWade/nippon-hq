@@ -145,6 +145,28 @@ try {
   await page.waitForTimeout(150);
   assert.equal(writes.at(-1).pathname, "/api/stays/demo");
   assert.equal(writes.at(-1).body.proposedStay, false);
+  await page.goto("http://localhost/trips/test/folder");
+  await button("Review 6 as hotels").waitFor();
+  const start = Date.now();
+  await page.evaluate(({ plan, option }) => window.update([{ ...plan,
+    sectionProgress: { total: 9, completed: 9, failed: 0, pending: 0 },
+    extractedItems: [...Array.from({ length: 153 }, (_, i) => ({
+      ...option, title: "Visit garden " + i, sectionKey: "day-" + Math.floor(i / 17), optionalPlan: false,
+    })), option] }]), { plan, option });
+  await page.getByText("Visit garden 152", { exact: true }).waitFor();
+  await top();
+  console.log("154 rows ready in", Date.now() - start, "ms (synthetic browser)");
+  await button("Select 153 plans").tap();
+  await button("Clear 153 plans").waitFor();
+  assert.equal(await page.getByRole("checkbox", { name: /Rainy day/ }).isChecked(), false);
+  await button("Review & save ↓").tap();
+  await button("Save selected (153)").tap();
+  await page.waitForTimeout(200);
+  const batch = writes.at(-1);
+  assert.equal(batch.pathname, "/api/import/save");
+  assert.deepEqual(batch.body.documentIds, ["plan"]);
+  assert.equal(batch.body.items.length, 153);
+  assert.ok(batch.body.items.every(item => !item.optionalPlan && item.sourceDocumentId === "plan"));
   assert.deepEqual(errors, []);
   console.log("PASS", safari ? "WebKit" : "Chrome", "375px folder, year changes, preserved edits, partial retry, scoped save, 320px preview, mark booked");
 } finally {

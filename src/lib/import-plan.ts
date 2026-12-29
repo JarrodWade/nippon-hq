@@ -1,7 +1,7 @@
 import { officeProposal } from "./office-proposals";
 import type { SectionProgress } from "./contract";
 import { parseProposalJson } from "./ai-review-checks";
-import { IMPORT_ITEM_MAX } from "./import-itinerary";
+import { IMPORT_ITEM_MAX, IMPORT_SINGLE_RESPONSE_MAX } from "./import-itinerary";
 import { outlineIdeas } from "./import-outline";
 import { intentSchema, intentProperty, planInstructions, prepareProposal } from "./import-intent";
 import { z } from "zod";
@@ -71,7 +71,7 @@ const itemSchema = z.object({
   car: z.string().nullable().optional().default(null),
 });
 
-const resultSchema = z.object({ items: z.array(itemSchema).max(IMPORT_ITEM_MAX) });
+const resultSchema = z.object({ items: z.array(itemSchema).max(IMPORT_SINGLE_RESPONSE_MAX) });
 
 function parseFlightsFallback(text: string, dates: ImportDateContext): ImportItem[] {
   const { cleaned, legs, sharedAirline, confirmation, travelers } = parseFlightSections(text, dates);
@@ -374,7 +374,7 @@ export async function previewImport(input: {
       items: normalize(parsed.data.items),
       demo: false,
       whatsapp: prepared.whatsapp,
-      truncated: prepared.truncated,
+      truncated: prepared.truncated || parsed.data.items.length === IMPORT_SINGLE_RESPONSE_MAX,
     };
   } finally {
     await Promise.all(uploaded.map(id => deleteXaiFile(id)));

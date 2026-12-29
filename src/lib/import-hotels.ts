@@ -9,10 +9,15 @@ function validYear(value: number | undefined): value is number {
 
 // A batch filename can only suggest a year. Never use a booking URL, a
 // reference embedded in another token, the device clock or file timestamps.
-export function stayYearFromFilename(name: string): number | undefined {
+export function stayYearsFromFilename(name: string): number[] {
   const base = name.normalize("NFKC").replace(/(?:\w+:\/\/|www\.)\S+/gi, "").split(/[?#]/)[0]!;
   const years = new Set([...base.matchAll(/(?<![\p{L}\d])((?:19|20|21)\d{2})(?![\p{L}\d])/gu)].map(m => Number(m[1])));
-  return years.size === 1 ? [...years][0] : undefined;
+  return [...years];
+}
+
+export function stayYearFromFilename(name: string): number | undefined {
+  const years = stayYearsFromFilename(name);
+  return years.length === 1 ? years[0] : undefined;
 }
 
 type Point = { month: number; day: number; year?: number };

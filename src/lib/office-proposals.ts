@@ -1,7 +1,7 @@
 import type { ImportItem, SectionProgress } from "./contract";
 import type { ImportDateContext } from "./dates";
 import { sql } from "./db";
-import { parseHotelSheet, stayYearFromFilename } from "./import-hotels";
+import { parseHotelSheet, stayYearsFromFilename } from "./import-hotels";
 import { outlineIdeas } from "./import-outline";
 import { IMPORT_ITEM_MAX } from "./import-itinerary";
 import { extractSections, type SectionCheckpoint } from "./import-sections";
@@ -81,8 +81,7 @@ export async function officeProposal(input: {
     const years = new Set(
       [...names, input.name]
         .filter((name) => officeMime(name, ""))
-        .map(stayYearFromFilename)
-        .filter((year): year is number => !!year),
+        .flatMap(stayYearsFromFilename),
     );
     const { windowStart, windowEnd } = input.dates;
     // A month-only trip's guessed year is never evidence for a worksheet.

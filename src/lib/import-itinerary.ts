@@ -40,3 +40,4 @@ export function importStops(items: ImportItem[], picked: boolean[], cities: City
 
 export const IMPORT_FILE_MAX = 8;
 export const IMPORT_ITEM_MAX = 180;
+export const IMPORT_SINGLE_RESPONSE_MAX = 40;
