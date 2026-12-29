@@ -2,7 +2,11 @@ import type { ChatApiResult } from "./chat-wait";
 
 const labels = ["Checking itinerary", "Reading documents", "Checking weather", "Researching"] as const;
 export type Preview = { text: string; label: typeof labels[number] | null };
-export type Delivery = { signal: AbortSignal; preview: (preview: Preview | null) => void };
+export type Delivery = {
+  signal: AbortSignal;
+  preview: (preview: Preview | null) => void;
+  measure?: () => void;
+};
 
 // One persistent decoder handles split Unicode and multiple lines per packet.
 // A malformed frame invalidates only the preview, never an acknowledged send.

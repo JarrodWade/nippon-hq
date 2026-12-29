@@ -4,6 +4,7 @@ import { newId } from "@/lib/ids";
 import { after } from "next/server";
 import { listTripMemory } from "@/lib/chat-memory";
 import type { LiveChat } from "@/lib/chat-stream";
+import { flushAiEvents, isAiPilotActive, recordAiOutcome } from "@/lib/ai-health";
 import { ChatTiming } from "@/lib/chat-timing";
 import { finishAssistantReply } from "@/lib/chat-reply";
 import { coordinatesSchema, messageTextSchema } from "@/lib/contract";
@@ -68,7 +69,6 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   const start = performance.now();
-  const timing = new ChatTiming();
   return withTrip(request, { mutate: true }, async (session) => {
     if (!session.member) return error("Pick a display name first", 400);
     const form = await request.formData();
@@ -109,7 +109,11 @@ export async function POST(request: Request) {
       const user = await insertMessage({ requestId, authorId: member.id, role: "user", text, imageId });
       return { user, imageId };
     });
-    if (!accepted) return json(await chatPayload(null, requestId));
+    if (!accepted) {
+      recordAiOutcome("chat", "skipped", { retried: true, reused: true }, requestId);
+      return json(await chatPayload(null, requestId));
+    }
+    const timing = new ChatTiming(start);
     const { user, imageId } = accepted;
     const turn = {
       requestId,
@@ -138,7 +142,9 @@ export async function POST(request: Request) {
         notify = () => controller.close();
         if (request.headers.get("x-chat-stream") === "1") {
           publish = event => {
-            if (notify) send({ requestId, ...event });
+            if (!notify) return;
+            send({ requestId, ...event });
+            timing.published(event);
           };
         }
       },
@@ -148,7 +154,7 @@ export async function POST(request: Request) {
     const work = runWithTrip(scope, () => finishAssistantReply(turn, timing, () => notify?.(), publish)).catch(() => {
       // Reads enforce the deadline if recording completion also failed.
       console.error("Chat background work interrupted");
-    });
+    }).finally(flushAiEvents);
     if (process.env.VITEST === "true" && !stream) {
       await work;
       return json(await chatPayload(null, requestId));
@@ -164,6 +170,7 @@ export async function POST(request: Request) {
           "content-type": "application/x-ndjson",
           "cache-control": "private, no-store, no-transform",
           "x-accel-buffering": "no",
+          ...(isAiPilotActive() && { "x-chat-measure": "1" }),
         },
       });
     }

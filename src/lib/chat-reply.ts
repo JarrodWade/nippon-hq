@@ -23,9 +23,11 @@ export type AssistantTurnInput = {
 export async function finishAssistantReply(input: AssistantTurnInput, timing: ChatTiming, settled: () => void, live?: LiveChat) {
   let committed = false;
   let guide = false;
+  let reply: Awaited<ReturnType<typeof assistantTurn>> | undefined;
   try {
-    const reply = await assistantTurn(input, timing, live);
-    guide = reply.actions.some(action => action.kind === "field-guide");
+    const result = await assistantTurn(input, timing, live);
+    reply = result;
+    guide = result.actions.some(action => action.kind === "field-guide");
     const commitStart = performance.now();
     await transaction(async (q) => {
       const claimed = await q(
@@ -35,7 +37,7 @@ export async function finishAssistantReply(input: AssistantTurnInput, timing: Ch
         [currentTripId(), currentUser().id, input.requestId],
       );
       if (!claimed.length) throw new Error("Chat turn expired");
-      await insertMessage({ requestId: input.requestId, authorId: null, role: "assistant", ...reply });
+      await insertMessage({ requestId: input.requestId, authorId: null, role: "assistant", ...result });
     });
     committed = true;
     timing.record("commit", commitStart);
@@ -45,7 +47,7 @@ export async function finishAssistantReply(input: AssistantTurnInput, timing: Ch
     await failChatTurn(input.requestId);
   } finally {
     settled();
-    timing.report(committed);
+    timing.report(committed, input.requestId, reply);
   }
   if (committed && !guide) await compactPrivateChat(input.sessionHash);
 }

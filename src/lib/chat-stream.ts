@@ -97,10 +97,14 @@ export function previewWriter(requestId: string, emit: LiveChat) {
   };
 }
 
-export function answerText(result: XaiResult, pending: ReturnType<typeof writeIntents>, hasChanges: boolean, request: string) {
+export function answerText(
+  result: XaiResult, pending: ReturnType<typeof writeIntents>, hasChanges: boolean, request: string,
+  guarded?: (reason: "claim" | "refusal" | "sensitive" | "empty") => void,
+) {
   const activity = pending.some(i => i.operation === "add") &&
     !/\b(?:expense|receipt|bill|payment|hotel|city|flight|train)\b/i.test(request);
   if (activity && /\bi (?:can only|can['’]t|cannot|am unable to|don['’]t have (?:access|the ability))\b.{0,80}\b(?:look|read|search|add|save|edit|modify|change|write)\b/i.test(result.text)) {
+    guarded?.("refusal");
     return hasChanges ? "Only the changes with Undo below were saved." :
       "No trip change was made. I can add activities to your backlog or a date. Please give one place name, for example “Add Kumo Coffee to the backlog”.";
   }
@@ -114,9 +118,14 @@ export function answerText(result: XaiResult, pending: ReturnType<typeof writeIn
   const claim = firstPerson.test(prose) || progress.test(prose) || report.test(prose) || passive.test(prose);
   if ((claim || (pending.length && /^(?:booked|scheduled|confirmed|paid|sent)\b/i.test(prose))) &&
       !/^(?:translate|how (?:do|would) i say)\b/i.test(request.trim())) {
+    guarded?.("claim");
     return hasChanges ? "Only the changes with Undo below were saved." : "No trip change was made. Please check the details and try again.";
   }
-  if (sensitive.test(result.text)) return "I withheld a reply that may contain private credentials.";
+  if (sensitive.test(result.text)) {
+    guarded?.("sensitive");
+    return "I withheld a reply that may contain private credentials.";
+  }
+  if (!result.text) guarded?.("empty");
   const sources: string[] = [];
   for (const raw of result.citations) {
     if (sources.length === 5 || isExcludedUrl(raw) || sensitive.test(raw)) continue;

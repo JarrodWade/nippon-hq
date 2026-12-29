@@ -153,6 +153,7 @@ function ChatThread({
   const [preview, setPreview] = useState<Preview | null>(null);
   const frame = useRef<number | null>(null);
   const nextPreview = useRef<Preview | null>(null);
+  const measurement = useRef<{ requestId: string; start: number; first: boolean } | null>(null);
   const [hasArchive, setHasArchive] = useState(false);
   const [archiveVisible, setArchiveVisible] = useState(false);
   const [archiveLoading, setArchiveLoading] = useState(false);
@@ -225,6 +226,32 @@ function ChatThread({
   useLayoutEffect(() => {
     if (followReply.current && document.visibilityState === "visible") scrollToLatest();
   }, [preview, messages, progress, awaitingReply, followReply, scrollToLatest]);
+
+  // Pilot-only local User Timing. Measure the first render opportunity after
+  // content commits to the DOM, never status updates or an optimistic message.
+  // No message, ID or timing is sent from the browser.
+  useLayoutEffect(() => {
+    const sample = measurement.current;
+    if (!sample || loading || error || archiveVisible || document.visibilityState !== "visible") return;
+    const final = messages.some(m => m.role === "assistant" && m.requestId === sample.requestId && m.text.trim());
+    if (!final && (sample.first || !preview?.text || !/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(preview.text) || sample.requestId !== activeRequestIdRef.current)) return;
+    const frameId = requestAnimationFrame(() => {
+      if (measurement.current !== sample || document.visibilityState !== "visible") return;
+      const measure = (name: string) => {
+        try {
+          performance.clearMeasures(name);
+          performance.measure(name, { start: sample.start });
+        } catch { /* User Timing is optional on older browsers. */ }
+      };
+      if (!sample.first) measure("chat.firstContent");
+      sample.first = true;
+      if (final) {
+        measure("chat.finalReply");
+        measurement.current = null;
+      }
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [preview, messages, loading, error, archiveVisible]);
 
   const setWaiting = useCallback((pending: boolean) => {
     awaitingReplyRef.current = pending;
@@ -959,7 +986,11 @@ function ChatThread({
           placeholder={isCurrentTripPast ? "Ask about this archived trip" : "Ask about this trip"}
           key={tripId}
           waiting={awaitingReply || clearingChat || clearConfirmOpen}
+          onMeasure={(requestId, start) => {
+            if (activeRequestIdRef.current === requestId) measurement.current = { requestId, start, first: false };
+          }}
           onSendStart={(draft) => {
+            measurement.current = null;
             waitLoop.current = true;
             followReply.current = true;
             if (!loading) {
@@ -1015,6 +1046,7 @@ function ChatThread({
             void loadMessages(!reviewed);
           }}
           onSendFailed={() => {
+            measurement.current = null;
             waitLoop.current = false;
             localSendRef.current = false;
             setMessages((prev) => prev.filter((message) => !message.id.startsWith(LOCAL_MESSAGE_PREFIX)));

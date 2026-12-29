@@ -157,6 +157,7 @@ async function deliver(
   const wake = new AbortController();
   let stream: Awaited<ReturnType<typeof openChatStream>> | undefined;
   let firstTextMs: number | undefined;
+  let measure = false;
   const ackTimeout = setTimeout(() => post.abort(), 30_000);
   let acceptedStartedAt = Date.now();
   try {
@@ -167,6 +168,7 @@ async function deliver(
     if (response.body && response.headers.get("content-type")?.startsWith("application/x-ndjson")) {
       stream = await openChatStream(response);
       accepted = matching(stream.ack);
+      measure = !!accepted && response.headers.get("x-chat-measure") === "1";
       if (!accepted) {
         stream.cancel();
         stream = undefined;
@@ -194,6 +196,7 @@ async function deliver(
   }
   delivery?.signal.throwIfAborted();
   const acknowledged = performance.now();
+  if (measure) delivery?.measure?.();
   onAccepted?.(accepted.messages);
   if (accepted.progress !== undefined || !accepted.pending) {
     onProgress?.(accepted.pending ? normalizeChatProgress(accepted.progress) : null, acceptedStartedAt);
@@ -203,7 +206,7 @@ async function deliver(
     post.signal.addEventListener("abort", stream.cancel, { once: true });
     const preview: Delivery["preview"] = frame => {
       if (!delivery || post.signal.aborted || delivery.signal.aborted) return;
-      if (frame?.text) firstTextMs ??= Math.round(performance.now() - started);
+      if (measure && frame?.text.trim()) firstTextMs ??= Math.round(performance.now() - started);
       delivery.preview(frame);
     };
     void stream.consume(requestId, preview).catch(() => preview(null)).finally(() => wake.abort());
@@ -234,7 +237,7 @@ async function deliver(
       if (error instanceof ApiClientError && [401, 403, 404].includes(error.status)) break;
     }
   }
-  if (process.env.NEXT_PUBLIC_CHAT_TIMINGS === "1") {
+  if (measure && process.env.NEXT_PUBLIC_CHAT_TIMINGS === "1") {
     console.info("chat.delivery", {
       ...(firstTextMs !== undefined && { firstTextMs }), ackMs: Math.round(acknowledged - started), totalMs: Math.round(performance.now() - started), polls,
     });

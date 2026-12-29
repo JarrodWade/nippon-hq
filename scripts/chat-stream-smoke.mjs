@@ -108,7 +108,7 @@ const server = createServer(async (req, res) => {
     assert.ok(requestId);
     pending = true;
     saved = [{ ...message("question", request, 20), requestId, role: "user", author: me }];
-    res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
+    res.writeHead(200, { "x-chat-measure": "1", "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
     res.write(JSON.stringify({ messages: saved, pending }) + "\n");
     ready.resolve({ res, requestId });
   } catch (error) {
@@ -357,6 +357,7 @@ try {
   const line = data => JSON.stringify({ requestId, ...data }) + "\n";
   res.write(line({ type: "status", label: "Checking itinerary" }));
   await page.getByText("Checking itinerary", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => performance.getEntriesByName("chat.firstContent").length), 0);
   await input.blur();
   await measure(844, 0, 0);
   await shot("status");
@@ -391,6 +392,8 @@ try {
   const preview = page.locator("[data-chat-preview]");
   await preview.locator("strong", { hasText: "鴨川" }).waitFor();
   const firstMs = Math.round(performance.now() - start);
+  await page.waitForFunction(() => performance.getEntriesByName("chat.firstContent").length === 1);
+  assert.equal(await page.evaluate(() => performance.getEntriesByName("chat.finalReply").length), 0);
   assert.equal(await page.getByText("Checking itinerary", { exact: true }).count(), 0);
   assert.equal(await preview.locator("li").count(), 0);
   await shot("first");
@@ -449,7 +452,10 @@ try {
   await shot("final");
   assert.equal(posts, 1);
   assert.deepEqual(errors, []);
-  console.log({ engine, firstMs, completeMs, reconciledMs, posts });
+  const [firstContent, finalReply] = await page.evaluate(() => ["chat.firstContent", "chat.finalReply"]
+    .map(key => Math.round(performance.getEntriesByName(key)[0].duration)));
+  assert.ok(firstContent > 0 && firstContent < finalReply);
+  console.log({ engine, firstMs, completeMs, reconciledMs, posts, firstContent, finalReply });
 } catch (error) {
   throw errors[0] ?? error;
 } finally {
