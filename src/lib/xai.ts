@@ -1,3 +1,5 @@
+import { recordAiCall } from "./ai-health";
+import type { AiFeature, AiStatus } from "./ai-health-types";
 import { answerMessage, readXaiStream, validStreamOutput, type XaiStream } from "./xai-stream";
 
 const DEFAULT_MODEL = "grok-4.7";
@@ -98,6 +100,7 @@ export function isExcludedUrl(value: string): boolean {
 }
 
 type RawResponse = {
+  usage?: unknown;
   status?: unknown;
   error?: unknown;
   output?: unknown;
@@ -140,60 +143,75 @@ function readOutput(body: RawResponse, chatStream: boolean): XaiResult {
 }
 
 export async function xaiRespond(input: {
+  feature?: AiFeature;
   input: XaiInputItem[];
   tools: XaiTool[];
   stream?: XaiStream;
   format?: { name: string; schema: Record<string, unknown> };
   fetchImpl?: typeof fetch;
 }): Promise<XaiResult> {
-  const key = process.env.XAI_API_KEY?.trim() ?? "";
-  if (!key) throw new Error("XAI_API_KEY is not set");
-  const request: Record<string, unknown> = {
-    model: xaiModel(),
-    input: input.input,
-    tools: input.tools,
-    store: false,
-    // Low keeps a turn with a few searches inside the timeout; the model's default is high.
-    reasoning: { effort: "low" },
-    include: ["reasoning.encrypted_content"],
-  };
-  if (input.stream) request.stream = true;
-  if (input.tools.some((tool) => tool.type === "web_search")) request.max_turns = MAX_SEARCH_TURNS;
-  if (input.format) {
-    request.text = {
-      format: { type: "json_schema", name: input.format.name, schema: input.format.schema, strict: true },
+  const started = performance.now();
+  const requestedModel = xaiModel();
+  let body: RawResponse | null = null;
+  let status: AiStatus = "failed";
+  try {
+    const key = process.env.XAI_API_KEY?.trim() ?? "";
+    if (!key) throw new Error("XAI_API_KEY is not set");
+    const request: Record<string, unknown> = {
+      model: requestedModel,
+      input: input.input,
+      tools: input.tools,
+      store: false,
+      // Low keeps a turn with a few searches inside the timeout; the model's default is high.
+      reasoning: { effort: "low" },
+      include: ["reasoning.encrypted_content"],
     };
-    // Inline markers would land inside the JSON strings. Annotations then list the sources met during search.
-    request.include = ["reasoning.encrypted_content", "no_inline_citations"];
-  }
+    if (input.stream) request.stream = true;
+    if (input.tools.some((tool) => tool.type === "web_search")) request.max_turns = MAX_SEARCH_TURNS;
+    if (input.format) {
+      request.text = {
+        format: { type: "json_schema", name: input.format.name, schema: input.format.schema, strict: true },
+      };
+      // Inline markers would land inside the JSON strings. Annotations then list the sources met during search.
+      request.include = ["reasoning.encrypted_content", "no_inline_citations"];
+    }
 
-  let response: Response;
-  try {
-    response = await (input.fetchImpl ?? fetch)(`${xaiBaseUrl()}/responses`, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-      body: JSON.stringify(request),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-  } catch (err) {
-    // The original message is dropped because a malformed header error quotes the key.
-    const timedOut = err instanceof Error && err.name === "TimeoutError";
-    throw new Error(timedOut ? "xAI timed out" : "xAI could not be reached");
+    let response: Response;
+    try {
+      response = await (input.fetchImpl ?? fetch)(`${xaiBaseUrl()}/responses`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+        body: JSON.stringify(request),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    } catch (err) {
+      // The original message is dropped because a malformed header error quotes the key.
+      const timedOut = err instanceof Error && err.name === "TimeoutError";
+      status = timedOut ? "timeout" : "failed";
+      throw new Error(timedOut ? "xAI timed out" : "xAI could not be reached");
+    }
+    if (response.status === 429) status = "limited";
+    if (!response.ok) throw new Error(`xAI returned ${response.status}`);
+    try {
+      const mime = input.stream && response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+      body = input.stream && mime === "text/event-stream" && response.body
+        ? await readXaiStream(response.body, input.stream)
+        : await response.json();
+      if (input.stream && !validStreamOutput(body?.output)) throw new Error("Invalid completion");
+    } catch {
+      status = "invalid";
+      throw new Error("xAI returned an unreadable response");
+    }
+    if (!body || body.error) throw new Error("xAI reported an error");
+    if (body.status !== "completed") throw new Error("xAI did not finish the response");
+    const result = readOutput(body, !!input.stream);
+    status = "ok";
+    return result;
+  } finally {
+    const searches = Array.isArray(body?.output)
+      ? body.output.filter(item => item?.type === "web_search_call").length : undefined;
+    recordAiCall(input.feature, requestedModel, status, started, body?.usage, searches);
   }
-  if (!response.ok) throw new Error(`xAI returned ${response.status}`);
-  let body: RawResponse | null;
-  try {
-    const mime = input.stream && response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
-    body = input.stream && mime === "text/event-stream" && response.body
-      ? await readXaiStream(response.body, input.stream)
-      : await response.json();
-    if (input.stream && !validStreamOutput(body?.output)) throw new Error("Invalid completion");
-  } catch {
-    throw new Error("xAI returned an unreadable response");
-  }
-  if (!body || body.error) throw new Error("xAI reported an error");
-  if (body.status !== "completed") throw new Error("xAI did not finish the response");
-  return readOutput(body, !!input.stream);
 }
 
 /** Upload a PDF or document to xAI's Files API for `input_file` Responses calls. Returns null on error. */

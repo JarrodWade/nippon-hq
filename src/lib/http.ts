@@ -1,3 +1,4 @@
+import { withAiPilot, flushAiEvents } from "./ai-health";
 import { NextResponse } from "next/server";
 import type { ZodError } from "zod";
 import { assertSameSite, requireSession, type Session } from "./auth";
@@ -36,7 +37,13 @@ export async function withSession(
   try {
     if (options.mutate) assertSameSite(request);
     const session = await requireSession(request);
-    return await handler(session);
+    return await withAiPilot(session, async () => {
+      try {
+        return await handler(session);
+      } finally {
+        if (process.env.VITEST === "true") await flushAiEvents();
+      }
+    });
   } catch (err) {
     return handleError(err);
   }

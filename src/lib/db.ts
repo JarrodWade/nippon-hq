@@ -16,6 +16,11 @@ function pool(): pg.Pool {
 
 const activeQuery = new AsyncLocalStorage<Query>();
 
+/** Detached observers must never join a stale or uncommitted business query. */
+export function outsideTransaction<T>(run: () => Promise<T>): Promise<T> {
+  return activeQuery.exit(run);
+}
+
 export const sql: Query = async <T = Record<string, unknown>>(text: string, params: unknown[] = []) => {
   const q = activeQuery.getStore();
   if (q) return q<T>(text, params);
