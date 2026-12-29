@@ -255,7 +255,7 @@ export const ShinkansenProgressBar: React.FC<{
       {/* Gliding bullet train */}
       <div className="shinkansen-dash absolute bottom-[5px] left-0 flex items-end">
         <span className="h-[2px] w-10 rounded-full bg-gradient-to-r from-transparent to-[var(--tokyo)]/70" />
-        <ShinkansenIcon className="-ml-1 h-4 w-7 text-[var(--ink)]" />
+        <ShinkansenIcon className="-ml-1 h-4 w-7 -scale-x-100 text-[var(--ink)]" />
       </div>
     </div>
     {label ? (
