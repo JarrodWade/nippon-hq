@@ -4,7 +4,7 @@ import { blankImportItem } from "./import-evidence";
 import { IMPORT_ITEM_MAX } from "./import-itinerary";
 
 function validYear(value: number | undefined): value is number {
-  return Number.isInteger(value) && value! >= 1900 && value! <= 2200;
+  return value !== undefined && Number.isInteger(value) && value >= 1900 && value <= 2200;
 }
 
 // A batch filename can only suggest a year. Never use a booking URL, a
@@ -66,7 +66,14 @@ export function applyStayYear(item: ImportItem, year: number): ImportItem {
   if (!range || range.start.year || range.end.year) return item;
   const dates = resolve(range, year);
   if (!dates) return item;
-  return { ...item, ...dates, yearRequired: false };
+  const next = { ...item, ...dates, yearRequired: false };
+  // A yearless February stay can resolve to one extra night on leap years.
+  const nights = item.notes.match(/^Nights: (\d{1,3})(?:\s*nights?|泊)?$/im);
+  if (nights && Number(nights[1]) !== daysBetween(dates.checkIn, dates.checkOut) && !item.notes.includes("verify nights")) {
+    next.optionalPlan = true;
+    next.notes = "Check original: verify nights against the dates.\n" + item.notes;
+  }
+  return next;
 }
 
 const aliases = {
@@ -132,6 +139,7 @@ function matchesNights(range: Range, nights: number) {
 
 function tableOrder(rows: Row[]) {
   const orders = new Set<Order>();
+  const durations = new Set<Order>();
   for (const row of rows) {
     const raw = rawDates(row);
     const md = readRange(raw, "md"), dm = readRange(raw, "dm");
@@ -139,10 +147,12 @@ function tableOrder(rows: Row[]) {
     else if (md && dm && row.nights) {
       const nights = nightCount(row);
       const a = matchesNights(md, nights), b = matchesNights(dm, nights);
-      if (a !== b) orders.add(a ? "md" : "dm");
+      if (a !== b) durations.add(a ? "md" : "dm");
     }
   }
-  return orders.size === 1 ? [...orders][0] : undefined;
+  // A contradictory night count must not override unambiguous printed dates.
+  const evidence = orders.size ? orders : durations;
+  return evidence.size === 1 ? [...evidence][0] : undefined;
 }
 
 // Year applies to the first stay of each source. Do not advance another
@@ -185,10 +195,13 @@ function lodging(row: Row, order: Order | undefined, yearHint: number | undefine
   const code = usable(row.code);
   const status = row.status ?? "";
   const uncertain = /cancel|waitlist|tentative|optional|unconfirmed|not booked|pending|proposed|hold|alternate/i.test(status);
-  if (code && /^[a-z0-9][a-z0-9_-]{3,39}$/i.test(code) && /\d/.test(code) && !/^0+$/.test(code)) item.confirmation = code;
+  if (!uncertain && code && /^[a-z0-9][a-z0-9_-]{3,39}$/i.test(code) && /\d/.test(code) && !/^0+$/.test(code)) item.confirmation = code;
   item.proposedStay = uncertain || (!item.confirmation && !/^(?:booked|confirmed|予約済み?)$/i.test(status));
   const problems: string[] = [];
-  if (uncertain) problems.push("verify the lodging status");
+  if (uncertain) {
+    problems.push("verify the lodging status");
+    if (code) item.notes = [item.notes, "Reference: " + code.slice(0, 80)].filter(Boolean).join("\n");
+  }
   const raw = rawDates(row);
   const md = readRange(raw, "md"), dm = readRange(raw, "dm");
   const ambiguous = !order && md && dm && (md.start.month !== dm.start.month || md.end.month !== dm.end.month);
@@ -243,7 +256,8 @@ export function parseHotelSheet(text: string, dates: ImportDateContext, hint?: n
       const value = values.get(column);
       if (value) row[key as Field] = value;
     }
-    if (!usable(row.hotel) || /^(?:total|subtotal|grand total|hotel|tba|unknown|hotel\s*\(?tbd\)?)$/i.test(row.hotel!) ||
+    const hotel = usable(row.hotel);
+    if (!hotel || !/\p{L}/u.test(hotel) || /^(?:total|subtotal|grand total|hotel|tba|unknown|tbd hotel|hotel\s*\(?tbd\)?)$/i.test(hotel) ||
         !(row.range || row.start || row.end || row.nights || row.rooms)) {
       skipped = true;
       continue;

@@ -99,3 +99,16 @@ it("keeps named plans and optional lodging as hotels, leaving booked stays and u
   expect(prepareProposal(hotel, "booking")).toEqual(hotel);
   expect(prepareProposal({ ...hotel, kind: "train" }, "planned")).toMatchObject({ kind: "idea", category: "travel" });
 });
+
+it("checks nights again after applying a leap year, without treating dismissed stays as booked", () => {
+  const result = parseHotelSheet(sheet([
+    "A: Dates | B: Hotel | C: Nights | D: Status | E: Confirmation",
+    "A: 2/28-3/1 | B: Ash | C: 1",
+    "A: 3/1-3/4 | B: Other | C: 3 | D: Cancelled | E: ABC123",
+  ]), {})!;
+  expect(applyStayYear(result.items[0], 2031).optionalPlan).toBeUndefined();
+  expect(applyStayYear(result.items[0], 2032)).toMatchObject({ optionalPlan: true, notes: expect.stringMatching(/^Check original:/) });
+  expect(result.items[1]).toMatchObject({ confirmation: null, proposedStay: true, optionalPlan: true });
+  expect(result.items[1].notes).toContain("ABC123");
+  expect(parseHotelSheet(sheet(["Dates | Hotel", "8/28-8/31 | 12345"]), {})).toBeNull();
+});
