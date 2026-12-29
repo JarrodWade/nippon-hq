@@ -31,6 +31,7 @@ export type ExtractionMeta = {
   source?: "parser" | "llm" | "demo";
   mergedDocumentIds?: string[];
   sectionProgress?: SectionProgress;
+  sectionFailures?: import("./import-diagnostics").FailureCounts;
 };
 
 type DocumentRow = {

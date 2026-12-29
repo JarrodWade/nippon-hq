@@ -167,6 +167,30 @@ try {
   assert.deepEqual(batch.body.documentIds, ["plan"]);
   assert.equal(batch.body.items.length, 153);
   assert.ok(batch.body.items.every(item => !item.optionalPlan && item.sourceDocumentId === "plan"));
+  await page.goto("http://localhost/trips/test/folder");
+  await button("Review 6 as hotels").waitFor();
+  await page.evaluate(({ book, plan }) => {
+    const hotel = {kind:"hotel", title:"Harbor Inn", city:"Port", checkIn:"2032-08-28", checkOut:"2032-08-31"};
+    window.update([{...book,extractedItems:[{...hotel,proposedStay:true,notes:"Rooms: 2"}]},
+      {...plan,sectionProgress:undefined,extractedItems:[
+        {...hotel,proposedStay:false,sectionKey:"archive-overview",checkInTime:"15:00",notes:"Rooms: 3"},
+        {kind:"flight",title:"AB 89",fromPlace:"AAA",toPlace:"BBB",sectionKey:"archive-flights",
+          departAt:"2032-08-26T23:45:00",arriveAt:"2032-08-28T05:30:00",notes:""},
+        {kind:"train",title:"Coastal Express",trainName:"Coastal Express",fromPlace:"Port",toPlace:"Bay",
+          departAt:"2032-08-29T08:00:00",arriveAt:"2032-08-29T09:00:00",notes:"3 passengers · Check travelers",sectionKey:"archive-trains"}
+      ]}]);
+  }, {book,plan});
+  const copy = page.getByRole("checkbox",{name:/PROPOSED STAY.*Harbor Inn/i});
+  const booking = page.getByRole("checkbox",{name:/CONFIRMED STAY.*Harbor Inn/i});
+  await copy.check();
+  await booking.check();
+  assert.equal(await copy.isChecked(),false);
+  assert.equal(await booking.isChecked(),true);
+  await page.getByText("3 passengers · Check travelers").waitFor();
+  await page.getByText(/unselected flight on 2032-08-26/).waitFor();
+  assert.equal(await page.getByRole("checkbox",{name:/AB 89/}).isDisabled(),true);
+  await top();
+  await shot("archive");
   assert.deepEqual(errors, []);
   console.log("PASS", safari ? "WebKit" : "Chrome", "375px folder, year changes, preserved edits, partial retry, scoped save, 320px preview, mark booked");
 } finally {

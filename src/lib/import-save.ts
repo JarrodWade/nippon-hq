@@ -1,5 +1,6 @@
 import { afterAiResponse, isAiPilotActive } from "./ai-health";
 import { observeReview, type ImportObservation } from "./ai-import-review";
+import { repeatedStayPlan } from "./import-booking";
 import { publishSources, readApprovedSources } from "./import-sources";
 import { newId } from "./ids";
 import { audit } from "./document-audit";
@@ -221,6 +222,9 @@ export async function saveImport(input: ImportSave, form?: FormData) {
 async function commitImport(input: ImportSave, form?: FormData, observation?: ImportObservation) {
   const { approved } = input;
   let { items, documentIds } = input;
+  if (items.some((item, index) => items.slice(0, index).some(other => repeatedStayPlan(item, other)))) {
+    throw Object.assign(new Error("Choose one copy of each repeated stay before saving."), { status: 400 });
+  }
   for (const item of items) {
     if (item.kind !== "hotel" || !item.yearRequired) continue;
     if (!calendar(item.checkIn) || !calendar(item.checkOut) || item.checkIn! >= item.checkOut!) {

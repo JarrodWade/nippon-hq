@@ -1,3 +1,4 @@
+import { failureCodes } from "./import-diagnostics";
 export const aiFeatures = ["chat", "selection", "memory", "places", "expense", "import", "document"] as const;
 export type AiFeature = (typeof aiFeatures)[number];
 export const aiStatuses = [
@@ -14,6 +15,7 @@ export const aiStatuses = [
 export type AiStatus = (typeof aiStatuses)[number];
 
 export const aiMetrics = [
+  ...failureCodes.map(code => `section_${code}` as const),
   "requested",
   "matched",
   "existing",

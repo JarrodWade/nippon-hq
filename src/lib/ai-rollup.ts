@@ -1,3 +1,4 @@
+import { failureCodes } from "./import-diagnostics";
 import type { AiEvent, AiFeature } from "./ai-health-types";
 
 const day = 86_400_000;
@@ -66,6 +67,10 @@ export function rollup(events: AiEvent[], now = Date.now()) {
       return [
         {
           feature,
+          sectionIssues: failureCodes.flatMap(code => {
+            const count = rows.reduce((sum, e) => sum + Number(e.evidence[`section_${code}`] ?? 0), 0);
+            return count ? [code + " " + count] : [];
+          }),
           ...metrics(rows),
           models: [...new Set(rows.flatMap((e) => (e.model ? [e.model] : [])))],
           flags: [...new Set(rows.filter((e) => e.status !== "ok").map((e) => e.status))],

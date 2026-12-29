@@ -7,6 +7,7 @@ import type { ImportItem, TripFolderDocument } from "@/lib/contract";
 import { previewSources } from "@/lib/import-sources";
 import { extractTripDocuments, scanDocumentSignals, verifyDocumentExtraction } from "@/lib/document-extract";
 import { error, json, withTrip } from "@/lib/http";
+import { sectionEvidence } from "@/lib/import-diagnostics";
 import { IMPORT_FILE_MAX } from "@/lib/import-itinerary";
 import { previewImport } from "@/lib/import-plan";
 import { extractPdfTextAsync } from "@/lib/pdf-text";
@@ -173,6 +174,7 @@ export async function POST(request: Request) {
       const missing = documents.filter((_, i) => !preview.items.some(item => sourceOf(item) === i)).length;
       const checks = proposalChecks(preview.items, check.issues.length, missing, preview.truncated);
       recordAiOutcome("import", checks.verified ? "ok" : "partial", {
+        ...sectionEvidence(preview.failureCounts),
         ...checks, hasFile: pendingFiles.length > 0, hasText: !!previewText, hasImage: !!imageDataUrls.length,
         corrected: original.some((item, index) => item.kind !== preview.items[index]?.kind),
       }, traceId);

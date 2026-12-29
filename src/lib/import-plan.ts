@@ -1,3 +1,4 @@
+import { failureCodes, type FailureCounts } from "./import-diagnostics";
 import { officeProposal } from "./office-proposals";
 import type { SectionProgress } from "./contract";
 import { parseProposalJson } from "./ai-review-checks";
@@ -183,7 +184,7 @@ export async function previewImport(input: {
 }): Promise<{
   items: ImportItem[]; demo: boolean; whatsapp: boolean; truncated: boolean;
   parserOnly?: boolean; warnings?: string[]; sectionProgress?: SectionProgress;
-  progressBySource?: Record<number, SectionProgress>;
+  progressBySource?: Record<number, SectionProgress>; failureCounts?: FailureCounts;
 }> {
   const cities = await listCities();
   const members = await listMembers();
@@ -199,6 +200,7 @@ export async function previewImport(input: {
   if (input.files?.length && input.sources) {
     const proposals: ImportItem[] = [];
     const warnings = new Set<string>();
+    const failureCounts: FailureCounts = {};
     const progressBySource: Record<number, SectionProgress> = {};
     const remaining: number[] = [];
     const batch = input.files.map(f => f.name);
@@ -220,6 +222,10 @@ export async function previewImport(input: {
       handled = true;
       if (!result.parser) parserOnly = false;
       if (result.progress) progressBySource[index] = result.progress;
+      for (const code of failureCodes) {
+        const n = result.failureCounts?.[code];
+        if (n) failureCounts[code] = (failureCounts[code] ?? 0) + n;
+      }
       for (const message of [...result.warnings, ...result.issues]) warnings.add(message);
       for (const item of result.items) proposals.push({
         ...placeExtractedItem(item, cities, members, dates, ""), sourceIndex: index,
@@ -257,7 +263,7 @@ export async function previewImport(input: {
         failed: a.failed + b.failed, pending: a.pending + b.pending,
       })) : undefined;
       return { items, whatsapp, truncated, demo: !parserOnly && !llmConfigured(), parserOnly,
-        sectionProgress, progressBySource, warnings: [...warnings] };
+        sectionProgress, progressBySource, failureCounts, warnings: [...warnings] };
     }
   }
   const imageDataUrls = [...(input.imageDataUrls ?? []), ...(input.imageDataUrl ? [input.imageDataUrl] : [])];
