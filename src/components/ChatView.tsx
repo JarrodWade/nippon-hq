@@ -18,14 +18,14 @@ import { ChatComposer } from "./ChatComposer";
 import { ChatMarkdown } from "./ChatMarkdown";
 import {
   normalizeChatProgress,
-  pendingStatusCopy,
   type ChatApiResult,
   type ChatProgress,
 } from "./chat-wait";
 import { formatDateRange, monthLabel } from "./city-theme";
 import { DocumentViewer } from "./DocumentViewer";
 import { LazyThumb } from "./LazyThumb";
-import { DarumaLoader, WavingNekoIcon, WavingNekoLoader } from "./icons/JapanUIElements";
+import { ChatWaiting } from "./ChatWaiting";
+import { WavingNekoIcon, WavingNekoLoader } from "./icons/JapanUIElements";
 import { MemberAvatar } from "./MemberAvatar";
 import { isTripChatArchived, partitionTripsForChatSwitcher } from "./chat-switcher";
 import { useTrip } from "./TripProvider";
@@ -274,7 +274,6 @@ function ChatThread({
     }
     const normalized = normalizeChatProgress(next);
     if (
-      localSendRef.current &&
       activeRequestIdRef.current &&
       normalized &&
       normalized.requestId !== activeRequestIdRef.current
@@ -458,12 +457,6 @@ function ChatThread({
   const currentTripDate = currentTrip ? tripDateText(currentTrip) : null;
   const isCurrentTripPast = currentTrip ? isTripChatArchived(currentTrip, today) : false;
   const canSwitchTrips = activeTrips.length + pastTrips.length > 1;
-  const pendingCopy = preview?.label ? {
-    label: preview.label, sublabel: {
-      "Checking itinerary": "旅程を確認中…", "Reading documents": "書類を確認中…",
-      "Checking weather": "天気を確認中…", Researching: "調べています…",
-    }[preview.label],
-  } : pendingStatusCopy(progress);
 
   const toggleArchive = async () => {
     if (archiveVisible) {
@@ -952,28 +945,25 @@ function ChatThread({
                 </div>
               );
             })}
-            {awaitingReply ? (
-              <div className="flex flex-col items-start" aria-live="polite" aria-busy="true">
-                <div className="mb-1 flex items-center gap-1.5 px-1 text-[11px] font-semibold text-[var(--ink-muted)]">
-                  <BotAvatar size={20} />
-                  <span>Nippon HQ</span>
-                </div>
-                {preview?.text ? (
-                  <div data-chat-preview className="min-w-0 max-w-[92%] rounded-2xl rounded-tl-md border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-[15px] leading-relaxed text-[var(--ink)] shadow-xs [overflow-wrap:anywhere]">
-                    <ChatMarkdown text={preview.text} preview />
-                  </div>
-                ) : (
-                  <div className="flex max-w-[92%] items-center gap-2.5 rounded-2xl rounded-tl-md border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-[15px] text-[var(--ink)] shadow-xs">
-                    <DarumaLoader label={pendingCopy.label} sublabel={pendingCopy.sublabel} size={22} />
-                  </div>
-                )}
-              </div>
-            ) : null}
           </div>
         )}
-        {awaitingReply && (loading || messages.length === 0 || error) ? (
-          <div className="mt-3 flex items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm text-[var(--ink)]" aria-live="polite" aria-busy="true">
-            <DarumaLoader label={pendingCopy.label} sublabel={pendingCopy.sublabel} size={26} />
+        {/* Announce the wait once, without reading every stage or streamed fragment. */}
+        <span className="sr-only" role="status">{awaitingReply && !preview?.text ? "Waiting for a reply" : ""}</span>
+        {awaitingReply ? (
+          <div className="mt-3 flex flex-col items-start">
+            <div className="mb-1 flex items-center gap-1.5 px-1 text-[11px] font-semibold text-[var(--ink-muted)]">
+              <BotAvatar size={20} />
+              <span>Nippon HQ</span>
+            </div>
+            {preview?.text ? (
+              <div data-chat-preview className="min-w-0 max-w-[92%] rounded-2xl rounded-tl-md border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-[15px] leading-relaxed text-[var(--ink)] shadow-xs [overflow-wrap:anywhere]">
+                <ChatMarkdown text={preview.text} preview />
+              </div>
+            ) : (
+              <div className="flex max-w-[92%] items-center gap-2.5 rounded-2xl rounded-tl-md border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-[15px] text-[var(--ink)] shadow-xs">
+                <ChatWaiting stage={preview?.label ?? null} progress={progress} />
+              </div>
+            )}
           </div>
         ) : null}
       </main>

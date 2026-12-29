@@ -185,7 +185,11 @@ async function deliver(
 
   const deadline = Date.now() + REPLY_WAIT_MS;
   const url = `/api/messages?requestId=${encodeURIComponent(requestId)}`;
+  const recovering = () => {
+    if (delivery && !delivery.signal.aborted) delivery.preview({ text: "", label: "Checking for a reply" });
+  };
   if (!accepted) {
+    recovering();
     acceptedStartedAt = Date.now();
     try {
       accepted = matching(await apiJson<ChatApiResult>(url, { headers, signal: AbortSignal.timeout(10_000) }));
@@ -209,7 +213,11 @@ async function deliver(
       if (measure && frame?.text.trim()) firstTextMs ??= Math.round(performance.now() - started);
       delivery.preview(frame);
     };
-    void stream.consume(requestId, preview).catch(() => preview(null)).finally(() => wake.abort());
+    void stream.consume(requestId, preview).catch(() => {
+      // Discard any partial preview. Only the permission-checked poll can
+      // confirm the reply after a broken stream.
+      preview({ text: "", label: "Checking for a reply" });
+    }).finally(() => wake.abort());
   }
   let polls = 0;
   while (accepted.pending && Date.now() < deadline) {

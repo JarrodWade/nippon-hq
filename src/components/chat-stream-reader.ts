@@ -1,7 +1,7 @@
+import { isChatStage, type ChatStage } from "@/lib/chat-stages";
 import type { ChatApiResult } from "./chat-wait";
 
-const labels = ["Checking itinerary", "Reading documents", "Checking weather", "Researching"] as const;
-export type Preview = { text: string; label: typeof labels[number] | null };
+export type Preview = { text: string; label: ChatStage | "Checking for a reply" | null };
 export type Delivery = {
   signal: AbortSignal;
   preview: (preview: Preview | null) => void;
@@ -37,22 +37,31 @@ export async function openChatStream(response: Response) {
   });
   async function consume(requestId: string, receive: Delivery["preview"]) {
     let text = "";
+    let showingText = false;
     for (;;) {
       const event = await line();
       if (event === null) return;
       if (event.requestId !== requestId) continue;
       if (event.type === "reset") {
         text = "";
+        showingText = false;
         receive(null);
       } else if (event.type === "schedule" && typeof event.text === "string" && event.text.length <= 160) {
-        // Ephemeral Journey fact. The first model token replaces it.
-        receive({ text: event.text, label: null });
+        // Keep the verified Journey fact through stage changes until real
+        // answer text (or an explicit safety reset) replaces it.
+        if (!showingText && event.text.trim()) {
+          showingText = true;
+          receive({ text: event.text, label: null });
+        }
       } else if (event.type === "delta" && typeof event.text === "string") {
         text += event.text;
         if (text.length > 100_000) throw new Error("Preview too large");
-        receive({ text, label: null });
-      } else if (event.type === "status" && (event.label === null || labels.includes(event.label))) {
-        receive({ text, label: event.label });
+        if (text.trim()) {
+          showingText = true;
+          receive({ text, label: null });
+        }
+      } else if (!showingText && event.type === "status" && (event.label === null || isChatStage(event.label))) {
+        receive({ text: "", label: event.label });
       }
     }
   }

@@ -298,6 +298,16 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   to { transform: translate(-6px, 5px) rotate(14deg); }
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes chat-caption-in {
+    from { opacity: 0.6; transform: translateY(2px); }
+  }
+
+  .chat-caption {
+    animation: chat-caption-in 150ms ease-out;
+  }
+}
+
 @keyframes daruma-wobble {
   0%, 100% { transform: rotate(-10deg) translateY(0); }
   25% { transform: rotate(2deg) translateY(-1px); }
