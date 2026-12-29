@@ -230,15 +230,16 @@ export const DarumaLoader: React.FC<{
   label?: string;
   size?: number;
   sublabel?: string;
-}> = ({ label = 'Thinking…', size = 26, sublabel }) => (
-  <span className="inline-flex items-center gap-2.5" aria-live="polite" aria-busy="true">
+  changingCaption?: boolean;
+}> = ({ label = 'Thinking…', size = 26, sublabel, changingCaption }) => (
+  <span className="inline-flex items-center gap-2.5" aria-live={changingCaption ? "off" : "polite"} aria-busy="true">
     <span className="daruma-wobble">
       <DarumaIcon size={size} eyes={1} />
     </span>
-    <span className="flex flex-col leading-tight">
+    <span key={changingCaption ? label : undefined} className={changingCaption ? "chat-caption flex flex-col leading-tight" : "flex flex-col leading-tight"}>
       <span className="text-[14.5px] font-medium text-[var(--ink)]">{label}</span>
       {sublabel ? (
-        <span className="text-[11px] text-[var(--ink-muted)]">{sublabel}</span>
+        <span lang={changingCaption ? "ja" : undefined} className="text-[11px] text-[var(--ink-muted)]">{sublabel}</span>
       ) : null}
     </span>
   </span>

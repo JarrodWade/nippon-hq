@@ -981,6 +981,7 @@ export async function assistantTurn(input: {
   timing.check({ saveIntent: intents.length > 0, readOnly: !intents.length });
   let denied = false;
   try {
+    live?.({ type: "status", label: "Checking trip details" });
     const contextStart = performance.now();
     const cityList = listCities();
     const [history, plan, memoryList, { summary, through }] = await Promise.all([
@@ -1025,9 +1026,11 @@ export async function assistantTurn(input: {
 
     timing.record("context", contextStart);
     const imageId = input.imageId;
+    let photoAttached = false;
     if (imageId && input.imageMime) {
       const image = await timing.measure("image", () => getImage(imageId));
       if (image) {
+        photoAttached = true;
         const dataUrl = `data:${input.imageMime};base64,${image.bytes.toString("base64")}`;
         items.push({
           role: "user",
@@ -1063,11 +1066,13 @@ export async function assistantTurn(input: {
       }
       // A write, denied operation or tool draft must never appear before
       // validation and commit. Keep all context, search and tools on ambiguous turns.
+      const preparing = step === 0 && photoAttached ? "Reviewing your photo" : "Preparing a reply";
+      live?.({ type: "status", label: preparing });
       const stream = live ? {
         requireFinalPhase: !direct,
         onText: intents.length || denied || actions.length || readDocs || input.imageId || input.here
           ? () => {} : previewWriter(input.requestId, live),
-        onSearch: (active: boolean) => live({ type: "status", label: active ? "Researching" : null }),
+        onSearch: (active: boolean) => live({ type: "status", label: active ? "Researching" : "Preparing a reply" }),
       } : undefined;
       const result = await timing.measure("model", () => xaiRespond({
         feature: "chat", input: items, tools: direct ? [] : turnTools, ...(stream && { stream }),

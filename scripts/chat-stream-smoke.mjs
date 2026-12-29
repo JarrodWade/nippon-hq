@@ -158,7 +158,16 @@ try {
     assert.ok(Math.abs(reduced.min) < 0.1 && Math.abs(reduced.max) < 0.1 && reduced.travel < 0.1);
   }
   pending = true;
+  await page.setViewportSize({ width: 320, height: 640 });
   await checkDaruma(page, "mobile standalone");
+  const caption = page.locator(".chat-caption");
+  const daruma = page.locator(".daruma-wobble");
+  await caption.getByText("Still waiting for a reply").waitFor({ timeout: 10000 });
+  assert.equal(await caption.evaluate(el => getComputedStyle(el).animationName), "none");
+  assert.equal(await caption.evaluate(el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth), true);
+  assert.equal(await caption.evaluate(el => el.getBoundingClientRect().bottom <= document.querySelector(".chat-composer").getBoundingClientRect().top), true);
+  await shot("slow");
+  await page.setViewportSize({ width: 390, height: 844 });
   pending = false;
   await page.goto(origin + "/trips/synthetic/chat");
   await page.getByText(history.at(-1).text).waitFor();
@@ -355,12 +364,28 @@ try {
     ready.promise, pause(5000, null, { ref: false }).then(() => { throw errors[0] ?? Error("No acknowledgement"); }),
   ]);
   const line = data => JSON.stringify({ requestId, ...data }) + "\n";
+  const rocking = await daruma.elementHandle();
+  res.write(line({ type: "status", label: "Checking trip details" }));
   res.write(line({ type: "status", label: "Checking itinerary" }));
   await page.getByText("Checking itinerary", { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => performance.getEntriesByName("chat.firstContent").length), 0);
   await input.blur();
   await measure(844, 0, 0);
+  assert.equal(await caption.locator('[lang="ja"]').innerText(), "旅程を確認中…");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  res.write(line({ type: "status", label: "Reading documents" }));
+  await caption.getByText("Finding documents").waitFor();
+  res.write(line({ type: "status", label: "Researching" }));
+  await caption.getByText("Searching the web").waitFor();
+  assert.equal(await caption.evaluate(el => getComputedStyle(el).animationName), "chat-caption-in");
+  await pause(190);
   await shot("status");
+  res.write(line({ type: "status", label: "Preparing a reply" }));
+  await caption.getByText("Preparing a reply").waitFor();
+  assert.equal(await daruma.evaluate((el, old) => el === old, rocking), true);
+  assert.equal(await page.locator("main [role=status]").count(), 1);
+  assert.equal(await page.evaluate(() => performance.getEntriesByName("chat.firstContent").length), 0);
+  await page.emulateMedia({ reducedMotion: "reduce" });
   res.write(line({ type: "status", label: null }));
   // Gate the upstream SSE stream on what the browser actually paints.
   // The transport parser is real. The trip, tool status and DB are fixtures.
@@ -396,6 +421,8 @@ try {
   assert.equal(await page.evaluate(() => performance.getEntriesByName("chat.finalReply").length), 0);
   assert.equal(await page.getByText("Checking itinerary", { exact: true }).count(), 0);
   assert.equal(await preview.locator("li").count(), 0);
+  assert.equal(await daruma.count(), 0);
+  res.write(line({ type: "status", label: "Reading documents" }));
   await shot("first");
   // Returning to the end should re-enable following the next chunk.
   assert.ok((await measure(844, 0, -180)).gap >= 175);
@@ -408,6 +435,7 @@ try {
   assert.equal(await page.getByRole("button", { name: "Undo" }).count(), 0);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.waitForFunction(() => document.querySelector("[data-chat-preview]").getBoundingClientRect().bottom <= document.querySelector(".chat-composer").getBoundingClientRect().top);
+  assert.equal(await caption.count(), 0);
   await shot("preview");
   // The server cannot end the response until both intermediate renders pass.
   assert.ok(await page.evaluate(() => document.querySelector(".chat-content").scrollTop > 150), "The synthetic history must scroll");
@@ -443,6 +471,7 @@ try {
   assert.equal(await page.evaluate(() => document.querySelector(".chat-content").scrollTop), reading.history);
   assert.equal(await input.inputValue(), draft);
   assert.equal(await preview.count(), 0);
+  assert.equal(await daruma.count(), 0);
   console.log("Short swipe", closed.gap, "px. History held through saved reply at", reading.history);
   assert.equal(await page.getByText(request).count(), 1);
   assert.equal(await page.locator("strong", { hasText: "鴨川" }).count(), 1);
@@ -451,6 +480,16 @@ try {
   await page.evaluate(() => document.querySelector(".chat-content").scrollTo(0, 100000));
   await shot("final");
   assert.equal(posts, 1);
+  // A rejected send must clear the loader, keep the draft and never revive
+  // a queued caption from the preceding request.
+  await page.route("**/api/messages", route => route.request().method() === "POST"
+    ? route.fulfill({ status: 400, json: { error: "Synthetic rejection" } })
+    : route.continue());
+  await page.getByRole("button", { name: "Send message" }).click();
+  await page.getByRole("alert").waitFor({ timeout: 5000 });
+  await pause(300);
+  assert.equal(await caption.count(), 0);
+  assert.equal(await input.inputValue(), draft);
   assert.deepEqual(errors, []);
   const [firstContent, finalReply] = await page.evaluate(() => ["chat.firstContent", "chat.finalReply"]
     .map(key => Math.round(performance.getEntriesByName(key)[0].duration)));

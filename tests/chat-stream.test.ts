@@ -22,6 +22,11 @@ const sse = (type: string, fields: object) => new TextEncoder().encode("data: " 
 const delta = (text: string) => sse("response.output_text.delta", { delta: text });
 const finish = (...output: object[]) => sse("response.completed", { response: completed(output) });
 
+const preparation = [
+  { text: "", label: "Checking trip details" },
+  { text: "", label: "Preparing a reply" },
+];
+
 async function fixture(text: string, id: string) {
   const cookie = await openTestSession();
   vi.stubEnv("XAI_API_KEY", "synthetic");
@@ -76,7 +81,11 @@ it("passes real unphased answer deltas through the HTTP route and client before 
   await vi.waitFor(() => expect(f.frames).toContainEqual({ text: "**鴨川** ", label: null }));
   expect((await turnMessages("live-text")).messages).toHaveLength(1);
   feed.enqueue(delta("means Kamo River. "));
-  await vi.waitFor(() => expect(f.frames).toHaveLength(2));
+  await vi.waitFor(() => expect(f.frames).toEqual([
+    ...preparation,
+    { text: "**鴨川** ", label: null },
+    { text: "**鴨川** means Kamo River. ", label: null },
+  ]));
   feed.enqueue(finish(reasoningItem(), messageOutput("**鴨川** means Kamo River.", [
     { url: "https://example.test/river" }, { url: "javascript:alert(1)" }, { url: "https://tabelog.com/test" },
   ])));
@@ -95,7 +104,7 @@ it("shows only verified tool status and never publishes a proposed change as a s
   const reply = (await f.turn).messages[1];
   expect(reply.actions[0].kind).toBe("confirm-change");
   expect(reply.text).toMatch(/Nothing has been changed/);
-  expect(f.frames.filter(Boolean)).toEqual([]);
+  expect(f.frames.filter(Boolean)).toEqual(preparation);
   expect((await listIdeas(null)).some(idea => idea.title === "Riverside stroll")).toBe(false);
 });
 
@@ -106,7 +115,7 @@ it("withholds a claimed change when the model skipped the write tool", async () 
   const reply = (await f.turn).messages[1];
   expect(reply.text).toContain("No trip change was made");
   expect(reply.actions).toEqual([]);
-  expect(f.frames.filter(Boolean)).toEqual([]);
+  expect(f.frames.filter(Boolean)).toEqual(preparation);
 });
 
 it("resets broken and sensitive previews and never retries inference", async () => {
@@ -134,7 +143,7 @@ it("detaches previews on trip switch and never replays the accepted turn", async
   f.feeds[0].enqueue(delta("Private response "));
   f.feeds[0].enqueue(finish(messageOutput("Saved after disconnect")));
   await vi.waitFor(async () => expect((await turnMessages("live-abort")).messages).toHaveLength(2));
-  expect(f.frames).toHaveLength(0);
+  expect(f.frames).toEqual(preparation);
   expect(f.posts()).toBe(1);
 });
 
@@ -160,7 +169,7 @@ it("never revives a cleared chat on a delayed provider response", async () => {
   f.feeds[0].enqueue(delta("No longer visible "));
   f.feeds[0].enqueue(finish(messageOutput("This should not return")));
   expect((await f.turn).messages).toEqual([]);
-  expect(f.frames.filter(Boolean)).toHaveLength(0);
+  expect(f.frames.filter(Boolean)).toEqual(preparation);
   expect((await turnMessages("live-clear")).messages).toEqual([]);
 });
 
@@ -213,7 +222,7 @@ it("previews a saved departure before inference finishes without exposing draft 
     const missing = await fixture("When is my next train?", "live-uncertain");
     missing.feeds[0].enqueue(finish(messageOutput("Which train?")));
     await missing.turn;
-    expect(missing.frames.filter(Boolean)).toEqual([]);
+    expect(missing.frames.filter(Boolean)).toEqual(preparation);
   });
 });
 

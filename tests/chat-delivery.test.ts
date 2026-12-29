@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { openChatStream } from "../src/components/chat-stream-reader";
 import { sendChatTurn } from "../src/components/chat-wait";
 
 const user = { role: "user", requestId: "one", text: "東京" };
@@ -90,11 +91,42 @@ it("recovers from a broken stream and a failed read without repeating a POST", a
     if (methods.length === 2) throw new TypeError("Load failed");
     return Response.json(completed);
   });
-  const turn = sendChatTurn(new FormData(), "one", accepted);
+  const preview = vi.fn();
+  const turn = sendChatTurn(new FormData(), "one", accepted, undefined, undefined, {
+    signal: new AbortController().signal, preview,
+  });
   await vi.runAllTimersAsync();
   expect(await turn).toEqual(completed);
   expect(accepted).toHaveBeenCalledWith([user]);
+  expect(preview.mock.calls).toEqual([[{ text: "", label: "Checking for a reply" }]]);
   expect(methods).toEqual(["POST", "GET", "GET"]);
+});
+
+it("rejects unrelated and arbitrary stages, keeps usable text and honors safety resets", async () => {
+  const events = [
+    { type: "status", label: "Checking weather", requestId: "older" },
+    ...["secret text", "__proto__", ["Researching"], "Trip updated", "Checking for a reply", "Reading documents"]
+      .map(label => ({ type: "status", label })),
+    { type: "schedule", text: "12:00" },
+    { type: "status", label: "Preparing a reply" },
+    { type: "delta", text: " " },
+    { type: "delta", text: "Noon." },
+    { type: "status", label: null },
+    { type: "status", label: "Researching" },
+    { type: "reset" },
+    { type: "status", label: "Checking weather" },
+  ];
+  const body = [pending, ...events.map(event => ({ requestId: "one", ...event }))];
+  const stream = await openChatStream(new Response(body.map(frame => JSON.stringify(frame) + "\n").join("")));
+  const frames: unknown[] = [];
+  await stream.consume("one", frame => frames.push(frame));
+  expect(frames).toEqual([
+    { text: "", label: "Reading documents" },
+    { text: "12:00", label: null },
+    { text: " Noon.", label: null },
+    null,
+    { text: "", label: "Checking weather" },
+  ]);
 });
 
 it("checks a legacy JSON response early, then backs off without overlapping reads", async () => {

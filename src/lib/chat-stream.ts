@@ -1,3 +1,4 @@
+import type { ChatStage } from "./chat-stages";
 import { airportTimeZone } from "./airports";
 import type { writeIntents } from "./chat-intent";
 import { participates, type Viewer } from "./flight-people";
@@ -11,7 +12,7 @@ import { isExcludedUrl, type XaiResult } from "./xai";
 export type LiveEvent =
   | { type: "schedule"; text: string }
   | { type: "delta"; text: string }
-  | { type: "status"; label: "Checking itinerary" | "Checking weather" | "Reading documents" | "Researching" | null }
+  | { type: "status"; label: ChatStage | null }
   | { type: "reset" };
 
 export type LiveChat = (event: LiveEvent) => void;
