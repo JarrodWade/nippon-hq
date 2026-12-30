@@ -13,7 +13,8 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     title: "Nippon HQ",
-    statusBarStyle: "black-translucent",
+    // Let the Home Screen shell reserve the status bar above the page.
+    statusBarStyle: "default",
   },
   icons: {
     icon: [
