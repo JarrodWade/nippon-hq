@@ -36,7 +36,7 @@
   --danger-bg: #321b1e;
   --success: #4ade80;
   --success-bg: #152b20;
-  --neko-outline: transparent;
+  --stationmaster-shade: #0005;
   color-scheme: dark;
 }
 
@@ -62,7 +62,7 @@
   --danger-bg: #fef2f2;
   --success: #16a34a;
   --success-bg: #f0fdf4;
-  --neko-outline: rgba(24, 24, 27, 0.16);
+  --stationmaster-shade: #77370a20;
   color-scheme: light;
 }
 
@@ -414,16 +414,83 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   .import-pending .import-fill { width: 100%; background: repeating-linear-gradient(115deg, var(--rail-green) 0 6px, transparent 6px 10px); }
 }
 
-@keyframes neko-wave {
-  0%, 100% { transform: rotate(0deg); }
-  35% { transform: rotate(-12deg); }
-  65% { transform: rotate(8deg); }
-}
+/* Pivots use the stationmaster's 144-unit viewBox at every icon size. */
+.stationmaster g { transform-box: view-box; }
+.stationmaster-cap { transform-origin: 65px 38px; transform: rotate(-4deg); }
 
-.neko-wave-paw {
-  transform-box: view-box;
-  transform-origin: 33px 29px;
-  animation: neko-wave 1.5s ease-in-out infinite;
+@media (prefers-reduced-motion: no-preference) {
+  .stationmaster { --idle: 5.9s; --greeting: 1.9s; }
+  .stationmaster-body { transform-origin: 65px 128px; animation: neko-breathe 3s ease-in-out infinite; }
+  .stationmaster-bell { transform-origin: 65px 89px; animation: neko-jingle 2.1s ease-in-out infinite; }
+  .stationmaster-tail { transform-origin: 91px 121px; animation: neko-swish 3.6s ease-in-out infinite; }
+  .stationmaster-head { transform-origin: 65px 86px; animation: neko-watch var(--idle) ease-in-out infinite; }
+  .stationmaster-ear { transform-origin: 35px 44px; animation: neko-twitch var(--idle) ease-in-out infinite; }
+  .stationmaster-cap { animation: neko-tip var(--idle) ease-in-out infinite; }
+  .stationmaster-eyes { transform-origin: 65px 60px; animation: neko-blink var(--idle) ease-in-out infinite; }
+  .stationmaster[data-pose="sitting"] .stationmaster-face { animation: neko-look var(--idle) ease-in-out infinite; }
+
+  .stationmaster[data-pose="waving"] .stationmaster-head { animation: neko-nod var(--greeting) ease-in-out infinite; }
+  .stationmaster-arm { transform-origin: 91px 97px; animation: neko-wave var(--greeting) ease-in-out infinite; }
+  .stationmaster-hand { transform-origin: 115px 70px; animation: neko-wrist var(--greeting) ease-in-out infinite; }
+  .stationmaster-greet { transform-origin: 123px 26px; animation: neko-glint var(--greeting) ease-in-out infinite; }
+
+  @keyframes neko-breathe { 50% { transform: scale(1.012, 1.055); } }
+  @keyframes neko-jingle {
+    0%, 100% { transform: rotate(12deg); }
+    35% { transform: rotate(-10deg); }
+    55% { transform: rotate(8deg); }
+    73% { transform: rotate(-6deg); }
+  }
+  @keyframes neko-swish {
+    0%, 100% { transform: rotate(8deg); }
+    35% { transform: rotate(-12deg); }
+    52% { transform: rotate(-4deg); }
+    63% { transform: rotate(-11deg); }
+  }
+  @keyframes neko-twitch {
+    14%, 22% { transform: rotate(0); }
+    16%, 20% { transform: rotate(-12deg); }
+    18% { transform: rotate(2deg); }
+  }
+  @keyframes neko-blink {
+    25%, 29%, 33%, 37%, 71%, 76% { transform: scaleY(1); }
+    27%, 35%, 73.5% { transform: scaleY(.11); }
+  }
+  @keyframes neko-watch {
+    19%, 70% { transform: rotate(0); }
+    26%, 42% { transform: translateY(-2px) rotate(-6deg); }
+    50%, 61% { transform: rotate(2deg); }
+    78%, 90% { transform: translateY(2px) rotate(1deg); }
+  }
+  @keyframes neko-look {
+    20%, 64% { transform: translateX(0); }
+    24%, 43% { transform: translateX(-3px); }
+    49%, 56% { transform: translateX(3px); }
+  }
+  @keyframes neko-tip {
+    20%, 29%, 74% { transform: rotate(-4deg); }
+    24% { transform: rotate(-7deg); }
+    78%, 87% { transform: rotate(1deg) translateY(2px); }
+  }
+  @keyframes neko-nod {
+    0%, 70%, 100% { transform: rotate(-2deg); }
+    15%, 47% { transform: rotate(-6deg) translateY(-2px); }
+    31%, 60% { transform: rotate(1deg) translateY(2px); }
+  }
+  @keyframes neko-wave {
+    0%, 65%, 100% { transform: rotate(3deg); }
+    12%, 43% { transform: rotate(-14deg); }
+    27%, 56% { transform: rotate(10deg); }
+  }
+  @keyframes neko-wrist {
+    0%, 68%, 100% { transform: rotate(0); }
+    15%, 46% { transform: rotate(-15deg); }
+    29%, 59% { transform: rotate(9deg); }
+  }
+  @keyframes neko-glint {
+    0%, 4%, 31%, 64%, 100% { opacity: 0; transform: scale(.3) rotate(-15deg); }
+    14%, 44% { opacity: 1; transform: scale(1) rotate(6deg); }
+  }
 }
 
 @keyframes koban-spin {
