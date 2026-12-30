@@ -9,7 +9,7 @@ import { parseFlightPlace, parseFlightWhen, flightDurationMinutes } from "@/lib/
 import { overnightArriveDate, trainDurationMinutes } from "@/lib/train-display";
 import { formatDurationMinutes } from "@/lib/duration";
 import { connection, flexible, knownEndpoint, movableRows, type Booking, type JourneyDay, type JourneyItem } from "@/lib/journey";
-import { bookingDocuments, myAssignments } from "@/lib/journey-reservations";
+import { ticketDocuments, myAssignments } from "@/lib/journey-reservations";
 import { tonightAt } from "@/lib/journey-today";
 import { directions, ideaLocation, placeQuery, travelRoute } from "@/lib/journey-places";
 import { formatDateWithWeekday, categoryLabel } from "./city-theme";
@@ -95,7 +95,7 @@ function Leg({ item, actions }: { item: Extract<JourneyItem, { kind: "train" | "
           </span>
         )}
       </button>
-      {!item.arrival && <DocumentThumbs documents={bookingDocuments(booking)} />}
+      {!item.arrival && <DocumentThumbs documents={ticketDocuments(booking)} />}
     </article>
   );
 }
@@ -108,7 +108,7 @@ function Hotel({ item, actions }: { item: Extract<JourneyItem, { kind: "hotel" }
       <RenderObservation surface="stay" id={stay.id} />
       <div className="flex items-center gap-1">
         <button onClick={() => actions.edit(stay)} className="min-h-11 min-w-0 flex-1 text-left">
-          <span className="journey-kind"><BedIcon className="size-4" />{stay.proposedStay && "Proposed · "}{caption}
+          <span className="journey-kind"><BedIcon className="size-4" />{caption}
             {item.time && <span className="ml-1 text-[var(--ink)]">{formatDayClock(item.time)}</span>}
           </span>
           <strong className="mt-1 block text-[15px] leading-snug">{stay.name}</strong>
@@ -119,7 +119,7 @@ function Hotel({ item, actions }: { item: Extract<JourneyItem, { kind: "hotel" }
         </button>
         <a className="journey-action" target="_blank" rel="noopener noreferrer" aria-label={`Open ${stay.name} in Maps`} href={safeHttpUrl(stay.mapUrl) || directions(item.enter, undefined, stay.mapUrl, null, actions.mode)}>Map ↗</a>
       </div>
-      {(phase === "in" || phase === "out") && <DocumentThumbs documents={bookingDocuments(stay)} />}
+      {(phase === "in" || phase === "out") && <DocumentThumbs documents={ticketDocuments(stay)} />}
     </article>
   );
 }
@@ -156,7 +156,7 @@ export function Activity({ idea, actions, backlog = false, distance }: {
         })}
       </div>
       {idea.category === "travel" && <span className="block text-sm font-bold">{myAssignments(idea, actions.memberId)}</span>}
-      <DocumentThumbs documents={idea.category === "travel" ? bookingDocuments(idea) : idea.documents} />
+      <DocumentThumbs documents={idea.category === "travel" ? ticketDocuments(idea) : idea.documents.filter(d => !d.original)} />
     </article>
   );
 }
@@ -170,8 +170,8 @@ function daySummary(day: JourneyDay, rows: JourneyItem[]) {
   return [
     legs.length > 1 ? legs.length + " legs" : leg && (leg.arrival ? "Arrive " : "") + leg.label,
     activities > 0 && (activities === 1 ? "1 activity" : activities + " activities"),
-    stay ? (stay.stay.proposedStay ? "Proposed night · " : "Night at ") + stay.label :
-      leave?.kind === "hotel" && (leave.stay.proposedStay ? "Proposed checkout · " : "Checkout · ") + leave.label,
+    stay ? "Night at " + stay.label :
+      leave?.kind === "hotel" && "Checkout · " + leave.label,
   ].filter(Boolean).join(" · ");
 }
 

@@ -33,6 +33,7 @@ function Shortcuts({ item, arrival = false, open, mode }: {
 }) {
   const plan = item.kind === "idea" ? item.idea : item.kind === "hotel" ? item.stay :
     item.kind === "flight" ? item.flight : item.train;
+  const tickets = plan.documents.filter(d => !d.original);
   const href = safeHttpUrl("ticketUrl" in plan ? plan.ticketUrl : plan.confirmationUrl);
   const target = arrival ? item.exit : item.enter;
   const label = item.label;
@@ -40,8 +41,8 @@ function Shortcuts({ item, arrival = false, open, mode }: {
     <>
       {href && <a className="journey-shortcut" title={"ticketUrl" in plan ? "Ticket" : "Confirmation"} aria-label={("ticketUrl" in plan ? "Ticket for " : "Confirmation for ") + label}
         target="_blank" rel="noopener noreferrer" href={href}><TicketIcon className="size-5" /></a>}
-      {!!plan.documents.length && <button type="button" className="journey-shortcut" title="Documents" aria-label={"Documents for " + label}
-        onClick={event => open(plan.documents.map(tripDocToViewable), event.currentTarget)}><FolderIcon className="size-5" /></button>}
+      {!!tickets.length && <button type="button" className="journey-shortcut" title="Documents" aria-label={"Documents for " + label}
+        onClick={event => open(tickets.map(tripDocToViewable), event.currentTarget)}><FolderIcon className="size-5" /></button>}
       {knownEndpoint(target) && <a className="journey-shortcut" title="Directions" aria-label={"Directions to " + target}
         target="_blank" rel="noopener noreferrer" href={directions(target, undefined, "mapUrl" in plan ? plan.mapUrl : null, null, mode)}>
         <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden>
@@ -81,7 +82,7 @@ export function JourneyToday({ summary, onJump, mode }: {
                 <span className="block font-bold text-[color-mix(in_srgb,var(--osaka)_70%,var(--ink))]">
                   Up next · {next.date !== today && formatShortDate(next.date) + " · "}{formatDayClock(next.time)}
                 </span>
-                <span className="line-clamp-2 text-sm font-semibold [overflow-wrap:anywhere]">{checkingIn ? "Tonight · " : ""}{next.item.kind === "hotel" && next.item.stay.proposedStay && "Proposed · "}{planName(next.item, next.arrival)}</span>
+                <span className="line-clamp-2 text-sm font-semibold [overflow-wrap:anywhere]">{checkingIn ? "Tonight · " : ""}{planName(next.item, next.arrival)}</span>
               </button>
               <Shortcuts mode={mode} item={next.item} arrival={next.arrival} open={open} />
             </> : <span className="text-[var(--ink-secondary)]">No upcoming timed plans</span>}
@@ -90,7 +91,7 @@ export function JourneyToday({ summary, onJump, mode }: {
             <button type="button" className="flex min-h-11 min-w-0 flex-1 flex-wrap items-center gap-x-1 py-1 text-left"
               onClick={() => onJump({ date: today, itemKey: tonight.key })}>
               <BedIcon className="size-4 shrink-0 text-[var(--rail-amber)]" />
-              <span className="text-[var(--ink-secondary)]">Tonight{tonight.stay.proposedStay && " · Proposed"}</span>
+              <span className="text-[var(--ink-secondary)]">Tonight</span>
               <strong className="line-clamp-2 [overflow-wrap:anywhere]">{tonight.label}</strong>
             </button>
             <Shortcuts mode={mode} item={tonight} open={open} />

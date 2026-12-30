@@ -427,7 +427,7 @@ function AddDocumentsSheet({
     <ModalSheet
       open
       title="Add documents"
-      subtitle="Add bookings or plans as photos, PDFs, .docx or .xlsx. Export older files as PDF. Everyone on the trip can open the full files, including any hidden sheets or comments. Clear matches attach automatically."
+      subtitle="Add bookings or plans as photos, PDFs, .docx or .xlsx. Export older files as PDF. Originals stay private in Documents. Review plans before adding them to the trip."
       onClose={onClose}
     >
       <div className="space-y-3">

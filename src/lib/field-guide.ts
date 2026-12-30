@@ -20,7 +20,7 @@ export function guideTopic(text: string) {
   if ((has(/\bforward(?:ed|ing)?\b/) && has(/\b(?:address|e?mails?|inbox|confirmations?|tickets?|bookings?|reservations?|hotel|flight|train|documents?)\b/)) ||
       has(/\bverif(?:y|ication)\b.*\b(?:e?mail|sender|address)\b/)) return "forward";
   if (has(/\b(?:retry|resume)\b.*\b(?:imports?|documents?|sections?|uploads?)\b|\b(?:year|date ranges?)\b.*\b(?:import|spreadsheet|workbook|xlsx)\b/)) return "import";
-  if (has(/\b(?:import|upload|scan|attach|review)\b/) &&
+  if (has(/\b(?:import(?:ed)?|upload(?:ed)?|scan|attach|review)\b/) &&
       has(/\b(?:files?|photos?|images?|plans?|itinerary|itineraries|documents?|bookings?|confirmations?|reservations?|hotels?|flights?|trains?|pdfs?|word|excel|sheets?|docs?|xlsx|docx|notes|screenshots?|boarding pass)\b/)) return "import";
   if (has(/\b(?:create|make|start|set up|add) (?:a |my |our )?(?:new |first )?trip\b/)) return "start";
   if (has(/\b(?:find|search for) (?:a |my |new )*friends?(?: by (?:display )?name| in (?:the )?(?:app|profile|nippon hq))?$/)) return "friends";

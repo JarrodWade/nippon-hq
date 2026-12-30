@@ -136,15 +136,26 @@ try {
   await button("Apply 2032").tap();
   assert.equal(await page.getByRole("checkbox", { checked: true }).count(), 0);
   await page.getByText("Edit type & details", { exact: true }).first().tap();
-  await page.getByLabel("Stay status").first().selectOption("confirmed");
-  await page.getByText("Confirmed stay", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Stay status").count(), 0);
+  await button("Select all").tap();
+  await button("Save selected (6)").waitFor();
+  await button("+ 1 optional").tap();
+  await button("Save selected (7)").waitFor();
+  await button("Summary ↓").tap();
+  await button("Approve all").tap();
+  await button("Clear approvals").waitFor();
+  await page.waitForTimeout(300);
+  await shot("summary");
+  await button("Clear").tap();
+  await button("Select all").tap();
+  assert.equal(await page.getByRole("checkbox", { checked: true }).count(), 6);
   await top();
   await page.goto("http://localhost/trips/test/edit#stay");
-  await page.getByLabel("Mark proposed stay as booked").check();
+  assert.equal(await page.getByLabel("Mark proposed stay as booked").count(), 0);
   await page.getByRole("button", { name: /Save/ }).last().tap();
   await page.waitForTimeout(150);
   assert.equal(writes.at(-1).pathname, "/api/stays/demo");
-  assert.equal(writes.at(-1).body.proposedStay, false);
+  assert.equal(writes.at(-1).body.proposedStay, undefined);
   await page.goto("http://localhost/trips/test/folder");
   await button("Review 6 as hotels").waitFor();
   const start = Date.now();
@@ -156,10 +167,10 @@ try {
   await page.getByText("Visit garden 152", { exact: true }).waitFor();
   await top();
   console.log("154 rows ready in", Date.now() - start, "ms (synthetic browser)");
-  await button("Select 153 plans").tap();
-  await button("Clear 153 plans").waitFor();
+  await button("Select all").tap();
+  await button("Clear").waitFor();
   assert.equal(await page.getByRole("checkbox", { name: /Rainy day/ }).isChecked(), false);
-  await button("Review & save ↓").tap();
+  await button("Summary ↓").tap();
   await button("Save selected (153)").tap();
   await page.waitForTimeout(200);
   const batch = writes.at(-1);
@@ -180,9 +191,15 @@ try {
           departAt:"2032-08-29T08:00:00",arriveAt:"2032-08-29T09:00:00",notes:"3 passengers · Check travelers",sectionKey:"archive-trains"}
       ]}]);
   }, {book,plan});
-  const copy = page.getByRole("checkbox",{name:/PROPOSED STAY.*Harbor Inn/i});
-  const booking = page.getByRole("checkbox",{name:/CONFIRMED STAY.*Harbor Inn/i});
+  const copy = page.getByRole("checkbox",{name:/Harbor Inn/i}).first();
+  const booking = page.getByRole("checkbox",{name:/Harbor Inn/i}).last();
+  await button("Select all").tap();
+  assert.equal(await booking.isChecked(),true);
+  assert.equal(await copy.isChecked(),false);
+  await button("Approve all").tap();
   await copy.check();
+  await button("Clear approvals").waitFor();
+  assert.equal(await booking.isChecked(),false);
   await booking.check();
   assert.equal(await copy.isChecked(),false);
   assert.equal(await booking.isChecked(),true);
@@ -191,8 +208,60 @@ try {
   assert.equal(await page.getByRole("checkbox",{name:/AB 89/}).isDisabled(),true);
   await top();
   await shot("archive");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("http://localhost/trips/test/folder");
+  await button("Review 6 as hotels").waitFor();
+  await page.evaluate(({ book, plan, rows }) => {
+    const dates = ["08-28","08-31","09-02","09-05","09-07","09-09","09-13"];
+    const hotels = rows.map(({title,city},i) => ({ title,city,kind:"hotel",notes:"",proposedStay:true,
+      checkIn:"2032-"+dates[i],checkOut:"2032-"+dates[i+1] }));
+    const legs = ["08-26","08-28","09-13","09-13"].map((date,i) => ({
+      kind:"flight",title:"Test air "+i,sectionKey:"archive-flights",notes:"",
+      fromPlace:["AAA","BBB","CCC","DDD"][i],toPlace:["BBB","CCC","DDD","AAA"][i],
+      departAt:"2032-"+date+(i%2?"T15:00:00":"T08:00:00"),arriveAt:"2032-"+(i?date:"08-28")+(i%2?"T18:00:00":"T11:00:00"),
+    }));
+    const trains = [5,3].map((n,i) => ({ kind:"train", title:"Local "+i,trainName:"Local",fromPlace:"Bay",toPlace:"Port",
+      sectionKey:"archive-trains",notes:n+" passengers · Check travelers",
+      departAt:"2032-09-0"+(i+1)+"T09:00:00",arriveAt:"2032-09-0"+(i+1)+"T11:00:00" }));
+    const meals = [4,6].map(n=>({ kind:"idea",title:"Cafe "+n,category:"food",notes:"",sectionKey:"dining",checkIn:"2032-09-0"+n }));
+    window.update([{...book,extractedItems:hotels},{...plan,sectionProgress:undefined,extractionStatus:"ready",
+      extractedItems:[...hotels.map((h,i)=>({...h,proposedStay:i!==2&&i!==5,sectionKey:"archive-overview"})),...legs,...trains,...meals]}]);
+  }, {book,plan,rows});
+  await button("Set just me on all 4 flights").waitFor();
+  await button("Select all").tap();
+  await button("Save selected (8)").waitFor();
+  await button("Approve all").tap();
+  await button("Set just me on all 4 flights").tap();
+  await button("Select all").tap();
+  await button("Save selected (12)").waitFor();
+  await page.getByText(/Dates changed/).waitFor();
+  assert.equal(await page.getByRole("checkbox",{name:/Set trip dates/}).isChecked(),false);
+  assert.equal(await page.getByRole("checkbox",{name:/Add Fukuoka/}).isChecked(),true);
+  await top();
+  await shot("selection");
+  await button("Check 2 ↓").tap();
+  await page.getByRole("checkbox",{name:/Local 0/}).check();
+  await page.getByRole("checkbox",{name:/Local 1/}).check();
+  await button("Summary ↓").tap();
+  await button("Approve all").tap();
+  await page.waitForTimeout(350);
+  await shot("changes");
+  const before = writes.length;
+  await button("Save selected (14)").evaluate(el=>{el.click();el.click()});
+  await page.waitForTimeout(200);
+  assert.equal(writes.length,before+1);
+  const payload = writes.at(-1).body;
+  assert.equal(payload.items.length,14);
+  assert.equal(payload.items.filter(i=>i.kind==="hotel" && i.sourceDocumentId==="plan").length,2);
+  assert.equal(new Set(payload.items.filter(i=>i.kind==="hotel").map(i=>i.title)).size,6);
+  assert.equal(payload.approved.length,7);
+  assert.ok(payload.approved.includes("trip"));
+  for (const leg of payload.items.filter(i=>i.kind==="flight")) {
+    assert.deepEqual(leg.participantIds,["Aki"]);
+    assert.equal(leg.reservation,undefined);
+  }
   assert.deepEqual(errors, []);
-  console.log("PASS", safari ? "WebKit" : "Chrome", "375px folder, year changes, preserved edits, partial retry, scoped save, 320px preview, mark booked");
+  console.log("PASS", safari ? "WebKit" : "Chrome", "375px folder, year changes, preserved edits, partial retry, scoped save, 320px bulk selection, approvals, overlapping stays");
 } finally {
   await browser.close();
 }

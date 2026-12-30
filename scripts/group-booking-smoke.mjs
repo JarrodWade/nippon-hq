@@ -123,7 +123,7 @@ try {
   assert(!JSON.stringify(second).match(/HIDDEN|hidden|MINE22|kai/));
   await tap("Edit");
   await tap("Edit reservation 2",sheet);
-  await sheet.getByText("mixed.pdf").waitFor();
+  assert.equal(await sheet.getByText("mixed.pdf").count(),0);
   await sheet.getByText(/Ticket access ·/).tap();
   await sheet.getByLabel("Ticket access for Kai").selectOption("");
   await sheet.getByLabel("Ticket access for Rin").selectOption("viewer");
@@ -212,7 +212,7 @@ try {
   assert.equal(writes.at(-1).body.notes,"Meet outside");
   assert(!("participantIds" in writes.at(-1).body));
   await goto("coffee");
-  await sheet.getByText("private-source.pdf").waitFor();
+  assert.equal(await sheet.getByText("private-source.pdf").count(),0);
   await sheet.getByText("1 attached").waitFor();
   await page.fill("#idea-notes","Shared review");
   await Promise.all([page.waitForResponse(res=>res.url().endsWith("/api/ideas/coffee")),tap("Save",sheet)]);

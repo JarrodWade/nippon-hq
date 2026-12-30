@@ -47,11 +47,7 @@ function PrivateDetails({ ticket }: { ticket: Reservation }) {
     </div>}
     {link && <a href={link} target="_blank" rel="noopener noreferrer" className={action}>Open reservation ↗</a>}
     {ticket.notes && <p className={hint + " whitespace-pre-wrap [overflow-wrap:anywhere]"}>{ticket.notes}</p>}
-    <DocumentThumbs documents={ticket.documents ?? []} compact />
-    {ticket.canManage && !!ticket.originals?.length && <>
-      <p className={hint}>Original files · Only you</p>
-      <DocumentThumbs documents={ticket.originals} compact />
-    </>}
+    <DocumentThumbs documents={ticket.documents?.filter(d => !d.original) ?? []} compact />
   </div>;
 }
 
@@ -146,7 +142,6 @@ function TicketForm({ form, draft }: Editing) {
   const { members, change, participants } = form;
   const missing = draft.riders.map(r => r.memberId).filter(id =>
     participants && !participants.includes(id) && members.some(m => m.id === id));
-  const originals = form.reservations.find(r => r.id === draft.id && r.canManage)?.originals;
   return <div className="space-y-3">
     <div className={row}>
       <h3 className="font-bold">{draft.id ? "Edit reservation" : "New reservation"}</h3>
@@ -183,10 +178,6 @@ function TicketForm({ form, draft }: Editing) {
     </FormGroup>
     <DocumentAttach documents={draft.documents ?? []} onChange={documents => change({documents})}
       onUploading={form.setUploading} onError={form.setError} linkFieldId={prefix+"link"} />
-    {!!originals?.length && <div>
-      <p className={hint}>Original files · Only you, even if you share this reservation.</p>
-      <DocumentThumbs documents={originals} compact />
-    </div>}
     <Access form={form} draft={draft} />
   </div>;
 }
