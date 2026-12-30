@@ -28,7 +28,7 @@ const departure = /^(?:take[- ]?off from|depart(?:ure)? from|land in|arrive (?:i
 const appendix = /^(?:things to (?:bring|consider)|packing list|what to pack)\b/i;
 const extras = /^(?:other places|other ideas|wishlist|food ideas|food|optional visits):?$/i;
 const incidental =
-  /^(?:(?:lose|gain)\s+\d+ hours?|[~$¥€£&\d.,/\s]+(?:yen.*|jpy|days?|min(?:ute)?s?|hours?|h\s*\d+\s*min(?:ute)?s?)?|one[- ]way|transfer|back to hotel|one-day pass|.{0,60}premade guide|(?:short|\d+ minute) walk (?:from|to) .+)$/i;
+  /^(?:(?:lose|gain)\s+\d+ hours?|[~$¥€£&\d.,/\s]+(?:yen.*|jpy|days?|min(?:ute)?s?|hours?|h\s*\d+\s*min(?:ute)?s?)?|one[- ]way|transfer|back to hotel|one-day pass|(?:short|\d+ minute) walk (?:from|to) .+)$/i;
 
 export function outlineRows(lines: string[]) {
   const start = lines.findIndex((line) => /^itinerary:?$/i.test(line));
@@ -74,8 +74,10 @@ export function outlineRows(lines: string[]) {
   return result;
 }
 
+export const namedGuide = /^([\p{L}][\p{L}\p{M} .’'()-]{1,59})\s+premade guide$/iu;
 export const nightsLabel = /\s*\((\d{1,2})\s+nights?\)$/i;
 export function fixedKind(text: string) {
+  if (namedGuide.test(text)) return "sites";
   if (departure.test(text) && text.length <= 100) return "travel";
   if (
     text.length <= 100 &&
