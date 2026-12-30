@@ -1,7 +1,11 @@
 import { sql, transaction } from "./db";
 
-const SESSION_HOURLY_CAP = 30;
-const USER_DAILY_CAP = 80;
+// Use the authenticated profile ID. A trip owner or matching display name
+// does not inherit the extra headroom for repeated import testing.
+function personalLimits(userId?: string | null) {
+  return userId === "m-jarrod" ? { hourly: 60, daily: 160 } : { hourly: 30, daily: 80 };
+}
+
 const APP_DAILY_CAP = 400;
 const LLM_LOCK = 87231402;
 
@@ -24,6 +28,7 @@ function ago(hours: number): string {
 
 /** Every paid xAI request takes one unit first. False means the cap is reached and the call must not happen. */
 export async function reserveLlmCall(sessionHash: string, userId?: string | null): Promise<boolean> {
+  const limits = personalLimits(userId);
   return transaction(async (q) => {
     await q("select pg_advisory_xact_lock($1)", [LLM_LOCK]);
     const session = await q<{ n: string }>(
@@ -34,13 +39,13 @@ export async function reserveLlmCall(sessionHash: string, userId?: string | null
       "select count(*)::text as n from llm_usage where session_hash not in ($1, $2) and used_at > $3",
       [GOOGLE_ROWS, GOOGLE_SUGGEST_ROWS, ago(24)],
     );
-    if (Number(session[0]?.n ?? 0) >= SESSION_HOURLY_CAP || Number(app[0]?.n ?? 0) >= APP_DAILY_CAP) return false;
+    if (Number(session[0]?.n ?? 0) >= limits.hourly || Number(app[0]?.n ?? 0) >= APP_DAILY_CAP) return false;
     if (userId) {
       const user = await q<{ n: string }>(
         "select count(*)::text as n from llm_usage where user_id = $1 and session_hash not in ($2, $3) and used_at > $4",
         [userId, GOOGLE_ROWS, GOOGLE_SUGGEST_ROWS, ago(24)],
       );
-      if (Number(user[0]?.n ?? 0) >= USER_DAILY_CAP) return false;
+      if (Number(user[0]?.n ?? 0) >= limits.daily) return false;
     }
     await q("insert into llm_usage (session_hash, user_id) values ($1, $2)", [sessionHash, userId ?? null]);
     return true;
@@ -93,5 +98,5 @@ export async function personalLlmUsage(userId: string) {
     "select count(*)::int as used from llm_usage where user_id = $1 and session_hash not in ($2, $3) and used_at > $4",
     [userId, GOOGLE_ROWS, GOOGLE_SUGGEST_ROWS, ago(24)],
   );
-  return { used: row.used, limit: USER_DAILY_CAP };
+  return { used: row.used, limit: personalLimits(userId).daily };
 }

@@ -55,7 +55,7 @@ describe("Trip Preferences", () => {
     expect((await profile(new Request(endpoint))).status).toBe(401);
     const result = await profile(new Request(endpoint, { headers: { cookie: first } }));
     expect(result.headers.get("cache-control")).toBe("private, no-store");
-    expect((await result.json()).usage).toEqual({ used: 2, limit: 80 });
+    expect((await result.json()).usage).toEqual({ used: 2, limit: 160 });
     const next = await profile(new Request(endpoint, { headers: { cookie: second } }));
     expect((await next.json()).usage).toEqual({ used: 1, limit: 80 });
     expect(await (await read(second)).json()).not.toHaveProperty("usage");
