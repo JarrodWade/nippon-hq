@@ -1,5 +1,6 @@
 import type { Mode } from "@/lib/destination";
 import type { City, Idea } from "./contract";
+import { googleMapsSearchUrl } from "./places/links";
 import { distanceKm } from "./trip-day";
 
 export type Coordinates = { latitude: number; longitude: number };
@@ -67,6 +68,23 @@ export function placeId(mapUrl: string | null | undefined, endpoint: string) {
     return null;
   }
   return params.get("query_place_id");
+}
+
+// Prefer the original pin (including shared short links). For a saved leg
+// open just its destination, leaving the complete route available separately.
+export function googleMapsLocation(query: string, mapUrl: string | null) {
+  const saved = mapUrl?.trim();
+  if (saved && /^https:\/\/(?:maps\.app\.goo\.gl\/|goo\.gl\/maps\/)/i.test(saved)) return saved;
+  const url = mapsLink(saved ?? null);
+  if (saved && url && (/^\/maps(?:\/|$)/.test(url.pathname) || url.hostname.startsWith("maps."))) {
+    const destination = url.searchParams.get("destination") || url.searchParams.get("daddr");
+    if (!destination && !/^\/maps\/dir(?:\/|$)/.test(url.pathname)) return saved;
+    const location = new URL(googleMapsSearchUrl(destination || query, ""));
+    const id = url.searchParams.get("destination_place_id");
+    if (id && destination) location.searchParams.set("query_place_id", id);
+    return location.href;
+  }
+  return googleMapsSearchUrl(query, "");
 }
 
 export function directions(to: string, from?: string, mapUrl?: string | null, originMapUrl?: string | null, mode: Mode = "transit") {

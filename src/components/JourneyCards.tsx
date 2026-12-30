@@ -11,7 +11,7 @@ import { formatDurationMinutes } from "@/lib/duration";
 import { connection, flexible, knownEndpoint, movableRows, type Booking, type JourneyDay, type JourneyItem } from "@/lib/journey";
 import { ticketDocuments, myAssignments } from "@/lib/journey-reservations";
 import { tonightAt } from "@/lib/journey-today";
-import { directions, ideaLocation, placeQuery, travelRoute } from "@/lib/journey-places";
+import { directions, googleMapsLocation, ideaLocation, placeQuery, travelRoute } from "@/lib/journey-places";
 import { formatDateWithWeekday, categoryLabel } from "./city-theme";
 import { jumpTo } from "./DateStrip";
 import { beginJourneyDrag } from "./journey-drag";
@@ -20,7 +20,7 @@ import { JourneyTransfer } from "./JourneyTransfer";
 import type { JourneyJump } from "./JourneyToday";
 import { DocumentThumbs } from "./DocumentAttach";
 import { safeHttpUrl } from "./safe-url";
-import { BedIcon, CategoryIcon, FlightIcon, PlusIcon, TrainIcon } from "./TripIcons";
+import { BedIcon, CategoryIcon, FlightIcon, LocationIcon, MoreIcon, PlusIcon, TrainIcon } from "./TripIcons";
 import { DayStationBadge } from "./StationBadge";
 import { RenderObservation } from "./RenderObservation";
 
@@ -124,37 +124,70 @@ function Hotel({ item, actions }: { item: Extract<JourneyItem, { kind: "hotel" }
   );
 }
 
-export function Activity({ idea, actions, backlog = false, distance }: {
-  idea: Idea; actions: Actions; backlog?: boolean; distance?: string;
+export function Activity({ idea, actions, backlog = false, distance, compact = false, orderControls }: {
+  idea: Idea; actions: Actions; backlog?: boolean; distance?: string; compact?: boolean; orderControls?: React.ReactNode;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
   const { label } = ideaLocation(idea, actions.cities);
   const subtitle = [idea.area, label && !idea.area.includes(label) && label].filter(Boolean).join(" · ");
   const query = placeQuery(idea.title, idea.area, label, idea.mapUrl);
   const route = travelRoute(idea);
-  const links = idea.category === "travel" ? [["Map", idea.mapUrl]] : [["Map", idea.mapUrl], ["Link", idea.url], ["Reserve", idea.reservationUrl], ["Ticket", idea.ticketUrl]];
+  const destination = route?.to ?? query;
+  const location = compact ? googleMapsLocation(destination, idea.mapUrl) : null;
+  const links = idea.category === "travel" ? [] : [["Link", idea.url], ["Reserve", idea.reservationUrl], ["Ticket", idea.ticketUrl]];
+  if (idea.mapUrl && idea.mapUrl.trim() !== location) links.unshift([compact && route ? "Route" : "Map", idea.mapUrl]);
+  const navigation = knownEndpoint(destination) && (
+    <a className={compact ? "journey-shortcut" : "journey-action"} target="_blank" rel="noopener noreferrer"
+      aria-label={compact ? "Open " + (route?.to || idea.title) + " in Google Maps" : undefined}
+      title={compact ? "Open in Google Maps" : undefined}
+      href={location ?? ((route && safeHttpUrl(idea.mapUrl)) || directions(destination, undefined, idea.mapUrl, null, actions.mode))}>
+      {compact ? <LocationIcon className="size-5" /> : "Directions ↗"}
+    </a>
+  );
   return (
-    <article className="journey-card">
+    <article className="journey-card" onKeyDown={event => {
+      if (expanded && event.key === "Escape") {
+        event.stopPropagation();
+        setExpanded(false);
+        toggle.current?.focus({ preventScroll: true });
+      }
+    }}>
       <RenderObservation surface="idea" id={idea.id} />
-      <button className="min-h-11 w-full text-left" onClick={() => actions.edit(idea)}>
-        <span className="journey-kind">
-          <CategoryIcon category={idea.category} className="size-4" />{categoryLabel(idea.category)}
-          {idea.isSample && " · Sample"}{idea.needsTypeReview && " · Review type"}
-          <span className="ml-auto text-[var(--ink-secondary)]">{formatDayClock(idea.startTime) || (!backlog && "Flexible")}</span>
-        </span>
-        <strong className="mt-1 block text-[15px] leading-snug">{idea.title}</strong>
-        {route?.from && route.to && <span className="block break-words text-sm">{route.from} → {route.to}</span>}
-        <span className="block text-xs text-[var(--ink-muted)]">{[subtitle, distance, backlog && idea.day && `Legacy day ${idea.day}`].filter(Boolean).join(" · ")}</span>
-      </button>
-      <div className="mt-1 -mb-2 flex flex-wrap items-center gap-x-3 text-xs font-semibold">
-        {backlog ? <button className="journey-action" onClick={() => actions.schedule(idea)}>Schedule</button>
-          : <button disabled={actions.busy || actions.savingOrder} className="journey-action" onClick={() => actions.move(idea, { scheduledDate: null })}>To backlog</button>}
-        {knownEndpoint(route?.to ?? query) && <a className="journey-action" target="_blank" rel="noopener noreferrer"
-          href={route && safeHttpUrl(idea.mapUrl) || directions(route?.to ?? query, undefined, idea.mapUrl, null, actions.mode)}>Directions ↗</a>}
-        {links.map(([label, url]) => {
-          const href = safeHttpUrl(url);
-          return href && <a key={label} className="journey-action" target="_blank" rel="noopener noreferrer" href={href}>{label}</a>;
-        })}
+      <div className={compact ? "flex items-center" : undefined}>
+        <button className="min-h-11 w-full min-w-0 text-left" onClick={() => actions.edit(idea)}>
+          <span className="journey-kind">
+            <CategoryIcon category={idea.category} className="size-4" />{categoryLabel(idea.category)}
+            {idea.isSample && " · Sample"}{idea.needsTypeReview && " · Review type"}
+            <span className={compact ? "font-medium text-[var(--ink-secondary)]" : "ml-auto text-[var(--ink-secondary)]"}>
+              {compact && "· "}{formatDayClock(idea.startTime) || (!backlog && "Flexible")}
+            </span>
+          </span>
+          <strong className={compact ? "block text-[15px] leading-snug" : "mt-1 block text-[15px] leading-snug"}>{idea.title}</strong>
+          {route?.from && route.to && <span className="block break-words text-sm">{route.from} → {route.to}</span>}
+          <span className="block text-xs text-[var(--ink-muted)]">{[subtitle, distance, backlog && idea.day && `Legacy day ${idea.day}`].filter(Boolean).join(" · ")}</span>
+        </button>
+        {compact && <>
+          {navigation}
+          <button ref={toggle} type="button" className="journey-shortcut aria-expanded:bg-[var(--surface-elevated)]"
+            aria-label={"More actions for " + idea.title} title="More actions" aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}>
+            <MoreIcon className="size-5 text-[var(--ink-secondary)]" />
+          </button>
+        </>}
       </div>
+      {(!compact || expanded) && (
+        <div className={compact ? "journey-extra" : "mt-1 -mb-2 flex flex-wrap items-center gap-x-3 text-xs font-semibold"}>
+          {orderControls}
+          {backlog ? <button className="journey-action" onClick={() => actions.schedule(idea)}>Schedule</button>
+            : <button disabled={actions.busy || actions.savingOrder} className="journey-action" onClick={() => actions.move(idea, { scheduledDate: null })}>To backlog</button>}
+          {!compact && navigation}
+          {links.map(([label, url]) => {
+            const href = safeHttpUrl(url);
+            return href && <a key={label} className="journey-action" target="_blank" rel="noopener noreferrer" href={href}>{label}</a>;
+          })}
+        </div>
+      )}
       {idea.category === "travel" && <span className="block text-sm font-bold">{myAssignments(idea, actions.memberId)}</span>}
       <DocumentThumbs documents={idea.category === "travel" ? ticketDocuments(idea) : idea.documents.filter(d => !d.original)} />
     </article>
@@ -228,7 +261,7 @@ export function DaySection({ day, number, actions, add, nextMorning, jump, weath
     // React can detach the focused button when a keyed row changes position.
     const { focus, tops } = snapshot;
     if (focus?.isConnected) {
-      const target = focus.disabled ? focus.parentElement?.querySelector<HTMLButtonElement>(".journey-handle") : focus;
+      const target = focus.disabled ? focus.closest(".journey-stop")?.querySelector<HTMLButtonElement>(".journey-handle") : focus;
       target?.focus({ preventScroll: true });
     }
     for (const [row, top] of tops) {
@@ -278,11 +311,15 @@ export function DaySection({ day, number, actions, add, nextMorning, jump, weath
                 data-plan={flexible(item) ? "flexible" : item.kind === "idea" ? "timed" : "booking"}
                 data-drop={drag === pos || undefined}>
                 {item.kind === "hotel" ? <Hotel actions={actions} item={item} /> : item.kind === "idea"
-                  ? <Activity idea={item.idea} actions={actions} /> : <Leg actions={actions} item={item} />}
+                  ? <Activity idea={item.idea} actions={actions} compact={flexible(item)}
+                      orderControls={flexible(item) && rows.length > 1 && <>
+                        <button type="button" className="journey-action" aria-label={"Move " + item.label + " up"}
+                          disabled={actions.busy || pos === 0} onClick={() => reorder(item.idea, pos - 1)}>↑ Up</button>
+                        <button type="button" className="journey-action" aria-label={"Move " + item.label + " down"}
+                          disabled={actions.busy || pos === rows.length - 1} onClick={() => reorder(item.idea, pos + 1)}>↓ Down</button>
+                      </>} /> : <Leg actions={actions} item={item} />}
                 {flexible(item) && rows.length > 1 && (
                   <div className="journey-order" role="group" aria-label={"Order " + item.label}>
-                    <button aria-label={"Move " + item.label + " up"} disabled={actions.busy || pos === 0}
-                      onClick={() => reorder(item.idea, pos-1)}>↑</button>
                     <button className="journey-handle" disabled={actions.busy}
                       aria-label={"Drag " + item.label + " or use arrow keys"}
                       onKeyDown={e => {
@@ -297,9 +334,13 @@ export function DaySection({ day, number, actions, add, nextMorning, jump, weath
                         stopAnimations();
                         cancelDrag.current = beginJourneyDrag(e.nativeEvent, e.currentTarget, list.current, pos, setDrag,
                           index => reorder(item.idea, index));
-                      }}>⠿</button>
-                    <button aria-label={"Move " + item.label + " down"} disabled={actions.busy || pos === rows.length - 1}
-                      onClick={() => reorder(item.idea, pos+1)}>↓</button>
+                      }}>
+                      <svg width="16" height="20" viewBox="0 0 16 20" fill="currentColor" aria-hidden="true">
+                        <circle cx="5" cy="4" r="1.5" /><circle cx="11" cy="4" r="1.5" />
+                        <circle cx="5" cy="10" r="1.5" /><circle cx="11" cy="10" r="1.5" />
+                        <circle cx="5" cy="16" r="1.5" /><circle cx="11" cy="16" r="1.5" />
+                      </svg>
+                    </button>
                   </div>
                 )}
                 {next && link && <JourneyTransfer mode={actions.mode} country={actions.country} link={link} from={item} to={next} date={day.date} tomorrow={!day.items[i + 1]} cities={actions.cities} />}
