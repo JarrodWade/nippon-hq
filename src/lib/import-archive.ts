@@ -354,8 +354,7 @@ function travelerArchive(lines: string[], name: string) {
           toPlace: route.to,
           departAt: when(route.date, depart),
           arriveAt: when(arrive >= depart ? route.date : null, arrive),
-          participantIds: [],
-          notes: "Check original: choose train travelers.",
+          participantIds: null,
         }),
       );
       continue;

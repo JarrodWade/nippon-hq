@@ -56,7 +56,7 @@ it("reads separate final journeys, preserving explicit local dates and incomplet
     trainNumber: "21",
     departAt: "2031-04-06T08:12:00",
     arriveAt: "2031-04-06T09:25:00",
-    participantIds: [],
+    participantIds: null,
   });
   expect(JSON.stringify(result)).not.toMatch(/PRIVATE|Fake|Local 8|hotel|AB 456/);
 });
@@ -74,6 +74,8 @@ it("uses existing service identity for replay and keeps independent travelers di
   ];
   expect(reviewParticipants(items[0], members).participantIds).toEqual(["1"]);
   expect(reviewParticipants(items[4], members).participantIds).toEqual(["2"]);
+  expect(reviewParticipants(items[4], members.slice(0,1)).participantIds).toEqual([]);
+  expect(reviewParticipants(items[8], members).participantIds).toBeNull();
   expect(reviewParticipants(items[0], [...members, { id: "3", name: "River" }]).participantIds).toEqual([]);
   const shared = parse(word.replace(lines[15], lines[6] + "\n" + lines[7]));
   expect(shared.items.filter((i) => i.title === "AB 123").map((i) => i.travelers)).toEqual(["River", "Brook"]);

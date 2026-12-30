@@ -12,7 +12,7 @@ import { mutateHeaders, openTestSession, readHeaders, TEST_TRIP } from "./helper
 const dates = ["8/28-8/31", "8/31-9/2", "9/2-9/5", "9/5-9/7", "9/7-9/9", "9/9-9/13"];
 // Paint in column order, with a link annotation and independently positioned
 // date fragments. Native text order cannot recover the association.
-function pdf(first = dates[0], centered = false) {
+function pdf(first = dates[0], centered = false, lines?: string[]) {
   const runs: string[] = [];
   function put(text: string, x: number, y: number) {
     runs.push("BT /F1 9 Tf " + x + " " + y + " Td (" + text + ") Tj ET");
@@ -38,6 +38,10 @@ function pdf(first = dates[0], centered = false) {
     const y = 520 - i * 32;
     put("Example Lodge " + i, 190, y);
     if (i === 4) put("West Wing", 190, y - 11);
+  }
+  if (lines) {
+    runs.length = 0;
+    lines.forEach((line, i) => put(line, 10, 570 - i * 16));
   }
   const stream = runs.join("\n");
   const objects = [
@@ -114,4 +118,35 @@ it("preserves a year on only one endpoint and asks to review a clipped checkout"
   }
   expect(await first("8/28-8/31/2032")).toMatchObject({ checkIn: "2032-08-28", checkOut: "2032-08-31" });
   expect(await first("8/28-")).toMatchObject({ optionalPlan: true, checkIn: null, checkOut: null });
+});
+
+it("recognizes a standalone text archive PDF on direct and stored paths without sending it to a model", async () => {
+  const cookie = await openTestSession();
+  vi.stubEnv("XAI_API_KEY", "mock");
+  const fetch = vi.fn(() => { throw new Error("Unexpected model call"); });
+  vi.stubGlobal("fetch", fetch);
+  const bytes = pdf(undefined, false, [
+    "Example 2032", "Trip Overview", "Dates | Location | Stay / Flight | Confirmation",
+    "Mar 9 - Mar 12 | Bay | Example Inn | SECRET", "Dining", "Mar 10 | Cafe Test, Bay",
+  ]);
+  function request(path: string) {
+    const body = new FormData();
+    body.append("file", new File([new Uint8Array(bytes)], "Trip 2032.pdf", { type: "application/pdf" }));
+    return new Request("http://local/api/" + path, { method: "POST", headers: { ...readHeaders(cookie), "sec-fetch-site": "same-origin" }, body });
+  }
+  const direct = await preview(request("import"));
+  const uploaded = await upload(request("documents"));
+  const [{ id }] = (await uploaded.json()).documents;
+  await sql("update trip_documents set extraction_status='needs_attention' where id=$1", [id]);
+  const reread = await retry(new Request("http://local/api/documents/" + id + "/extract", {
+    method: "POST", headers: mutateHeaders(cookie), body: "{}",
+  }), { params: Promise.resolve({ id }) });
+  for (const items of [(await direct.json()).items, (await reread.json()).document.extractedItems]) {
+    expect(items).toMatchObject([
+      { kind:"hotel",title:"Example Inn",checkIn:"2032-03-09",checkOut:"2032-03-12" },
+      { kind:"idea",title:"Cafe Test",checkIn:"2032-03-10" },
+    ]);
+    expect(JSON.stringify(items)).not.toContain("SECRET");
+  }
+  expect(fetch).not.toHaveBeenCalled();
 });

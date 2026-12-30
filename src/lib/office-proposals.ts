@@ -146,10 +146,10 @@ export async function officeProposal(input: {
         : [],
     };
   }
-  if (type !== WORD) return null;
+  if (type !== WORD && input.mime !== "application/pdf") return null;
   const archive = parseTripArchive(input.text, input.name);
   if (archive) return archive;
-  if (!llmConfigured()) return null;
+  if (type !== WORD || !llmConfigured()) return null;
   const resume = input.stored ? await sectionStorage(input.stored.id, input.stored.attempt) : {};
   const sections = await extractSections({
     text: input.text,

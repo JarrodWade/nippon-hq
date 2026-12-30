@@ -1041,7 +1041,7 @@ export async function extractDocumentUnit(
         : null;
 
     const office = claimedPrimary.kind === "file" && !claimedSiblings.length && textSections[0] &&
-      (textSections[0].pdfSheet || officeMime(claimedPrimary.name, claimedPrimary.mime)) ? await officeProposal({
+      (claimedPrimary.mime === "application/pdf" || officeMime(claimedPrimary.name, claimedPrimary.mime)) ? await officeProposal({
         pdfSheet: textSections[0].pdfSheet,
         name: claimedPrimary.name, mime: claimedPrimary.mime, text: textSections[0].text, dates,
         feature: "document", deadline: options.deadline, stored: { id: primaryId, attempt: claimedPrimary.attempt },
