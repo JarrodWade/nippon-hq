@@ -38,19 +38,32 @@ export async function currentTransfer(key: string) {
   return null;
 }
 
-export async function personalEstimates(source: Bootstrap) {
-  const rows = await sql<ManualEstimate & { signature: string }>(
-    "select signature, travel, buffer, confirmed from journey_estimates where trip_id=$1 and user_id=$2",
+export async function personalTransit(source: Bootstrap) {
+  const rows = await sql<ManualEstimate & { signature: string | null; showTransit: boolean }>(
+    `select m.show_transit as "showTransit", e.signature, e.travel, e.buffer, e.confirmed
+       from trip_members m
+       left join journey_estimates e on e.trip_id=m.trip_id and e.user_id=m.user_id
+      where m.trip_id=$1 and m.user_id=$2`,
     [currentTripId(), currentUser().id],
   );
-  const result: Record<string, ManualEstimate> = {};
-  if (!rows.length) return result;
+  const estimates: Record<string, ManualEstimate> = {};
+  const result = { showTransit: rows[0]?.showTransit ?? false, estimates };
+  if (!rows[0]?.signature) return result;
   const bySignature = new Map(rows.map(row => [row.signature, row]));
   for (const { key, signature } of transfers(source, source)) {
     const row = bySignature.get(signature);
-    if (row) result[key] = { travel: row.travel, buffer: row.buffer, confirmed: row.confirmed };
+    if (row) estimates[key] = { travel: row.travel, buffer: row.buffer, confirmed: row.confirmed };
   }
   return result;
+}
+
+export async function setTransitVisibility(showTransit: boolean) {
+  const [saved] = await sql<{ showTransit: boolean }>(
+    `update trip_members set show_transit=$3 where trip_id=$1 and user_id=$2
+     returning show_transit as "showTransit"`,
+    [currentTripId(), currentUser().id, showTransit],
+  );
+  return saved;
 }
 
 export async function saveEstimate(leg: NonNullable<Awaited<ReturnType<typeof currentTransfer>>>, value: ManualEstimate | null) {

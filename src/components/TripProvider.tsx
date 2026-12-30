@@ -49,6 +49,7 @@ type TripContextValue = {
   historyOpen: boolean;
   setHistoryOpen: (open: boolean) => void;
   requireMember: () => boolean;
+  setTransitLocal: (memberId: string, visible: boolean) => void;
   setEstimateLocal: (key: string, estimate: ManualEstimate | null) => void;
   setTripLocal: (trip: Trip) => void;
   upsertCityLocal: (city: City) => void;
@@ -286,6 +287,14 @@ export function TripProvider({ children }: { children: ReactNode }) {
 
   const requireMember = useCallback(() => Boolean(bootstrap?.me), [bootstrap?.me]);
 
+  const setTransitLocal = useCallback((memberId: string, visible: boolean) => {
+    // Ignore polls started before this preference was saved.
+    refreshFloor.current = ++refreshVersion.current;
+    setBootstrap(prev => prev?.transit && prev.me?.id === memberId
+      ? { ...prev, transit: { ...prev.transit, showTransit: visible } }
+      : prev);
+  }, []);
+
   const setEstimateLocal = useCallback((key: string, estimate: ManualEstimate | null) => {
     setBootstrap(prev => {
       if (!prev?.transit) return prev;
@@ -383,6 +392,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
       setHistoryOpen,
       requireMember,
       setEstimateLocal,
+      setTransitLocal,
       setTripLocal,
       upsertCityLocal,
       removeCityLocal,
@@ -414,6 +424,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
       historyOpen,
       requireMember,
       setEstimateLocal,
+      setTransitLocal,
       setTripLocal,
       upsertCityLocal,
       removeCityLocal,

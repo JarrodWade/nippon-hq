@@ -551,10 +551,48 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   font-size: 12px;
   font-weight: 650;
 }
+#journey {
+  --journey-peek-width: clamp(46px, 100vw - 308px, 96px);
+}
+.journey-tools {
+  padding-right: calc(var(--journey-peek-width) + 12px);
+}
+#journey .kabuki-peek {
+  width: var(--journey-peek-width);
+}
 .journey-tools .journey-action {
   min-width: 44px;
   justify-content: center;
   padding-inline: 0;
+}
+@media (max-width: 519px) {
+  .journey-tools .journey-action {
+    flex-direction: column;
+    gap: 2px;
+    font-size: 11px;
+    line-height: 15px;
+    white-space: nowrap;
+  }
+}
+.transit-switch > span {
+  display: flex;
+  align-items: center;
+  width: 28px;
+  height: 16px;
+  border-radius: 99px;
+  padding: 2px;
+  background: var(--ink-muted);
+}
+.transit-switch > span::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: white;
+}
+.transit-switch[aria-checked="true"] > span {
+  background: var(--rail-green);
+  justify-content: flex-end;
 }
 .journey-extra {
   display: flex;

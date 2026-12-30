@@ -35,7 +35,7 @@ const source = `
     }))};
     return <main id="journey" className="safe-x mx-auto max-w-lg pt-3">
       <TransitContext.Provider value={{scope:"fixture",enabled:false,estimates:{}}}>
-        <DaySection day={day} number={3} actions={actions} add={()=>say("Add activity")} jump={null}/>
+        <DaySection showTransit day={day} number={3} actions={actions} add={()=>say("Add activity")} jump={null}/>
       </TransitContext.Provider>
       {location.hash==="#controls" && <div id="other">
         <Activity idea={{...ideas[1],startTime:"14:00"}} actions={actions}/>
