@@ -98,6 +98,7 @@ export function ImportSheet({
   const previewRequest = useRef<AbortController | null>(null);
   const draftVersion = useRef(0);
   const [manualProgress, setManualProgress] = useState<SectionProgress>();
+  const [manualTruncated, setManualTruncated] = useState(false);
   const [manualWarnings, setManualWarnings] = useState<string[]>([]);
   const [manualDates, setManualDates] = useState<Record<string, boolean>>({});
   const [appliedYears, setAppliedYears] = useState<Record<string, number>>({});
@@ -170,6 +171,7 @@ export function ImportSheet({
     setAppliedYears({});
     setManualDates({});
     setManualProgress(undefined);
+    setManualTruncated(false);
     setManualWarnings([]);
     setOriginal(null);
     setPickedByKey({});
@@ -305,10 +307,16 @@ export function ImportSheet({
   });
   const selection = reviewSelection(activeEntries, pickedByKey, flags);
   const { pickedArray } = selection;
+  // Guard the proposal itself. Neither bulk action, a stale approval nor a
+  // manual checkbox should publish a partial itinerary as the trip window.
+  const partial = reviewingFolder
+    ? !!readingDocs.length || docs.some(doc => doc.extractionStatus === "failed")
+    : unfinished(manualProgress) || manualTruncated;
+  const holdDates = partial || docs.some(doc => unfinished(doc.sectionProgress) || doc.sectionProgress?.uncertain);
   function project(pickedArray: boolean[]) {
     const { stops } = importStops(activeItems, pickedArray, cities, {});
 
-    const proposals = Array.from(stops.values()).map((stop) => {
+    const proposals = holdDates ? [] : Array.from(stops.values()).map((stop) => {
       const rawRange = expandedDates(stop.city, stop.dates, stop.city?.dayCount);
       const crosses = rangeCrossesAnotherCity(cities, stop.city, rawRange);
       const tooLong = rawRange && daysBetween(rawRange.startDate, rawRange.endDate) >= CITY_DAYS_MAX;
@@ -321,19 +329,22 @@ export function ImportSheet({
     }).sort((a, b) => (a.range?.startDate ?? "9999").localeCompare(b.range?.startDate ?? "9999"));
 
     const effectiveSelectedEntries = activeEntries.filter((_, idx) => pickedArray[idx]);
-    const tripDates = expandedDates(
+    const range = expandedDates(
       bootstrap?.trip,
       effectiveSelectedEntries.flatMap((entry) => bookingDates(entry.item)),
     );
 
+    const outside = range && docs.some(({ sectionProgress: p }) =>
+      (p?.start && range.startDate > p.start) || (p?.end && range.endDate < p.end));
+    const tripDates = holdDates || outside ? null : range;
     // A traveler's corrections should invalidate only the ranges that changed.
     const signatures: Record<string, string> = Object.fromEntries(proposals
       .filter(p => !p.city || p.range)
       .map(p => [p.key, JSON.stringify([p.city?.id, p.displayName, p.range])]));
     if (tripDates) signatures.trip = JSON.stringify(tripDates);
-    return { proposals, effectiveSelectedEntries, tripDates, signatures };
+    return { proposals, effectiveSelectedEntries, tripDates, signatures, outside };
   }
-  const { proposals, effectiveSelectedEntries, tripDates, signatures } = project(pickedArray);
+  const { proposals, effectiveSelectedEntries, tripDates, signatures, outside } = project(pickedArray);
   const shared = reviewingFolder ? [] : manualSourceDocs.filter(doc => share[doc.id]);
   const connections = bootstrap ? reviewConnections(bootstrap, effectiveSelectedEntries, activeEntries) : [];
   const excludedFlightDay = tripDates && activeItems.flatMap((item, i) =>
@@ -457,6 +468,7 @@ export function ImportSheet({
       setAppliedYears({});
       setManualDates({});
       setManualProgress(res.sectionProgress);
+      setManualTruncated(!!res.truncated);
       setManualWarnings(res.warnings ?? []);
       setOmitted({});
       setSelectionEdited(false);
@@ -876,6 +888,9 @@ export function ImportSheet({
       <datalist id="import-cities">{cities.map(city => <option key={city.id} value={cityLabel(cities, city)} />)}</datalist>
       {effectiveSelectedEntries.length > IMPORT_ITEM_MAX && <p role="alert" className="text-sm text-[var(--danger)]">Select up to {IMPORT_ITEM_MAX} plans per save. Review remaining documents separately.</p>}
       {activeEntries.length > 0 && !effectiveSelectedEntries.length && <p className="text-xs text-[var(--ink-secondary)]">Select an item to save it to Journey.</p>}
+      {holdDates && effectiveSelectedEntries.length > 0 ?
+        <p role="status" className="text-xs text-[var(--amber-ink)]">The review is incomplete or dates are uncertain. Selected plans keep their dates. Trip and city dates stay unchanged.</p>
+        : outside ? <p role="status" className="text-xs text-[var(--amber-ink)]">The selected plans don’t cover the full itinerary. Trip dates stay unchanged.</p> : null}
       {approvalKeys.length > 0 && <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm font-bold">
         <span>Trip &amp; cities · optional</span>
         {approvalKeys.length > 1 && approvalKeys.length <= 25 && <button type="button" disabled={locked}

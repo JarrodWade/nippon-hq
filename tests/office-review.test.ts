@@ -107,12 +107,13 @@ async function reread(id: string, session = cookie) {
   return { status: response.status, doc: (await response.json()).document as TripFolderDocument };
 }
 function provider(failFirst: boolean) {
+  let failures = failFirst ? 2 : 0;
   vi.stubEnv("XAI_API_KEY", "fixture");
   const mock = vi.fn(async (_url: string, init: RequestInit) => {
     const body = JSON.parse(init.body as string);
     const lines = JSON.parse(body.input.at(-1).content) as [number, string, string][];
-    if (failFirst) {
-      failFirst = false;
+    if (failures && lines.some(([, text]) => text === "Gallery 0-0")) {
+      failures--;
       throw new DOMException("timeout", "TimeoutError");
     }
     const items = lines

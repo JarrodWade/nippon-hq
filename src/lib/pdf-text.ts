@@ -29,7 +29,7 @@ function resolveCMapUrl(): string | null {
  * object streams (/ObjStm), Type0 CID fonts, and multi-page booking confirmations.
  * Falls back to the sync `extractPdfText` scanner if pdfjs throws or returns empty.
  */
-export async function extractPdfTextAsync(bytes: Buffer, tables?: string[][]): Promise<string> {
+export async function extractPdfTextAsync(bytes: Buffer, tables?: string[][], coverage?: { truncated: boolean }): Promise<string> {
   if (bytes.length < 5 || bytes.toString("ascii", 0, 5) !== "%PDF-") return "";
   let destroyTask: (() => Promise<void>) | null = null;
   try {
@@ -47,10 +47,12 @@ export async function extractPdfTextAsync(bytes: Buffer, tables?: string[][]): P
     const totalPages = Math.min(doc.numPages, PDF_MAX_PAGES);
     const pageTexts: string[] = [];
     let totalLen = 0;
+    let pagesRead = 0;
 
     for (let pageNum = 1; pageNum <= totalPages; pageNum += 1) {
       const page = await doc.getPage(pageNum);
       const content = await page.getTextContent();
+      pagesRead++;
       if (tables && content.items.length <= 15000) {
         const runs = [];
         for (const item of content.items) {
@@ -105,6 +107,9 @@ export async function extractPdfTextAsync(bytes: Buffer, tables?: string[][]): P
       .trim()
       .slice(0, TEXT_MAX);
 
+    // A blank separator page is still a page we read. Only the page or
+    // text limits indicate that the reader stopped early.
+    if (coverage) coverage.truncated = pagesRead < doc.numPages || result.length >= TEXT_MAX;
     if (tables && tables.length !== doc.numPages) tables.length = 0;
     if (result) return result;
   } catch {
@@ -122,13 +127,14 @@ export async function extractPdfTextAsync(bytes: Buffer, tables?: string[][]): P
 // only applies to complete, text-based lodging exports, never mixed tickets.
 export async function readImportPdf(bytes: Buffer) {
   const tables: string[][] = [];
-  const text = await extractPdfTextAsync(bytes, tables);
+  const coverage = { truncated: false };
+  const text = await extractPdfTextAsync(bytes, tables, coverage);
   const rows = tables.flat();
   const pdfSheet = rows.length && tables.every(page => page.length) &&
     !/\b(?:boarding pass|flight number|ticket number|reservation confirmation|check-in time|passenger)\b/i.test(text)
     ? ["Sheet: Lodging", "A: Dates | B: City | C: Hotel |", ...rows].join("\n")
     : undefined;
-  return { text, pdfSheet };
+  return { text, pdfSheet, pdfTruncated: coverage.truncated };
 }
 
 /** Pull readable text out of a PDF synchronously. Booking PDFs with simple text work; prefer `extractPdfTextAsync` in async code. */

@@ -40,7 +40,7 @@ export const topics = [
       "Tap Review. If hotel ranges omit the year, check the suggested year or enter the starting year, then tap Apply. For older activity rows choose Review as hotel or Edit type & details → Hotel.",
       "Check flight passengers. Use Just me only for your own unnamed flights. Stays, trains and other ground travel default to Everyone. You can change travelers on each plan.",
       "Tap Select & approve recommended to include ready plans and matching dates and cities. Check skipped rows, separate tickets and optional ideas. Tap Save selected once. This does not book travel.",
-      "In Review documents, tap Retry unfinished sections to keep completed sections. For a partial Import bookings preview, paste the missing part separately.",
+      "Long Word and text PDF plans are read in sections. The app retries unfinished sections once when time and usage allow. Partial reviews leave trip and city dates unchanged. In Review documents, tap Retry unfinished sections to keep completed sections. For a partial Import bookings preview, paste the missing part separately.",
       "Review up to 8 sources and 180 plans at once. Original booking uploads stay with the uploader. Share a separate ticket file only with the people who should see its entire contents.",
     ],
   },

@@ -142,12 +142,14 @@ try {
   await button("+ 1 optional").tap();
   await button("Save selected (7)").waitFor();
   await button("Summary ↓").tap();
-  await button("Clear approvals").waitFor();
+  await page.getByText(/Trip and city dates stay unchanged/).waitFor();
+  assert.equal(await button("Approve all").count(), 0);
+  assert.equal(await page.getByRole("checkbox", { name: /Set trip dates/ }).count(), 0);
   await page.waitForTimeout(300);
   await shot("summary");
   await button("Clear").tap();
   await button("Select & approve recommended").tap();
-  assert.equal(await page.getByRole("checkbox", { checked: true }).count(), 13);
+  assert.equal(await page.getByRole("checkbox", { checked: true }).count(), 6);
   await top();
   await page.goto("http://localhost/trips/test/edit#stay");
   assert.equal(await page.getByLabel("Mark proposed stay as booked").count(), 0);
