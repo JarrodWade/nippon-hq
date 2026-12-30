@@ -265,12 +265,47 @@ export function extractImportDates(text: string, context?: ImportDateContext): s
 const CHECK_IN_LABEL = /^check[\s-]*in\b[:\s]*(.*)$/i;
 const CHECK_OUT_LABEL = /^check[\s-]*out\b[:\s]*(.*)$/i;
 
+/** Whole-source fallback is unsafe when several stays share a document.
+ * Count hotels per source, not across attachments. A parser can also return
+ * just one hotel from text that visibly contains several reservations. */
+export function isSingleStaySource(text: string, hotelCount = 1): boolean {
+  if (hotelCount !== 1 || !text.trim()) return false;
+  const body = text.normalize("NFKC");
+  if ((body.match(/\bcheck[ -]*in\b|チェックイン/gi) ?? []).length > 1 ||
+      (body.match(/\bcheck[ -]*out\b|チェックアウト/gi) ?? []).length > 1) return false;
+
+  // Two partial bookings may have just one check-in and one checkout
+  // between them. Look for property headings even without a second date.
+  const heading = /\b(?:hotel|stay|property|inn)(?: name)?\s*:|(?:宿泊施設名|ホテル名)\s*:|\b(?:booked|reservation|stay) at\b/gi;
+  let property: string | undefined;
+  let endpoints = 0;
+  for (const raw of body.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (CHECK_IN_LABEL.test(line) || CHECK_OUT_LABEL.test(line) || /^チェック(?:イン|アウト)/.test(line)) {
+      endpoints++;
+      continue;
+    }
+    const labels = line.match(heading);
+    if (labels && labels.length > 1) return false;
+    const named = line.length <= 100 && /\b(?:hotel|inn|ryokan|resort|lodge)\b|ホテル|旅館/i.test(line) &&
+      !/^(?:subject|address|access|booking|your |reservation|hotel (?:reservation|confirmation|details|address))|[:@]/i.test(line);
+    if (!labels && !named) continue;
+    if (endpoints === 1) return false;
+    const name = (labels ? line.split(heading)[1] : line).trim().toLowerCase();
+    if (property !== undefined && (!name || property !== name)) return false;
+    property = name;
+  }
+  return true;
+}
+
+const administrativeDate = /\b(?:payment|paid|issued?|purchase|receipt|cancel(?:lation)?|deadline|booked|booking date|reservation date|sent)\b|購入日|予約日|発行日|支払|期限/i;
 function dateFromLabel(lines: string[], index: number, rest: string, context?: ImportDateContext): string | null {
+  if (administrativeDate.test(rest)) return null;
   const sameLine = normalizeImportDate(rest, context);
   if (sameLine) return sameLine;
   for (let next = index + 1; next < lines.length && next <= index + 2; next += 1) {
     const line = lines[next]!;
-    if (!line || CHECK_IN_LABEL.test(line) || CHECK_OUT_LABEL.test(line)) break;
+    if (!line || administrativeDate.test(line) || CHECK_IN_LABEL.test(line) || CHECK_OUT_LABEL.test(line)) break;
     const parsed = normalizeImportDate(line, context);
     if (parsed) return parsed;
   }
@@ -282,6 +317,7 @@ export function parseLabeledStayDates(
   text: string,
   context?: ImportDateContext,
 ): { checkIn: string | null; checkOut: string | null } {
+  if (!isSingleStaySource(text)) return { checkIn: null, checkOut: null };
   const lines = text.split(/\r?\n/).map((line) => line.trim());
   let checkIn: string | null = null;
   let checkOut: string | null = null;

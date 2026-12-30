@@ -1,5 +1,5 @@
 import { parseTripArchive } from "./import-archive";
-import { sectionFailures, type FailureCounts } from "./import-diagnostics";
+import { failureCodes, sectionFailures, type FailureCounts } from "./import-diagnostics";
 import type { ImportItem, SectionProgress } from "./contract";
 import type { ImportDateContext } from "./dates";
 import { sql } from "./db";
@@ -19,6 +19,40 @@ export type OfficeProposal = {
   parser: boolean;
   failureCounts?: FailureCounts;
 };
+
+/** A forwarded message owns the review, but each file owns its own checkpoint. */
+export function combineProposals(files: Map<number, OfficeProposal>): OfficeProposal | null {
+  if (!files.size) return null;
+  const combined: OfficeProposal = { items: [], warnings: [], issues: [], parser: true };
+  for (const [sourceIndex, file] of files) {
+    combined.parser &&= file.parser;
+    combined.items.push(...file.items.map(item => ({ ...item, sourceIndex })));
+    combined.warnings.push(...file.warnings);
+    combined.issues.push(...file.issues);
+    for (const code of failureCodes) {
+      const n = file.failureCounts?.[code];
+      if (!n) continue;
+      combined.failureCounts ??= {};
+      combined.failureCounts[code] = (combined.failureCounts[code] ?? 0) + n;
+    }
+    const p = file.progress;
+    if (!p) continue;
+    if (!combined.progress) combined.progress = { ...p };
+    else {
+      const total = combined.progress;
+      for (const key of ["total", "completed", "failed", "pending"] as const) total[key] += p[key];
+      total.uncertain ||= p.uncertain;
+      if (p.start && (!total.start || p.start < total.start)) total.start = p.start;
+      if (p.end && (!total.end || p.end > total.end)) total.end = p.end;
+    }
+  }
+  return combined;
+}
+
+// A scanned ticket may have a searchable footer or a page number.
+export function needsPdfScan(text: string) {
+  return text.trim().length < 80;
+}
 
 // The Documents route inserts each upload batch and immutable upload audit
 // together in one transaction. Match the actual transaction, not nearby files

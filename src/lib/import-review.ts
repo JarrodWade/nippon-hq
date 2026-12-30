@@ -1,6 +1,6 @@
 import { passengerIds, proposalService, savedService, serviceMatch, type Service } from "./import-booking";
 import type { Bootstrap, ImportItem, TripFolderDocument } from "./contract";
-import { isCalendarDate } from "./dates";
+import { daysBetween, isCalendarDate } from "./dates";
 import { parseFlightPlace, parseFlightWhen } from "./flight-display";
 import { knownEndpoint } from "./journey";
 import { directions } from "./journey-places";
@@ -89,6 +89,51 @@ function facts(trip: Context, entries: ReviewEntry[]): Fact[] {
 function together(...facts: Pick<Fact, "participants">[]) {
   const sets = facts.flatMap(f => f.participants ? [f.participants] : []);
   return !sets.length || sets[0]!.some(id => sets.every(set => set.includes(id)));
+}
+
+// Derive at review time so changing travelers, removing the next stop or
+// correcting a date recalculates the suggestion without rewriting the source.
+export function suggestedCheckouts(trip: Context, entries: ReviewEntry[], excluded = new Set<string>(),
+  omitted: Record<string, boolean> = {}) {
+  const all = facts(trip, entries);
+  const hotels = all.filter(f => f.kind === "hotel");
+  const stays = hotels.filter(f => f.date && isCalendarDate(f.date))
+    .sort((a, b) => a.date!.localeCompare(b.date!));
+  const suggestions = new Map<string, { date: string; hotel: string }>();
+  const eligible = (f: Fact) => {
+    const row = f.entry;
+    return !!f.title.trim() && f.participants?.length !== 0 &&
+      (!row || (!!row.docId && !excluded.has(row.key) && !row.item.yearRequired &&
+        !row.item.optionalPlan && !row.item.notes.startsWith("Check original:"))) &&
+      (!f.end || (isCalendarDate(f.end) && f.end > f.date!));
+  };
+  const roster = (f: Fact) => [...(f.participants ?? trip.members?.map(m => m.id) ?? [])].sort().join("|");
+  const names = (f: Fact) => f.entry?.item.travelers?.trim().toLowerCase().split(/[,;&\n]|\band\b/)
+    .map(name => name.trim()).sort().join("|");
+  const samePlan = (a: Fact, b: Fact) => a === b || (a.entry?.item.proposedStay && b.entry?.item.proposedStay &&
+    !a.entry.item.confirmation && !b.entry.item.confirmation && similar(a, b) &&
+    a.service.time === b.service.time && a.service.arrival === b.service.arrival &&
+    normalized(a.city ?? "") === normalized(b.city ?? "") && roster(a) === roster(b) && names(a) === names(b));
+  for (const stay of stays) {
+    if (!stay.entry || stay.end || !eligible(stay)) continue;
+    const start = stay.date!;
+    // Don't jump past an uncertain, omitted or different group's booking.
+    const first = stays.find(f => f.date! > start);
+    if (!first) continue;
+    const next = stays.find(f => samePlan(first, f) && eligible(f) && !(f.entry && omitted[f.entry.key]));
+    if (!next || roster(next) !== roster(stay)) continue;
+    if (names(stay) && names(next) && names(stay) !== names(next)) continue;
+    const end = next.date!;
+    if (daysBetween(start, end) > 14) continue;
+    if (hotels.some(f => (!f.date || !isCalendarDate(f.date)) && f.end && f.end > start &&
+      f.end <= end && together(f, stay))) continue;
+    if (stays.some(f => !samePlan(f, stay) && !samePlan(f, next) && together(f, stay) &&
+      (f.date === start || f.date === end || (f.date! < start && f.end && f.end > start)))) continue;
+    if (all.some(f => (f.kind === "flight" || f.kind === "train") && together(f, stay) &&
+      f.date && f.end && f.end > f.date && f.date < end && f.end > start)) continue;
+    suggestions.set(stay.entry.key, { date: end, hotel: next.title });
+  }
+  return suggestions;
 }
 
 function routePoint(place: string | null | undefined, kind: Fact["kind"]) {

@@ -1,26 +1,7 @@
-import { z } from "zod";
 import type { ImportItem, Member, Rider } from "./contract";
 import { bookingItem, passengerIds } from "./import-booking";
 
-export const assignmentsSchema = z.array(z.object({
-  name: z.string(), seat: z.string().nullable(), car: z.string().nullable(), room: z.string().nullable(),
-})).max(100).nullish();
-export type Assignments = z.infer<typeof assignmentsSchema>;
-export const assignmentsProperty = {
-  type: "array",
-  items: {
-    type: "object", additionalProperties: false, required: ["name", "seat", "car", "room"],
-    properties: {
-      name: { type: "string" }, seat: { type: ["string", "null"] },
-      car: { type: ["string", "null"] }, room: { type: ["string", "null"] },
-    },
-  },
-};
-export const passengerInstructions = [
-  "For each leg or stay keep separate reservations separate even on the same service. Never combine separate tickets or repeat a group ticket per passenger.",
-  "In travelers list only passenger given names for that reservation separated by commas. A sender, booker or contact is not necessarily traveling. Do not copy names across reservations.",
-  "In assignments give one entry per explicitly named passenger with their printed seat, car and room only when directly associated. Otherwise use null for missing details or [] for no assignments. Never include access codes, keys, links, ticket IDs or confirmation numbers in these public fields or a title.",
-].join(" ");
+type Assignments = { name: string; seat: string | null; car: string | null; room: string | null }[];
 
 // Names are evidence. IDs and access decisions never come from the model.
 export function withPassengers(item: ImportItem, members: Member[], assignments?: Assignments): ImportItem {
