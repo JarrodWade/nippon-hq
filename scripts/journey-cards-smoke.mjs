@@ -87,6 +87,9 @@ try {
   const fallback=new URL(await page.getByRole("link",{name:"Open Glitch Coffee in Google Maps"}).getAttribute("href"));
   assert.equal(fallback.pathname,"/maps/search/");
   assert.equal(fallback.searchParams.get("query"),"Glitch Coffee Tokyo");
+  assert.equal(await page.locator(".journey-suggestion button").count(),0);
+  assert(await page.locator(".journey-suggestion a").evaluateAll(links =>
+    links.every(link => link.offsetWidth === link.closest(".journey-suggestion").clientWidth)));
   const transfer=new URL(await page.locator(".journey-suggestion a").first().getAttribute("href"));
   assert.equal(transfer.pathname,"/maps/dir/");
   assert.equal(transfer.searchParams.get("travelmode"),"transit");

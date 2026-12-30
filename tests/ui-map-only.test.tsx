@@ -199,8 +199,6 @@ describe("Today shortcuts", () => {
     expect(html).not.toContain("destination=Tokyo+Station");
     expect(html).toContain("Documents for Nozomi 23");
     expect(html).toContain("Tonight");
-    expect(html).not.toContain("Suggested transit");
-    expect(html).not.toContain("Leave by · Plan departure");
     expect(html).toContain("Hotel Monterey Akasaka");
     expect(html).not.toContain("Confirmation for");
   });
@@ -226,6 +224,8 @@ describe("Map-only UI, generic day-hop train icon, Shinkansen trains tab, and G 
     expect(html).not.toContain("🚕");
     expect(html).not.toContain("Taxi");
     expect(html).toContain("Hotel Monterey Akasaka");
+    expect(html).not.toContain("Suggested transit");
+    expect(html).not.toContain("Leave by · Plan departure");
     expect(html).toContain('aria-label="Open Hotel Monterey Akasaka in Maps"');
 
     // Hardcoded Ginza Line G badge (#F39700) is removed from hotel rows
@@ -260,9 +260,8 @@ describe("Map-only UI, generic day-hop train icon, Shinkansen trains tab, and G 
     expect(html).toContain("Hotel Monterey Akasaka → HND Airport");
     expect(html).toContain("Leave by · Plan departure for HND Airport");
     expect(html).toContain("Leave by · Plan departure for ASIAN KUNG-FU GENERATION");
-    // An untimed hotel supports a personal estimate but has no departure deadline.
-    expect(html).toContain("Plan · Plan departure for Sapporo Grand Hotel");
-    expect(html).not.toContain("Leave by · Plan departure for Sapporo Grand Hotel");
+    expect(html).not.toContain("Plan departure for Sapporo Grand Hotel");
+    expect(html).not.toContain("Plan · Plan departure");
     expect(html).not.toContain("travelmode=driving");
     expect(html).not.toContain("#F39700");
 
@@ -289,6 +288,8 @@ describe("Map-only UI, generic day-hop train icon, Shinkansen trains tab, and G 
     expect(html).not.toContain("Taxi");
     expect(html).toContain("Hotel Monterey Akasaka");
     expect(html).toContain("Sapporo Grand Hotel");
+    expect(html).not.toContain("Suggested transit");
+    expect(html).not.toContain("Leave by · Plan departure");
     expect(html).toContain('aria-label="Open Hotel Monterey Akasaka in Maps"');
     expect(html).toContain('aria-label="Open Sapporo Grand Hotel in Maps"');
   });

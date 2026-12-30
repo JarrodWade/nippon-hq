@@ -283,7 +283,15 @@ try {
     assert.equal(await stops.count(), stopCount);
     assert.equal(await page.getByText(/Train · Local 42/).count(), 1);
     assert.equal(await pin.count(), 1);
-    if (visible) await capture("transit-on");
+    if (visible) {
+      assert.equal(await transfers.getByText("Plan", {exact:true}).count(), 0);
+      const leaveBy = transfers.getByRole("button", { name: /^Leave by/ }).first();
+      await leaveBy.waitFor();
+      await capture("transit-on");
+      await leaveBy.tap();
+      await transfers.getByLabel("Travel (min)").waitFor();
+      await transfers.getByRole("button", { name: /^Close/ }).tap();
+    }
   }
   rejectTransit = true;
   await transit.tap();
