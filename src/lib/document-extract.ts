@@ -36,7 +36,7 @@ import { parseFlightPlace } from "./flight-display";
 import { assignmentsProperty, assignmentsSchema, passengerInstructions, withPassengers } from "./import-passengers";
 import { blankImportItem, eventFromEvidence, resolveImportEvidence, stayDatesFromEvidence } from "./import-evidence";
 import { LLM_LIMIT_MESSAGE, reserveLlmCall } from "./llm-budget";
-import { extractPdfTextAsync } from "./pdf-text";
+import { readImportPdf } from "./pdf-text";
 import { getTrip, listCities } from "./plan";
 import { getImage, listMembers, llmConfigured } from "./store";
 import { overnightArriveDate } from "./train-display";
@@ -902,13 +902,13 @@ async function loadUnitPayload(unit: ExtractionUnit): Promise<{
   imageDataUrls: string[];
   imageIndexes: number[];
   pdfCount: number;
-  textSections: { index: number; name: string; text: string }[];
+  textSections: { index: number; name: string; text: string; pdfSheet?: string }[];
   lowTextPdfs: { index: number; name: string; bytes: Buffer }[];
 }> {
   const textParts: string[] = [];
   const imageDataUrls: string[] = [];
   const imageIndexes: number[] = [];
-  const textSections: { index: number; name: string; text: string }[] = [];
+  const textSections: { index: number; name: string; text: string; pdfSheet?: string }[] = [];
   const lowTextPdfs: { index: number; name: string; bytes: Buffer }[] = [];
   let pdfCount = 0;
   const allDocs = [unit.primary, ...unit.siblings];
@@ -930,9 +930,9 @@ async function loadUnitPayload(unit: ExtractionUnit): Promise<{
       textParts.push(`--- Attachment ${index} ---\n${extracted}`);
     } else if (doc.mime === "application/pdf") {
       pdfCount += 1;
-      const extracted = await extractPdfTextAsync(image.bytes);
+      const { text: extracted, pdfSheet } = await readImportPdf(image.bytes);
       if (extracted) {
-        textSections.push({ index, name: doc.name, text: extracted });
+        textSections.push({ index, name: doc.name, text: extracted, pdfSheet });
         textParts.push(`--- Attachment ${index} ---\n${extracted}`);
       }
       if (extracted.trim().length < 80) {
@@ -1041,7 +1041,8 @@ export async function extractDocumentUnit(
         : null;
 
     const office = claimedPrimary.kind === "file" && !claimedSiblings.length && textSections[0] &&
-      officeMime(claimedPrimary.name, claimedPrimary.mime) ? await officeProposal({
+      (textSections[0].pdfSheet || officeMime(claimedPrimary.name, claimedPrimary.mime)) ? await officeProposal({
+        pdfSheet: textSections[0].pdfSheet,
         name: claimedPrimary.name, mime: claimedPrimary.mime, text: textSections[0].text, dates,
         feature: "document", deadline: options.deadline, stored: { id: primaryId, attempt: claimedPrimary.attempt },
         sessionHash: options.sessionHash, userId: options.userId,
