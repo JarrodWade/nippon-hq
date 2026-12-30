@@ -22,6 +22,23 @@ function Svg({ className, children }: IconProps & { children: ReactNode }) {
   );
 }
 
+export function DirectionsIcon({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <rect x="4.5" y="4.5" width="15" height="15" rx="2" transform="rotate(45 12 12)" />
+      <path d="M9 15v-3a1 1 0 0 1 1-1h6m-2.5-2.5L16 11l-2.5 2.5" />
+    </Svg>
+  );
+}
+
+export function MoreIcon({ className }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" />
+    </svg>
+  );
+}
+
 export function CalendarIcon({ className }: IconProps) {
   return (
     <Svg className={className}>

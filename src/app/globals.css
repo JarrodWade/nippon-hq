@@ -513,6 +513,8 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   background: color-mix(in srgb, var(--line-color) 5%, var(--surface));
 }
 .journey-stop[data-plan="flexible"] .journey-card {
+  padding: 8px 2px 8px 12px;
+  border-radius: 13px;
   border-style: dashed;
   border-color: var(--border-strong);
   background: color-mix(in srgb, var(--surface) 60%, var(--bg));
@@ -554,21 +556,31 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   justify-content: center;
   padding-inline: 0;
 }
+.journey-extra {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 10px;
+  margin: 6px 8px -6px 0;
+  border-top: 1px solid var(--border);
+}
+.journey-extra button {
+  justify-content: center;
+  min-width: 44px;
+}
+.journey-extra button:disabled { opacity: .35; }
+.journey-stop:has(.journey-order)::before { display: none; }
 .journey-order {
   position: absolute;
-  display: flex;
-  flex-direction: column;
-  left: -46px;
-  top: 0;
-  border-radius: 16px;
-  overflow: hidden;
-  background: var(--bg);
+  left: -44px;
+  top: 5px;
 }
 .journey-order button {
-  height: 44px;
+  display: grid;
+  place-items: center;
+  min-height: 52px;
   width: 44px;
-  background: var(--surface);
-  font-weight: bold;
+  border-radius: 14px;
+  background: var(--bg);
 }
 .journey-order button:disabled { opacity: .35; }
 
@@ -580,12 +592,11 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   user-select: none;
   color: color-mix(in srgb, var(--kyoto) 70%, var(--ink));
 }
-.journey-stop:has(.journey-order) .journey-card { min-height: 132px; }
 .journey-order button:focus-visible { outline: 2px solid var(--ink); outline-offset: -3px; }
 #journey .journey-stop { scroll-margin-top: 84px; }
 #journey button:not(:disabled), #journey select { cursor: pointer; }
-#journey .journey-order button:nth-child(2) { cursor: grab; }
-#journey .journey-order button:nth-child(2):active { cursor: grabbing; }
+#journey .journey-order .journey-handle { cursor: grab; }
+#journey .journey-order .journey-handle:active { cursor: grabbing; }
 @media (min-width: 768px) {
   .trip-shell:has(#journey) .max-w-lg { max-width: 40rem; }
   .journey-track { padding-left: 28px; }
