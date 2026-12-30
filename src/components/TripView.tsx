@@ -39,13 +39,34 @@ export function TripView() {
   const { tripId } = useParams<{ tripId: string }>();
   const searchParams = useSearchParams();
   const {
-    bootstrap, loading, error, refresh, reorder, savingOrder, setEstimateLocal, requireMember,
+    bootstrap, loading, error, refresh, reorder, savingOrder, setEstimateLocal, setTransitLocal, requireMember,
     toastUndo, showToast, dismissToast, setNamePickerOpen, setTripEditorOpen, setHistoryOpen,
   } = useTrip();
   const { days, review, backlog } = useMemo(() => bootstrap ? buildJourney(bootstrap, bootstrap) : { days: [], review: [], backlog: [] }, [bootstrap]);
   const { cities = [], members = [], documents = [] } = bootstrap ?? {};
   const waitingDocuments = documents.filter(doc => doc.status === "waiting");
   const [showEarlier, setShowEarlier] = useState(false);
+  const [pendingTransit, setPendingTransit] = useState<{ memberId: string; visible: boolean } | null>(null);
+  const showTransit = pendingTransit && pendingTransit.memberId === bootstrap?.me?.id
+    ? pendingTransit.visible : bootstrap?.transit?.showTransit ?? false;
+
+  async function toggleTransit() {
+    if (!bootstrap?.me || pendingTransit) return;
+    const memberId = bootstrap.me.id;
+    const visible = !showTransit;
+    setPendingTransit({ memberId, visible });
+    try {
+      await apiJson("/api/transit/visibility", {
+        method: "PUT", headers: { "x-nippon-trip": tripId }, body: JSON.stringify({ showTransit: visible }),
+      });
+      setTransitLocal(memberId, visible);
+    } catch {
+      showToast("Couldn’t save your transit display. Try again.", { tone: "error" });
+    } finally {
+      setPendingTransit(null);
+    }
+  }
+
   const { summary, now } = useJourneyToday(days, cities, bootstrap);
   const weather = useJourneyWeather(tripId, bootstrap, days, now);
   const checks = useMemo(() => bootstrap?.me ? journeyChecks(days, bootstrap) : undefined, [days, bootstrap]);
@@ -228,14 +249,23 @@ export function TripView() {
             </button>
           </div>
           <JourneyToday mode={actions.mode} summary={summary} onJump={goTo} />
-          <div className="journey-tools flex min-h-12 flex-wrap items-center justify-between pr-[68px] min-[360px]:pr-[104px] sm:justify-start sm:gap-x-5">
+          <div className="journey-tools flex min-h-12 flex-wrap items-center justify-between sm:justify-start sm:gap-x-5">
             <button type="button" className="journey-action" aria-haspopup="dialog" onClick={openWeather}>
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" />
+              </svg>
               Weather
+            </button>
+            <button type="button" className="journey-action transit-switch" role="switch" aria-checked={showTransit}
+              aria-description="Show suggested travel between stops" disabled={!!pendingTransit || !bootstrap?.me} onClick={toggleTransit}>
+              <span aria-hidden="true" />
+              Transit
             </button>
             {japan && <Link href={`/trips/${tripId}/entry`} className="journey-action relative">
               <svg
                 viewBox="0 0 24 24"
-                className="hidden min-[390px]:block h-4 w-4 shrink-0 text-[var(--ink-secondary)]"
+                className="h-4 w-4 shrink-0"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="2"
@@ -258,9 +288,16 @@ export function TripView() {
               ) : null}
             </Link>}
             <a className="journey-action" aria-label="Offline essentials" href={`/offline.html?trip=${encodeURIComponent(tripId)}`}>
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+              </svg>
               Offline
             </a>
             <button className="journey-action" aria-label="Settings, edit dates, cities and preferences" onClick={() => setTripEditorOpen(true)}>
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <path d="M3 7h3m5 0h10M3 17h10m5 0h3" />
+                <circle cx="8.5" cy="7" r="2.5" /><circle cx="15.5" cy="17" r="2.5" />
+              </svg>
               Settings
             </button>
           </div>
@@ -311,7 +348,7 @@ export function TripView() {
                 showToast(value ? "Estimate saved for you" : "Estimate reset");
               },
             } : null}>
-              {days.map((day, i) => foldEarlier && i < earlier ? null : <DaySection key={day.date} day={day} number={i + 1} actions={actions}
+              {days.map((day, i) => foldEarlier && i < earlier ? null : <DaySection showTransit={showTransit} key={day.date} day={day} number={i + 1} actions={actions}
                 weather={weather.enabled && now && (cities.length > 0 || i === (foldEarlier ? earlier : 0)) ?
                   <DayWeather weather={weather} date={day.date} now={now} /> : null}
                 jump={journeyJump?.date === day.date ? journeyJump : null}

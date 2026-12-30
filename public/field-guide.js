@@ -99,6 +99,7 @@ export const topics = [
     id: "settings", title: "Change trip settings and preferences", tags: "shared notes dates transport destination currency change walking transit",
     steps: [
       "Open Journey → Settings or tap the trip name → Trip Settings. Check travel mode and currency after changing the destination.",
+      "Turn on Transit beside Weather in Journey for suggested routes. Tap a route for Maps or Leave by to estimate when to go for a timed stop. Transit starts off for each person on each trip. Booked travel and map pins stay visible either way.",
       "In Trip Preferences, enter a note and tap Share with everyone on this trip. Chat can use it. Keep private information out of shared notes.",
     ],
   },

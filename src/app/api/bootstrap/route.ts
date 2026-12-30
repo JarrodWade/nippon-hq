@@ -1,5 +1,5 @@
 import { timetableBudget } from "@/lib/ekispert";
-import { personalEstimates } from "@/lib/transit-store";
+import { personalTransit } from "@/lib/transit-store";
 import { hasLegacyToken } from "@/lib/notes-tokens";
 import type { Bootstrap } from "@/lib/contract";
 import { json, withTrip } from "@/lib/http";
@@ -44,7 +44,7 @@ export async function GET(request: Request) {
         google: googleConfigured() ? "live" : "off",
       },
     };
-    body.transit = { enabled: timetableBudget() > 0, estimates: await personalEstimates(body) };
+    body.transit = { enabled: timetableBudget() > 0, ...await personalTransit(body) };
     if (!sync) return json(body);
     const expenses = await listExpenses().catch(() => null);
     return json({ ...body, revision, expenses });

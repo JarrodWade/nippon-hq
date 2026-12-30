@@ -27,6 +27,7 @@ it("uses the same guide for searchable instructions and Chat", () => {
     ["How do I search for friends by display name?", "friends"],
     ["How do I accept a friend request?", "friends"],
     ["How do I invite someone to be a friend?", "friends"],
+    ["How do I turn on Transit in Journey?", "settings"],
     ["Where is Trip Settings?", "settings"],
     ["How do I add a flight?", "bookings"],
     ["Where can I see everyone’s flights?", "bookings"],

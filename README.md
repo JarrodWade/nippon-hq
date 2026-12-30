@@ -130,7 +130,7 @@ Migration 032 copies valid city-relative days to calendar dates and retains the 
 
 ### Journey travel estimates and Japan rail
 
-Use **Leave by** between adjacent stops, enter travel and extra minutes, then tap **Save estimate**. **Plan** saves travel minutes alone when there is no reliable deadline. Estimates are private to the signed-in member and trip. **Reset** clears the saved value. If the stops, dates, endpoints or relevant clocks change, the estimate stops matching. Migration 035 adds personal estimates and an aggregate daily lookup counter. Apply migrations through the normal build before serving the new routes.
+Turn on **Transit** beside Weather to see suggested routes between adjacent stops. Migration 048 saves this choice for each trip member, initially off. Booked travel and map pins stay visible. For timed destinations, use **Leave by**, enter travel and extra minutes, then tap **Save estimate**. Untimed connections show just the Maps link unless you already saved an estimate, which you can still edit. Estimates are private to the signed-in member and trip. **Reset** clears the saved value. If the stops, dates, endpoints or relevant clocks change, the estimate stops matching. Migration 035 adds personal estimates and an aggregate daily lookup counter. Apply migrations through the normal build before serving the new routes.
 
 Rail lookup is off by default. Configure both server-only variables to enable it.
 

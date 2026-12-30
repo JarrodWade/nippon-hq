@@ -1,5 +1,6 @@
 import { expect, it, vi, afterEach } from "vitest";
 import { GET as bootstrap } from "../src/app/api/bootstrap/route";
+import { PUT as visibility } from "../src/app/api/transit/visibility/route";
 import { PUT } from "../src/app/api/transit/estimate/route";
 import { POST } from "../src/app/api/transit/route";
 import { type Bootstrap } from "../src/lib/contract";
@@ -39,6 +40,29 @@ async function fixture() {
   const save = (value: unknown, auth = cookie, trip = id) => PUT(request("PUT", { key, estimate: value }, auth, trip));
   return { key, run, show, id, load, save, request, cookie };
 }
+
+it("keeps transit off by default and saves visibility per member per trip without losing estimates", async () => {
+  const { key, id, request, load, save, cookie } = await fixture();
+  const second = await createTrip(currentUser(), { name: "Separate trip" });
+  const other = await registerTestUser("Transit Viewer");
+  const put = (showTransit: boolean, auth = cookie) => visibility(request("PUT", { showTransit }, auth));
+  expect((await load()).transit?.showTransit).toBe(false);
+  expect((await put(true, other.cookie)).status).toBe(404);
+  for (const input of [{}, { showTransit: "false" }, { showTransit: true, userId: other.id }]) {
+    expect((await visibility(request("PUT", input))).status).toBe(400);
+  }
+  await addTripMember(id, other.id);
+  expect((await put(true)).ok).toBe(true);
+  expect((await load()).transit?.showTransit).toBe(true);
+  expect((await load(other.cookie)).transit?.showTransit).toBe(false);
+  const separate = await bootstrap(new Request("http://local/api/bootstrap", { headers: mutateHeaders(cookie, second.id) }));
+  expect((await separate.json()).transit.showTransit).toBe(false);
+  expect((await put(true, other.cookie)).ok).toBe(true);
+  expect((await save(estimate)).ok).toBe(true);
+  expect((await put(false)).ok).toBe(true);
+  expect((await load()).transit).toMatchObject({ showTransit: false, estimates: { [key]: estimate } });
+  expect((await load(other.cookie)).transit?.showTransit).toBe(true);
+});
 
 it("round trips private estimates across bootstrap, validates changes and rejects stale or cross-trip keys", async () => {
   const { key, run, show, id, load, save, cookie } = await fixture();

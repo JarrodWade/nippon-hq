@@ -208,7 +208,8 @@ function daySummary(day: JourneyDay, rows: JourneyItem[]) {
   ].filter(Boolean).join(" · ");
 }
 
-export function DaySection({ day, number, actions, add, nextMorning, jump, weather }: {
+export function DaySection({ day, number, actions, add, nextMorning, jump, weather, showTransit }: {
+  showTransit: boolean;
   weather?: React.ReactNode;
   jump: JourneyJump | null;
   nextMorning?: JourneyItem;
@@ -302,7 +303,7 @@ export function DaySection({ day, number, actions, add, nextMorning, jump, weath
           {!day.items.length && <button onClick={add} className="min-h-11 w-full rounded-xl border border-dashed border-[var(--border-strong)] text-sm text-[var(--ink-muted)]">Open day · Add an activity</button>}
           {day.items.map((item, i) => {
             const next = day.items[i + 1] ?? nextMorning;
-            const link = next && connection(item, next, actions.mode);
+            const link = showTransit && next && connection(item, next, actions.mode);
             const pos = rows.indexOf(item);
             const color = { flight: "var(--osaka)", train: "var(--rail-teal)", idea: "var(--kyoto)", hotel: "var(--rail-amber)" }[item.kind];
             return (

@@ -68,7 +68,12 @@ const sources = new Map([
         leg("legacy","OLD/TICKET","90","HND","KIX",null),
       ];
     }
-    if (location.search === "?ropeway") {
+    if (location.search.includes("transit")) {
+      bootstrap.trains = [{id:"rail", origin:"Ueno", destination:"Tokyo", trainName:"Local", trainNumber:"42",
+        date:"2032-04-02", departTime:"10:00", arriveTime:"10:15", arriveDate:null, seat:"", car:"", travelers:"",
+        documents:[], confirmation:"", confirmationUrl:null, notes:""}];
+    }
+    if (location.search.startsWith("?ropeway")) {
       bootstrap.trip.name = "Northern Japan";
       bootstrap.weather.enabled = false;
       bootstrap.cities = ["Tokyo","Sapporo","Tokyo"].map((name,i) => ({
@@ -89,9 +94,11 @@ const sources = new Map([
       const [namePickerOpen,setNamePickerOpen] = useState(false);
       const [tripMenuOpen,setTripMenuOpen] = useState(false);
       const [tripEditorOpen,setTripEditorOpen] = useState(false);
+      const [showTransit,setVisible] = useState(false);
       const [stops,setStops] = useState(bootstrap.cities);
       return createElement(context.Provider, {
-        value: {historyOpen,setHistoryOpen,namePickerOpen,setNamePickerOpen, upsertCityLocal:c=>setStops(rows=>[...rows.filter(r=>r.id!==c.id),c]), removeCityLocal:id=>setStops(rows=>rows.filter(r=>r.id!==id)), bootstrap: {...bootstrap, cities:stops, documents: [], status:{llm:"demo"}, estimates: [], trip: {...bootstrap.trip, name: location.search === "?us" ? "Phoenix to Montgomery" : bootstrap.trip.name, destinationCountry: location.search === "?us" ? "US" : "JP", transportMode: location.search === "?drive" ? "driving" : "transit"}},
+        value: {historyOpen,setHistoryOpen,namePickerOpen,setNamePickerOpen, upsertCityLocal:c=>setStops(rows=>[...rows.filter(r=>r.id!==c.id),c]), removeCityLocal:id=>setStops(rows=>rows.filter(r=>r.id!==id)), bootstrap: {...bootstrap, transit:{enabled:false, estimates:{}, showTransit}, cities:stops, documents: [], status:{llm:"demo"}, estimates: [], trip: {...bootstrap.trip, name: location.search === "?us" ? "Phoenix to Montgomery" : bootstrap.trip.name, destinationCountry: location.search === "?us" ? "US" : "JP", transportMode: location.search === "?drive" ? "driving" : "transit"}},
+          setTransitLocal: (id, visible) => setVisible(visible), showToast: message => window.lastToast = message,
           requireMember: () => true, upsertIdeaLocal: () => {}, toastUndo: () => {}, refresh: () => {}, setTripLocal: () => {},
           expenses: [], tripMenuOpen, setTripMenuOpen, tripEditorOpen, setTripEditorOpen}
       }, children);
@@ -118,6 +125,8 @@ try {
   page.setDefaultTimeout(5000);
   const issues = [];
   const writes = [];
+  const visibility = [];
+  let rejectTransit = false;
   const batches = [];
   const lookups = [];
   let showWeather = true;
@@ -153,6 +162,13 @@ try {
       return route.fulfill({ path: resolve("public" + pathname) });
     }
     if (pathname === "/" || /^\/trips\/sample(?:\/(?:flights|trains|stays))?$/.test(pathname) || pathname === "/profile") return route.fulfill({ contentType: "text/html; charset=utf-8", body: html });
+    if (pathname === "/api/transit/visibility") {
+      assert.equal(request.method(), "PUT");
+      assert.equal(request.headers()["x-nippon-trip"], "sample");
+      const data = request.postDataJSON();
+      visibility.push(data.showTransit);
+      return route.fulfill(rejectTransit ? { status: 503, json: { error: "Offline" } } : { json: data });
+    }
     if (pathname.startsWith("/api/flights/")) {
       assert.equal(request.method(),"PATCH");
       assert.equal(request.headers()["x-nippon-trip"],"sample");
@@ -238,6 +254,53 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     if (process.env.SHOTS) await page.screenshot({ path: resolve(process.env.SHOTS, `${name}-${safari ? "webkit" : "chrome"}.png`) });
   }
+  await page.goto("http://localhost/trips/sample?ropeway&transit");
+  const transit = page.getByRole("switch", { name: "Transit" });
+  await transit.waitFor();
+  for (const width of [320, 360, 375, 390, 430, 520, 768]) {
+    await page.setViewportSize({ width, height: 844 });
+    const tools = await page.locator(".journey-tools .journey-action").evaluateAll(items =>
+      items.map(el => el.getBoundingClientRect().toJSON()));
+    const peek = await page.getByRole("button", { name:"Play Kabuki greeting" }).boundingBox();
+    assert.equal(tools.length, 5);
+    assert(tools.every(r => r.width >= 44 && r.height >= 44 && r.top === tools[0].top && r.right <= peek.x), JSON.stringify({width, tools, peek}));
+    if ([320,390,768].includes(width)) await capture("transit-" + width);
+  }
+  await page.setViewportSize({width:390, height:844});
+  const transfers = page.locator(".journey-suggestion");
+  const stops = page.locator(".journey-stop");
+  const stopCount = await stops.count();
+  assert(stopCount > 2);
+  const pin = page.getByRole("link", { name:"Open Old plan in Google Maps" });
+  await pin.waitFor({state:"attached"});
+  assert.equal(await transit.isChecked(), false);
+  assert.equal(await transfers.count(), 0);
+  for (const visible of [true, false]) {
+    await transit.tap();
+    await page.locator(".transit-switch:enabled").waitFor();
+    assert.equal(await transit.isChecked(), visible);
+    assert.equal((await transfers.count()) > 0, visible);
+    assert.equal(await stops.count(), stopCount);
+    assert.equal(await page.getByText(/Train · Local 42/).count(), 1);
+    assert.equal(await pin.count(), 1);
+    if (visible) {
+      assert.equal(await transfers.getByText("Plan", {exact:true}).count(), 0);
+      const leaveBy = transfers.getByRole("button", { name: /^Leave by/ }).first();
+      await leaveBy.waitFor();
+      await capture("transit-on");
+      await leaveBy.tap();
+      await transfers.getByLabel("Travel (min)").waitFor();
+      await transfers.getByRole("button", { name: /^Close/ }).tap();
+    }
+  }
+  rejectTransit = true;
+  await transit.tap();
+  await page.waitForFunction(() => window.lastToast?.includes("Couldn’t save"));
+  assert.equal(await transit.isChecked(), false);
+  assert.equal(await transfers.count(), 0);
+  assert.deepEqual(visibility, [true, false, true]);
+  rejectTransit = false;
+  console.log("Transit toggle, retained bookings and pins, mobile controls and failed save rollback passed.");
   await page.goto("http://localhost/trips/sample");
   await page.getByRole("button", { name: "Trip menu for Kyoto in spring" }).click();
   await page.getByRole("menuitem", { name: "Trip Settings" }).click();
@@ -459,7 +522,14 @@ try {
     assert.equal(await page.getByText(/Review incomplete bookings/).count(),0);
     assert.equal((await firstDay.innerText()).includes("LAX"),who === "emi");
     assert.equal((await firstDay.innerText()).includes("SEA"),who === "hana");
-    if (who === "emi") await capture("personal-journey");
+    if (who === "emi") {
+      await capture("personal-journey");
+      await transit.tap();
+      await page.locator(".transit-switch:enabled").waitFor();
+      assert.equal(await transit.isChecked(), true);
+      assert.equal(await firstDay.getByText(/Flight · /).count(), 1);
+      assert.equal(await sharedDay.getByText(/Flight · /).count(), 1);
+    }
   }
   await page.goto("http://localhost/trips/sample/flights?party");
   const traveler = name => page.getByRole("button",{name});
@@ -749,7 +819,7 @@ try {
   await page.locator("#idea-title").waitFor({state:"hidden"});
   assert.equal(writes.at(-1).scheduledDate,"2032-04-18");
   assert.equal(writes.at(-1).cityId,null);
-  await page.getByRole("button",{name:/Old plan/}).tap();
+  await page.getByRole("button",{name:/Flexible Old plan/}).tap();
   await dateChoice.getByText("Tokyo").waitFor();
   await tap("Clear");
   await tap("Save");

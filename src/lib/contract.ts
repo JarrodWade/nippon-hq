@@ -497,6 +497,7 @@ export const bootstrapSchema = z.object({
   weather: z.object({ enabled: z.boolean(), unit: z.enum(["c", "f"]) }).optional(),
   trip: tripSchema,
   transit: z.object({
+    showTransit: z.boolean().optional(),
     enabled: z.boolean(),
     estimates: z.record(z.string(), manualEstimateSchema),
   }).optional(),

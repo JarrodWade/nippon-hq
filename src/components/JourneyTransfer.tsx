@@ -78,7 +78,7 @@ function TransferControls({ plan, from, to, link, tomorrow, identity, saved, dat
   const valid = plan ? !!leave : /^\d{1,4}$/.test(travel) && Number(travel) > 0 && Number(travel) <= 1440;
   const value = { travel: Number(travel), buffer: plan ? Number(buffer) : 0, confirmed };
   const changed = !saved || saved.travel !== value.travel || saved.buffer !== value.buffer || saved.confirmed !== confirmed;
-  const summary = plan ? leave || "Leave by" : valid ? formatDurationMinutes(value.travel) : "Plan";
+  const summary = plan ? leave || "Leave by" : valid ? formatDurationMinutes(value.travel) : "Your estimate";
   const toggle = open ? "Close" : valid ? summary + (context && changed ? " · Unsaved" : " · Your estimate") : summary;
   const short = gap == null ? null : Number(travel) + Number(buffer) - gap;
   const origin = from.kind === "flight" && stationFor(from.flight.toPlace) ? from.flight.toPlace : from.exit;
@@ -93,7 +93,8 @@ function TransferControls({ plan, from, to, link, tomorrow, identity, saved, dat
           {mode === "transit" && <TrainIcon className="size-3.5 shrink-0" />}
           <span className="min-w-0 break-words">{mode === "driving" ? "Drive" : mode === "walking" ? "Walk" : "Suggested transit"}{tomorrow && " to next day"} · {connectionLabel(from, "exit")} → {destination} ↗</span>
         </a>
-        {(plan || context) && <button type="button" className="journey-action max-w-[42%] text-right" aria-expanded={open}
+        {/* Keep existing estimates editable, but leave untimed routes with no estimate as a single Maps link. */}
+        {(plan || saved) && <button type="button" className="journey-action max-w-[42%] text-right" aria-expanded={open}
           aria-label={toggle + " · Plan departure for " + destination}
           onClick={() => setOpen(!open)}>
           {open || !valid ? toggle : <span>

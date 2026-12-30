@@ -35,7 +35,7 @@ const source = `
     }))};
     return <main id="journey" className="safe-x mx-auto max-w-lg pt-3">
       <TransitContext.Provider value={{scope:"fixture",enabled:false,estimates:{}}}>
-        <DaySection day={day} number={3} actions={actions} add={()=>say("Add activity")} jump={null}/>
+        <DaySection showTransit day={day} number={3} actions={actions} add={()=>say("Add activity")} jump={null}/>
       </TransitContext.Provider>
       {location.hash==="#controls" && <div id="other">
         <Activity idea={{...ideas[1],startTime:"14:00"}} actions={actions}/>
@@ -87,6 +87,9 @@ try {
   const fallback=new URL(await page.getByRole("link",{name:"Open Glitch Coffee in Google Maps"}).getAttribute("href"));
   assert.equal(fallback.pathname,"/maps/search/");
   assert.equal(fallback.searchParams.get("query"),"Glitch Coffee Tokyo");
+  assert.equal(await page.locator(".journey-suggestion button").count(),0);
+  assert(await page.locator(".journey-suggestion a").evaluateAll(links =>
+    links.every(link => link.offsetWidth === link.closest(".journey-suggestion").clientWidth)));
   const transfer=new URL(await page.locator(".journey-suggestion a").first().getAttribute("href"));
   assert.equal(transfer.pathname,"/maps/dir/");
   assert.equal(transfer.searchParams.get("travelmode"),"transit");
