@@ -13,7 +13,8 @@ export function documentEntries(doc: TripFolderDocument): ReviewEntry[] {
     // Removing duplicates can also shift rows inside a completed section.
     // Only use original plan fields, never mutable edits or private notes.
     const identity = JSON.stringify([doc.id, item.sectionKey, item.title, item.kind, item.category,
-      item.city, item.checkIn, item.checkOut, item.stayRange, item.startTime, item.departAt, item.arriveAt]);
+      item.city, item.checkIn, item.checkOut, item.stayRange, item.startTime, item.departAt, item.arriveAt,
+      item.kind === "flight" ? item.travelers : null]);
     const position = positions.get(identity) ?? 0;
     positions.set(identity, position + 1);
     return {

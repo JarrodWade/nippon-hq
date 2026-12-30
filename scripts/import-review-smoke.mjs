@@ -137,18 +137,17 @@ try {
   assert.equal(await page.getByRole("checkbox", { checked: true }).count(), 0);
   await page.getByText("Edit type & details", { exact: true }).first().tap();
   assert.equal(await page.getByLabel("Stay status").count(), 0);
-  await button("Select all").tap();
+  await button("Select & approve recommended").tap();
   await button("Save selected (6)").waitFor();
   await button("+ 1 optional").tap();
   await button("Save selected (7)").waitFor();
   await button("Summary ↓").tap();
-  await button("Approve all").tap();
   await button("Clear approvals").waitFor();
   await page.waitForTimeout(300);
   await shot("summary");
   await button("Clear").tap();
-  await button("Select all").tap();
-  assert.equal(await page.getByRole("checkbox", { checked: true }).count(), 6);
+  await button("Select & approve recommended").tap();
+  assert.equal(await page.getByRole("checkbox", { checked: true }).count(), 13);
   await top();
   await page.goto("http://localhost/trips/test/edit#stay");
   assert.equal(await page.getByLabel("Mark proposed stay as booked").count(), 0);
@@ -167,7 +166,7 @@ try {
   await page.getByText("Visit garden 152", { exact: true }).waitFor();
   await top();
   console.log("154 rows ready in", Date.now() - start, "ms (synthetic browser)");
-  await button("Select all").tap();
+  await button("Select & approve recommended").tap();
   await button("Clear").waitFor();
   assert.equal(await page.getByRole("checkbox", { name: /Rainy day/ }).isChecked(), false);
   await button("Summary ↓").tap();
@@ -193,10 +192,9 @@ try {
   }, {book,plan});
   const copy = page.getByRole("checkbox",{name:/Harbor Inn/i}).first();
   const booking = page.getByRole("checkbox",{name:/Harbor Inn/i}).last();
-  await button("Select all").tap();
+  await button("Select & approve recommended").tap();
   assert.equal(await booking.isChecked(),true);
   assert.equal(await copy.isChecked(),false);
-  await button("Approve all").tap();
   await copy.check();
   await button("Clear approvals").waitFor();
   assert.equal(await booking.isChecked(),false);
@@ -227,31 +225,39 @@ try {
     window.update([{...book,extractedItems:hotels},{...plan,sectionProgress:undefined,extractionStatus:"ready",
       extractedItems:[...hotels.map((h,i)=>({...h,proposedStay:i!==2&&i!==5,sectionKey:"archive-overview"})),...legs,...trains,...meals]}]);
   }, {book,plan,rows});
-  await button("Set just me on all 4 flights").waitFor();
-  await button("Select all").tap();
-  await button("Save selected (8)").waitFor();
-  await button("Approve all").tap();
-  await button("Set just me on all 4 flights").tap();
-  await button("Select all").tap();
-  await button("Save selected (12)").waitFor();
-  await page.getByText(/Dates changed/).waitFor();
-  assert.equal(await page.getByRole("checkbox",{name:/Set trip dates/}).isChecked(),false);
-  assert.equal(await page.getByRole("checkbox",{name:/Add Fukuoka/}).isChecked(),true);
+  await button("Just me on 4 unnamed flights").waitFor();
+  await top();
+  await page.waitForTimeout(350);
+  await shot("before");
+  await button("Select & approve recommended").tap();
+  await button("Save selected (10)").waitFor();
+  await button("Clear approvals").waitFor();
+  assert.equal(await page.getByRole("checkbox",{name:/Local 0/}).isChecked(),true);
+  const meal = page.getByRole("checkbox",{name:/Cafe 4/});
+  await meal.uncheck();
+  await page.getByRole("checkbox",{name:/Add Fukuoka/}).uncheck();
+  await button("Just me on 4 unnamed flights").tap();
+  await button("Select & approve recommended").tap();
+  await button("Save selected (13)").waitFor();
+  assert.equal(await meal.isChecked(),false);
+  assert.equal(await page.getByRole("checkbox",{name:/Set trip dates/}).isChecked(),true);
+  assert.equal(await page.getByRole("checkbox",{name:/Add Fukuoka/}).isChecked(),false);
+  await meal.check();
+  await page.getByRole("checkbox",{name:/Add Fukuoka/}).check();
   await top();
   await shot("selection");
-  await button("Check 2 ↓").tap();
-  await page.getByRole("checkbox",{name:/Local 0/}).check();
-  await page.getByRole("checkbox",{name:/Local 1/}).check();
   await button("Summary ↓").tap();
-  await button("Approve all").tap();
   await page.waitForTimeout(350);
   await shot("changes");
+  await button("Save selected (14)").scrollIntoViewIfNeeded();
+  await shot("save");
   const before = writes.length;
   await button("Save selected (14)").evaluate(el=>{el.click();el.click()});
   await page.waitForTimeout(200);
   assert.equal(writes.length,before+1);
   const payload = writes.at(-1).body;
   assert.equal(payload.items.length,14);
+  assert.ok(payload.items.filter(i=>["hotel","train"].includes(i.kind)).every(i=>i.participantIds===null && !i.reservation));
   assert.equal(payload.items.filter(i=>i.kind==="hotel" && i.sourceDocumentId==="plan").length,2);
   assert.equal(new Set(payload.items.filter(i=>i.kind==="hotel").map(i=>i.title)).size,6);
   assert.equal(payload.approved.length,7);
@@ -260,6 +266,42 @@ try {
     assert.deepEqual(leg.participantIds,["Aki"]);
     assert.equal(leg.reservation,undefined);
   }
+  // Mixed sources: the final email is stronger than a schedule or a PDF.
+  await page.goto("http://localhost/trips/test/folder");
+  await button("Review 6 as hotels").waitFor();
+  await page.evaluate(({ book }) => {
+    const hotel = {kind:"hotel",title:"Test Inn",city:"Bay",notes:"",checkIn:"2032-03-09",checkOut:"2032-03-12",proposedStay:true};
+    const flight = {kind:"flight",title:"Demo 42",flightNumber:"AB42",notes:"",departAt:"2032-03-08T20:00:00",
+      arriveAt:"2032-03-09T10:00:00",fromPlace:"AAA",toPlace:"BBB",travelers:"Mina"};
+    const train = {kind:"train",title:"Fast 16",trainName:"Fast",trainNumber:"16",fromPlace:"Bay",toPlace:"Hills",
+      departAt:"2032-03-23T10:00:00",arriveAt:"2032-03-23T12:15:00",notes:""};
+    window.update([
+      {...book,id:"pdf",name:"Lodging.pdf",extractedItems:[hotel]},
+      {...book,id:"word",name:"Archive.docx",extractedItems:[
+        {...hotel,sectionKey:"archive-overview"},flight,train,
+        {...flight,title:"Unnamed",travelers:null,flightNumber:"BC11",fromPlace:"CCC",toPlace:"DDD",departAt:"2032-03-23T19:00:00",arriveAt:"2032-03-23T23:00:00"},
+        {...flight,title:"Unmatched name",travelers:"Other person",departAt:"2032-03-12T19:00:00",arriveAt:"2032-03-12T23:00:00"},
+        {...flight,title:"Incomplete",departAt:"2032-03-29T13:00:00",arriveAt:null},
+      ]},
+      {...book,id:"email",kind:"email",name:"Receipts",extractedItems:[
+        {...hotel,proposedStay:false,confirmation:"INN"}, {...flight,confirmation:"AIR"}, {...train,confirmation:"RAIL"}]},
+      {...book,id:"old",name:"Original itinerary.docx",extractedItems:[{...train,title:"Outdated service",departAt:"2032-03-29T08:00:00",arriveAt:"2032-03-29T11:00:00"}]}
+    ]);
+  }, {book});
+  await button("Just me on 1 unnamed flight").tap();
+  await button("Select & approve recommended").tap();
+  await button("Save selected (4)").waitFor();
+  assert.equal(await page.getByRole("checkbox",{name:/Unmatched name/}).isDisabled(),true);
+  assert.equal(await page.getByRole("checkbox",{name:/Outdated service/}).isChecked(),false);
+  await page.waitForTimeout(300);
+  await shot("mixed");
+  await button("Save selected (4)").tap();
+  await page.waitForTimeout(160);
+  const mixed = writes.at(-1).body.items;
+  assert.equal(mixed.length,4);
+  assert.equal(mixed.filter(i=>i.sourceDocumentId==="email").length,3);
+  assert.deepEqual(mixed.find(i=>i.confirmation==="AIR").participantIds,["Mina"]);
+  assert.deepEqual(mixed.find(i=>i.title==="Unnamed").participantIds,["Aki"]);
   assert.deepEqual(errors, []);
   console.log("PASS", safari ? "WebKit" : "Chrome", "375px folder, year changes, preserved edits, partial retry, scoped save, 320px bulk selection, approvals, overlapping stays");
 } finally {
