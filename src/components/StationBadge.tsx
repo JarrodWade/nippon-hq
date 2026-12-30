@@ -5,66 +5,34 @@ import { useLayoutEffect, useId, useRef, type ReactNode } from "react";
 import { formatStationNumber, getCityTheme } from "./city-theme";
 import { tokenizeTextWithUrls } from "./safe-url";
 
-/**
- * Timeless Nippon HQ crest: vermilion hanko/station seal ring with a minimal
- * black cat perched atop a vermilion Torii gate over minimalist Mt. Fuji.
- * Scales cleanly from 28px to 72px+ without any version number.
- */
+/** Sunrise crest used from the 28px trip header to the 68px station gate. */
 export function NipponLogoBadge({ size = 36 }: { size?: number }) {
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 48 48"
+      viewBox="0 0 144 144"
       fill="none"
-      xmlns="http://www.w3.org/2000/svg"
       className="shrink-0 select-none drop-shadow-xs"
       aria-hidden="true"
     >
-      {/* White station seal base + vermilion outer ring */}
-      <circle cx="24" cy="24" r="21" fill="#FFFFFF" stroke="var(--tokyo)" strokeWidth="4.2" />
-
-      {/* Minimal charcoal Mt. Fuji clipped smoothly inside lower arc */}
-      <path
-        d="M9.2 35C13.8 31.6 18.4 27.6 21 24.1H27C29.6 27.6 34.2 31.6 38.8 35C35.5 39.6 30.1 42.3 24 42.3C17.9 42.3 12.5 39.6 9.2 35Z"
-        fill="#18181B"
-      />
-      {/* Clean simple snowcap */}
-      <path
-        d="M21 24.1H27L29.3 27.3L26.6 26.3L24 27.7L21.4 26.3L18.7 27.3L21 24.1Z"
-        fill="#FFFFFF"
-      />
-
-      {/* White knockout halo behind Torii so pillars stay razor-sharp over Fuji */}
-      <path d="M12.8 17.6C17.8 19.3 30.2 19.3 35.2 17.6" stroke="#FFFFFF" strokeWidth="5.2" strokeLinecap="round" />
-      <path d="M15.8 22.1H32.2" stroke="#FFFFFF" strokeWidth="4.1" strokeLinecap="round" />
-      <path d="M18.6 19V35.2M29.4 19V35.2" stroke="#FFFFFF" strokeWidth="4.5" strokeLinecap="round" />
-
-      {/* Iconic vermilion Torii gate */}
-      <path d="M13 17.6C17.9 19.3 30.1 19.3 35 17.6" stroke="var(--tokyo)" strokeWidth="3" strokeLinecap="round" />
-      <path d="M16 22.1H32" stroke="var(--tokyo)" strokeWidth="2.2" strokeLinecap="round" />
-      <path d="M18.6 18.8V35M29.4 18.8V35" stroke="var(--tokyo)" strokeWidth="2.5" strokeLinecap="round" />
-      <path d="M24 18.8V22.1" stroke="var(--tokyo)" strokeWidth="2" strokeLinecap="round" />
-      {/* Subtle dark kasagi cap line */}
-      <path d="M13 16.8C17.9 18.5 30.1 18.5 35 16.8" stroke="#18181B" strokeWidth="1.1" strokeLinecap="round" />
-
-      {/* Apple-minimalist black cat perched on top center of the Torii beam */}
-      <path
-        d="M26.9 17.1C29.4 16.8 30.5 15.1 29.6 13.7"
-        stroke="#18181B"
-        strokeWidth="1.65"
-        strokeLinecap="round"
-      />
-      {/* Sitting body resting cleanly on kasagi */}
-      <path
-        d="M20.8 18.2C20.5 15.5 21.8 13.3 24 13.3C26.2 13.3 27.5 15.5 27.2 18.2H20.8Z"
-        fill="#18181B"
-      />
-      {/* Rounded cat head */}
-      <circle cx="24" cy="11.2" r="3.2" fill="#18181B" />
-      {/* Crisp pointed ears */}
-      <path d="M21 10.6L20.4 7.3L23.1 9Z" fill="#18181B" />
-      <path d="M27 10.6L27.6 7.3L24.9 9Z" fill="#18181B" />
+      <circle cx="72" cy="72" r="70" fill="#ef4834" />
+      <circle cx="72" cy="72" r="60.5" fill="#fff8e9" />
+      <circle cx="96" cy="43" r="17" fill="#ffb749" />
+      <path d="M25 103Q51 92 66 75H78Q93 92 119 103C98 136 46 136 25 103Z" fill="#192034" />
+      <path d="M54 88L66 75H78L90 88L82 85L75 90L67 85L61 89L61 86Z" fill="#fff8e9" />
+      <g fill="#ef4834" stroke="#fff8e9" strokeWidth="5.5" paintOrder="stroke">
+        <path d="M45 55H55L52 111H40ZM89 55H99L104 111H92Z" />
+      </g>
+      <path d="M39 106H53V114H39ZM91 106H105V114H91Z" fill="#192034" />
+      <path d="M35 67H109V75H35ZM68 56H76V70H68ZM29 49Q72 58 115 49L111 59Q72 65 33 59Z" fill="#ef4834" />
+      <path d="M25 43C55 51 89 51 119 43L116 51Q72 61 28 51Z" fill="#192034" />
+      <g fill="#192034">
+        <path d="M58 50Q57 42 62 36Q57 32 58 26L57 17Q57 15 59 16L67 21Q72 20 77 21L84 16Q86 15 86 17L85 26Q87 32 81 36Q86 42 85 50Z" />
+        <path d="M81 48C101 48 100 38 95 35" fill="none" stroke="#192034" strokeWidth="5.5" strokeLinecap="round" />
+      </g>
+      <path d="M62 35Q72 39 81 35L82 39Q72 42 61 39Z" fill="#f44b33" />
+      <circle cx="72" cy="41" r="3" fill="#ffca4f" />
     </svg>
   );
 }

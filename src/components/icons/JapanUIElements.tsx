@@ -267,216 +267,122 @@ export const ShinkansenProgressBar: React.FC<{
   </div>
 );
 
-export const WavingNekoIcon: React.FC<{
-  size?: number;
-  className?: string;
-}> = ({ size = 40, className = '' }) => (
-  <svg
-    width={size}
-    height={size}
-    viewBox="0 0 48 48"
-    fill="none"
-    xmlns="http://www.w3.org/2000/svg"
-    className={`shrink-0 select-none ${className}`}
-    aria-hidden="true"
-  >
-    {/* Waving raised left paw (viewer's right), anchored deep inside torso so rotation never opens a gap */}
-    <g className="neko-wave-paw">
-      <path
-        d="M27.6 29.2L32.8 25.4C34.2 24.4 34.8 22.8 34.7 20.4C34.6 18 35.8 15.8 38.2 15.5C40.5 15.2 42 16.9 41.7 19.1C41.4 21 40.3 22.4 40 24.7C39.6 28.9 37.6 32.8 34.2 35.3C31.8 37.1 28.9 37.4 27.4 36Z"
-        fill="#FFFFFF"
-        stroke="var(--neko-outline)"
-        strokeWidth="1.2"
-        strokeLinejoin="round"
-      />
-      {/* Delicate inner-paw curl crease */}
-      <path
-        d="M36.3 19.3C37.1 20.2 38.6 20.3 39.4 19.4"
-        stroke="#18181B"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
-    </g>
+type NekoProps = { size?: number; className?: string };
 
-    {/* Sitting plump body */}
-    <path
-      d="M14.2 24.8C11.1 28.4 9.2 33.8 9.4 38.6C9.5 41.7 11.4 43.4 14.3 43.4H28.7C31.7 43.4 33.5 41.4 33.4 37.8C33.3 33.2 31.4 28.4 28.1 24.8Z"
-      fill="#FFFFFF"
-      stroke="var(--neko-outline)"
-      strokeWidth="1.2"
-      strokeLinejoin="round"
-    />
+export function SittingNekoIcon(props: NekoProps) {
+  return <Stationmaster {...props} waving={false} />;
+}
 
-    {/* Crisp minimalist front-leg creases (two continuous strokes) */}
-    <path
-      d="M14.5 33.6C15 36.8 15.5 39.8 15.9 42.5"
-      stroke="#18181B"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-    />
-    <path
-      d="M20.6 33.2C20.6 36.4 20.5 39.1 20.4 40.9C20.4 42.2 21.4 42.8 23.2 42.8H24.6"
-      stroke="#18181B"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
+export function WavingNekoIcon(props: NekoProps) {
+  return <Stationmaster {...props} waving />;
+}
 
-    {/* Vermilion curved collar */}
-    <path
-      d="M13 24.2C17.2 27.6 24.8 27.6 29 24.2L28.5 27C24.4 30.2 17.6 30.2 13.5 27Z"
-      fill="#F05A46"
-    />
-
-    {/* Clean flat gold bell */}
-    <circle cx="21" cy="29.3" r="2.8" fill="#F5B82E" />
-
-    {/* Seamless head + rounded pointed ears */}
-    <path
-      d="M21 9.5C22.9 9.5 24.5 9.7 25.4 10C27.2 7.6 29.2 5.6 30.3 5.4C31.4 5.2 31.9 7.8 31.8 11.4C31.8 12.6 31.7 13.5 31.6 14.2C32.4 15.8 32.7 17.6 32.4 19.6C31.7 23.8 27.2 26.6 21 26.6C14.8 26.6 10.3 23.8 9.6 19.6C9.3 17.6 9.6 15.8 10.4 14.2C10.3 13.5 10.2 12.6 10.2 11.4C10.1 7.8 10.6 5.2 11.7 5.4C12.8 5.6 14.8 7.6 16.6 10C17.5 9.7 19.1 9.5 21 9.5Z"
-      fill="#FFFFFF"
-      stroke="var(--neko-outline)"
-      strokeWidth="1.2"
-      strokeLinejoin="round"
-    />
-
-    {/* Vermilion rounded-triangle inner ears */}
-    <path
-      d="M12.2 8Q12.5 7.3 13.1 7.8L16.1 10.7Q16.6 11.2 15.9 11.6L12.7 12.8Q12 13 12 12.3Z"
-      fill="#F05A46"
-    />
-    <path
-      d="M29.8 8Q29.5 7.3 28.9 7.8L25.9 10.7Q25.4 11.2 26.1 11.6L29.3 12.8Q30 13 30 12.3Z"
-      fill="#F05A46"
-    />
-
-    {/* Happy arched eyes (^ ^) */}
-    <path
-      d="M14.3 17.3C15.2 15.3 17.7 15.3 18.6 17.3"
-      stroke="#18181B"
-      strokeWidth="2"
-      strokeLinecap="round"
-    />
-    <path
-      d="M23.4 17.3C24.3 15.3 26.8 15.3 27.7 17.3"
-      stroke="#18181B"
-      strokeWidth="2"
-      strokeLinecap="round"
-    />
-
-    {/* Minimalist rounded nose + connected w smile */}
-    <path
-      d="M19.8 19.1C20.4 18.8 21.6 18.8 22.2 19.1C22.4 19.4 21.6 20.5 21 20.6C20.4 20.5 19.6 19.4 19.8 19.1Z"
-      fill="#18181B"
-    />
-    <path
-      d="M17.5 21.6C18.4 23 20.1 23 21 21.1C21.9 23 23.6 23 24.5 21.6"
-      stroke="#18181B"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
-);
-
-export const SittingNekoIcon: React.FC<{
-  size?: number;
-  className?: string;
-}> = ({ size = 40, className = '' }) => (
-  <svg
-    width={size}
-    height={size}
-    viewBox="0 0 48 48"
-    fill="none"
-    xmlns="http://www.w3.org/2000/svg"
-    className={`shrink-0 select-none ${className}`}
-    aria-hidden="true"
-  >
-    {/* Symmetrical plump sitting body */}
-    <path
-      d="M16.2 24.8C13.2 28.4 11.4 33.8 11.6 38.6C11.7 41.7 13.7 43.4 16.6 43.4H31.4C34.3 43.4 36.3 41.7 36.4 38.6C36.6 33.8 34.8 28.4 31.8 24.8Z"
-      fill="#FFFFFF"
-      stroke="var(--neko-outline)"
-      strokeWidth="1.2"
-      strokeLinejoin="round"
-    />
-
-    {/* Neat symmetrical front-paw creases */}
-    <path
-      d="M17.8 35.2C18.1 37.8 18.4 40.2 18.5 42.5"
-      stroke="#18181B"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-    />
-    <path
-      d="M24 35.6V42.5"
-      stroke="#18181B"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-    />
-    <path
-      d="M30.2 35.2C29.9 37.8 29.6 40.2 29.5 42.5"
-      stroke="#18181B"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-    />
-
-    {/* Vermilion curved collar */}
-    <path
-      d="M16 24.2C20.2 27.6 27.8 27.6 32 24.2L31.5 27C27.4 30.2 20.6 30.2 16.5 27Z"
-      fill="#F05A46"
-    />
-
-    {/* Clean flat gold bell */}
-    <circle cx="24" cy="29.3" r="2.8" fill="#F5B82E" />
-
-    {/* Seamless head + rounded pointed ears */}
-    <path
-      d="M24 9.5C25.9 9.5 27.5 9.7 28.4 10C30.2 7.6 32.2 5.6 33.3 5.4C34.4 5.2 34.9 7.8 34.8 11.4C34.8 12.6 34.7 13.5 34.6 14.2C35.4 15.8 35.7 17.6 35.4 19.6C34.7 23.8 30.2 26.6 24 26.6C17.8 26.6 13.3 23.8 12.6 19.6C12.3 17.6 12.6 15.8 13.4 14.2C13.3 13.5 13.2 12.6 13.2 11.4C13.1 7.8 13.6 5.2 14.7 5.4C15.8 5.6 17.8 7.6 19.6 10C20.5 9.7 22.1 9.5 24 9.5Z"
-      fill="#FFFFFF"
-      stroke="var(--neko-outline)"
-      strokeWidth="1.2"
-      strokeLinejoin="round"
-    />
-
-    {/* Vermilion rounded-triangle inner ears */}
-    <path
-      d="M15.2 8Q15.5 7.3 16.1 7.8L19.1 10.7Q19.6 11.2 18.9 11.6L15.7 12.8Q15 13 15 12.3Z"
-      fill="#F05A46"
-    />
-    <path
-      d="M32.8 8Q32.5 7.3 31.9 7.8L28.9 10.7Q28.4 11.2 29.1 11.6L32.3 12.8Q33 13 33 12.3Z"
-      fill="#F05A46"
-    />
-
-    {/* Happy arched eyes (^ ^) */}
-    <path
-      d="M17.3 17.3C18.2 15.3 20.7 15.3 21.6 17.3"
-      stroke="#18181B"
-      strokeWidth="2"
-      strokeLinecap="round"
-    />
-    <path
-      d="M26.4 17.3C27.3 15.3 29.8 15.3 30.7 17.3"
-      stroke="#18181B"
-      strokeWidth="2"
-      strokeLinecap="round"
-    />
-
-    {/* Minimalist rounded nose + connected w smile */}
-    <path
-      d="M22.8 19.1C23.4 18.8 24.6 18.8 25.2 19.1C25.4 19.4 24.6 20.5 24 20.6C23.4 20.5 22.6 19.4 22.8 19.1Z"
-      fill="#18181B"
-    />
-    <path
-      d="M20.5 21.6C21.4 23 23.1 23 24 21.1C24.9 23 26.6 23 27.5 21.6"
-      stroke="#18181B"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
-);
+function Stationmaster({ size = 40, className = "", waving }: NekoProps & { waving: boolean }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 144 144"
+      fill="none"
+      className={`stationmaster shrink-0 select-none ${className}`}
+      data-pose={waving ? "waving" : "sitting"}
+      aria-hidden="true"
+    >
+      <ellipse cx="70" cy="129" rx="46" ry="5" fill="var(--stationmaster-shade)" />
+      <g stroke="#202032" strokeWidth="4.2" strokeLinecap="round" strokeLinejoin="round">
+        {!waving && (
+          <g className="stationmaster-tail">
+            <path d="M84 119C123 133 128 109 119 101C111 94 109 86 118 82" strokeWidth="19" />
+            <path d="M84 119C123 133 128 109 119 101C111 94 109 86 118 82" strokeWidth="11.4" stroke="#fff9ed" />
+            <path d="M116 99Q108 89 118 82" strokeWidth="11" stroke="#ec8e30" />
+          </g>
+        )}
+        <g className="stationmaster-body">
+          <path d="M42 76Q32 91 31 103Q21 110 25 121Q27 128 39 128H89Q102 128 103 118Q104 108 97 103Q95 86 85 76Z" fill="#fffdf6" />
+          <path d="M34 101Q31 114 45 120H89Q96 120 100 114Q102 125 91 126H37Q24 126 27 113Z" fill="#eaded4" stroke="none" />
+          <path d="M46 103L48 115Q41 117 43 124Q44 129 51 129H60Q65 129 65 123V108" fill="#fffdf6" />
+          {!waving && <path d="M83 103L81 115Q89 117 87 124Q86 129 79 129H70Q65 129 65 123V108" fill="#fffdf6" />}
+          <path d="M52 127v-4m6 4v-4" strokeWidth="2.5" />
+          {!waving && <path d="M73 127v-4m6 4v-4" strokeWidth="2.5" />}
+          <path d="M36 80Q65 91 93 80L91 93Q65 106 38 93Z" fill="#f44735" strokeWidth="3.4" />
+          <g className="stationmaster-bell">
+            <circle cx="65" cy="98" r="9" fill="#ffbf32" strokeWidth="3" />
+            <path d="M58 96H72" stroke="#ffe481" strokeWidth="3" />
+            <circle cx="65" cy="100" r="2.4" stroke="none" fill="#432b24" />
+            <path d="M65 100V106" strokeWidth="2.5" />
+          </g>
+        </g>
+        <g className="stationmaster-head">
+          <g className="stationmaster-ear">
+            <path d="M24 48Q20 22 24 16Q28 13 52 33L41 51Z" fill="#fff9ed" />
+            <path d="M30 41Q28 30 29 26Q36 31 41 37Z" fill="#ff9680" stroke="none" />
+          </g>
+          <path d="M80 31Q101 13 105 16Q109 20 105 48L87 51Z" fill="#fff9ed" />
+          <path d="M99 42Q101 32 100 26Q93 30 88 37Z" fill="#ff9680" stroke="none" />
+          <path d="M24 47C16 56 16 72 26 80C36 88 52 90 65 90C80 90 94 88 104 80C114 71 114 57 105 47L91 35C77 28 50 28 38 35Z" fill="#fffdf6" stroke="none" />
+          <path d="M21 65Q27 83 65 83Q102 83 109 65Q108 89 65 89Q22 89 21 65" fill="#eaded4" stroke="none" />
+          <path d="M24 47C16 56 16 72 26 80C36 88 52 90 65 90C80 90 94 88 104 80C114 71 114 57 105 47M43 32Q65 25 86 32" />
+          <g className="stationmaster-face">
+            <g strokeWidth="3.5">
+              <path d="M26 65L12 62M26 72L13 76M103 65L117 62M103 72L116 76" />
+            </g>
+            <g fill="#ffafa0" stroke="none">
+              <ellipse cx="37" cy="70" rx="7" ry="4" />
+              <ellipse cx="93" cy="70" rx="7" ry="4" />
+            </g>
+            {waving ? (
+              <>
+                <path d="M39 62Q46 51 53 62M77 62Q84 51 91 62" strokeWidth="4.6" />
+                <path d="M58 73Q65 91 72 73L65 70Z" fill="#f9786e" stroke="#292033" strokeWidth="3" />
+              </>
+            ) : (
+              <g className="stationmaster-eyes" fill="#202032" stroke="none">
+                <ellipse cx="46" cy="60" rx="5.6" ry="7.6" />
+                <ellipse cx="84" cy="60" rx="5.6" ry="7.6" />
+                <g fill="#fffcf4">
+                  <circle cx="44.6" cy="57.5" r="1.9" />
+                  <circle cx="82.6" cy="57.5" r="1.9" />
+                </g>
+              </g>
+            )}
+            <path d="M61 66Q65 64 69 66Q70 67 65 71Q60 67 61 66" fill="#292033" stroke="none" />
+            <path d="M56 72Q60 78 65 71Q70 78 74 72" strokeWidth="3.3" stroke="#292033" />
+          </g>
+          <g className="stationmaster-cap">
+            <path d="M37 28L31 20Q28 16 35 12C53 2 77 2 95 12Q102 16 99 20L92 29L90 39Q69 47 39 39Z" fill="#273755" />
+            <path d="M35 24Q65 15 95 24L94 32Q65 26 36 32Z" fill="#ee4b32" stroke="none" />
+            <path d="M33 33Q65 24 97 33C93 47 42 48 33 33Z" fill="#101627" strokeWidth="3" />
+            <path d="M42 36Q65 41 88 36" stroke="#58667e" strokeWidth="2.6" />
+            <path d="M50 20l15 3 15-3" stroke="#ffd566" strokeWidth="4.6" />
+            <circle cx="65" cy="21" r="8.2" fill="#ffcd49" strokeWidth="3" />
+            <circle cx="65" cy="21" r="3" fill="#c45229" stroke="none" />
+          </g>
+        </g>
+        {waving && (
+          <g className="stationmaster-arm">
+            <path d="M90 89C101 86 104 79 105 65H125Q126 97 92 109" fill="#fffdf6" />
+            <path d="M103 91Q114 87 121 76C120 89 107 101 97 105Z" fill="#eaded4" stroke="none" />
+            <g className="stationmaster-hand">
+              <path d="M105 70C100 65 100 55 104 52Q105 46 111 46Q116 40 121 46Q127 46 128 52C134 58 130 69 124 72" fill="#fffdf8" />
+              <g fill="#fe9887" stroke="none">
+                <ellipse cx="108" cy="55" rx="2.6" ry="3.3" />
+                <ellipse cx="116" cy="51.5" rx="2.8" ry="3.4" />
+                <ellipse cx="124" cy="55" rx="2.6" ry="3.3" />
+                <path d="M109 64Q109 60 112 60Q116 54 120 60Q123 60 123 64Q123 68 116 67Q109 68 109 64" />
+              </g>
+            </g>
+          </g>
+        )}
+      </g>
+      {waving && (
+        <g className="stationmaster-greet" fill="#ffb331">
+          <path d="M122 15Q124 25 132 26Q124 28 122 38Q120 28 112 26Q120 25 122 15" />
+          <path d="M135 9Q136 14 141 15Q136 16 135 22Q134 16 129 15Q134 14 135 9" />
+        </g>
+      )}
+    </svg>
+  );
+}
 
 export const KobanCoinIcon: React.FC<{
   size?: number;
