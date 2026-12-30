@@ -184,45 +184,46 @@ export const DarumaIcon: React.FC<{
   <svg
     width={size}
     height={size}
-    viewBox="0 0 40 40"
+    viewBox="0 0 144 144"
     fill="none"
-    xmlns="http://www.w3.org/2000/svg"
     className={`shrink-0 select-none ${className}`}
     aria-hidden="true"
   >
-    {/* Flat weighted base shadow */}
-    <ellipse cx="20" cy="36.2" rx="11.5" ry="2.2" fill="#000000" fillOpacity="0.28" />
-    {/* Round vermilion Daruma body */}
-    <path
-      d="M20 4.5C11.2 4.5 5.5 11.4 5.5 21C5.5 29.5 10.6 35.5 20 35.5C29.4 35.5 34.5 29.5 34.5 21C34.5 11.4 28.8 4.5 20 4.5Z"
-      fill="#F05A46"
-    />
-    {/* Subtle highlight arc */}
-    <path
-      d="M11 11.8C12.8 8.7 16 7 19.5 6.8"
-      stroke="#FF8D7D"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeOpacity="0.6"
-    />
-    {/* Cream painted face oval */}
-    <path
-      d="M10.5 17.6C10.5 12.9 14.5 10.4 20 10.4C25.5 10.4 29.5 12.9 29.5 17.6C29.5 22.1 25.5 24.4 20 24.4C14.5 24.4 10.5 22.1 10.5 17.6Z"
-      fill="#F5EBDC"
-    />
-    {/* Bold black crane eyebrows */}
-    <path d="M12.6 14.2C14.2 12.6 16.7 12.7 18.2 14.3" stroke="#181818" strokeWidth="1.8" strokeLinecap="round" />
-    <path d="M27.4 14.2C25.8 12.6 23.3 12.7 21.8 14.3" stroke="#181818" strokeWidth="1.8" strokeLinecap="round" />
-    {/* Eyes: 0=wish unpainted, 1=left painted, 2=both painted */}
-    <circle cx="15.8" cy="17.8" r="2.7" fill={eyes >= 1 ? '#181818' : '#FFFFFF'} stroke="#181818" strokeWidth="1.1" />
-    {eyes >= 1 ? <circle cx="15" cy="16.9" r="0.8" fill="#FFFFFF" /> : null}
-    <circle cx="24.2" cy="17.8" r="2.7" fill={eyes >= 2 ? '#181818' : '#FFFFFF'} stroke="#181818" strokeWidth="1.1" />
-    {eyes >= 2 ? <circle cx="23.4" cy="16.9" r="0.8" fill="#FFFFFF" /> : null}
-    {/* Tortoise mustache / mouth */}
-    <path d="M14.2 21.9C16.2 20.6 23.8 20.6 25.8 21.9" stroke="#181818" strokeWidth="1.6" strokeLinecap="round" />
-    {/* Gold belly stripes */}
-    <path d="M14.6 28.4C16.6 27.6 23.4 27.6 25.4 28.4" stroke="#EAB308" strokeWidth="1.8" strokeLinecap="round" />
-    <path d="M16.2 31.6C17.8 31 22.2 31 23.8 31.6" stroke="#EAB308" strokeWidth="1.6" strokeLinecap="round" />
+    <ellipse cx="72" cy="132" rx="44" ry="6.5" fill="var(--daruma-shadow)" />
+    <g className="daruma-body" strokeLinejoin="round" strokeLinecap="round">
+      <path d="M72 10C35 10 13 39 13 81Q13 133 72 133Q131 133 131 81C131 39 109 10 72 10Z" fill="#f54c37" stroke="#202032" strokeWidth="5" />
+      <path d="M16 80C25 121 119 124 126 59C136 118 101 131 72 131Q17 131 16 80" fill="#c52725" />
+      <path d="M32 38Q41 25 56 22" stroke="#ff9776" strokeWidth="6" />
+      <circle cx="67" cy="20" r="2.7" fill="#ffba8f" />
+      <path d="M72 32C46 29 27 43 27 63C27 82 43 93 72 93C101 93 117 82 117 63C117 43 98 29 72 32Z" fill="#fff4da" stroke="#202032" strokeWidth="4" />
+      <path d="M32 71C48 91 96 91 112 71Q105 91 72 91Q39 91 32 71" fill="#ffdaae" />
+      <g className="daruma-face">
+        <path d="M67 48Q54 32 39 45L45 45L38 52Q52 45 62 52Q67 54 67 48M77 48Q90 32 105 45L99 45L106 52Q92 45 82 52Q77 54 77 48" fill="#202032" />
+        <g className="daruma-eyes" fill="#fffdfa" stroke="#202032" strokeWidth="3.6">
+          <circle cx="54" cy="63" r="10.1" />
+          <circle cx="90" cy="63" r="10.1" />
+        </g>
+        <g className="daruma-pupil" opacity={eyes >= 1 ? 1 : 0}>
+          <circle cx="54" cy="63" r="9.9" fill="#202032" />
+          <circle cx="51" cy="60" r="2.6" fill="#fff" />
+        </g>
+        <g className="daruma-pupil" opacity={eyes >= 2 ? 1 : 0}>
+          <circle cx="90" cy="63" r="9.9" fill="#202032" />
+          <circle cx="87" cy="60" r="2.6" fill="#fff" />
+        </g>
+        <path d="M35 72l7 1m60 0 7-1" stroke="#ff9474" strokeWidth="4.5" />
+        <path d="M69 66Q72 62 75 66" stroke="#c56844" strokeWidth="3.7" />
+        <path d="M72 73C65 68 61 78 49 78C56 85 66 82 72 77C78 82 88 85 95 78C83 78 79 68 72 73Z" fill="#202032" />
+        <path d="M68 85Q72 87 76 85" stroke="#d33b27" strokeWidth="3.3" />
+      </g>
+      <g fill="#ffcf5b">
+        <path d="M45 97Q32 94 25 85Q28 99 45 103M99 97Q112 94 119 85Q116 99 99 103M48 108Q37 106 31 101Q36 111 48 114M96 108Q107 106 113 101Q108 111 96 114" />
+      </g>
+      {/* Painted 福 stays the same across device fonts. */}
+      <g fill="none" stroke="#ffe192" strokeWidth="3.4">
+        <path d="M59 99l3 2M56 105h9l-10 10m6-5v12m0-12 5 4M69 99h17M71 104h13v5H71Zm-2 10h17v9H69Zm8.5 0v9m-8.5-4.5h17" />
+      </g>
+    </g>
   </svg>
 );
 
