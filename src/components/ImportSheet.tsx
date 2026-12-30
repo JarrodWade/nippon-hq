@@ -7,8 +7,9 @@ import { cityLabel } from "@/lib/city-match";
 import { stayYearFromFilename } from "@/lib/import-hotels";
 import { importedDrive } from "@/lib/import-intent";
 import { reviewBatch, reviewAttachment, reviewConnections, reviewWarnings, type ReviewEntry } from "@/lib/import-review";
-import { evidence, reviewSelection } from "./import-selection";
-import { bookingItem, reviewParticipants } from "@/lib/import-booking";
+import { evidence, recommendedPicks, reviewSelection } from "./import-selection";
+import { bookingItem } from "@/lib/import-booking";
+import { defaultTravelers, differentPassenger, outOfTrip, scheduleOnly } from "@/lib/import-recommendations";
 import { ImportConnections, ImportEditFields, ImportTravelers } from "./ImportReview";
 import { DocumentViewer } from "./DocumentViewer";
 import { ImportYear } from "./ImportYear";
@@ -92,6 +93,7 @@ export function ImportSheet({
   const [files, setFiles] = useState<File[]>([]);
   const [exportFile, setExportFile] = useState<File | "chat-text" | null>(null);
   const [previewUrls, setPreviewUrls] = useState<string[]>([]);
+  const [savedKeys, setSavedKeys] = useState<Set<string>>(new Set());
   const [manualItems, setManualItems] = useState<ImportItem[] | null>(null);
   const [manualSourceDocs, setManualSourceDocs] = useState<TripFolderDocument[]>([]);
   const [share, setShare] = useState<Record<string, boolean>>({});
@@ -136,11 +138,10 @@ export function ImportSheet({
   }, [manualItems, manualSourceDocs]);
 
   const docs = reviewingFolder ? folderBatch : manualSourceDocs;
-  const activeEntries = useMemo(() => (reviewingFolder ? folderEntries : manualEntries).map(entry => {
-    // Only edits made in this review can set a passenger roster directly.
-    // Re-match source names against the current trip, including old previews.
-    const raw = entry.item.kind === "flight" ? { ...entry.item, participantIds: undefined } : entry.item;
-    const item = reviewParticipants(edits[entry.key] ?? raw, bootstrap?.members ?? []);
+  const activeEntries = useMemo(() => (reviewingFolder ? folderEntries : manualEntries.filter(e => !savedKeys.has(e.key))).map(entry => {
+    const edit = edits[entry.key];
+    const item = edit?.participantIds !== undefined ? edit :
+      defaultTravelers(edit ?? entry.item, bootstrap?.members ?? [], bootstrap?.me?.id);
     if (item.kind === "idea" && item.departAt) {
       // Older previews used departAt for an activity. Edit the same date that will be saved.
       const { date, time } = parseFlightWhen(item.departAt);
@@ -149,7 +150,7 @@ export function ImportSheet({
       } };
     }
     return { ...entry, docId: item.sourceDocumentId ?? entry.docId, item };
-  }), [reviewingFolder, folderEntries, manualEntries, edits, bootstrap?.members]);
+  }), [reviewingFolder, folderEntries, manualEntries, edits, bootstrap?.members, bootstrap?.me?.id, savedKeys]);
 
   const revokeAllBlobUrls = () => {
     for (const url of blobUrlsRef.current) URL.revokeObjectURL(url);
@@ -166,6 +167,7 @@ export function ImportSheet({
     revokeAllBlobUrls();
     setPreviewUrls([]);
     setManualItems(null);
+    setSavedKeys(new Set());
     setManualSourceDocs([]);
     setEdits({});
     setAppliedYears({});
@@ -263,6 +265,8 @@ export function ImportSheet({
 
   const locked = busy || !!retryingDocId || !!leavingDocId;
   const activeItems = activeEntries.map(entry => entry.item);
+  const distant = outOfTrip(activeItems, bootstrap?.trip);
+  const mismatched = activeItems.map(item => differentPassenger(item, bootstrap?.members ?? []));
   const recoverable = activeEntries.filter(({ key, item, docId }) =>
     !edits[key] && legacyHotel(item, docs.find(d => d.id === docId)));
   const recoverableKeys = new Set(recoverable.map(e => e.key));
@@ -287,9 +291,15 @@ export function ImportSheet({
     /\b(?:outdated|superseded|old (?:itinerary|version)|original (?:itinerary|plan)|previous (?:itinerary|version))\b/i
       .test(docs.find(d => d.id === docId)?.name.replace(/[_-]/g, " ") ?? "") ||
     /\b(?:cancelled|canceled|superseded|outdated|replaced by)\b/i.test(item.title + " " + item.notes);
-  const priority = (entry: ReviewEntry) => evidence(entry) +
+  const wrongFlight = new Set(activeEntries.filter((_, i) => mismatched[i]).map(e => e.key));
+  const priority = (entry: ReviewEntry) => evidence(entry) - (wrongFlight.has(entry.key) ? 48 : 0) +
     (pickedByKey[entry.key] ? 256 : 0) - (outdated(entry) ? 128 : 0) - (docs.find(d => d.id === entry.docId)?.isDuplicate ? 128 : 0);
   const warnings = bootstrap ? reviewWarnings(bootstrap, [...activeEntries].sort((a,b) => priority(b) - priority(a))) : new Map<string, string[]>();
+  distant.forEach((far, i) => {
+    if (!far) return;
+    const key = activeEntries[i]!.key;
+    warnings.set(key, [...(warnings.get(key) ?? []), "Outside the trip dates. Check the month and year."]);
+  });
   const attachmentOptions = activeEntries.map(({ docId, item }) =>
     reviewAttachment(docs.find(d => d.id === docId), item.attachmentDocumentId, waitingDocuments));
   for (const entry of activeEntries) {
@@ -307,6 +317,13 @@ export function ImportSheet({
   });
   const selection = reviewSelection(activeEntries, pickedByKey, flags);
   const { pickedArray } = selection;
+  const recommended = recommendedPicks(activeEntries, selection, flags, omitted);
+  const readyItems = activeItems.filter((_, i) => recommended[i]);
+  const mismatchCount = recommended.filter((yes, i) => yes && mismatched[i]).length;
+  const readyKeys = new Set(activeEntries.filter((_, i) => recommended[i]).map(e => e.key));
+  const held = activeEntries.filter((entry, i) => !recommended[i] &&
+    !selection.copies[i]!.some(id => readyKeys.has(id)));
+
   // Guard the proposal itself. Neither bulk action, a stale approval nor a
   // manual checkbox should publish a partial itinerary as the trip window.
   const partial = reviewingFolder
@@ -472,6 +489,7 @@ export function ImportSheet({
       setManualWarnings(res.warnings ?? []);
       setOmitted({});
       setSelectionEdited(false);
+      setSavedKeys(new Set());
       setManualItems(res.items);
       const chooseManually = res.whatsapp || res.incomplete || res.truncated || unfinished(res.sectionProgress) || res.items.length >= IMPORT_ITEM_MAX;
       setPickedByKey(chooseManually ? Object.fromEntries(res.items.map((_, i) => [`manual:${i}`, false])) : {});
@@ -554,10 +572,14 @@ export function ImportSheet({
     }
   };
 
-  const save = async (leaveAll = false) => {
+  const save = async (leaveAll = false, quick = false) => {
+    // Build the payload directly from this click, before any state updates.
+    const next = quick ? project(recommended) : null;
+    const selected = next?.effectiveSelectedEntries ?? effectiveSelectedEntries;
+    const approvals = next ? safeApprovals(next, recommended).map(([key]) => key) : approvedKeys;
     if (!requireMember()) return;
-    if (saving.current || locked || (!leaveAll && !effectiveSelectedEntries.length && !shared.length)) return;
-    if (!leaveAll && (approvedKeys.length > 25 || effectiveSelectedEntries.length > IMPORT_ITEM_MAX)) return;
+    if (saving.current || locked || (!leaveAll && !selected.length && !shared.length)) return;
+    if (!leaveAll && (approvals.length > 25 || selected.length > IMPORT_ITEM_MAX)) return;
     saving.current = true;
     setBusy(true);
     setErr(null);
@@ -585,16 +607,24 @@ export function ImportSheet({
         return;
       }
 
-      const selectedItems = effectiveSelectedEntries.map((entry) => ({
-        ...entry.item,
-        sourceDocumentId: entry.docId,
+      const selectedItems = selected.map(({ item, docId }) => ({
+        ...(differentPassenger(item, bootstrap?.members ?? []) ? scheduleOnly(item) : item),
+        sourceDocumentId: docId,
       }));
       const savedDocIds = [...new Set(selectedItems.map((item) => item.sourceDocumentId).filter(Boolean))] as string[];
+      const remainingKeys = new Set((quick ? held : activeEntries.filter(e => !selected.includes(e))).map(e => e.key));
+      const keepWaiting = quick && reviewingFolder ? docs.flatMap(doc => {
+        if (!savedDocIds.includes(doc.id)) return [];
+        const rows = folderEntries.filter(e => e.docId === doc.id);
+        const indexes = rows.flatMap((e, i) => remainingKeys.has(e.key) ? [i] : []);
+        return indexes.length ? [{ id: doc.id, startedAt: doc.extractionStartedAt ?? null, count: rows.length, indexes }] : [];
+      }) : [];
       const review = JSON.stringify({
         documentIds: reviewingFolder ? savedDocIds : manualSourceDocs.map(doc => doc.id),
         waiting: reviewingFolder,
         items: selectedItems,
-        approved: approvedKeys,
+        approved: approvals,
+        keepWaiting: keepWaiting.length ? keepWaiting : undefined,
         shareOriginals: reviewingFolder ? undefined : shared.map(doc => doc.id),
       });
       const form = new FormData();
@@ -610,19 +640,31 @@ export function ImportSheet({
       });
 
       const remainingWaiting = reviewingFolder
-        ? waitingDocuments.filter(doc => !savedDocIds.includes(doc.id) && !selectedItems.some(item => item.attachmentDocumentId === doc.id)).length
+        ? waitingDocuments.filter(doc => keepWaiting.some(k => k.id === doc.id) ||
+          (!savedDocIds.includes(doc.id) && !selectedItems.some(item => item.attachmentDocumentId === doc.id))).length
         : 0;
-      toastUndo(
-        remainingWaiting > 0
-          ? `Saved · ${remainingWaiting} ${remainingWaiting === 1 ? "document" : "documents"} still waiting`
-          : shared.length ? "Originals kept in Documents" : "Imported",
-        changeId,
-      );
-      if (remainingWaiting === 0) {
+      const manualRemainder = quick && !reviewingFolder && held.length > 0;
+      const message = quick ? `Saved ${selected.length}` : "Saved";
+      const remaining = manualRemainder ? held.length : remainingWaiting;
+      toastUndo(remaining ? `${message} · ${remaining} left to review`
+        : quick ? message : shared.length ? "Originals kept in Documents" : "Imported", changeId);
+      if (manualRemainder) {
+        setSavedKeys(prev => new Set([...prev, ...activeEntries.filter(e => !remainingKeys.has(e.key)).map(e => e.key)]));
+        setShare({});
+        setNote("The other plans were saved. Review these now or close to discard them.");
+      }
+      if (!remaining) {
         reset();
         onClose();
       } else {
         setApproved({});
+        setSelectionEdited(false);
+        const keepEdits = <T,>(current: Record<string, T>) => Object.fromEntries(
+          Object.entries(current).filter(([key]) => remainingKeys.has(key)));
+        setEdits(keepEdits);
+        setPickedByKey(keepEdits);
+        setOmitted(keepEdits);
+        requestAnimationFrame(() => jump(reviewTop.current));
       }
       await refresh();
     } catch (error) {
@@ -712,6 +754,9 @@ export function ImportSheet({
             </span>
           </span>
         </label>
+        {mismatched[flatIdx] && <p className="text-xs text-[var(--amber-ink)]">
+          Passenger name doesn’t match. Only the flight schedule will be saved, without the ticket or seat.
+        </p>}
         {copies.length > 0 && <p className="text-xs text-[var(--ink-secondary)]">
           Also in another file
         </p>}
@@ -783,7 +828,11 @@ export function ImportSheet({
       (!!pickedArray[i] || ((action === "optional" || !omitted[key]) && additions.has(key))));
     setPickedByKey(current => ({ ...current, ...Object.fromEntries(activeEntries.map(({ key }, i) => [key, picks[i]!])) }));
     if (action !== "all") return;
-    const next = project(picks);
+    const safe = safeApprovals(project(picks), picks);
+    setApproved(current => ({ ...current, ...Object.fromEntries(safe) }));
+    requestAnimationFrame(() => jump(reviewEnd.current));
+  };
+  function safeApprovals(next: ReturnType<typeof project>, picks: boolean[]) {
     const ranges = next.proposals.flatMap(p => p.range ? [p.range] : []);
     const conflicts = new Set(next.proposals.filter(p => !p.range || p.tooLong || p.crosses ||
       [...ranges, ...cities.filter(city => city.id !== p.city?.id)].some(other =>
@@ -797,20 +846,15 @@ export function ImportSheet({
       (next.tripDates && daysBetween(next.tripDates.startDate, next.tripDates.endDate) >= CITY_DAYS_MAX);
     const safe = Object.entries(next.signatures).filter(([key]) => !risky &&
       approved[key] !== "" && !conflicts.has(key) && key.length <= 100);
-    if (safe.length <= 25) setApproved(current => ({ ...current, ...Object.fromEntries(safe) }));
-    requestAnimationFrame(() => jump(reviewEnd.current));
-  };
+    return safe.length <= 25 ? safe : [];
+  }
   const jump = (node?: HTMLElement | null) => {
     node?.focus({ preventScroll: true });
     node?.scrollIntoView({ block: "start" });
   };
   const checkRow = (index: number) => jump(reviewEnd.current?.closest(".sheet-panel")
     ?.querySelector<HTMLElement>('[data-review-row="' + index + '"]'));
-  const me = bootstrap?.members?.find(m => m.id === bootstrap.me?.id);
   const unassigned = activeEntries.filter(({ item }) => item.kind === "flight" && item.participantIds?.length === 0);
-  const anonymous = unassigned.filter(({ item, key }) => !item.travelers?.trim() && !item.reservation &&
-    !item.notes.trim() && !edits[key] && !warnings.has(key) && !omitted[key] &&
-    !bootstrap?.members?.some(m => m.name && item.title.toLowerCase().includes(m.name.toLowerCase())));
   const alternatives = activeEntries.filter((_, i) => !pickedArray[i] &&
     selection.copies[i]!.some(id => effectiveSelectedEntries.some(e => e.key === id))).length;
   const duplicates = selection.check.filter(i => warnings.get(activeEntries[i]!.key)?.some(issue =>
@@ -825,23 +869,32 @@ export function ImportSheet({
       {activeEntries.length > 0 && <section ref={reviewTop} tabIndex={-1}
         className="scroll-mt-36 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-x-2">
-          <span className="text-sm font-bold" aria-live="polite">{effectiveSelectedEntries.length} selected</span>
+          <span className="text-sm font-bold" aria-live="polite">{readyItems.length} ready</span>
           <button type="button" className="journey-action min-h-11" onClick={() => jump(reviewEnd.current)}>Summary ↓</button>
         </div>
-        <p className="leading-relaxed text-[var(--ink-secondary)]">
-          Includes ready plans and matching city and trip dates. Stays and ground travel default to Everyone. Review before saving.
+        {readyItems.length > 0 && <p className="font-semibold">{summarizeDocItems(readyItems)}</p>}
+        <p className="mt-1 leading-relaxed text-[var(--ink-secondary)]">
+          {activeItems.some(item => item.kind === "flight") && "Flights default to you. "}
+          {activeItems.some(item => item.kind !== "flight" && bookingItem(item)) && "Stays and ground travel default to everyone. "}
+          {holdDates ? "Trip and city dates stay unchanged." : "Includes matching dates and cities."}
         </p>
-        {unassigned.length > 0 && <div className="mt-2 rounded-lg bg-[var(--bg)] px-2.5 py-1">
-          <p className="py-1 font-semibold">{unassigned.length} {unassigned.length === 1 ? "flight needs" : "flights need"} travelers</p>
-          {me && anonymous.length > 0 && <button type="button" className="journey-action min-h-11" disabled={locked}
-            onClick={() => setEdits(current => ({ ...current, ...Object.fromEntries(anonymous.map(({ key, item }) =>
-              [key, { ...item, participantIds: [me.id] }])) }))}>Just me on {anonymous.length} unnamed {anonymous.length === 1 ? "flight" : "flights"}</button>}
-          {unassigned.length > anonymous.length && <button type="button" className="journey-action min-h-11"
-            onClick={() => checkRow(activeEntries.indexOf(unassigned.find(e => !anonymous.includes(e))!))}>Review passengers ↓</button>}
-        </div>}
+        {mismatchCount > 0 && <p className="mt-1 text-[var(--amber-ink)]">
+          {mismatchCount} {mismatchCount === 1 ? "flight has" : "flights have"} a different passenger name. Only the schedule will be saved.
+        </p>}
+        {distant.some(Boolean) && <p className="mt-1 text-[var(--amber-ink)]">
+          {distant.filter(Boolean).length} {distant.filter(Boolean).length === 1 ? "plan falls" : "plans fall"} outside the trip dates.
+        </p>}
         <button type="button" className="my-2 min-h-11 w-full rounded-xl bg-[var(--tokyo)] px-2 text-sm font-bold text-black disabled:opacity-50"
-          disabled={locked || (!effectiveSelectedEntries.length && !selection.ready.some(key => !omitted[key]))}
-          onClick={() => bulk("all")}>Select &amp; approve recommended</button>
+          disabled={locked || !readyItems.length || readyItems.length > IMPORT_ITEM_MAX}
+          onClick={() => void save(false, true)}>
+          {busy ? "Saving…" : `Save recommended (${readyItems.length})`}
+        </button>
+        {readyItems.length > IMPORT_ITEM_MAX && <p role="alert">Select up to {IMPORT_ITEM_MAX} plans below and use Save selected.</p>}
+        <div className="flex flex-wrap items-center justify-between gap-x-2">
+          <span>{effectiveSelectedEntries.length} selected</span>
+          <button type="button" className="journey-action min-h-11" disabled={locked || !readyItems.length}
+            onClick={() => bulk("all")}>Review first</button>
+        </div>
         {overlap}
         <div className="flex flex-wrap items-center justify-between gap-x-3">
           <button type="button" className="min-h-11 font-semibold disabled:opacity-50"
@@ -849,7 +902,7 @@ export function ImportSheet({
           {selection.optional.length > 0 && <button type="button" className="journey-action min-h-11"
             disabled={locked} onClick={() => bulk("optional")}>+ {selection.optional.length} optional</button>}
           {selection.check.length > 0 && <button type="button" className="min-h-11 font-bold text-[var(--amber-ink)]"
-            onClick={() => checkRow(selection.check[0]!)}>Check {selection.check.length} ↓</button>}
+            onClick={() => checkRow(selection.check[0]!)}>{selection.check.length} {selection.check.length === 1 ? "needs" : "need"} attention ↓</button>}
         </div>
       </section>}
       {recoverable.length > 1 && <section className="rounded-xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3 py-2 text-xs">
@@ -1028,6 +1081,7 @@ export function ImportSheet({
             setApproved({});
             setManualSourceDocs([]);
             setManualItems(null);
+            setSavedKeys(new Set());
             setPickedByKey({});
             setOmitted({});
             setErr(null);
@@ -1047,8 +1101,8 @@ export function ImportSheet({
       title={reviewingFolder ? "Review documents" : manualItems ? "Review plans" : "Add documents"}
       subtitle={
         reviewingFolder
-          ? "Check dates and travelers. Save once at the end."
-          : manualItems ? "Check dates and travelers. Select only plans to share."
+          ? "Save ready plans now or review each one below."
+          : manualItems ? "Save ready plans now or review each one below."
           : "Review sends files and text to the trip assistant. Remove private details first. Originals stay private."
       }
       onClose={() => { if (discard()) onClose(); }}
@@ -1339,7 +1393,7 @@ export function ImportSheet({
           {manualProgress && <p role="status" className="text-xs font-semibold">{sectionSummary(manualProgress)}</p>}
           {manualSourceDocs.map(doc => doc.sectionProgress && (manualSourceDocs.length > 1 || !manualProgress) ?
             <p key={doc.id} className="break-words text-xs">{doc.name} · {sectionSummary(doc.sectionProgress)}</p> : null)}
-          {note && !unfinished(manualProgress) && <p className="text-xs text-[var(--ink-secondary)]">{note}</p>}
+          {note && (savedKeys.size > 0 || !unfinished(manualProgress)) && <p className="text-xs text-[var(--ink-secondary)]">{note}</p>}
           {manualWarnings.map((warning, i) => <p key={i} className="text-xs text-[var(--amber-ink)]">{warning}</p>)}
           {(unfinished(manualProgress) || manualSourceDocs.some(doc => unfinished(doc.sectionProgress))) &&
             <p className="text-xs text-[var(--amber-ink)]">For missing sections, upload or paste just those parts separately.</p>}

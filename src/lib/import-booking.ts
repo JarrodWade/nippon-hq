@@ -38,9 +38,22 @@ export function reviewParticipants(item: ImportItem, members: Member[]) {
   return { ...item, participantIds: item.kind === "flight" ? passengerIds(item.travelers, members) : null };
 }
 
+// A confirmed roster may use just a first name while the ticket includes
+// a surname. Never use this fallback to choose who joins the flight.
+export function ticketOwners(raw: string | null, members: Member[]) {
+  const exact = passengerIds(raw, members);
+  if (exact.length || !raw || /[,;&/\n]|\band\b/i.test(raw)) return exact;
+  const parts = key(raw).replace(/^(?:mrs?|ms|dr|miss)\.? /, "").split(" ");
+  if (parts.length < 2 || !parts.every(part => /^[\p{L}'’-]+$/u.test(part))) return [];
+  const possible = members.filter(m => key(m.name).split(" ")[0] === parts[0]);
+  if (possible.length !== 1 || key(possible[0]!.name) !== parts[0] ||
+      members.some(m => parts.slice(1).includes(key(m.name).split(" ")[0]!))) return [];
+  return [possible[0]!.id];
+}
+
 export function bookingRiders(item: ImportItem, members: Member[]): Rider[] {
   const ids = item.participantIds === null ? members.map(m => m.id) : item.participantIds ?? [];
-  const named = passengerIds(item.travelers, members);
+  const named = item.kind === "flight" ? ticketOwners(item.travelers, members) : passengerIds(item.travelers, members);
   return ids.map(memberId => {
     const rider = item.reservation?.riders.find(r => r.memberId === memberId);
     if (rider) return rider;

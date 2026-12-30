@@ -1,3 +1,4 @@
+import { WAITING_DOCUMENT_MAX } from "./import-itinerary";
 import { audit } from "./document-audit";
 import { createHash } from "node:crypto";
 import { lockPlanChanges } from "./changes";
@@ -18,7 +19,7 @@ import { currentTripId, currentUser } from "./trip-context";
 import { saveImage } from "./store";
 
 export const TRIP_DOCUMENT_MAX = 100;
-export const WAITING_DOCUMENT_MAX = 20;
+export { WAITING_DOCUMENT_MAX };
 const EMAIL_BODY_MAX = 200_000;
 const BODY_PREVIEW_MAX = 4000;
 export const EXTRACTION_STALE_SECONDS = 300;

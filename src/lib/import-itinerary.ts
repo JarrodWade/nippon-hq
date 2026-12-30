@@ -38,6 +38,7 @@ export function importStops(items: ImportItem[], picked: boolean[], cities: City
   return plan;
 }
 
+export const WAITING_DOCUMENT_MAX = 20;
 export const IMPORT_FILE_MAX = 8;
 export const IMPORT_ITEM_MAX = 180;
 export const IMPORT_SINGLE_RESPONSE_MAX = 40;

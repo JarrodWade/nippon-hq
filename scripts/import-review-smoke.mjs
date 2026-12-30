@@ -137,18 +137,18 @@ try {
   assert.equal(await page.getByRole("checkbox", { checked: true }).count(), 0);
   await page.getByText("Edit type & details", { exact: true }).first().tap();
   assert.equal(await page.getByLabel("Stay status").count(), 0);
-  await button("Select & approve recommended").tap();
+  await button("Review first").tap();
   await button("Save selected (6)").waitFor();
   await button("+ 1 optional").tap();
   await button("Save selected (7)").waitFor();
   await button("Summary ↓").tap();
-  await page.getByText(/Trip and city dates stay unchanged/).waitFor();
+  await page.locator("[role=status]").filter({hasText:/Trip and city dates stay unchanged/}).waitFor();
   assert.equal(await button("Approve all").count(), 0);
   assert.equal(await page.getByRole("checkbox", { name: /Set trip dates/ }).count(), 0);
   await page.waitForTimeout(300);
   await shot("summary");
   await button("Clear").tap();
-  await button("Select & approve recommended").tap();
+  await button("Review first").tap();
   assert.equal(await page.getByRole("checkbox", { checked: true }).count(), 6);
   await top();
   await page.goto("http://localhost/trips/test/edit#stay");
@@ -168,7 +168,7 @@ try {
   await page.getByText("Visit garden 152", { exact: true }).waitFor();
   await top();
   console.log("154 rows ready in", Date.now() - start, "ms (synthetic browser)");
-  await button("Select & approve recommended").tap();
+  await button("Review first").tap();
   await button("Clear").waitFor();
   assert.equal(await page.getByRole("checkbox", { name: /Rainy day/ }).isChecked(), false);
   await button("Summary ↓").tap();
@@ -194,7 +194,7 @@ try {
   }, {book,plan});
   const copy = page.getByRole("checkbox",{name:/Harbor Inn/i}).first();
   const booking = page.getByRole("checkbox",{name:/Harbor Inn/i}).last();
-  await button("Select & approve recommended").tap();
+  await button("Review first").tap();
   assert.equal(await booking.isChecked(),true);
   assert.equal(await copy.isChecked(),false);
   await copy.check();
@@ -204,8 +204,8 @@ try {
   assert.equal(await copy.isChecked(),false);
   assert.equal(await booking.isChecked(),true);
   await page.getByText("3 passengers · Check travelers").waitFor();
-  await page.getByText(/unselected flight on 2032-08-26/).waitFor();
-  assert.equal(await page.getByRole("checkbox",{name:/AB 89/}).isDisabled(),true);
+
+  assert.equal(await page.getByRole("checkbox",{name:/AB 89/}).isChecked(),true);
   await top();
   await shot("archive");
   await page.setViewportSize({ width: 375, height: 812 });
@@ -227,19 +227,19 @@ try {
     window.update([{...book,extractedItems:hotels},{...plan,sectionProgress:undefined,extractionStatus:"ready",
       extractedItems:[...hotels.map((h,i)=>({...h,proposedStay:i!==2&&i!==5,sectionKey:"archive-overview"})),...legs,...trains,...meals]}]);
   }, {book,plan,rows});
-  await button("Just me on 4 unnamed flights").waitFor();
+  await button("Save recommended (14)").waitFor();
   await top();
   await page.waitForTimeout(350);
   await shot("before");
-  await button("Select & approve recommended").tap();
-  await button("Save selected (10)").waitFor();
+  await button("Review first").tap();
+  await button("Save selected (14)").waitFor();
   await button("Clear approvals").waitFor();
   assert.equal(await page.getByRole("checkbox",{name:/Local 0/}).isChecked(),true);
   const meal = page.getByRole("checkbox",{name:/Cafe 4/});
   await meal.uncheck();
   await page.getByRole("checkbox",{name:/Add Fukuoka/}).uncheck();
-  await button("Just me on 4 unnamed flights").tap();
-  await button("Select & approve recommended").tap();
+
+  await button("Review first").tap();
   await button("Save selected (13)").waitFor();
   assert.equal(await meal.isChecked(),false);
   assert.equal(await page.getByRole("checkbox",{name:/Set trip dates/}).isChecked(),true);
@@ -290,20 +290,59 @@ try {
       {...book,id:"old",name:"Original itinerary.docx",extractedItems:[{...train,title:"Outdated service",departAt:"2032-03-29T08:00:00",arriveAt:"2032-03-29T11:00:00"}]}
     ]);
   }, {book});
-  await button("Just me on 1 unnamed flight").tap();
-  await button("Select & approve recommended").tap();
-  await button("Save selected (4)").waitFor();
-  assert.equal(await page.getByRole("checkbox",{name:/Unmatched name/}).isDisabled(),true);
+  await button("Save recommended (5)").waitFor();
+  assert.equal(await page.getByRole("checkbox",{name:/Unmatched name/}).isDisabled(),false);
   assert.equal(await page.getByRole("checkbox",{name:/Outdated service/}).isChecked(),false);
   await page.waitForTimeout(300);
   await shot("mixed");
-  await button("Save selected (4)").tap();
+  await button("Save recommended (5)").tap();
   await page.waitForTimeout(160);
   const mixed = writes.at(-1).body.items;
-  assert.equal(mixed.length,4);
+  assert.equal(mixed.length,5);
   assert.equal(mixed.filter(i=>i.sourceDocumentId==="email").length,3);
-  assert.deepEqual(mixed.find(i=>i.confirmation==="AIR").participantIds,["Mina"]);
+  assert.equal(mixed.some(i=>i.confirmation==="AIR"),false);
+  assert.deepEqual(mixed.find(i=>i.title==="Unmatched name").participantIds,["Aki"]);
   assert.deepEqual(mixed.find(i=>i.title==="Unnamed").participantIds,["Aki"]);
+  // A waiting inbox can hold more than the manual upload limit. One tap sends
+  // only the in-window rows, retaining a bad leg even on a mixed email.
+  await page.goto("http://localhost/trips/test/folder");
+  await button("Review 6 as hotels").waitFor();
+  await page.evaluate(({book})=>{
+    Object.assign(window.trip.trip,{startDate:"2032-03-09",endDate:"2032-03-23"});
+    const flight={kind:"flight",title:"My flight",fromPlace:"AAA",toPlace:"BBB",notes:"",confirmation:"OWN",
+      departAt:"2032-03-08T20:00:00",arriveAt:"2032-03-09T10:00:00"};
+    const old={...flight,title:"Wrong year",departAt:"2031-03-08T20:00:00",arriveAt:"2031-03-09T10:00:00"};
+    window.update(Array.from({length:10},(_,i)=>({...book,kind:"email",name:"Receipt",id:"msg"+i,
+      extractedItems:i===0?[flight,old]:[{kind:"idea",title:"Museum "+i,category:"sites",notes:"",checkIn:"2032-03-12"}]})));
+  },{book});
+  await button("Save recommended (10)").waitFor();
+  await top();
+  await page.waitForTimeout(350);
+  await shot("quick");
+  const countBefore=writes.length;
+  await button("Save recommended (10)").evaluate(el=>{el.click();el.click()});
+  await page.waitForTimeout(160);
+  assert.equal(writes.length,countBefore+1);
+  const inbox=writes.at(-1).body;
+  assert.equal(inbox.documentIds.length,10);
+  assert.equal(inbox.items.length,10);
+  assert.equal(inbox.items[0].confirmation,"OWN");
+  assert.deepEqual(inbox.items[0].participantIds,["Aki"]);
+  assert.deepEqual(inbox.keepWaiting[0].indexes,[1]);
+  assert.ok(inbox.approved.includes("trip"));
+  // An unsaved preview keeps uncertain rows locally and never attaches originals by default.
+  await page.goto("http://localhost/trips/test/manual");
+  await page.getByLabel("Booking or activity text").fill("Synthetic review");
+  await button("Review").tap();
+  await button("Apply 2032").tap();
+  await button("Save recommended (6)").tap();
+  await page.getByText(/other plans were saved/).waitFor();
+  assert.equal(await page.getByRole("checkbox",{name:/Maple Inn/}).count(),0);
+  assert.equal(await page.getByRole("checkbox",{name:/Rainy day/}).count(),1);
+  const quick=writes.at(-1).body;
+  assert.equal(quick.items.length,6);
+  assert.deepEqual(quick.shareOriginals,[]);
+  assert.deepEqual(quick.approved,[]);
   assert.deepEqual(errors, []);
   console.log("PASS", safari ? "WebKit" : "Chrome", "375px folder, year changes, preserved edits, partial retry, scoped save, 320px bulk selection, approvals, overlapping stays");
 } finally {

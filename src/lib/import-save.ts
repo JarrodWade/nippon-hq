@@ -1,5 +1,6 @@
 import { afterAiResponse, isAiPilotActive } from "./ai-health";
 import { observeReview, type ImportObservation } from "./ai-import-review";
+import { scheduleOnly } from "./import-recommendations";
 import { repeatedStayPlan } from "./import-booking";
 import { publishSources, readApprovedSources } from "./import-sources";
 import { newId } from "./ids";
@@ -44,7 +45,7 @@ import { overnightArriveDate } from "./train-display";
 import { trainDateFromWhen, trainTimeFromWhen } from "./train-import";
 import { createTrain, listTrains } from "./trains";
 import { currentTripId, currentUser } from "./trip-context";
-import { getTripDocument, listTripDocuments, saveDocumentExtraction, updateTripDocument } from "./trip-documents";
+import { WAITING_DOCUMENT_MAX, getTripDocument, listTripDocuments, saveDocumentExtraction, updateTripDocument } from "./trip-documents";
 import { locateCity } from "./weather/geocode";
 
 const deferredDocSchema = z.object({
@@ -53,14 +54,20 @@ const deferredDocSchema = z.object({
 });
 
 export const importSaveSchema = z.object({
-  // One email envelope may accompany a full eight-file batch.
-  documentIds: z.array(z.string().min(1).max(100)).min(1).max(IMPORT_FILE_MAX + 1),
-  leaveDocumentIds: z.array(z.string().min(1).max(100)).max(IMPORT_FILE_MAX + 1).optional(),
+  // The inbox is already stored. Only fresh uploads have the eight-file cap.
+  keepWaiting: z.array(z.object({
+    id: z.string().min(1).max(100),
+    startedAt: z.string().nullable(),
+    count: z.number().int().positive().max(IMPORT_ITEM_MAX),
+    indexes: z.array(z.number().int().nonnegative()).min(1).max(IMPORT_ITEM_MAX),
+  })).max(WAITING_DOCUMENT_MAX).optional(),
+  documentIds: z.array(z.string().min(1).max(100)).min(1).max(WAITING_DOCUMENT_MAX),
+  leaveDocumentIds: z.array(z.string().min(1).max(100)).max(WAITING_DOCUMENT_MAX).optional(),
   deferredDocuments: z.array(deferredDocSchema).max(IMPORT_FILE_MAX).optional(),
   waiting: z.boolean(),
   shareOriginals: z.array(z.string().max(100)).max(IMPORT_FILE_MAX).optional(),
   leaveCategory: z.enum(DOCUMENT_CATEGORIES).nullish(),
-  items: z.array(importItemSchema).max(IMPORT_ITEM_MAX),
+  items: z.array(importItemSchema.extend({ scheduleOnly: z.boolean().optional() })).max(IMPORT_ITEM_MAX),
   approved: z.array(z.string().max(100)).max(25),
 });
 type ImportSave = z.infer<typeof importSaveSchema>;
@@ -76,7 +83,7 @@ function clockTime(value: string | null | undefined) {
 }
 
 async function saveItems(
-  items: ImportItem[],
+  items: ImportSave["items"],
   assigned: Map<number, City>,
   actor: Actor,
   dates: ImportDateContext,
@@ -132,7 +139,7 @@ async function saveItems(
       const saved = await saveBooking(flights, item, booking!, cities, members, actor,
         async () => (await createFlight(input, actor)).value, exactInBatch);
       await recordSave("flight", saved.id, saved.reused);
-      recordTarget(item, { ...saved, kind: "flight", confirmation: booking?.reservation.confirmation, label: [input.airline, input.flightNumber,
+      if (!item.scheduleOnly) recordTarget(item, { ...saved, kind: "flight", confirmation: booking?.reservation.confirmation, label: [input.airline, input.flightNumber,
         input.fromPlace + " → " + input.toPlace].filter(Boolean).join(" · ") });
     } else if (item.kind === "train") {
       const date = trainDateFromWhen(item.departAt, dates) ?? calendar(item.checkIn);
@@ -222,6 +229,7 @@ export async function saveImport(input: ImportSave, form?: FormData) {
 async function commitImport(input: ImportSave, form?: FormData, observation?: ImportObservation) {
   const { approved } = input;
   let { items, documentIds } = input;
+  items = items.map(item => item.kind === "flight" && item.scheduleOnly ? scheduleOnly(item) : item);
   if (items.some((item, index) => items.slice(0, index).some(other => repeatedStayPlan(item, other)))) {
     throw Object.assign(new Error("Choose one copy of each repeated stay before saving."), { status: 400 });
   }
@@ -232,6 +240,12 @@ async function commitImport(input: ImportSave, form?: FormData, observation?: Im
     }
   }
   const draft = documentIds.some(id => id.startsWith("preview:"));
+  const keep = new Map(input.keepWaiting?.map(entry => [entry.id, entry]));
+  if (keep.size && (!input.waiting || draft || keep.size !== input.keepWaiting?.length ||
+      input.leaveDocumentIds?.length || input.deferredDocuments?.length ||
+      [...keep.keys()].some(id => !items.some(item => item.sourceDocumentId === id)))) {
+    throw Object.assign(new Error("Check the remaining documents and reopen review."), { status: 400 });
+  }
   const share = input.shareOriginals ?? [];
   if ((draft && (documentIds.length > IMPORT_FILE_MAX || input.waiting || input.leaveDocumentIds?.length || input.deferredDocuments?.length ||
       !documentIds.every(id => /^preview:[0-9a-f-]{36}:\d+$/.test(id)) ||
@@ -330,9 +344,30 @@ async function commitImport(input: ImportSave, form?: FormData, observation?: Im
         for (const id of documentIds) appliedDocIds.add(id);
       }
 
+      const leftovers = new Map<string, ImportItem[]>();
       const actedIds = new Set([...appliedDocIds, ...skippedDocIds]);
+      // Serialise partial saves with extraction retries until commit.
+      if (keep.size) await q(
+        "select id from trip_documents where trip_id=$1 and created_by=$2 and id=any($3::text[]) order by id for update",
+        [tripId, currentUser().id, [...keep.keys()]],
+      );
       for (const id of actedIds) {
         const doc = await getTripDocument(id);
+        const pending = keep.get(id);
+        if (pending) {
+          // Only retain server-owned source rows from this exact extraction.
+          const rows = doc?.extractedItems ?? [];
+          const indexes = new Set(pending.indexes);
+          if (!doc || !["ready", "needs_attention"].includes(doc.extractionStatus ?? "") ||
+              (doc.extractionStartedAt ?? null) !== pending.startedAt || rows.length !== pending.count ||
+              indexes.size !== pending.indexes.length || indexes.size >= rows.length ||
+              pending.indexes.some(i => !rows[i])) {
+            throw Object.assign(new Error("These documents changed. Reopen review."), { status: 409 });
+          }
+          leftovers.set(id, rows.filter((_, i) => indexes.has(i)).map(row =>
+            row.attachmentDocumentId && appliedDocIds.has(row.attachmentDocumentId)
+              ? { ...row, attachmentDocumentId: null } : row));
+        }
         if (!draft && doc?.extractedItems) observation?.originals.set(id, doc.extractedItems);
         if (!doc || (input.waiting && doc.status !== "waiting")) {
           throw Object.assign(new Error("These documents changed. Reopen the review."), { status: 409 });
@@ -407,22 +442,15 @@ async function commitImport(input: ImportSave, form?: FormData, observation?: Im
         const docCategory = (docItems.length > 0 ? categoryForImportItems(docItems) : fallbackCategory) ?? undefined;
         const createdTargets = targetsByDoc.get(id) ?? [];
 
-        if (createdTargets.length > 0) {
-          await attachDocumentToCreatedTargets(id, createdTargets, actor);
-          const updated = await updateTripDocument(id, {
-            status: "kept",
-            extractionStatus: "applied",
-            category: docCategory,
-          });
-          if (!updated) throw Object.assign(new Error("Document not found"), { status: 404 });
-        } else {
-          const updated = await updateTripDocument(id, {
-            status: "kept",
-            extractionStatus: "applied",
-            category: docCategory,
-          });
-          if (!updated) throw Object.assign(new Error("Document not found"), { status: 404 });
-        }
+        if (createdTargets.length) await attachDocumentToCreatedTargets(id, createdTargets, actor);
+        const remaining = leftovers.get(id);
+        const updated = remaining
+          ? await saveDocumentExtraction(id, {
+              reviewed: true, extractionStatus: "needs_attention", extractedItems: remaining,
+              extractionMeta: { warnings: ["The other plans were saved. Review these remaining items."] },
+            })
+          : await updateTripDocument(id, { status: "kept", extractionStatus: "applied", category: docCategory });
+        if (!updated) throw Object.assign(new Error("Document not found"), { status: 404 });
       }
 
       for (const id of skippedDocIds) {

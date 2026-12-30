@@ -33,11 +33,13 @@ async function documentText(doc: TripFolderDocument): Promise<string> {
   return parts.filter(Boolean).join("\n");
 }
 
-async function linkOriginal(id: string, targets: CreatedAttachmentTarget[]) {
+async function linkOriginal(id: string, targets: CreatedAttachmentTarget[], append = false) {
   const refs = targets.map(({kind,id,reservationId}) => ({kind,id,reservationId}));
-  await sql(`update trip_documents set attachment_targets=$4::jsonb
+  await sql(`update trip_documents set attachment_targets=case when $5 then
+               (select jsonb_agg(distinct ref) from jsonb_array_elements(coalesce(attachment_targets, '[]'::jsonb) || $4::jsonb) ref)
+             else $4::jsonb end
              where id=$1 and trip_id=$2 and created_by=$3 and deleted_at is null`,
-    [id,currentTripId(),currentUser().id,JSON.stringify(refs)]);
+    [id,currentTripId(),currentUser().id,JSON.stringify(refs),append]);
 }
 
 /**
@@ -52,7 +54,7 @@ export async function attachDocumentToCreatedTargets(
   const doc = await getTripDocument(id);
   if (!doc || targets.length === 0) return doc;
 
-  await linkOriginal(id,targets);
+  await linkOriginal(id, targets, doc.status === "waiting" && !!doc.attachedId);
 
   const first = targets[0]!;
   let attachedKind: TripFolderDocument["attachedKind"] = first.kind;
