@@ -29,7 +29,7 @@ export const topics = [
     steps: [
       "Open Profile → Forwarding Emails. Add your sending address and confirm it from your inbox. If you sent mail before verification, forward it again.",
       "In Journey, tap + beside Documents. Copy the address under Forward bookings to. Forward the confirmation there from your verified address.",
-      "Review the waiting email, choose the trip and approve it. The email and attachments stay in your private Documents. Review and save the plans separately.",
+      "Review the waiting email, choose the trip and approve it. The email and attachments stay in your private Documents. Use Save recommended in Review documents to save the ready plans together.",
     ],
   },
   {
@@ -38,10 +38,10 @@ export const topics = [
       "In Journey, tap Add → Import bookings or Review documents. Add a clear photo of each page, a PDF, a .docx or an .xlsx, or paste text. Remove private details before sending to the assistant.",
       "Export Google Docs or Sheets as Word, Excel or PDF first. A shared link alone won’t work. For an unreadable iPhone photo, try a screenshot.",
       "Tap Review. If hotel ranges omit the year, check the suggested year or enter the starting year, then tap Apply. For older activity rows choose Review as hotel or Edit type & details → Hotel.",
-      "Check flight passengers. Use Just me only for your own unnamed flights. Stays, trains and other ground travel default to Everyone. You can change travelers on each plan.",
-      "Tap Select & approve recommended to include ready plans and matching dates and cities. Check skipped rows, separate tickets and optional ideas. Tap Save selected once. This does not book travel.",
+      "Flights default to you. If the passenger name differs, only the schedule is saved. Stays and ground travel default to Everyone. You can still change travelers.",
+      "Tap Save recommended to save ready plans and matching dates and cities in one step. Undo reverses the itinerary changes. Use Review first and Save selected to make your own choices. Check unusual dates, duplicate bookings and optional ideas separately.",
       "Long Word and text PDF plans are read in sections. The app retries unfinished sections once when time and usage allow. Partial reviews leave trip and city dates unchanged. In Review documents, tap Retry unfinished sections to keep completed sections. For a partial Import bookings preview, paste the missing part separately.",
-      "Review up to 8 sources and 180 plans at once. Original booking uploads stay with the uploader. Share a separate ticket file only with the people who should see its entire contents.",
+      "Review up to 20 waiting documents or upload 8 sources at once. Save up to 180 plans at a time. Original booking uploads stay with the uploader. Share a separate ticket file only with the people who should see its entire contents.",
     ],
   },
   {
@@ -52,7 +52,7 @@ export const topics = [
       "Open Flights and tap a traveler’s name to see their flights. A shared booking appears under each selected name. Edits apply to the same booking.",
       "Choose Everyone or individual travelers for the schedule. For another ticket on the same service, add a separate reservation. The booker controls who can see its confirmation and documents.",
       "Being on the schedule or having a seat does not grant ticket access. Removing access cannot erase downloaded files or immediately clear offline copies.",
-      "Choose the traveler when a flight import is uncertain. Manual flights start with you. Trains, stays and other transport start with Everyone. Review the selection before saving.",
+      "Flights start with you, including imports. Trains, stays and other transport start with Everyone. Review the selection before saving.",
       "To see saved bookings, tap Flights, Trains or Stays just above the dates in Journey.",
     ],
   },

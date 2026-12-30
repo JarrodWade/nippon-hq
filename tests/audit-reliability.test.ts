@@ -70,7 +70,9 @@ it("attempts eight scans, keeps one model batch, flags failed and unlinked scans
   for (let i = 1; i <= 8; i++) siblings.push(await addTripFile({ name: i + ".pdf", mime: "application/pdf", bytes: pdfWithText("scan " + i) }));
   const group = [...siblings, primary].map(doc => ({ ...doc, sourceInboundId: "same-message" }));
   expect(reviewBatch(group)).toHaveLength(9);
-  expect(reviewBatch([{ ...primary, id: "other" }, ...group])).toHaveLength(1);
+  expect(reviewBatch([{ ...primary, id: "other" }, ...group])).toHaveLength(10);
+  const earlier = Array.from({length: 12}, (_, i) => ({ ...primary, id: "earlier-" + i }));
+  expect(reviewBatch([...earlier, ...group])).toEqual(earlier);
   const result = await extractDocumentUnit({ primary, siblings }, { sessionHash: "eight-mock" });
   expect([uploads, calls, cleanups]).toEqual([8, 1, 7]);
   expect(result?.extractionStatus).toBe("needs_attention");

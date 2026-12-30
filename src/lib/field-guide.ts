@@ -19,7 +19,7 @@ export function guideTopic(text: string) {
   if (has(/\b(?:undo|trip history)\b/)) return "history";
   if ((has(/\bforward(?:ed|ing)?\b/) && has(/\b(?:address|e?mails?|inbox|confirmations?|tickets?|bookings?|reservations?|hotel|flight|train|documents?)\b/)) ||
       has(/\bverif(?:y|ication)\b.*\b(?:e?mail|sender|address)\b/)) return "forward";
-  if (has(/\b(?:select|approve|use)\b.*\brecommended\b.*\b(?:import|plans?|bookings?)\b/)) return "import";
+  if (has(/\b(?:select|approve|use|save)\b.*\brecommended\b.*\b(?:import|plans?|bookings?)\b/)) return "import";
   if (has(/\b(?:retry|resume)\b.*\b(?:imports?|documents?|sections?|uploads?)\b|\b(?:year|date ranges?)\b.*\b(?:import|spreadsheet|workbook|xlsx)\b/)) return "import";
   if (has(/\b(?:import(?:ed)?|upload(?:ed)?|scan|attach|review)\b/) &&
       has(/\b(?:files?|photos?|images?|plans?|itinerary|itineraries|documents?|bookings?|confirmations?|reservations?|hotels?|flights?|trains?|pdfs?|word|excel|sheets?|docs?|xlsx|docx|notes|screenshots?|boarding pass)\b/)) return "import";

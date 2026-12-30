@@ -5,7 +5,7 @@ import { parseFlightPlace, parseFlightWhen } from "./flight-display";
 import { knownEndpoint } from "./journey";
 import { directions } from "./journey-places";
 import { isClockTime, stationCityName } from "./train-display";
-import { IMPORT_FILE_MAX } from "./import-itinerary";
+import { WAITING_DOCUMENT_MAX } from "./import-itinerary";
 
 // A forwarded booking can contain eight files plus the envelope carrying
 // the actual suggestions. Never display just its attachments without it.
@@ -15,7 +15,7 @@ export function reviewBatch(waiting: TripFolderDocument[]) {
   for (const doc of waiting) {
     if (seen.has(doc.id)) continue;
     const unit = doc.sourceInboundId ? waiting.filter(d => d.sourceInboundId === doc.sourceInboundId) : [doc];
-    if (batch.length && batch.length + unit.length > IMPORT_FILE_MAX) break;
+    if (batch.length && batch.length + unit.length > WAITING_DOCUMENT_MAX) break;
     for (const row of unit) {
       batch.push(row);
       seen.add(row.id);
@@ -120,7 +120,8 @@ export function reviewWarnings(trip: Context, entries: ReviewEntry[]) {
     if (!fact.entry) continue;
     const { item, key, docId } = fact.entry;
     const issues: string[] = [];
-    if (item.notes.startsWith("Check original:")) issues.push(item.notes);
+    if (item.notes.startsWith("Check original:") &&
+        !(item.kind === "flight" && item.notes.startsWith("Check original: confirm passengers"))) issues.push(item.notes);
     if (!docId) issues.push("Choose the original source before saving.");
     const duplicate = all.slice(0, index).find(other => similar(fact, other));
     if (duplicate) {

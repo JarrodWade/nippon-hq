@@ -256,7 +256,7 @@ export function parseTripArchive(text: string, name: string) {
     warnings.add("Some archive rows need manual review. Compare each section before saving.");
   if (items.some((i) => i.kind === "flight" || i.kind === "train"))
     warnings.add(
-      "Choose flight travelers and check train passenger counts. A seat list doesn’t identify who is traveling.",
+      "Flights default to you. Check train passenger counts. A seat list doesn’t identify who is traveling.",
     );
   return {
     items: items.slice(0, IMPORT_ITEM_MAX),

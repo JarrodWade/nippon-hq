@@ -46,3 +46,16 @@ export function reviewSelection(
   });
   return { copies, ready, optional, check, pickedArray: entries.map((e) => selected.has(e.key)) };
 }
+
+// A recommendation is a snapshot. Never use a previous render's checked rows
+// when saving, or re-add an item the traveler explicitly unchecked.
+export function recommendedPicks(
+  entries: ReviewEntry[],
+  selection: ReturnType<typeof reviewSelection>,
+  flags: { disabled: boolean; check: boolean }[],
+  omitted: Record<string, boolean>,
+) {
+  const ready = new Set(selection.ready);
+  return entries.map(({ key }, i) => !flags[i]!.disabled && !flags[i]!.check && !omitted[key] &&
+    (selection.pickedArray[i] || ready.has(key)));
+}
