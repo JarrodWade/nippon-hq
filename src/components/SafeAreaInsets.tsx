@@ -31,8 +31,10 @@ function fallbackIPhoneInset(): number {
 function applySafeAreaInsets() {
   const envTop = readEnvInsetTop();
   let top = envTop;
-  // iOS 26+ Home Screen apps can draw under the status bar while reporting a 0 top inset.
-  if (top < 1 && isIPhone() && isStandaloneDisplay()) {
+  // A zero inset is normal when iOS already reserved the status bar.
+  // Only older edge-to-edge installs may need our portrait fallback.
+  const fullHeight = window.innerHeight >= window.screen.height - 1;
+  if (top < 1 && fullHeight && window.innerHeight > window.innerWidth && isIPhone() && isStandaloneDisplay()) {
     top = fallbackIPhoneInset();
   }
   document.documentElement.style.setProperty("--app-safe-top", `${top}px`);

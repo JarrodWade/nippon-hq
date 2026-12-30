@@ -340,13 +340,7 @@ export function TripListView() {
         ))}
       </div>
 
-      {/* Top header tuned for iOS status bar safe area */}
-      <header
-        className="sticky top-0 z-30 w-full bg-[var(--header-bg)] backdrop-blur-md"
-        style={{
-          paddingTop: "max(14px, var(--app-safe-top))",
-        }}
-      >
+      <header className="app-top-bar" style={{ paddingTop: "max(14px, var(--app-safe-top))" }}>
         <div
           className="mx-auto flex w-full max-w-xl items-center justify-between gap-2 py-2"
           style={{

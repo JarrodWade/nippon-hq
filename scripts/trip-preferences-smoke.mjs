@@ -22,13 +22,14 @@ const sources = new Map([
     import { StaysView } from "@/components/StaysView";
     import { TripListView } from "@/components/TripListView";
     import { TripShell } from "@/components/TripShell";
+    import { SafeAreaInsets } from "@/components/SafeAreaInsets";
     import { ProfileView } from "@/components/ProfileView";
     import { Fixture } from "./TripProvider";
     import "@/app/globals.css";
     const View = {flights:FlightsView, trains:TrainsView, stays:StaysView}[location.pathname.split("/")[3]] ?? TripView;
-    createRoot(document.getElementById("app")).render(location.pathname === "/" ? <TripListView/> : location.pathname === "/profile"
+    createRoot(document.getElementById("app")).render(<><SafeAreaInsets/>{location.pathname === "/" ? <TripListView/> : location.pathname === "/profile"
       ? <ProfileView /> : <Fixture><TripShell>{location.search !== "?drive" && <View />}{location.search === "?drive" &&
-        <IdeaEditor state={{open:true, create:true, cityId:null, date:"2032-04-01"}} cities={[]} onClose={()=>{}}/>}</TripShell></Fixture>);
+        <IdeaEditor state={{open:true, create:true, cityId:null, date:"2032-04-01"}} cities={[]} onClose={()=>{}}/>}</TripShell></Fixture>}</>);
   `],
   ["next/navigation", `
     export const useParams = () => ({tripId:"sample"});
@@ -161,7 +162,7 @@ try {
     if (/^\/images\/[\w.-]+\.(?:png|webp|jpg)$/.test(pathname) && existsSync("public" + pathname)) {
       return route.fulfill({ path: resolve("public" + pathname) });
     }
-    if (pathname === "/" || /^\/trips\/sample(?:\/(?:flights|trains|stays))?$/.test(pathname) || pathname === "/profile") return route.fulfill({ contentType: "text/html; charset=utf-8", body: html });
+    if (pathname === "/" || /^\/trips\/sample(?:\/(?:flights|trains|stays|chat|expenses))?$/.test(pathname) || pathname === "/profile") return route.fulfill({ contentType: "text/html; charset=utf-8", body: html });
     if (pathname === "/api/transit/visibility") {
       assert.equal(request.method(), "PUT");
       assert.equal(request.headers()["x-nippon-trip"], "sample");
@@ -839,6 +840,34 @@ try {
   await picker.getByRole("button",{name:/Day 2,/}).waitFor();
   assert.equal(await picker.getByText(/Check in|Check out|Night ·/).count(),0);
   console.log("Trip days, Sapporo transfers, scheduling, editor draft, clear and custom date passed.");
+  // Model the Home Screen shell reserving 59px above the web view. Playwright
+  // can check the layout and solid fill, but not the native iOS blur itself.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (iPhone)" });
+    Object.defineProperty(screen, "height", { value: 844 });
+  });
+  await page.setViewportSize({ width: 390, height: 785 });
+  for (const path of ["/", "/profile", "/trips/sample", "/trips/sample/chat", "/trips/sample/expenses"]) {
+    await page.goto("http://localhost" + path);
+    await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--app-safe-top") === "0px");
+    const bar = page.locator("header.app-top-bar");
+    await bar.waitFor();
+    await bar.evaluate(el => {
+      for (const theme of ["light", "dark"]) {
+        document.documentElement.dataset.theme = theme;
+        const style = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        if (rect.top !== 0 || rect.width !== innerWidth || parseFloat(style.paddingTop) > 14 ||
+            style.backgroundColor !== getComputedStyle(document.body).backgroundColor ||
+            (style.backdropFilter || style.webkitBackdropFilter || "none") !== "none") {
+          throw Error("Expected a solid, full-width header with no duplicate inset on " + location.pathname);
+        }
+      }
+    });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--app-safe-top") === "59px");
+  console.log("Standalone headers with reserved and edge-to-edge status bars passed.");
   assert.deepEqual(issues, []);
   console.log("Trip Preferences sharing, attribution, removal, draft retention and private profile placement passed.");
 } finally {
