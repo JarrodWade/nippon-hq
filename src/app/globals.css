@@ -36,6 +36,7 @@
   --danger-bg: #321b1e;
   --success: #4ade80;
   --success-bg: #152b20;
+  --daruma-shadow: #0008;
   --stationmaster-shade: #0005;
   color-scheme: dark;
 }
@@ -62,6 +63,7 @@
   --danger-bg: #fef2f2;
   --success: #16a34a;
   --success-bg: #f0fdf4;
+  --daruma-shadow: #632b242e;
   --stationmaster-shade: #77370a20;
   color-scheme: light;
 }
@@ -308,22 +310,40 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   }
 }
 
-@keyframes daruma-wobble {
-  0%, 100% { transform: rotate(-10deg) translateY(0); }
-  25% { transform: rotate(2deg) translateY(-1px); }
-  50% { transform: rotate(10deg) translateY(0); }
-  75% { transform: rotate(-2deg) translateY(-1px); }
-}
-
 @keyframes shinkansen-dash {
   0% { left: -24%; }
   100% { left: 104%; }
 }
 
-.daruma-wobble {
-  display: inline-flex;
-  transform-origin: 50% 88%;
-  animation: daruma-wobble 1.4s ease-in-out infinite;
+.daruma-wobble { display: inline-flex; }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Pivot the painted shell above its fixed shadow. */
+  .daruma-body {
+    transform-box: view-box;
+    transform-origin: 72px 129px;
+  }
+  .daruma-wobble .daruma-body { animation: daruma-wobble 1.6s ease-in-out infinite; }
+  .daruma-wobble .daruma-face { animation: daruma-turn 1.6s ease-in-out infinite; }
+  .daruma-wish .daruma-body { animation: daruma-tap 650ms ease-out; }
+  .daruma-pupil { transition: opacity 160ms ease-out; }
+
+  @keyframes daruma-wobble {
+    0%, 100% { transform: translateX(-3px) rotate(-11deg); }
+    25%, 75% { transform: translateY(-1px) rotate(0); }
+    50% { transform: translateX(3px) rotate(11deg); }
+  }
+  @keyframes daruma-turn {
+    0%, 100% { transform: translateX(1.5px); }
+    50% { transform: translateX(-1.5px); }
+  }
+  @keyframes daruma-tap {
+    0%, 100% { transform: rotate(0); }
+    16% { transform: rotate(-17deg); }
+    39% { transform: rotate(13deg); }
+    59% { transform: rotate(-8deg); }
+    79% { transform: rotate(3deg); }
+  }
 }
 
 .shinkansen-dash {

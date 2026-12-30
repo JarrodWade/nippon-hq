@@ -131,14 +131,14 @@ try {
   await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
   const shot = name => process.env.SHOTS && page.screenshot({ path: process.env.SHOTS + "/" + engine + "-" + name + ".png" });
   // Measure the Daruma itself against the label, independent of viewport
-  // movement. The two large circles are the painted and unpainted eyes.
+  // movement. Track the eye outlines independently of the pupil highlights.
   async function checkDaruma(view, surface) {
     await view.emulateMedia({ reducedMotion: "no-preference" });
     await view.goto(origin + "/trips/synthetic/chat");
     await view.getByText("考え中…", { exact: true }).waitFor();
     const loader = view.locator('span[aria-busy="true"]').filter({ hasText: "Thinking…" });
     const sample = duration => loader.evaluate(async (el, duration) => {
-      const [left, right] = el.querySelectorAll('svg circle[r="2.7"]');
+      const [left, right] = el.querySelectorAll('.daruma-eyes circle');
       const angles = [], positions = [];
       const start = performance.now();
       do {

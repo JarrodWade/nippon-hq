@@ -141,7 +141,7 @@ export function ProfileView() {
   const [resendBusyId, setResendBusyId] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [darumaEyes, setDarumaEyes] = useState<DarumaEyes>(1);
-  const [darumaPop, setDarumaPop] = useState(false);
+  const [darumaTapped, setDarumaTapped] = useState(false);
   const [fortune, setFortune] = useState<Fortune | null>(null);
   const { theme, setTheme } = useThemeMode();
   const router = useRouter();
@@ -221,8 +221,7 @@ export function ProfileView() {
   const cycleDaruma = () => {
     const next = ((darumaEyes + 1) % 3) as DarumaEyes;
     setDarumaEyes(next);
-    setDarumaPop(true);
-    window.setTimeout(() => setDarumaPop(false), 500);
+    setDarumaTapped(true);
     try {
       localStorage.setItem(DARUMA_STORAGE_KEY, String(next));
     } catch {
@@ -395,7 +394,7 @@ export function ProfileView() {
             title="Tap the Daruma to paint its eyes"
             className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] transition-transform active:scale-90"
           >
-            <span className={darumaPop ? "daruma-wobble" : "inline-flex"}>
+            <span key={darumaEyes} className={darumaTapped ? "inline-flex daruma-wish" : "inline-flex"}>
               <DarumaIcon size={28} eyes={darumaEyes} />
             </span>
           </button>
