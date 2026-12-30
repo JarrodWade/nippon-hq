@@ -5,6 +5,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useId, useMemo, useState } from "react";
 import type { TripFolderDocument } from "@/lib/contract";
 import { apiJson } from "./api";
+import { ImportProgress, interruptedRead, processingDocument } from "./ImportProgress";
 import { sectionSummary, unfinished } from "./import-draft";
 import { documentBadgeInfo } from "./document-viewer-helpers";
 import { DocumentViewer, folderDocToViewable } from "./DocumentViewer";
@@ -24,17 +25,11 @@ function keptDocuments(documents: TripFolderDocument[]): TripFolderDocument[] {
 }
 
 function waitingSummaryLabel(waiting: TripFolderDocument[]): string {
-  const reading = waiting.filter(
-    (doc) => doc.extractionStatus === "reading" || doc.extractionStatus === "queued" || doc.extractionStatus === "idle",
-  ).length;
   const ready = waiting.filter((doc) => doc.extractionStatus === "ready").length;
   const attention = waiting.filter(
     (doc) => doc.extractionStatus === "needs_attention" || doc.extractionStatus === "failed",
   ).length;
 
-  if (reading > 0) {
-    return `Reading ${reading} of ${waiting.length}…`;
-  }
   if (ready > 0 && attention > 0) {
     return `${ready} ready · ${attention} attention`;
   }
@@ -79,6 +74,7 @@ export function DocumentsFolder({
   const [expanded, setExpanded] = useState(false);
   const entriesId = useId();
   const waiting = documents.filter((doc) => doc.status === "waiting");
+  const reading = waiting.filter(processingDocument);
   const kept = keptDocuments(documents);
   const pendingMail = bootstrap?.pendingMail ?? [];
   const matchingPendingCount = tripId
@@ -119,7 +115,7 @@ export function DocumentsFolder({
         >
           <SectionLabel icon={<FolderIcon />}>Documents</SectionLabel>
           <span className="ml-auto text-xs font-semibold text-[var(--ink-muted)]">
-            {waiting.length > 0
+            {reading.length > 0 ? null : waiting.length > 0
               ? waitingSummaryLabel(waiting)
               : kept.length === 0
                 ? "None yet"
@@ -160,6 +156,10 @@ export function DocumentsFolder({
           <PlusIcon className="h-6 w-6" />
         </button>
       </div>
+      {reading.length > 0 && <div className="pb-3">
+        <ImportProgress done={waiting.length - reading.length} total={waiting.length}
+          stopped={reading.every(doc => interruptedRead(doc, Date.now()))} />
+      </div>}
       <div id={entriesId} hidden={!expanded}>
         {expanded ? <DocumentEntries documents={documents} onReview={onReview} /> : null}
       </div>

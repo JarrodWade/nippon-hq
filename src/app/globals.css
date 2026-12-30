@@ -341,6 +341,79 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   }
 }
 
+.import-progress {
+  background: var(--success-bg);
+  border: 1px solid color-mix(in srgb, var(--rail-green) 34%, transparent);
+  border-radius: 14px;
+  padding: 10px 14px 14px;
+  color: color-mix(in srgb, var(--success) 45%, var(--ink));
+}
+
+.import-warning {
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
+  color: var(--amber-ink);
+}
+.import-warning .import-fill { background: var(--rail-amber); }
+
+.import-runner {
+  position: absolute;
+  bottom: 8px;
+  width: 44px;
+  display: flex;
+  justify-content: center;
+  transform: translateX(-50%);
+  transition: left 550ms ease-in-out;
+}
+
+.import-track {
+  height: 8px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--rail-green) 21%, transparent);
+  border-radius: 999px;
+}
+
+.import-fill {
+  height: 100%;
+  background: var(--rail-green);
+  border-radius: inherit;
+  transition: width 550ms ease-in-out;
+}
+
+.import-pending { scroll-margin-bottom: 16px; }
+.import-pending .import-fill { width: 30%; }
+.import-pending .import-runner { left: 22px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .neko-hop { animation: neko-hop 380ms ease-in-out infinite alternate; }
+  .neko-tail { transform-origin: 18px 24px; animation: neko-flick 480ms ease-in-out infinite alternate; }
+  .neko-stride { transform-origin: 25px 24px; animation: neko-stride 380ms ease-in-out infinite alternate; }
+  .neko-near { animation-direction: alternate-reverse; }
+
+  .import-pending .import-runner { animation: neko-cross 3s ease-in-out infinite; }
+  .import-pending .import-fill { animation: import-sweep 3s ease-in-out infinite; }
+
+  @keyframes neko-hop { to { transform: translateY(-2px); } }
+  @keyframes neko-flick { to { transform: rotate(20deg); } }
+  @keyframes neko-stride {
+    from { transform: skewX(24deg); }
+    to { transform: skewX(-24deg); }
+  }
+  @keyframes neko-cross {
+    0% { left: 22px; opacity: 1; }
+    90% { opacity: 1; }
+    100% { left: calc(100% - 22px); opacity: 0; }
+  }
+  @keyframes import-sweep {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(334%); }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .import-pending .import-fill { width: 100%; background: repeating-linear-gradient(115deg, var(--rail-green) 0 6px, transparent 6px 10px); }
+}
+
 @keyframes neko-wave {
   0%, 100% { transform: rotate(0deg); }
   35% { transform: rotate(-12deg); }

@@ -89,6 +89,51 @@ try {
     await page.locator(".sheet-panel").evaluate(el => el.scrollTo({ top: 0, behavior: "instant" }));
     assert.ok(await page.locator(".sheet-panel").evaluate(el => el.scrollWidth <= el.clientWidth));
   };
+  // Follow a seven-document import without making any real import requests.
+  await page.goto("http://localhost/trips/test/folder");
+  await button("Review 6 as hotels").waitFor();
+  const showProgress = done => page.evaluate(({ done, book }) => {
+    window.update(Array.from({length:7}, (_,i) => ({ ...book, id:"progress-"+i, name:"Booking "+(i+1)+".pdf",
+      extractionStatus: i < done ? "ready" : "reading", extractionStartedAt: new Date().toISOString(),
+      extractedItems:i < done ? [{title:"Gallery "+(i+1), kind:"idea", category:"sites", notes:""}] : [],
+    })));
+  }, { done, book });
+  const meter = page.getByRole("progressbar", {name:"Document processing"});
+  const atCount = async done => {
+    await showProgress(done);
+    await page.locator('[role="progressbar"][aria-valuenow="'+done+'"]').waitFor();
+    assert.equal(await meter.getAttribute("aria-valuemax"),"7");
+    await top();
+  };
+  await atCount(0);
+  await atCount(3);
+  await page.waitForFunction(() => {
+    const track = document.querySelector(".import-track");
+    const fill = document.querySelector(".import-fill");
+    return Math.abs(fill.getBoundingClientRect().width / track.getBoundingClientRect().width - 3/7) < .001;
+  });
+  assert.equal(await meter.locator(".neko-hop").evaluate(el=>getComputedStyle(el).animationName),"neko-hop");
+  await shot("running");
+  await page.setViewportSize({ width:320, height:700 });
+  await page.emulateMedia({ reducedMotion:"reduce" });
+  await page.evaluate(()=>document.documentElement.dataset.theme="dark");
+  await atCount(6);
+  assert.equal(await meter.locator(".neko-hop").evaluate(el=>getComputedStyle(el).animationName),"none");
+  await page.waitForTimeout(180);
+  await shot("running-dark");
+  await atCount(7);
+  assert.equal(await meter.locator(".neko-hop").count(),0);
+  await page.waitForFunction(() => document.querySelector(".import-fill").offsetWidth === document.querySelector(".import-track").offsetWidth);
+  await page.waitForTimeout(180);
+  await shot("processed");
+  await page.evaluate(({book}) => window.update([{...book, extractionStatus:"reading", extractionStartedAt:"2020-01-01T00:00:00Z", extractedItems:[]}]),{book});
+  await page.getByText("Reading interrupted", { exact:true }).waitFor();
+  assert.equal(await meter.locator(".neko-hop").count(),0);
+  await page.evaluate(({book}) => window.update([{...book, extractionStatus:"failed", extractedItems:[]}]),{book});
+  await page.getByText("1 failed to read", {exact:true}).waitFor();
+  assert.equal(writes.length,0);
+  await page.emulateMedia({ reducedMotion:"no-preference" });
+  await page.setViewportSize({ width:375, height:812 });
   await page.goto("http://localhost/trips/test/folder");
   await button("Review 6 as hotels").tap();
   assert.equal(await button("Apply year").isDisabled(), true); // A different waiting file cannot supply a year.
@@ -127,9 +172,21 @@ try {
   assert.equal(saved.body.items[0].notes, rows[0].notes);
   assert.equal(saved.body.items[0].checkIn, "2032-08-29");
   await page.setViewportSize({ width: 320, height: 660 });
+  // A direct upload receives no per-file ticks, so don't invent a percentage.
   await page.goto("http://localhost/trips/test/manual");
+  let finishPreview;
+  const pendingPreview = new Promise(resolve => { finishPreview = resolve; });
+  await page.route("**/api/import", async route => {
+    await pendingPreview;
+    return route.fallback();
+  }, {times:1});
   await page.getByLabel("Booking or activity text").fill("Synthetic review");
   await button("Review").tap();
+  await meter.waitFor();
+  assert.equal(await meter.getAttribute("aria-valuenow"), null);
+  await page.waitForTimeout(760);
+  await shot("pending");
+  finishPreview();
   await page.getByText("2 of 3 sections read · 1 failed").waitFor();
   await top();
   await shot("year");
