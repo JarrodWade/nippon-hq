@@ -47,10 +47,12 @@ export async function extractPdfTextAsync(bytes: Buffer, tables?: string[][], co
     const totalPages = Math.min(doc.numPages, PDF_MAX_PAGES);
     const pageTexts: string[] = [];
     let totalLen = 0;
+    let pagesRead = 0;
 
     for (let pageNum = 1; pageNum <= totalPages; pageNum += 1) {
       const page = await doc.getPage(pageNum);
       const content = await page.getTextContent();
+      pagesRead++;
       if (tables && content.items.length <= 15000) {
         const runs = [];
         for (const item of content.items) {
@@ -105,7 +107,9 @@ export async function extractPdfTextAsync(bytes: Buffer, tables?: string[][], co
       .trim()
       .slice(0, TEXT_MAX);
 
-    if (coverage) coverage.truncated = pageTexts.length < doc.numPages || result.length >= TEXT_MAX;
+    // A blank separator page is still a page we read. Only the page or
+    // text limits indicate that the reader stopped early.
+    if (coverage) coverage.truncated = pagesRead < doc.numPages || result.length >= TEXT_MAX;
     if (tables && tables.length !== doc.numPages) tables.length = 0;
     if (result) return result;
   } catch {

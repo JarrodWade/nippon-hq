@@ -1,7 +1,7 @@
 import { deflateSync } from "node:zlib";
 import { beforeAll, describe, expect, it } from "vitest";
 import { extractDocumentUnit } from "../src/lib/document-extract";
-import { extractPdfText, extractPdfTextAsync, pdfWithText } from "../src/lib/pdf-text";
+import { extractPdfText, extractPdfTextAsync, pdfWithText, readImportPdf } from "../src/lib/pdf-text";
 import { sql } from "../src/lib/db";
 import { runWithTrip } from "../src/lib/trip-context";
 import { addTripEmail, addTripFile } from "../src/lib/trip-documents";
@@ -34,6 +34,27 @@ function pdfWithFlateUtf16(textLines: string[]): Buffer {
 }
 
 describe("PDF text extraction", () => {
+  it("distinguishes a blank separator page from reaching the page cap", async () => {
+    function pages(count: number) {
+      const ids = Array.from({ length: count }, (_, i) => (i + 3) + " 0 R");
+      const objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [" + ids.join(" ") + "] /Count " + count + " >>",
+        ...ids.map((_, i) => "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300]" +
+          (i === 1 ? "" : " /Contents " + (count + 3) + " 0 R") +
+          " /Resources << /Font << /F1 " + (count + 4) + " 0 R >> >> >>"),
+        "<< >> stream\nBT /F1 12 Tf 10 100 Td (Museum) Tj ET\nendstream",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      ];
+      return Buffer.from("%PDF-1.4\n" + objects.map((o, i) => (i + 1) + " 0 obj " + o + " endobj\n").join("") +
+        "trailer << /Size " + (objects.length + 1) + " /Root 1 0 R >>\n%%EOF");
+    }
+    const short = await readImportPdf(pages(3));
+    expect(short.text.match(/Museum/g)).toHaveLength(2);
+    expect(short.pdfTruncated).toBe(false);
+    expect((await readImportPdf(pages(26))).pdfTruncated).toBe(true);
+  });
+
   it("extracts readable text via extractPdfTextAsync from a standard PDF", async () => {
     const pdf = pdfWithText("JR-WEST Haruka 24 Kansai Airport to Kyoto 2027-02-14 14:14");
     const text = await extractPdfTextAsync(pdf);
