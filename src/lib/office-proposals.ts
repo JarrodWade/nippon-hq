@@ -71,6 +71,7 @@ export async function officeProposal(input: {
   mime: string;
   text: string;
   pdfSheet?: string;
+  pdfTruncated?: boolean;
   dates: ImportDateContext;
   sessionHash: string;
   userId?: string | null;
@@ -149,9 +150,12 @@ export async function officeProposal(input: {
   if (type !== WORD && input.mime !== "application/pdf") return null;
   const archive = parseTripArchive(input.text, input.name);
   if (archive) return archive;
-  if (type !== WORD || !llmConfigured()) return null;
+  const offline = !llmConfigured();
   const resume = input.stored ? await sectionStorage(input.stored.id, input.stored.attempt) : {};
   const sections = await extractSections({
+    pdf: input.mime === "application/pdf",
+    offline,
+    autoRetry: true,
     text: input.text,
     name: input.name,
     dates: input.dates,
@@ -165,6 +169,13 @@ export async function officeProposal(input: {
   const { progress, warnings, items } = sections;
   const issues = progress.failed || progress.pending ? ["Some itinerary sections still need review."] : [];
   if (items.length > IMPORT_ITEM_MAX) issues.push("Split this itinerary to review the remaining plans.");
+  if (input.pdfTruncated) {
+    sections.coverage.uncertain = true;
+    warnings.push("Some PDF pages or text could not be read. Check the original before saving.");
+  }
   const failureCounts = sectionFailures(sections.failureCounts);
-  return { items: items.slice(0, IMPORT_ITEM_MAX), progress, warnings, issues, parser: false, failureCounts };
+  return {
+    items: items.slice(0, IMPORT_ITEM_MAX),
+    progress: { ...progress, ...sections.coverage }, warnings, issues, parser: offline, failureCounts,
+  };
 }

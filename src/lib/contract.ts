@@ -128,6 +128,9 @@ export const ideaCategorySchema = z.preprocess(
 );
 
 export const sectionProgressSchema = z.object({
+  start: z.string().optional(),
+  end: z.string().optional(),
+  uncertain: z.boolean().optional(),
   total: z.number().int().nonnegative(),
   completed: z.number().int().nonnegative(),
   failed: z.number().int().nonnegative(),

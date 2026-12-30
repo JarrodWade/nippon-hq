@@ -58,7 +58,7 @@ export async function POST(request: Request) {
     }
     const imageDataUrls: string[] = [];
     const pendingFiles: PendingFile[] = [];
-    const sources: { text: string; imageDataUrl?: string; scannedPdf?: Buffer; pdfSheet?: string }[] = [];
+    const sources: { text: string; imageDataUrl?: string; scannedPdf?: Buffer; pdfSheet?: string; pdfTruncated?: boolean }[] = [];
     const existingIds = documentIds(form);
     const files = importFiles(form);
     if (files.length + Number(!!text) > IMPORT_FILE_MAX || existingIds.length > IMPORT_FILE_MAX) {
@@ -114,8 +114,8 @@ export async function POST(request: Request) {
       if (officeText) {
         sources.push({ text: officeText });
       } else if (mime === "application/pdf") {
-        const { text: extracted, pdfSheet } = await readImportPdf(bytes);
-        sources.push({ text: extracted, pdfSheet, scannedPdf: extracted.trim() ? undefined : bytes });
+        const { text: extracted, pdfSheet, pdfTruncated } = await readImportPdf(bytes);
+        sources.push({ text: extracted, pdfSheet, pdfTruncated, scannedPdf: extracted.trim() ? undefined : bytes });
       } else {
         const imageDataUrl = `data:${mime};base64,${bytes.toString("base64")}`;
         imageDataUrls.push(imageDataUrl);
@@ -151,7 +151,7 @@ export async function POST(request: Request) {
       await audit(null, "preview_failed", { traceId });
       throw err;
     });
-    // Observe only. Direct previews do not run the folder retry policy.
+    if (sources.some(source => source.pdfTruncated)) preview.truncated = true;
     const signals = scanDocumentSignals(preparedText);
     const check = preview.warnings
       ? { ok: !preview.warnings.length && !!preview.items.length, issues: preview.warnings }

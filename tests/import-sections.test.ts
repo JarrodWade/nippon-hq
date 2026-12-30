@@ -31,7 +31,13 @@ function classify(request: Request) {
               ? "travel"
               : "sites";
     const title = text.replace(/^(Booked train: |Optional |Confirmed |09:30 )/, "");
-    items.push({ line, title, type, city: heading.includes("Northport") ? "Northport" : "", optional: false });
+    items.push({
+      line,
+      title,
+      type,
+      city: heading.includes("Northport") ? "Northport" : "",
+      optional: false,
+    });
   }
   return response({ items, skip });
 }
@@ -82,7 +88,10 @@ test("192 paragraphs remain in source order beyond 40 with inherited dates, opti
     startTime: "09:30",
   });
   expect(result?.items.at(-1)).toMatchObject({ title: "Evening Show", checkIn: "2026-09-13" });
-  expect(result?.items.find((i) => i.title === "Gallery 0")).toMatchObject({ optionalPlan: true, checkIn: null });
+  expect(result?.items.find((i) => i.title === "Gallery 0")).toMatchObject({
+    optionalPlan: true,
+    checkIn: null,
+  });
   expect(result?.items[2].category).toBe("coffee");
   expect(result?.items[3].category).toBe("food");
   expect(result?.items[4].category).toBe("travel");
@@ -160,7 +169,9 @@ test("unsupported input, no budget, missing years and hostile output fail safely
   reserve.mockResolvedValue(true);
   call.mockResolvedValueOnce(
     response({
-      items: [{ title: "Injected", line: 1, city: "", type: "sites", optional: false, url: "https://invalid.test" }],
+      items: [
+        { title: "Injected", line: 1, city: "", type: "sites", optional: false, url: "https://invalid.test" },
+      ],
       skip: [],
     }),
   );
@@ -341,7 +352,11 @@ test("table dates stay local, empty columns do not shift private fields, and saf
   call.mockImplementationOnce(async (req) => {
     expect(JSON.stringify(req.input)).not.toMatch(/PRIVATE|Secret memo/);
     return response({
-      items: [proposal(2, "Cafe Blue", "food"), proposal(3, "Cafe Blue", "food"), proposal(4, "Lunch at Fern", "food")],
+      items: [
+        proposal(2, "Cafe Blue", "food"),
+        proposal(3, "Cafe Blue", "food"),
+        proposal(4, "Lunch at Fern", "food"),
+      ],
       skip: [1],
     });
   });
@@ -380,7 +395,12 @@ test("time labels and explicit clocks survive without prices, seat details or mo
     }),
   );
   const result = await extractSections({ ...input, text });
-  expect(result?.items[0]).toMatchObject({ title: "Cafe Fern", city: null, notes: "Morning", startTime: null });
+  expect(result?.items[0]).toMatchObject({
+    title: "Cafe Fern",
+    city: null,
+    notes: "Morning",
+    startTime: null,
+  });
   expect(result?.items[1]).toMatchObject({ title: "Cafe May", startTime: "19:00" });
   expect(JSON.stringify(call.mock.calls)).not.toMatch(/Sensitive|100|TBD/);
 });
@@ -401,4 +421,142 @@ test("fully checked legacy checkpoints resume without adding a paid request", as
   const resumed = await extractSections({ ...input, previous });
   expect(call).not.toHaveBeenCalled();
   expect(resumed?.items).toEqual(first?.items);
+});
+
+function outline(pdf: boolean) {
+  const lines = [
+    "Overview",
+    "Assumptions: Depart 5/08/32, return 5/12",
+    "Itinerary",
+    "Take-off from Harbor",
+    "5/8",
+    "Lose 8 hours",
+    "Land in Lake City @3:00PM",
+    "5/9 (West)",
+    "Pine Inn (2 nights)",
+    "700 yen",
+    "Coffee stand",
+    "Backups",
+    "Rain Gallery",
+    "5/10",
+    ...Array.from({ length: 34 }, (_, i) => "Garden " + i),
+    "5/11",
+    "Hotel Birch",
+    "Pier",
+    "5/12",
+    "Depart from Lake City Airport @6:00PM",
+    "Things to Bring",
+    "Hiking shoes",
+    "Other Places",
+    "South Park",
+  ];
+  return {
+    ...input,
+    name: pdf ? "Itinerary.pdf" : "Itinerary.docx",
+    autoRetry: true,
+    pdf,
+    text: lines.map((line, i) => (pdf ? (i % 2 ? "● " : "○ ") + line : line)).join("\n"),
+  };
+}
+
+function labelRequest(req: Request) {
+  expect(req.format?.name).toBe("plan_labels");
+  return JSON.parse((req.input[1] as { content: string }).content) as Record<string, string>;
+}
+
+test.each([false, true])(
+  "daily outlines preserve travel dates, stays and alternatives, PDF=%s",
+  async (pdf) => {
+    call.mockImplementation(async (req) => {
+      const labels = labelRequest(req);
+      return response(
+        Object.fromEntries(
+          Object.entries(labels).map(([k, v]) => [k, v === "Coffee stand" ? "coffee" : "sites"]),
+        ),
+      );
+    });
+    const result = await extractSections(outline(pdf));
+    expect(result?.progress).toMatchObject({ failed: 0, pending: 0 });
+    expect(result?.coverage).toEqual({ start: "2032-05-08", end: "2032-05-12", uncertain: false });
+    expect(result?.items.slice(0, 5)).toMatchObject([
+      { title: "Take-off from Harbor", kind: "idea", category: "travel", checkIn: "2032-05-08" },
+      { title: "Land in Lake City", checkIn: "2032-05-09", startTime: "15:00" },
+      { title: "Pine Inn", kind: "hotel", checkIn: "2032-05-09", checkOut: "2032-05-11", proposedStay: true },
+      { title: "Coffee stand", checkIn: "2032-05-09", category: "coffee" },
+      { title: "Rain Gallery", optionalPlan: true, checkIn: null },
+    ]);
+    expect(result?.items.find((i) => i.title === "Hotel Birch")).toMatchObject({
+      checkIn: "2032-05-11",
+      checkOut: null,
+    });
+    expect(result?.items.at(-2)).toMatchObject({ startTime: "18:00", checkIn: "2032-05-12" });
+    expect(result?.items.at(-1)).toMatchObject({ title: "South Park", optionalPlan: true, checkIn: null });
+    expect(JSON.stringify(call.mock.calls)).not.toMatch(/Hiking shoes|700 yen|Take-off|Pine Inn|Airport/);
+  },
+);
+
+test("automatic recovery only sends missing labels and cannot substitute new model titles", async () => {
+  const batches: string[][] = [];
+  call.mockImplementation(async (req) => {
+    const labels = labelRequest(req);
+    batches.push(Object.values(labels));
+    return response(
+      Object.fromEntries(
+        Object.entries(labels).map(([k, v]) => [
+          k,
+          v === "Coffee stand" && batches.length === 1 ? "fabricated" : "sites",
+        ]),
+      ),
+    );
+  });
+  const result = await extractSections(outline(true));
+  expect(batches.at(-1)).toEqual(["Coffee stand"]);
+  expect(result?.progress.completed).toBe(result?.progress.total);
+  expect(result?.items.filter((i) => i.title === "Coffee stand")).toHaveLength(1);
+  expect(result?.items.map((i) => i.title)).not.toContain("fabricated");
+  expect(result?.failureCounts.schema).toBe(1);
+});
+
+test("timeout recovery is bounded and retains local rows without re-requesting successful sections", async () => {
+  const requests: string[][] = [];
+  call.mockImplementation(async (req) => {
+    const labels = labelRequest(req);
+    requests.push(Object.values(labels));
+    if (Object.values(labels).includes("Coffee stand")) throw new Error("xAI timed out");
+    return response(Object.fromEntries(Object.keys(labels).map((k) => [k, "sites"])));
+  });
+  let previous: SectionCheckpoint | undefined;
+  const result = await extractSections({
+    ...outline(false),
+    checkpoint: async (cp) => {
+      previous = structuredClone(cp);
+    },
+  });
+  expect(result?.progress.failed).toBe(1);
+  expect(result?.failureCounts.timeout).toBe(2);
+  expect(requests.filter((r) => r.includes("Pier"))).toHaveLength(1);
+  expect(result?.items[0].checkIn).toBe("2032-05-08");
+  expect(result?.items.filter((i) => i.kind === "hotel")).toHaveLength(2);
+  call
+    .mockClear()
+    .mockImplementation(async (req) =>
+      response(Object.fromEntries(Object.keys(labelRequest(req)).map((k) => [k, "sites"]))),
+    );
+  const resumed = await extractSections({ ...outline(false), previous });
+  expect(call).toHaveBeenCalledTimes(1);
+  expect(resumed?.progress.failed).toBe(0);
+  expect(resumed?.items.filter((i) => i.kind === "hotel")).toHaveLength(2);
+});
+
+test("keep ticket PDFs out of the outline reader and never guess the year of an incomplete outline", async () => {
+  const original = outline(true);
+  expect(await extractSections({ ...original, text: "Boarding pass\n" + original.text })).toBeNull();
+  const undated = await extractSections({
+    ...original,
+    offline: true,
+    text: original.text.replace("5/08/32", "5/8"),
+  });
+  expect(undated?.coverage.uncertain).toBe(true);
+  expect(undated?.items.every((i) => !i.checkIn && !i.checkOut)).toBe(true);
+  expect(call).not.toHaveBeenCalled();
 });

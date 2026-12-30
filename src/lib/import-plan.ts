@@ -176,7 +176,7 @@ export async function previewImport(input: {
   text: string;
   imageDataUrl?: string | null;
   imageDataUrls?: string[];
-  sources?: { text: string; imageDataUrl?: string; scannedPdf?: Buffer; pdfSheet?: string }[];
+  sources?: { text: string; imageDataUrl?: string; scannedPdf?: Buffer; pdfSheet?: string; pdfTruncated?: boolean }[];
   sessionHash: string;
   userId?: string | null;
   filename?: string;
@@ -212,7 +212,7 @@ export async function previewImport(input: {
     for (const [index, source] of input.sources.entries()) {
       const file = input.files[index];
       const result = file && source.text ? await officeProposal({
-        ...file, text: source.text, pdfSheet: source.pdfSheet, dates, feature: "import",
+        ...file, text: source.text, pdfSheet: source.pdfSheet, pdfTruncated: source.pdfTruncated, dates, feature: "import",
         sessionHash: input.sessionHash, userId: input.userId, batch, deadline,
       }) : null;
       if (!result) {
@@ -241,12 +241,13 @@ export async function previewImport(input: {
             text: sources.map(s => s.text).join("\n\n"),
           });
           whatsapp = extra.whatsapp;
-          truncated = extra.truncated;
+          truncated ||= extra.truncated;
           proposals.push(...extra.items.map(item => ({
             ...item, sourceIndex: item.sourceIndex == null ? null : remaining[item.sourceIndex] ?? null,
           })));
         } catch (error) {
           if (!proposals.length) throw error;
+          truncated = true;
           warnings.add("Could not read the other files. Review them separately in Documents.");
         }
       }
