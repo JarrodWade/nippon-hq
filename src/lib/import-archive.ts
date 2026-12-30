@@ -1,3 +1,4 @@
+import { lookupAirport } from "./airports";
 import type { ImportItem } from "./contract";
 import { isCalendarDate } from "./dates";
 import { blankImportItem } from "./import-evidence";
@@ -94,7 +95,7 @@ export function parseTripArchive(text: string, name: string) {
     !lines.some((s) => /^Trip overview\b/i.test(s)) ||
     !lines.some((s) => /^(?:Flights|Trains|Dining)$/i.test(s))
   )
-    return null;
+    return travelerArchive(lines, name);
   const titleYear = stayYearFromFilename(lines[0] || "");
   const fileYear = stayYearFromFilename(name);
   const year = titleYear ?? fileYear;
@@ -261,6 +262,185 @@ export function parseTripArchive(text: string, name: string) {
     items: items.slice(0, IMPORT_ITEM_MAX),
     warnings: [...warnings],
     issues: missed ? ["Check unrecognized archive rows."] : [],
+    parser: true,
+  };
+}
+
+// Some trip archives are organized by traveler rather than a shared overview.
+// Restrict the reader to dated directions under numbered traveler headings.
+// Never scan planning links, booking history or email bodies for extra legs.
+function travelerArchive(lines: string[], name: string) {
+  const start = lines.findIndex((line) => /^Flights:?$/i.test(line));
+  const traveler = /^\d+[.)]\s+([\p{L}][\p{L}'’. -]{0,60}?)\s+[—–-]\s+/u;
+  if (
+    start < 1 ||
+    !lines.slice(0, start).some((line) => /\btrip archive\b/i.test(line)) ||
+    !lines.slice(start + 1).some((line) => traveler.test(line)) ||
+    !lines.some((line) => /^[-–• ]*outbound\b/i.test(line))
+  )
+    return null;
+
+  const year = stayYearFromFilename(lines[0]) ?? stayYearFromFilename(name);
+  const warnings = new Set([
+    "Review travelers and local connection dates. Planning links, earlier bookings and correspondence were excluded.",
+  ]);
+  const items: ImportItem[] = [];
+  const seen = new Set<string>();
+  function add(item: ImportItem) {
+    const identity = JSON.stringify([
+      item.kind,
+      item.travelers,
+      item.title,
+      item.fromPlace,
+      item.toPlace,
+      item.departAt,
+      item.arriveAt,
+    ]);
+    if (seen.has(identity)) return;
+    seen.add(identity);
+    items.push(item);
+  }
+  let passenger: string | null = null;
+  let day: string | null = null;
+  let previous: ImportItem | undefined;
+  let rail = false;
+  let route: { date: string; from: string; to: string } | undefined;
+  let missed = false;
+  const service =
+    /^([A-Z0-9]{2})\s*(\d{1,4})\s*(?:\([A-Za-z .-]+\))?\s*:?\s*([A-Z]{3})\b(.*?)\s*(?:→|->)\s*([A-Z]{3})\b(.*)$/;
+  // PDF text runs can wrap a date or clock onto the next line.
+  const body = lines
+    .slice(start + 1)
+    .map((s) => s.replace(/^[-–•]\s*/, ""))
+    .join("\n")
+    .replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s*\n(?=\d{1,2}\b)/gi, "$1 ")
+    .replace(/(→|->|;)\s*\n/g, "$1 ")
+    .split("\n");
+  for (let line of body) {
+    if (
+      /^(?:e-?mail|message|correspondence)\s+(?:log|history|archive)\b/i.test(line) ||
+      /^original itinerary\b/i.test(line)
+    )
+      break;
+    if (/^trains?:?$/i.test(line)) {
+      rail = true;
+      continue;
+    }
+    if (/^(?:other|hotels?|dining):?$/i.test(line)) break;
+    if (rail) {
+      if (/^Date:/i.test(line)) {
+        const date = dates(line, year)[0];
+        const pair = line.match(/\bRoute:\s*([\p{L} .'-]{1,70}?)\s*(?:→|->)\s*([\p{L} .'-]{1,70})$/iu);
+        route = date && pair ? { date, from: pair[1].trim(), to: pair[2].trim() } : undefined;
+      }
+      if (!/^Final booking:/i.test(line)) continue;
+      const train = line.match(
+        /^Final booking:\s*([\p{L} .'-]{1,60}?)\s+(\d{1,4})\s*,\s*([^→,]+?)\s*(?:→|->)\s*([^,]+)/iu,
+      );
+      const depart = train && time(train[3]),
+        arrive = train && time(train[4]);
+      if (!route || !train || !depart || !arrive || !publicLabel(train[1])) {
+        missed = true;
+        continue;
+      }
+      add(
+        blankImportItem({
+          kind: "train",
+          sectionKey: "archive-trains",
+          title: train[1] + " " + train[2],
+          trainName: train[1],
+          trainNumber: train[2],
+          fromPlace: route.from,
+          toPlace: route.to,
+          departAt: when(route.date, depart),
+          arriveAt: when(arrive >= depart ? route.date : null, arrive),
+          participantIds: null,
+        }),
+      );
+      continue;
+    }
+    const owner = line.match(traveler);
+    // An unrecognized traveler header must never inherit the prior person.
+    if (/^\d+[.)]\s+/.test(line)) {
+      passenger = owner && publicLabel(owner[1]) ? owner[1].trim() : null;
+      if (!passenger) missed = true;
+      day = null;
+      previous = undefined;
+      continue;
+    }
+    if (/^(?:change history|original|earlier|previous|superseded|cancelled|canceled)\b/i.test(line)) {
+      passenger = null;
+      day = null;
+      continue;
+    }
+    if (!passenger) continue;
+    if (/^(?:outbound|return|inbound)\b/i.test(line)) {
+      day = dates(line, year)[0] ?? null;
+      previous = undefined;
+      const inline = line.search(/\b[A-Z0-9]{2}\s*\d{1,4}\s*:?\s+[A-Z]{3}\b/);
+      if (inline < 0) continue;
+      line = line.slice(inline);
+    }
+    if (!/→|->/.test(line)) continue;
+    if (!day) {
+      missed = true;
+      continue;
+    }
+    for (const part of line.split(/;\s*/)) {
+      const m = part.match(service);
+      if (!m || !lookupAirport(m[3]) || !lookupAirport(m[5])) {
+        missed = true;
+        previous = undefined;
+        continue;
+      }
+      const depart = time(m[4]),
+        arrive = time(m[6]);
+      const arrivalDate = dates(m[6], Number(day.slice(0, 4)))[0];
+      if (
+        previous?.title === m[1] + " " + m[2] &&
+        previous.fromPlace === m[3] &&
+        previous.toPlace === m[5] &&
+        (previous.departAt?.slice(11, 16) || null) === depart &&
+        (previous.arriveAt?.slice(11, 16) || null) === arrive
+      )
+        continue;
+      const connected = previous && previous.toPlace === m[3];
+      const departureDate: string | null = !previous
+        ? day
+        : connected
+          ? (previous.arriveAt?.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? null)
+          : null;
+      // A dated direction supplies local dates for its connections. An
+      // explicit day takes priority, especially across the date line.
+      const localDay = arrivalDate ?? (depart && arrive && arrive < depart && !/same day/i.test(m[6])
+        ? null : departureDate);
+      const partial = !depart || !arrive || !departureDate || !localDay;
+      if (partial)
+        warnings.add(
+          "Some connection times are missing. Verify the date and fill in missing times before saving.",
+        );
+      const flight = blankImportItem({
+        kind: "flight",
+        sectionKey: "archive-flights",
+        title: m[1] + " " + m[2],
+        airline: m[1],
+        flightNumber: m[2],
+        travelers: passenger,
+        fromPlace: m[3],
+        toPlace: m[5],
+        departAt: when(departureDate, depart),
+        arriveAt: when(localDay, arrive),
+        notes: partial ? "Check original: verify connection date and missing flight times." : "",
+      });
+      add(flight);
+      previous = flight;
+    }
+  }
+  if (!items.length || items.length > IMPORT_ITEM_MAX) missed = true;
+  return {
+    items: items.slice(0, IMPORT_ITEM_MAX),
+    warnings: [...warnings],
+    issues: missed ? ["Check incomplete archive routes."] : [],
     parser: true,
   };
 }

@@ -1,4 +1,7 @@
 import { expect, it } from "vitest";
+import { repeatedStayPlan } from "@/lib/import-booking";
+import { documentEntries } from "@/components/import-draft";
+import type { TripFolderDocument } from "@/lib/contract";
 import { reviewSelection } from "@/components/import-selection";
 import { blankImportItem } from "@/lib/import-evidence";
 import { bookingDocuments, ticketDocuments } from "@/lib/journey-reservations";
@@ -73,4 +76,31 @@ it("shows only explicitly viewable tickets on cards, retaining private originals
   };
   expect(ticketDocuments(row)).toEqual([ticket]);
   expect(bookingDocuments(row)).toEqual([ticket, file]);
+});
+
+it("pairs a hotel schedule with its email even without an archive and preserves independent tickets", () => {
+  const plan = blankImportItem({
+    kind: "hotel",
+    title: "North Inn",
+    city: "Bay",
+    proposedStay: true,
+    checkIn: "2031-03-09",
+    checkOut: "2031-03-11",
+    sourceDocumentId: "pdf",
+  });
+  const email = { ...plan, proposedStay: false, confirmation: "A", sourceDocumentId: "email" };
+  expect(repeatedStayPlan(plan, email)).toBe(true);
+  expect(repeatedStayPlan({ ...plan, confirmation: "B" }, email)).toBe(false);
+  expect(repeatedStayPlan({ ...plan, targetId: "new" }, email)).toBe(false);
+  expect(repeatedStayPlan({ ...plan, checkOut: "2031-03-12" }, email)).toBe(false);
+});
+
+it("does not move a passenger edit when two tickets for the same service are reordered", () => {
+  const leg = blankImportItem({ kind: "flight", title: "Test Air", departAt: "2031-03-09T08:30:00" });
+  const keys = (names: string[]) =>
+    documentEntries({
+      id: "doc",
+      extractedItems: names.map((travelers) => ({ ...leg, travelers })),
+    } as TripFolderDocument).map((e) => e.key);
+  expect(keys(["River", "Bay"])).toEqual(keys(["Bay", "River"]).reverse());
 });

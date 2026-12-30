@@ -10,7 +10,7 @@ import { error, json, withTrip } from "@/lib/http";
 import { sectionEvidence } from "@/lib/import-diagnostics";
 import { IMPORT_FILE_MAX } from "@/lib/import-itinerary";
 import { previewImport } from "@/lib/import-plan";
-import { extractPdfTextAsync } from "@/lib/pdf-text";
+import { readImportPdf } from "@/lib/pdf-text";
 import { readImportFile } from "@/lib/import-file";
 import { llmConfigured } from "@/lib/store";
 import { currentTrip } from "@/lib/trip-context";
@@ -58,7 +58,7 @@ export async function POST(request: Request) {
     }
     const imageDataUrls: string[] = [];
     const pendingFiles: PendingFile[] = [];
-    const sources: { text: string; imageDataUrl?: string; scannedPdf?: Buffer }[] = [];
+    const sources: { text: string; imageDataUrl?: string; scannedPdf?: Buffer; pdfSheet?: string }[] = [];
     const existingIds = documentIds(form);
     const files = importFiles(form);
     if (files.length + Number(!!text) > IMPORT_FILE_MAX || existingIds.length > IMPORT_FILE_MAX) {
@@ -114,8 +114,8 @@ export async function POST(request: Request) {
       if (officeText) {
         sources.push({ text: officeText });
       } else if (mime === "application/pdf") {
-        const extracted = await extractPdfTextAsync(bytes);
-        sources.push({ text: extracted, scannedPdf: extracted.trim() ? undefined : bytes });
+        const { text: extracted, pdfSheet } = await readImportPdf(bytes);
+        sources.push({ text: extracted, pdfSheet, scannedPdf: extracted.trim() ? undefined : bytes });
       } else {
         const imageDataUrl = `data:${mime};base64,${bytes.toString("base64")}`;
         imageDataUrls.push(imageDataUrl);

@@ -106,12 +106,12 @@ export function savedService(row: BookingRow, cities: City[]): Service {
   return { kind: "idea", name: row.title, city: city ?? undefined, day: row.scheduledDate, time: row.startTime, from: row.area };
 }
 
-// A schedule in a consolidated archive can repeat a spreadsheet plan.
-// Keep independent tickets and deliberately separate bookings available.
+// A stay schedule can recur in a PDF, Word archive and an email. Only
+// collapse schedule-only copies. Two actual reservations may share a stay.
 export function repeatedStayPlan(a: ImportItem, b: ImportItem) {
+  const scheduleOnly = (i: ImportItem) => i.proposedStay && !i.confirmation && !i.reservation?.confirmation;
   if (a.kind !== "hotel" || b.kind !== "hotel" || a.sourceDocumentId === b.sourceDocumentId ||
-      a.targetId === "new" || b.targetId === "new" || (!a.proposedStay && !b.proposedStay) ||
-      (a.sectionKey !== "archive-overview" && b.sectionKey !== "archive-overview")) return false;
+      a.targetId === "new" || b.targetId === "new" || (!scheduleOnly(a) && !scheduleOnly(b))) return false;
   return serviceMatch(proposalService(a), proposalService(b)) === "same";
 }
 

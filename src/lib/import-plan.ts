@@ -176,7 +176,7 @@ export async function previewImport(input: {
   text: string;
   imageDataUrl?: string | null;
   imageDataUrls?: string[];
-  sources?: { text: string; imageDataUrl?: string; scannedPdf?: Buffer }[];
+  sources?: { text: string; imageDataUrl?: string; scannedPdf?: Buffer; pdfSheet?: string }[];
   sessionHash: string;
   userId?: string | null;
   filename?: string;
@@ -212,7 +212,7 @@ export async function previewImport(input: {
     for (const [index, source] of input.sources.entries()) {
       const file = input.files[index];
       const result = file && source.text ? await officeProposal({
-        ...file, text: source.text, dates, feature: "import",
+        ...file, text: source.text, pdfSheet: source.pdfSheet, dates, feature: "import",
         sessionHash: input.sessionHash, userId: input.userId, batch, deadline,
       }) : null;
       if (!result) {

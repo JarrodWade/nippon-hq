@@ -70,6 +70,7 @@ export async function officeProposal(input: {
   name: string;
   mime: string;
   text: string;
+  pdfSheet?: string;
   dates: ImportDateContext;
   sessionHash: string;
   userId?: string | null;
@@ -79,11 +80,12 @@ export async function officeProposal(input: {
   stored?: { id: string; attempt: number };
 }): Promise<OfficeProposal | null> {
   const type = officeMime(input.name, input.mime);
-  if (type === EXCEL) {
+  const pdfSheet = input.mime === "application/pdf" ? input.pdfSheet : undefined;
+  if (type === EXCEL || pdfSheet) {
     const names = input.stored ? await batchNames(input.stored.id) : (input.batch ?? []);
     const years = new Set(
       [...names, input.name]
-        .filter((name) => officeMime(name, ""))
+        .filter((name) => officeMime(name, "") || (pdfSheet && name === input.name))
         .flatMap(stayYearsFromFilename),
     );
     const { windowStart, windowEnd } = input.dates;
@@ -93,7 +95,7 @@ export async function officeProposal(input: {
     let conflict = years.size > 1;
     const hint = years.size === 1 ? [...years][0] : undefined;
     const sheet = parseHotelSheet(
-      input.text,
+      pdfSheet ?? input.text,
       {
         ...input.dates,
         tripYear: conflict || !windowStart ? null : input.dates.tripYear,
@@ -114,7 +116,7 @@ export async function officeProposal(input: {
     // Preserve explicit itinerary lines on separate visible worksheets.
     // Never convert arbitrary spreadsheet data, rates or contact details
     // into shared activity notes. Reviewers opt in to these extra rows.
-    const tabs = input.text.split(/(?=^Sheet: )/m);
+    const tabs = (pdfSheet ?? input.text).split(/(?=^Sheet: )/m);
     if (tabs.length > 1) {
       for (const tab of tabs) {
         if (parseHotelSheet(tab, input.dates)) continue;
@@ -144,10 +146,10 @@ export async function officeProposal(input: {
         : [],
     };
   }
-  if (type !== WORD) return null;
+  if (type !== WORD && input.mime !== "application/pdf") return null;
   const archive = parseTripArchive(input.text, input.name);
   if (archive) return archive;
-  if (!llmConfigured()) return null;
+  if (type !== WORD || !llmConfigured()) return null;
   const resume = input.stored ? await sectionStorage(input.stored.id, input.stored.attempt) : {};
   const sections = await extractSections({
     text: input.text,

@@ -1,3 +1,4 @@
+import { pdfHotelRows } from "./pdf-hotels";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -28,7 +29,7 @@ function resolveCMapUrl(): string | null {
  * object streams (/ObjStm), Type0 CID fonts, and multi-page booking confirmations.
  * Falls back to the sync `extractPdfText` scanner if pdfjs throws or returns empty.
  */
-export async function extractPdfTextAsync(bytes: Buffer): Promise<string> {
+export async function extractPdfTextAsync(bytes: Buffer, tables?: string[][]): Promise<string> {
   if (bytes.length < 5 || bytes.toString("ascii", 0, 5) !== "%PDF-") return "";
   let destroyTask: (() => Promise<void>) | null = null;
   try {
@@ -50,6 +51,17 @@ export async function extractPdfTextAsync(bytes: Buffer): Promise<string> {
     for (let pageNum = 1; pageNum <= totalPages; pageNum += 1) {
       const page = await doc.getPage(pageNum);
       const content = await page.getTextContent();
+      if (tables && content.items.length <= 15000) {
+        const runs = [];
+        for (const item of content.items) {
+          if (!("str" in item) || !item.str.trim()) continue;
+          const [, skew, tilt, , x, y] = item.transform;
+          if (skew || tilt || !item.height || x < page.view[0] || x >= page.view[2] ||
+              y < page.view[1] || y >= page.view[3]) continue;
+          runs.push({ x, y, size: item.height, end: x + item.width, text: item.str.trim() });
+        }
+        tables.push(pdfHotelRows(runs));
+      } else if (tables) tables.push([]);
       const lines: string[] = [];
       let currentLine = "";
       let lastY: number | null = null;
@@ -93,6 +105,7 @@ export async function extractPdfTextAsync(bytes: Buffer): Promise<string> {
       .trim()
       .slice(0, TEXT_MAX);
 
+    if (tables && tables.length !== doc.numPages) tables.length = 0;
     if (result) return result;
   } catch {
     // Fall back to synchronous regex extraction below.
@@ -101,7 +114,21 @@ export async function extractPdfTextAsync(bytes: Buffer): Promise<string> {
       await destroyTask().catch(() => undefined);
     }
   }
+  if (tables) tables.length = 0;
   return extractPdfText(bytes);
+}
+
+// Keep the original text for native bookings and scans. Table recognition
+// only applies to complete, text-based lodging exports, never mixed tickets.
+export async function readImportPdf(bytes: Buffer) {
+  const tables: string[][] = [];
+  const text = await extractPdfTextAsync(bytes, tables);
+  const rows = tables.flat();
+  const pdfSheet = rows.length && tables.every(page => page.length) &&
+    !/\b(?:boarding pass|flight number|ticket number|reservation confirmation|check-in time|passenger)\b/i.test(text)
+    ? ["Sheet: Lodging", "A: Dates | B: City | C: Hotel |", ...rows].join("\n")
+    : undefined;
+  return { text, pdfSheet };
 }
 
 /** Pull readable text out of a PDF synchronously. Booking PDFs with simple text work; prefer `extractPdfTextAsync` in async code. */

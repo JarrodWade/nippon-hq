@@ -4,10 +4,11 @@ import { RenderObservation } from "./RenderObservation";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import { CITY_DAYS_MAX, type City, type ImportItem, type SectionProgress, type TripFolderDocument } from "@/lib/contract";
 import { cityLabel } from "@/lib/city-match";
+import { stayYearFromFilename } from "@/lib/import-hotels";
 import { importedDrive } from "@/lib/import-intent";
 import { reviewBatch, reviewAttachment, reviewConnections, reviewWarnings, type ReviewEntry } from "@/lib/import-review";
-import { reviewSelection } from "./import-selection";
-import { bookingItem, repeatedStayPlan, reviewParticipants } from "@/lib/import-booking";
+import { evidence, reviewSelection } from "./import-selection";
+import { bookingItem, reviewParticipants } from "@/lib/import-booking";
 import { ImportConnections, ImportEditFields, ImportTravelers } from "./ImportReview";
 import { DocumentViewer } from "./DocumentViewer";
 import { ImportYear } from "./ImportYear";
@@ -104,6 +105,7 @@ export function ImportSheet({
   const [original, setOriginal] = useState<{ doc: TripFolderDocument; opener: HTMLElement } | null>(null);
   const [selectionEdited, setSelectionEdited] = useState(false);
   const [pickedByKey, setPickedByKey] = useState<Record<string, boolean>>({});
+  const [omitted, setOmitted] = useState<Record<string, boolean>>({});
   const [approved, setApproved] = useState<Record<string, string>>({});
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -134,7 +136,10 @@ export function ImportSheet({
 
   const docs = reviewingFolder ? folderBatch : manualSourceDocs;
   const activeEntries = useMemo(() => (reviewingFolder ? folderEntries : manualEntries).map(entry => {
-    const item = reviewParticipants(edits[entry.key] ?? entry.item, bootstrap?.members ?? []);
+    // Only edits made in this review can set a passenger roster directly.
+    // Re-match source names against the current trip, including old previews.
+    const raw = entry.item.kind === "flight" ? { ...entry.item, participantIds: undefined } : entry.item;
+    const item = reviewParticipants(edits[entry.key] ?? raw, bootstrap?.members ?? []);
     if (item.kind === "idea" && item.departAt) {
       // Older previews used departAt for an activity. Edit the same date that will be saved.
       const { date, time } = parseFlightWhen(item.departAt);
@@ -168,6 +173,7 @@ export function ImportSheet({
     setManualWarnings([]);
     setOriginal(null);
     setPickedByKey({});
+    setOmitted({});
     setSelectionEdited(false);
     setApproved({});
     setBusy(false);
@@ -242,6 +248,7 @@ export function ImportSheet({
   // Review replaces a long upload form. Don't land at Save with the
   // first booking and its warnings hidden beneath the sticky header.
   const reviewStart = useRef<HTMLDivElement>(null);
+  const reviewTop = useRef<HTMLElement>(null);
   const reviewEnd = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const start = reviewStart.current;
@@ -271,53 +278,67 @@ export function ImportSheet({
     setAppliedYears(current => ({ ...current, ...Object.fromEntries(ranges.map(e => [e.key, year])) }));
     return true;
   };
-  const warnings = bootstrap ? reviewWarnings(bootstrap, activeEntries) : new Map<string, string[]>();
+  const sourceYears = new Map(docs.map(doc => [doc.id, stayYearFromFilename(doc.name)]));
+  const outdated = ({ item, docId }: ReviewEntry) =>
+    (sourceYears.get(docId) && bookingDates(item).some(day =>
+      Math.abs(Number(day.slice(0, 4)) - sourceYears.get(docId)!) > 1)) ||
+    /\b(?:outdated|superseded|old (?:itinerary|version)|original (?:itinerary|plan)|previous (?:itinerary|version))\b/i
+      .test(docs.find(d => d.id === docId)?.name.replace(/[_-]/g, " ") ?? "") ||
+    /\b(?:cancelled|canceled|superseded|outdated|replaced by)\b/i.test(item.title + " " + item.notes);
+  const priority = (entry: ReviewEntry) => evidence(entry) +
+    (pickedByKey[entry.key] ? 256 : 0) - (outdated(entry) ? 128 : 0) - (docs.find(d => d.id === entry.docId)?.isDuplicate ? 128 : 0);
+  const warnings = bootstrap ? reviewWarnings(bootstrap, [...activeEntries].sort((a,b) => priority(b) - priority(a))) : new Map<string, string[]>();
   const attachmentOptions = activeEntries.map(({ docId, item }) =>
     reviewAttachment(docs.find(d => d.id === docId), item.attachmentDocumentId, waitingDocuments));
+  for (const entry of activeEntries) {
+    if (outdated(entry)) warnings.set(entry.key, [...(warnings.get(entry.key) ?? []), "Check the year and latest booking before selecting this plan."]);
+  }
   const flags = activeEntries.map(({ key, item, docId }, index) => {
     const doc = docs.find(d => d.id === docId);
     const disabled = !doc || item.participantIds?.length === 0 || !!needsDates(item) ||
       (reviewingFolder && readingDocs.includes(doc)) || attachmentOptions[index]!.unavailable;
     const check = !!doc?.isDuplicate || doc?.extractionStatus === "failed" ||
       (reviewingFolder && unfinished(doc?.sectionProgress)) || recoverableKeys.has(key) ||
-      (item.participantIds === null && !item.reservation && (!!item.travelers ||
-        (item.kind === "train" && /^\d+ passengers/.test(item.notes)))) ||
-      !!warnings.get(key)?.some(issue => !issue.startsWith("Same service in this review") ||
-        !activeItems.some(other => repeatedStayPlan(item, other)));
+      (item.kind === "hotel" && !validStayDates(item)) || !item.title.trim() ||
+      warnings.has(key);
     return { disabled, check, auto: !item.proposedStay && !item.sectionKey && doc?.extractionStatus !== "needs_attention" };
   });
   const selection = reviewSelection(activeEntries, pickedByKey, flags);
   const { pickedArray } = selection;
-  const { stops } = importStops(activeItems, pickedArray, cities, {});
+  function project(pickedArray: boolean[]) {
+    const { stops } = importStops(activeItems, pickedArray, cities, {});
 
-  const proposals = Array.from(stops.values()).map((stop) => {
-    const rawRange = expandedDates(stop.city, stop.dates, stop.city?.dayCount);
-    const crosses = rangeCrossesAnotherCity(cities, stop.city, rawRange);
-    const tooLong = rawRange && daysBetween(rawRange.startDate, rawRange.endDate) >= CITY_DAYS_MAX;
-    return {
-      ...stop,
-      range: crosses || tooLong ? null : rawRange,
-      tooLong: Boolean(tooLong),
-      crosses,
-    };
-  }).sort((a, b) => (a.range?.startDate ?? "9999").localeCompare(b.range?.startDate ?? "9999"));
+    const proposals = Array.from(stops.values()).map((stop) => {
+      const rawRange = expandedDates(stop.city, stop.dates, stop.city?.dayCount);
+      const crosses = rangeCrossesAnotherCity(cities, stop.city, rawRange);
+      const tooLong = rawRange && daysBetween(rawRange.startDate, rawRange.endDate) >= CITY_DAYS_MAX;
+      return {
+        ...stop,
+        range: crosses || tooLong ? null : rawRange,
+        tooLong: Boolean(tooLong),
+        crosses,
+      };
+    }).sort((a, b) => (a.range?.startDate ?? "9999").localeCompare(b.range?.startDate ?? "9999"));
 
-  const effectiveSelectedEntries = activeEntries.filter((_, idx) => pickedArray[idx]);
+    const effectiveSelectedEntries = activeEntries.filter((_, idx) => pickedArray[idx]);
+    const tripDates = expandedDates(
+      bootstrap?.trip,
+      effectiveSelectedEntries.flatMap((entry) => bookingDates(entry.item)),
+    );
+
+    // A traveler's corrections should invalidate only the ranges that changed.
+    const signatures: Record<string, string> = Object.fromEntries(proposals
+      .filter(p => !p.city || p.range)
+      .map(p => [p.key, JSON.stringify([p.city?.id, p.displayName, p.range])]));
+    if (tripDates) signatures.trip = JSON.stringify(tripDates);
+    return { proposals, effectiveSelectedEntries, tripDates, signatures };
+  }
+  const { proposals, effectiveSelectedEntries, tripDates, signatures } = project(pickedArray);
   const shared = reviewingFolder ? [] : manualSourceDocs.filter(doc => share[doc.id]);
   const connections = bootstrap ? reviewConnections(bootstrap, effectiveSelectedEntries, activeEntries) : [];
-  const tripDates = expandedDates(
-    bootstrap?.trip,
-    effectiveSelectedEntries.flatMap((entry) => bookingDates(entry.item)),
-  );
-
   const excludedFlightDay = tripDates && activeItems.flatMap((item, i) =>
     item.kind === "flight" && !pickedArray[i] ? bookingDates(item) : []
   ).filter(day => day < tripDates.startDate || day > tripDates.endDate).sort()[0];
-  // A traveler's corrections should invalidate only the ranges that changed.
-  const signatures: Record<string, string> = Object.fromEntries(proposals
-    .filter(p => !p.city || p.range)
-    .map(p => [p.key, JSON.stringify([p.city?.id, p.displayName, p.range])]));
-  if (tripDates) signatures.trip = JSON.stringify(tripDates);
   const approvalKeys = Object.keys(signatures);
   const approvedKeys = approvalKeys.filter(key => approved[key] === signatures[key]);
   const uncheckedDateChanges = approvedKeys.length < approvalKeys.length;
@@ -437,6 +458,7 @@ export function ImportSheet({
       setManualDates({});
       setManualProgress(res.sectionProgress);
       setManualWarnings(res.warnings ?? []);
+      setOmitted({});
       setSelectionEdited(false);
       setManualItems(res.items);
       const chooseManually = res.whatsapp || res.incomplete || res.truncated || unfinished(res.sectionProgress) || res.items.length >= IMPORT_ITEM_MAX;
@@ -484,6 +506,7 @@ export function ImportSheet({
       const other = ([key]: [string, unknown]) => !replace.has(key);
       setEdits(current => Object.fromEntries(Object.entries(current).filter(other)));
       setPickedByKey(current => Object.fromEntries(Object.entries(current).filter(other)));
+      setOmitted(current => Object.fromEntries(Object.entries(current).filter(other)));
       setAppliedYears(current => Object.fromEntries(Object.entries(current).filter(other)));
       setManualDates(current => Object.fromEntries(Object.entries(current).filter(other)));
       await refresh();
@@ -636,6 +659,7 @@ export function ImportSheet({
             onChange={(e) => {
               setSelectionEdited(true);
               const checked = e.target.checked;
+              setOmitted(current => ({ ...current, ...Object.fromEntries([key, ...copies].map(id => [id, !checked])) }));
               setPickedByKey((current) => ({ ...current,
                 ...(checked ? Object.fromEntries(copies.map(id => [id, false])) : {}),
                 [key]: checked }));
@@ -679,7 +703,7 @@ export function ImportSheet({
         {copies.length > 0 && <p className="text-xs text-[var(--ink-secondary)]">
           Also in another file
         </p>}
-        {item.sectionKey === "archive-trains" && item.notes.match(/^\d+ passengers/) &&
+        {item.kind === "train" && item.notes.match(/^\d+ passengers/) &&
           <p className="text-xs text-[var(--ink-secondary)]">{item.notes.split("\n")[0]}</p>}
         {needsDates(item) && (!item.stayRange || manualDates[key]) && <p className="mt-1 text-xs font-semibold text-[var(--amber-ink)]">
           Enter both dates below. Checkout must follow check-in.
@@ -738,10 +762,31 @@ export function ImportSheet({
   const discard = () => !dirty || window.confirm("Discard the edits and selections in this review?");
   const bulk = (action: "all" | "optional" | "clear") => {
     setSelectionEdited(true);
-    if (action === "clear") setApproved({});
+    if (action === "clear") {
+      setApproved({});
+      setOmitted({});
+    }
     const additions = new Set(action === "optional" ? selection.optional : selection.ready);
-    setPickedByKey(current => ({ ...current, ...Object.fromEntries(activeEntries.map(({ key }, i) =>
-      [key, action !== "clear" && (pickedArray[i] || additions.has(key))])) }));
+    const picks = activeEntries.map(({ key }, i) => action !== "clear" &&
+      (!!pickedArray[i] || ((action === "optional" || !omitted[key]) && additions.has(key))));
+    setPickedByKey(current => ({ ...current, ...Object.fromEntries(activeEntries.map(({ key }, i) => [key, picks[i]!])) }));
+    if (action !== "all") return;
+    const next = project(picks);
+    const ranges = next.proposals.flatMap(p => p.range ? [p.range] : []);
+    const conflicts = new Set(next.proposals.filter(p => !p.range || p.tooLong || p.crosses ||
+      [...ranges, ...cities.filter(city => city.id !== p.city?.id)].some(other =>
+        other !== p.range && other.startDate && other.endDate &&
+        p.range!.startDate < other.endDate && other.startDate < p.range!.endDate)).map(p => p.key));
+    // An old version, a duplicate, or an unresolved conflict may have been
+    // selected explicitly. Keep its date changes separate for manual review.
+    // A wrong year in a legacy extraction could stretch a short trip by
+    // hundreds of days. Longer ranges need an explicit choice in Summary.
+    const risky = picks.some((picked, i) => picked && flags[i]!.check) ||
+      (next.tripDates && daysBetween(next.tripDates.startDate, next.tripDates.endDate) >= CITY_DAYS_MAX);
+    const safe = Object.entries(next.signatures).filter(([key]) => !risky &&
+      approved[key] !== "" && !conflicts.has(key) && key.length <= 100);
+    if (safe.length <= 25) setApproved(current => ({ ...current, ...Object.fromEntries(safe) }));
+    requestAnimationFrame(() => jump(reviewEnd.current));
   };
   const jump = (node?: HTMLElement | null) => {
     node?.focus({ preventScroll: true });
@@ -749,33 +794,51 @@ export function ImportSheet({
   };
   const checkRow = (index: number) => jump(reviewEnd.current?.closest(".sheet-panel")
     ?.querySelector<HTMLElement>('[data-review-row="' + index + '"]'));
-  const flights = activeEntries.filter(e => e.item.kind === "flight");
   const me = bootstrap?.members?.find(m => m.id === bootstrap.me?.id);
-  const showFlightChoice = me && flights.length > 1 && flights.every(({ item, key }) =>
-    item.participantIds?.length === 0 && !item.travelers && !item.reservation && !warnings.has(key));
+  const unassigned = activeEntries.filter(({ item }) => item.kind === "flight" && item.participantIds?.length === 0);
+  const anonymous = unassigned.filter(({ item, key }) => !item.travelers?.trim() && !item.reservation &&
+    !item.notes.trim() && !edits[key] && !warnings.has(key) && !omitted[key] &&
+    !bootstrap?.members?.some(m => m.name && item.title.toLowerCase().includes(m.name.toLowerCase())));
+  const alternatives = activeEntries.filter((_, i) => !pickedArray[i] &&
+    selection.copies[i]!.some(id => effectiveSelectedEntries.some(e => e.key === id))).length;
+  const duplicates = selection.check.filter(i => warnings.get(activeEntries[i]!.key)?.some(issue =>
+    /duplicate|already on|same service/i.test(issue))).length;
+  const overlap = alternatives > 0 && <p className="pb-1 text-xs text-[var(--ink-secondary)]">
+    {alternatives} matching hotel {alternatives === 1 ? "copy" : "copies"} skipped. Booking details take priority unless you choose another copy.
+  </p>;
   const reviewHeader = (
     <>
-      {activeEntries.length > 0 && <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1 text-xs">
+      {ranges.length > 0 && <ImportYear count={ranges.length} applied={applied} suggested={yearSuggestion(ranges)}
+        onApply={applyYear} disabled={locked} />}
+      {activeEntries.length > 0 && <section ref={reviewTop} tabIndex={-1}
+        className="scroll-mt-36 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-x-2">
           <span className="text-sm font-bold" aria-live="polite">{effectiveSelectedEntries.length} selected</span>
           <button type="button" className="journey-action min-h-11" onClick={() => jump(reviewEnd.current)}>Summary ↓</button>
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 border-t border-[var(--border)]">
-          <button type="button" className="journey-action min-h-11 disabled:opacity-50"
-            disabled={locked || !selection.ready.length} onClick={() => bulk("all")}>Select all</button>
+        <p className="leading-relaxed text-[var(--ink-secondary)]">
+          Includes ready plans and matching city and trip dates. Stays and ground travel default to Everyone. Review before saving.
+        </p>
+        {unassigned.length > 0 && <div className="mt-2 rounded-lg bg-[var(--bg)] px-2.5 py-1">
+          <p className="py-1 font-semibold">{unassigned.length} {unassigned.length === 1 ? "flight needs" : "flights need"} travelers</p>
+          {me && anonymous.length > 0 && <button type="button" className="journey-action min-h-11" disabled={locked}
+            onClick={() => setEdits(current => ({ ...current, ...Object.fromEntries(anonymous.map(({ key, item }) =>
+              [key, { ...item, participantIds: [me.id] }])) }))}>Just me on {anonymous.length} unnamed {anonymous.length === 1 ? "flight" : "flights"}</button>}
+          {unassigned.length > anonymous.length && <button type="button" className="journey-action min-h-11"
+            onClick={() => checkRow(activeEntries.indexOf(unassigned.find(e => !anonymous.includes(e))!))}>Review passengers ↓</button>}
+        </div>}
+        <button type="button" className="my-2 min-h-11 w-full rounded-xl bg-[var(--tokyo)] px-2 text-sm font-bold text-black disabled:opacity-50"
+          disabled={locked || (!effectiveSelectedEntries.length && !selection.ready.some(key => !omitted[key]))}
+          onClick={() => bulk("all")}>Select &amp; approve recommended</button>
+        {overlap}
+        <div className="flex flex-wrap items-center justify-between gap-x-3">
           <button type="button" className="min-h-11 font-semibold disabled:opacity-50"
-            disabled={locked || !effectiveSelectedEntries.length} onClick={() => bulk("clear")}>Clear</button>
+            disabled={locked || (!effectiveSelectedEntries.length && !Object.values(omitted).some(Boolean))} onClick={() => bulk("clear")}>Clear</button>
           {selection.optional.length > 0 && <button type="button" className="journey-action min-h-11"
             disabled={locked} onClick={() => bulk("optional")}>+ {selection.optional.length} optional</button>}
           {selection.check.length > 0 && <button type="button" className="min-h-11 font-bold text-[var(--amber-ink)]"
             onClick={() => checkRow(selection.check[0]!)}>Check {selection.check.length} ↓</button>}
         </div>
-        {selection.copies.some(ids => ids.length) && <p className="pb-2 text-[var(--ink-secondary)]">
-          Select all keeps one copy of each matching stay. Tap another copy to switch.
-        </p>}
-        {showFlightChoice && <button type="button" className="journey-action min-h-11" disabled={locked}
-          onClick={() => setEdits(current => ({ ...current, ...Object.fromEntries(flights.map(({ key, item }) =>
-            [key, { ...item, participantIds: [me.id] }])) }))}>Set just me on all {flights.length} flights</button>}
       </section>}
       {recoverable.length > 1 && <section className="rounded-xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3 py-2 text-xs">
         <p>Found date ranges in {recoverable.length} activity notes. Check the source before treating these as hotel stays.</p>
@@ -784,8 +847,6 @@ export function ImportSheet({
           setPickedByKey(current => ({ ...current, ...Object.fromEntries(recoverable.map(e => [e.key, false])) }));
         }}>Review {recoverable.length} as hotels</button>
       </section>}
-      {ranges.length > 0 && <ImportYear count={ranges.length} applied={applied} suggested={yearSuggestion(ranges)}
-        onApply={applyYear} disabled={locked} />}
       {err && <p role="alert" className="text-sm text-[var(--danger)]">{err}</p>}
     </>
   );
@@ -795,6 +856,16 @@ export function ImportSheet({
       {activeEntries.length > 0 && <p className="text-sm font-bold">
         {effectiveSelectedEntries.length} selected · {activeEntries.length} source rows
       </p>}
+      {effectiveSelectedEntries.length > 0 && <p className="text-xs">{summarizeDocItems(effectiveSelectedEntries.map(e => e.item))}</p>}
+      {overlap}
+      {duplicates > 0 && <p className="text-xs text-[var(--amber-ink)]">
+        {duplicates} possible {duplicates === 1 ? "repeat" : "repeats"} left out. Check for separate tickets or reservations.
+      </p>}
+      {unassigned.length > 0 && <p className="text-xs text-[var(--amber-ink)]">
+        {unassigned.length} {unassigned.length === 1 ? "flight left out until you choose a traveler" : "flights left out until you choose travelers"}.
+      </p>}
+      {activeEntries.length > 0 && <button type="button" className="journey-action min-h-11 mr-4"
+        onClick={() => jump(reviewTop.current)}>Selections ↑</button>}
       {selection.check.length > 0 && <button type="button" className="journey-action min-h-11"
         onClick={() => checkRow(selection.check[0]!)}>Review {selection.check.length} skipped ↑</button>}
       {reviewingFolder && effectiveSelectedEntries.some(e => unfinished(docs.find(d => d.id === e.docId)?.sectionProgress)) &&
@@ -808,10 +879,13 @@ export function ImportSheet({
       {approvalKeys.length > 0 && <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm font-bold">
         <span>Trip &amp; cities · optional</span>
         {approvalKeys.length > 1 && approvalKeys.length <= 25 && <button type="button" disabled={locked}
-          className="journey-action min-h-11" onClick={() => setApproved(uncheckedDateChanges ? signatures : {})}>
+          className="journey-action min-h-11" onClick={() => setApproved(uncheckedDateChanges ? signatures : Object.fromEntries(approvalKeys.map(k => [k, ""])))}>
           {uncheckedDateChanges ? "Approve all" : "Clear approvals"}
         </button>}
       </div>}
+      {uncheckedDateChanges && <p className="text-xs text-[var(--ink-secondary)]">
+        Check any unchecked changes separately. Only checked dates and cities will be applied.
+      </p>}
       {approvalKeys.some(key => approved[key] && approved[key] !== signatures[key]) &&
         <p role="status" className="text-xs text-[var(--amber-ink)]">Dates changed. Check the updated ranges.</p>}
       {approvedKeys.length > 25 && <p role="alert" className="text-xs">Approve up to 25 changes at once.</p>}
@@ -940,6 +1014,7 @@ export function ImportSheet({
             setManualSourceDocs([]);
             setManualItems(null);
             setPickedByKey({});
+            setOmitted({});
             setErr(null);
             setNote(null);
           }}
@@ -957,7 +1032,7 @@ export function ImportSheet({
       title={reviewingFolder ? "Review documents" : manualItems ? "Review plans" : "Add documents"}
       subtitle={
         reviewingFolder
-          ? "Select all picks ready plans. Check skipped rows before saving."
+          ? "Check dates and travelers. Save once at the end."
           : manualItems ? "Check dates and travelers. Select only plans to share."
           : "Review sends files and text to the trip assistant. Remove private details first. Originals stay private."
       }
@@ -1021,6 +1096,11 @@ export function ImportSheet({
                   {(!isReading && unfinished(doc.sectionProgress)) &&
                     <p className="mt-1 text-xs text-[var(--amber-ink)]">Retry missing sections only. Edits on matching rows are kept.</p>}
                   {(status === "failed" || stale || status === "needs_attention" ||
+                    (status === "ready" && !doc.sourceInboundId &&
+                      (doc.mime === "application/pdf" || officeMime(doc.name, doc.mime) === WORD) &&
+                      docEntries.some(({ entry }) => outdated(entry) ||
+                        (entry.item.kind === "hotel" && !entry.item.stayRange && !validStayDates(entry.item)) ||
+                        (!entry.item.sectionKey && /archive/i.test(doc.name)))) ||
                     (status === "ready" && officeMime(doc.name, doc.mime) === EXCEL &&
                       docEntries.some(({ entry }) => entry.item.kind === "idea" && entry.item.category === "sites"))) && (
                     <button type="button" className="journey-action" disabled={locked}
