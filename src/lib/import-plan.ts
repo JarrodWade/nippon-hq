@@ -1,3 +1,4 @@
+import { SECTION_BATCH_MS } from "./import-sections";
 import { failureCodes, type FailureCounts } from "./import-diagnostics";
 import { officeProposal } from "./office-proposals";
 import type { SectionProgress } from "./contract";
@@ -204,7 +205,7 @@ export async function previewImport(input: {
     const progressBySource: Record<number, SectionProgress> = {};
     const remaining: number[] = [];
     const batch = input.files.map(f => f.name);
-    const deadline = performance.now() + 145000;
+    const deadline = performance.now() + SECTION_BATCH_MS;
     let handled = false;
     let parserOnly = true;
     let truncated = false;

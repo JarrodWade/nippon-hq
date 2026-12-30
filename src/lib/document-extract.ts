@@ -1,3 +1,4 @@
+import { SECTION_BATCH_MS } from "./import-sections";
 import { flushAiEvents, recordAiOutcome } from "./ai-health";
 import { failureStatus, parseProposalJson, proposalChecks } from "./ai-review-checks";
 import { IMPORT_ITEM_MAX, IMPORT_SINGLE_RESPONSE_MAX } from "./import-itinerary";
@@ -1287,7 +1288,7 @@ export async function extractTripDocuments(
 
     if (targets.length === 0) return [];
     const units = groupIntoExtractionUnits(targets);
-    const deadline = performance.now() + 145000;
+    const deadline = performance.now() + SECTION_BATCH_MS;
     const results: TripFolderDocument[] = [];
 
     let cursor = 0;
