@@ -61,7 +61,7 @@ function tripDocPillLabel(trip: TripCardSummary, matchingPendingCount: number): 
   const reading = trip.readingDocCount ?? 0;
   const ready = trip.readyDocCount ?? 0;
   if (waiting > 0) {
-    if (reading > 0) return `Reading ${reading} of ${waiting} ${waiting === 1 ? "doc" : "docs"}…`;
+    if (reading > 0) return `${waiting - reading} of ${waiting} processed`;
     const count = ready > 0 ? ready : waiting;
     return `${count} ${count === 1 ? "doc" : "docs"} ready to review`;
   }

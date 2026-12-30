@@ -12,6 +12,7 @@ import { bookingItem } from "@/lib/import-booking";
 import { defaultTravelers, differentPassenger, outOfTrip, scheduleOnly } from "@/lib/import-recommendations";
 import { ImportConnections, ImportEditFields, ImportTravelers } from "./ImportReview";
 import { DocumentViewer } from "./DocumentViewer";
+import { ImportProgress, ReviewProgress, interruptedRead, processingDocument } from "./ImportProgress";
 import { ImportYear } from "./ImportYear";
 import {
   applyReviewYear, changeKind, documentEntries, legacyHotel, sectionSummary, unfinished, validStayDates, yearSuggestion,
@@ -229,10 +230,7 @@ export function ImportSheet({
   }, [open, reviewingFolder, folderBatch, refresh, retryingDocId]);
 
   // While any document in the folder batch is still reading/queued, poll every 2.5s for live progress.
-  const readingDocs = folderBatch.filter((doc) => {
-    const s = doc.extractionStatus ?? "idle";
-    return s === "idle" || s === "queued" || s === "reading";
-  });
+  const readingDocs = folderBatch.filter(processingDocument);
   const readyDocs = folderBatch.filter((doc) => {
     const s = doc.extractionStatus ?? "idle";
     return s === "ready" || s === "needs_attention";
@@ -1110,11 +1108,8 @@ export function ImportSheet({
     >
       {reviewingFolder ? (
         <div className="space-y-3">
-          {readingDocs.length > 0 && (
-            <p role="status" className="rounded-xl bg-[var(--surface-elevated)] px-3 py-2.5 text-xs font-semibold">
-              {folderBatch.length - readingDocs.length} of {folderBatch.length} files processed · {readingDocs.length} in progress
-            </p>
-          )}
+          <ReviewProgress key={folderBatch.map(d => d.id).join(",")}
+            documents={folderBatch} pending={readingDocs} now={reviewTime} />
           {reviewHeader}
 
           {waitingDocuments.length > folderBatch.length ? (
@@ -1135,9 +1130,8 @@ export function ImportSheet({
               const visibleWarnings = (doc.extractionWarnings ?? []).filter(message =>
                 stillMissingDates || !/^(?:Confirm the year for stays|Hotel dates need review)/.test(message));
               const status = doc.extractionStatus ?? "idle";
-              const isReading = status === "idle" || status === "queued" || status === "reading";
-              const stale = status === "reading" && (!doc.extractionStartedAt ||
-                reviewTime - Date.parse(doc.extractionStartedAt) >= 5 * 60_000);
+              const isReading = processingDocument(doc);
+              const stale = interruptedRead(doc, reviewTime);
               return (
                 <div
                   key={doc.id}
@@ -1379,13 +1373,13 @@ export function ImportSheet({
             </p>
           ) : null}
           {err ? <p className="text-sm text-[var(--danger)]">{err}</p> : null}
-          <button
+          {busy ? <ImportProgress /> : <button
             type="submit"
-            disabled={busy || preparing}
+            disabled={preparing}
             className="min-h-[44px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-black disabled:opacity-50"
           >
-            {busy ? "Reading..." : "Review"}
-          </button>
+            Review
+          </button>}
         </form>
       ) : (
         <div ref={reviewStart} tabIndex={-1} role="group" aria-label="Review imported plans" className="space-y-3 outline-none">
