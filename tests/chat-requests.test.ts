@@ -311,6 +311,26 @@ const hikes = hikeNames.map((title, i) => "**" + title + (i === 0 ? " (円山)" 
   "\n\nWhich one should I save to the backlog?";
 const savedHikes = async () => (await listIdeas(null)).filter(i => hikeNames.some(name => i.title.split(" (")[0] === name));
 
+it("saves the offered Sapporo list for 'Can you add them all plz' without adding prose or asking again", async () => {
+  const { send, model } = await setup();
+  const before = await listIdeas(null);
+  const text = "**Otaru Canal** · sites · Otaru\nAbout 40 minutes by JR.\n\n" +
+    "**Shiroi Koibito Park** · sites · Miyanosawa\nA short walk from Miyanosawa Station.\n\n" +
+    "Mt. Moiwa is already in your backlog for a clear-night view. Which of these should I add to the backlog?";
+  for (const request of ["Can you add them all plz", "Could you pls save all of those?", "Add them all to the backlog, plz!"]) {
+    model.mockResolvedValueOnce({ ...reply, text });
+    await send("Suggest winter sights near Sapporo");
+    const answer = await send(request);
+    expect(answer.text, request).toContain("Added 2");
+    expect(answer.actions).toMatchObject([{ kind: "undo-change" }]);
+    const added = (await listIdeas(null)).filter(item => !before.some(old => old.id === item.id));
+    expect(added.map(item => item.title).sort()).toEqual(["Otaru Canal", "Shiroi Koibito Park"]);
+    await undoChange(Number(answer.actions[0].itemId), "Jarrod");
+  }
+  expect(model).toHaveBeenCalledTimes(3);
+  expect(await listIdeas(null)).toEqual(before);
+});
+
 it("saves the four offered hikes once with one scoped Undo and no model follow-up", async () => {
   const { send, model } = await setup();
   const log = vi.spyOn(console, "info").mockImplementation(() => {});
@@ -338,7 +358,7 @@ it("resolves the remaining three and keeps the original record after undo", asyn
   model.mockResolvedValueOnce({ ...reply, toolCalls: [call("add_idea", { title: hikeNames[0], category: "sites" })] });
   const original = await send("Add Mount Maruyama to the backlog");
   const [existing] = await savedHikes();
-  for (const response of ["Yes", "Bro yes", "Please yea", "The other three hikes you just mentioned", "Add them all to the backlog please!"]) {
+  for (const response of ["Yes", "Bro yes", "Please yea", "The other three hikes you just mentioned", "Add them all to the backlog please!", "Add them all pls"]) {
     model.mockResolvedValueOnce({ ...reply, text: hikes });
     await send("Suggest four hikes");
     if (!response.startsWith("Add")) {
@@ -373,7 +393,7 @@ it("saves explicit subsets, including a validated natural-language selection", a
 
 it("rejects unsupported indices, negations, stale lists, unclear yes and ungrounded multi-tool drafts", async () => {
   const { send, model } = await setup();
-  for (const response of ["Yes", "No, don't add those", "Add them all except the first", "Add the Moiwa hike", "Add the first two"]) {
+  for (const response of ["Yes", "No, don't add those", "Add them all except the first", "Plz add them all except the first", "Add the Moiwa hike", "Add the first two"]) {
     model.mockResolvedValueOnce({ ...reply, text: hikes });
     await clearPrivateChat();
     const offered = await send("Suggest hikes");

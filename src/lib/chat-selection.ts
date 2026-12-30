@@ -169,7 +169,12 @@ async function save(input: Input, timing: ChatTiming, rows: Row[], selected: Ide
 }
 
 export async function saveSelection(input: Input, timing: ChatTiming, answering = false): Promise<Result | undefined> {
-  const text = key(input.text).replaceAll("’", "'").replace(/[.!?]+$/, "");
+  // Normalize courtesy shorthand only at request boundaries. Keep the
+  // original message and the titles in the offered list intact.
+  const text = key(input.text).replaceAll("’", "'").replace(/[.!?]+$/, "").trimEnd()
+    .replace(/^(plz|pls)(?=[, ])/, "please")
+    .replace(/^((?:can|could|would) you )pl[sz] /, "$1please ")
+    .replace(/,? pl[sz]$/, " please");
   const yes = approve.test(text) && !input.text.trim().endsWith("?");
   const remaining = /^(?:(?:please )?(?:add|save) )?(?:the )?(?:other|remaining|rest)(?: (two|three|four|five|[1-5]))?(?: (?:hikes|places|ones|spots|suggestions))?(?: you (?:just )?(?:mentioned|listed|suggested))?(?: to (?:the )?backlog)?$/.exec(text);
   const direct = /^(?:(?:yes|sure|yeah|ok|please)[, ]+)*(?:(?:can|could|would) you (?:please )?)?(?:add|save|put) /.test(text);
