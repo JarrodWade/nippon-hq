@@ -29,16 +29,17 @@ export const topics = [
     steps: [
       "Open Profile → Forwarding Emails. Add your sending address and confirm it from your inbox. If you sent mail before verification, forward it again.",
       "In Journey, tap + beside Documents. Copy the address under Forward bookings to. Forward the confirmation there from your verified address.",
-      "Review the waiting email, choose the trip and approve sharing. Everyone on that trip can see the email and attachments. Review and save the proposed plans separately.",
+      "Review the waiting email, choose the trip and approve it. The email and attachments stay in your private Documents. Review and save the plans separately.",
     ],
   },
   {
-    id: "import", title: "Import photos, files or a daily plan", tags: "handwritten notes camera screenshot HEIC scan document upload itinerary Word Excel xlsx docx PDF Google Sheets Docs spreadsheet review booking retry failed sections proposed stay hotel date range year",
+    id: "import", title: "Import photos, files or a daily plan", tags: "handwritten notes camera screenshot HEIC scan document upload itinerary Word Excel xlsx docx PDF Google Sheets Docs spreadsheet review booking retry failed sections select all approve all stay hotel date range year",
     steps: [
       "In Journey, tap Add → Import bookings or Review documents. Add a clear photo of each page, a PDF, a .docx or an .xlsx, or paste text. Remove private details before sending to the assistant.",
       "Export Google Docs or Sheets as Word, Excel or PDF first. A shared link alone won’t work. For an unreadable iPhone photo, try a screenshot.",
       "Tap Review. If hotel ranges omit the year, check the suggested year or enter the starting year, then tap Apply. For older activity rows choose Review as hotel or Edit type & details → Hotel.",
-      "Proposed stays are unconfirmed. Check dates, travelers and optional plans before selecting what to save. Mark a proposed stay booked later in Stays.",
+      "Select all picks ready plans and one copy of matching stays. Check flagged rows and travelers, then add any optional ideas. Saving a stay does not book it.",
+      "Open Summary. Choose city and trip date changes or tap Approve all, then Save selected. Find kept originals in Documents.",
       "In Review documents, tap Retry unfinished sections to keep completed sections. For a partial Import bookings preview, paste the missing part separately.",
       "Review up to 8 sources and 180 plans at once. Original booking uploads stay with the uploader. Share a separate ticket file only with the people who should see its entire contents.",
     ],

@@ -64,13 +64,6 @@ export function ImportEditFields({ item, onChange, disabled }: {
             <div className="grid grid-cols-2 gap-2">{input("checkIn", "Date", "date")}{input("startTime", "Start", "time")}</div>
             <p className="font-normal text-[var(--ink-secondary)]">Leave the date empty for Backlog.</p>
           </> : <>
-            <label className="block">Stay status
-              <select className={field} value={item.proposedStay ? "proposed" : "confirmed"}
-                onChange={e => onChange({ ...item, proposedStay: e.target.value === "proposed" })}>
-                <option value="proposed">Proposed · not booked</option>
-                <option value="confirmed">Confirmed booking</option>
-              </select>
-            </label>
             {input("confirmation", "Confirmation")}
             <div className="grid grid-cols-2 gap-2">{input("checkIn", "Check-in", "date")}{input("checkInTime", "Check-in time", "time")}</div>
             <div className="grid grid-cols-2 gap-2">{input("checkOut", "Checkout", "date")}{input("checkOutTime", "Checkout time", "time")}</div>

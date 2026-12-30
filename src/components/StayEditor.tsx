@@ -29,7 +29,6 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
   const booking = useBooking("stay", state.open, stay);
   const [cityId, setCityId] = useState("");
   const [name, setName] = useState("");
-  const [markBooked, setMarkBooked] = useState(false);
   const [nameEdited, setNameEdited] = useState(false);
   const [checkIn, setCheckIn] = useState("");
   const [checkOut, setCheckOut] = useState("");
@@ -51,7 +50,6 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
     setSaving(false);
     setDeleting(false);
     setNameEdited(false);
-    setMarkBooked(false);
     const city = state.mode === "edit" ? state.city : state.city ?? null;
     setCityId(city?.id ?? "");
     if (stay) {
@@ -95,7 +93,6 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
     setErr(null);
     try {
       const body = booking.payload({
-        ...(stay?.proposedStay && markBooked && { proposedStay: false }),
         cityId: city?.id ?? null,
         name: trimmed,
         checkIn: checkIn || null,
@@ -157,14 +154,6 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
       onClose={() => { if (booking.allowClose()) onClose(); }}
     >
       <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
-        {stay?.proposedStay && (
-          <label className="flex min-h-11 items-center gap-3 rounded-xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3 py-2 text-sm">
-            <input type="checkbox" checked={markBooked} disabled={saving} onChange={e => setMarkBooked(e.target.checked)} />
-            <span><strong className="block">Mark proposed stay as booked</strong>
-              <span className="text-xs">Only after confirmation. This updates the shared schedule.</span>
-            </span>
-          </label>
-        )}
         <SchedulePicker form={booking} />
         <FormGroup
           title="Hotel"

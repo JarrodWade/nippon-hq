@@ -153,7 +153,7 @@ export function PendingMailSheet({
     <ModalSheet
       open
       title="Forwarded emails waiting"
-      subtitle="Approval shares the email and attachments with everyone on the selected trip. Review the plans afterward."
+      subtitle="Approval keeps the email and attachments in your private Documents for this trip. Review plans before adding them."
       onClose={onClose}
     >
       <div className="space-y-3">
@@ -206,7 +206,7 @@ export function PendingMailSheet({
               onClick={() => void approveAll()}
               className="min-h-[44px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-white disabled:opacity-50"
             >
-              {busy ? "Approving…" : `Share all (${pendingMail.length}) with ${tripNameFor(bulkTripId)}`}
+              {busy ? "Approving…" : `Approve all (${pendingMail.length}) for ${tripNameFor(bulkTripId)}`}
             </button>
           </div>
         ) : null}
@@ -259,7 +259,7 @@ export function PendingMailSheet({
                       onClick={() => void approveOne(mail)}
                       className="min-h-[42px] flex-1 rounded-xl bg-[var(--tokyo)] text-sm font-bold text-white disabled:opacity-50"
                     >
-                      {trips.length === 1 ? `Share with ${tripNameFor(selectedTripId)}` : "Approve & share"}
+                      {trips.length === 1 ? `Approve for ${tripNameFor(selectedTripId)}` : "Approve email"}
                     </button>
                     <button
                       type="button"

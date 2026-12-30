@@ -93,7 +93,6 @@ export function StaysView() {
                     <BedIcon className="h-5 w-5" />
                   </span>
                   <span className="min-w-0 flex-1">
-                    {stay.proposedStay && <span className="text-xs font-bold text-[var(--amber-ink)]">Proposed · not booked</span>}
                     <span className="block truncate text-sm font-bold text-[var(--ink)]">{stay.name}</span>
                     <span className="block text-xs text-[var(--ink-muted)]">{city ? cityPickerLabel(city, cities) : "City not set"}</span>
                     <span className="mt-1 block text-xs font-semibold text-[var(--ink)]">

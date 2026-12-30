@@ -18,7 +18,7 @@ export function activityDayContext(day: JourneyDay, cities: City[]) {
     const night = checkIn && checkOut && checkIn <= day.date && day.date < checkOut;
     if (!leaving && !arriving && !night) return [];
     const action = leaving ? (arriving ? "Check in/out" : "Check out") : arriving ? "Check in" : "Night";
-    return [{ action, city, name: stay.proposedStay ? stay.name + " (proposed)" : stay.name }];
+    return [{ action, city, name: stay.name }];
   });
 
   const out = events.find(e => e.action === "Check out");

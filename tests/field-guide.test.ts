@@ -13,6 +13,7 @@ it("uses the same guide for searchable instructions and Chat", () => {
   for (const [prompt, id] of [
     ["How do I forward my hotel confirmation?", "forward"],
     ["Where can I verify my email?", "forward"],
+    ["How do I select all imported plans?", "import"],
     ["How can I upload a Google Sheet?", "import"],
     ["How can I retry unfinished sections?", "import"],
     ["How do I change the year on a hotel spreadsheet?", "import"],

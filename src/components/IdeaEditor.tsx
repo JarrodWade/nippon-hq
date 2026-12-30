@@ -10,7 +10,7 @@ import type { JourneyDay } from "@/lib/journey";
 import { activityDayContext } from "@/lib/activity-day";
 import { ActivityDayPicker } from "./ActivityDayPicker";
 import { IDEA_CATEGORIES, cityPickerLabel, formatDateWithWeekday } from "./city-theme";
-import { DocumentAttach, DocumentThumbs, firstImageId } from "./DocumentAttach";
+import { DocumentAttach, firstImageId } from "./DocumentAttach";
 import { FormActions, FormGroup, FormInput, FormRow, FormSelect, FormStack, FormTextarea, iosField } from "./FormBits";
 import { PlaceSuggest } from "./PlaceSuggest";
 import { safeHttpUrl } from "./safe-url";
@@ -50,8 +50,6 @@ export function IdeaEditor({
   const { bootstrap, requireMember, upsertIdeaLocal, removeIdeaLocal, toastUndo, refresh } = useTrip();
   const idea = state.open && "idea" in state ? state.idea : null;
   const creating = isCreate(state);
-  // Imported originals are an uploader-only overlay, never shared attachments.
-  const originals = idea && bootstrap?.ideas.find(row => row.id === idea.id)?.documents?.filter(d => d.original);
   const [title, setTitle] = useState("");
   const [titleEdited, setTitleEdited] = useState(false);
   const [category, setCategory] = useState<IdeaCategory>("food");
@@ -396,10 +394,6 @@ export function IdeaEditor({
         {transport ? <BookingFields form={booking} /> : <>
           <DocumentAttach documents={documents} onChange={setDocuments} onError={setErr}
             onUploading={booking.setUploading} linkFieldId="idea-res" />
-          {!!originals?.length && <div>
-            <p className="text-xs text-[var(--ink-secondary)]">Original files · Only you · Manage in Documents</p>
-            <DocumentThumbs documents={originals} compact />
-          </div>}
         </>}
 
         {err ? (

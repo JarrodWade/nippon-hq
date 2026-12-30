@@ -6,6 +6,7 @@ import { CITY_DAYS_MAX, type City, type ImportItem, type SectionProgress, type T
 import { cityLabel } from "@/lib/city-match";
 import { importedDrive } from "@/lib/import-intent";
 import { reviewBatch, reviewAttachment, reviewConnections, reviewWarnings, type ReviewEntry } from "@/lib/import-review";
+import { reviewSelection } from "./import-selection";
 import { bookingItem, repeatedStayPlan, reviewParticipants } from "@/lib/import-booking";
 import { ImportConnections, ImportEditFields, ImportTravelers } from "./ImportReview";
 import { DocumentViewer } from "./DocumentViewer";
@@ -103,8 +104,8 @@ export function ImportSheet({
   const [original, setOriginal] = useState<{ doc: TripFolderDocument; opener: HTMLElement } | null>(null);
   const [selectionEdited, setSelectionEdited] = useState(false);
   const [pickedByKey, setPickedByKey] = useState<Record<string, boolean>>({});
-  const [approved, setApproved] = useState<Record<string, boolean>>({});
-  const [expandedOriginal, setExpandedOriginal] = useState<Record<string, boolean>>({});
+  const [approved, setApproved] = useState<Record<string, string>>({});
+  const saving = useRef(false);
   const [busy, setBusy] = useState(false);
   const [retryingDocId, setRetryingDocId] = useState<string | null>(null);
   const [leavingDocId, setLeavingDocId] = useState<string | null>(null);
@@ -169,7 +170,6 @@ export function ImportSheet({
     setPickedByKey({});
     setSelectionEdited(false);
     setApproved({});
-    setExpandedOriginal({});
     setBusy(false);
     setRetryingDocId(null);
     setLeavingDocId(null);
@@ -269,21 +269,25 @@ export function ImportSheet({
     const updates = Object.fromEntries(ranges.map(e => [e.key, all[e.key]!]));
     setEdits(current => ({ ...current, ...updates }));
     setAppliedYears(current => ({ ...current, ...Object.fromEntries(ranges.map(e => [e.key, year])) }));
-    setApproved({});
     return true;
   };
   const warnings = bootstrap ? reviewWarnings(bootstrap, activeEntries) : new Map<string, string[]>();
   const attachmentOptions = activeEntries.map(({ docId, item }) =>
     reviewAttachment(docs.find(d => d.id === docId), item.attachmentDocumentId, waitingDocuments));
-  const pickedArray = activeEntries.map(({ key, docId }, index) => {
+  const flags = activeEntries.map(({ key, item, docId }, index) => {
     const doc = docs.find(d => d.id === docId);
-    const item = activeItems[index]!;
-    if (!doc || item.participantIds?.length === 0 || needsDates(item) ||
-      (reviewingFolder && readingDocs.includes(doc)) || attachmentOptions[index]!.unavailable) return false;
-    return pickedByKey[key] ?? (!item.proposedStay && !item.optionalPlan && !item.sectionKey && !recoverableKeys.has(key) &&
-      !doc.isDuplicate && !warnings.has(key) && doc.extractionStatus !== "needs_attention" &&
-      doc.extractionStatus !== "failed" && !unfinished(doc.sectionProgress));
+    const disabled = !doc || item.participantIds?.length === 0 || !!needsDates(item) ||
+      (reviewingFolder && readingDocs.includes(doc)) || attachmentOptions[index]!.unavailable;
+    const check = !!doc?.isDuplicate || doc?.extractionStatus === "failed" ||
+      (reviewingFolder && unfinished(doc?.sectionProgress)) || recoverableKeys.has(key) ||
+      (item.participantIds === null && !item.reservation && (!!item.travelers ||
+        (item.kind === "train" && /^\d+ passengers/.test(item.notes)))) ||
+      !!warnings.get(key)?.some(issue => !issue.startsWith("Same service in this review") ||
+        !activeItems.some(other => repeatedStayPlan(item, other)));
+    return { disabled, check, auto: !item.proposedStay && !item.sectionKey && doc?.extractionStatus !== "needs_attention" };
   });
+  const selection = reviewSelection(activeEntries, pickedByKey, flags);
+  const { pickedArray } = selection;
   const { stops } = importStops(activeItems, pickedArray, cities, {});
 
   const proposals = Array.from(stops.values()).map((stop) => {
@@ -296,7 +300,7 @@ export function ImportSheet({
       tooLong: Boolean(tooLong),
       crosses,
     };
-  });
+  }).sort((a, b) => (a.range?.startDate ?? "9999").localeCompare(b.range?.startDate ?? "9999"));
 
   const effectiveSelectedEntries = activeEntries.filter((_, idx) => pickedArray[idx]);
   const shared = reviewingFolder ? [] : manualSourceDocs.filter(doc => share[doc.id]);
@@ -309,9 +313,17 @@ export function ImportSheet({
   const excludedFlightDay = tripDates && activeItems.flatMap((item, i) =>
     item.kind === "flight" && !pickedArray[i] ? bookingDates(item) : []
   ).filter(day => day < tripDates.startDate || day > tripDates.endDate).sort()[0];
-  const uncheckedDateChanges =
-    Boolean(tripDates && !approved.trip) ||
-    proposals.some(({ key, city, range }) => Boolean(city && range && !approved[key]));
+  // A traveler's corrections should invalidate only the ranges that changed.
+  const signatures: Record<string, string> = Object.fromEntries(proposals
+    .filter(p => !p.city || p.range)
+    .map(p => [p.key, JSON.stringify([p.city?.id, p.displayName, p.range])]));
+  if (tripDates) signatures.trip = JSON.stringify(tripDates);
+  const approvalKeys = Object.keys(signatures);
+  const approvedKeys = approvalKeys.filter(key => approved[key] === signatures[key]);
+  const uncheckedDateChanges = approvedKeys.length < approvalKeys.length;
+  const toggleApproval = (key: string) => setApproved(current => ({
+    ...current, [key]: current[key] === signatures[key] ? "" : signatures[key]!,
+  }));
 
   const attach = async (next: FileList | File[] | null) => {
     const incoming = next ? Array.from(next) : [];
@@ -474,7 +486,6 @@ export function ImportSheet({
       setPickedByKey(current => Object.fromEntries(Object.entries(current).filter(other)));
       setAppliedYears(current => Object.fromEntries(Object.entries(current).filter(other)));
       setManualDates(current => Object.fromEntries(Object.entries(current).filter(other)));
-      setApproved({});
       await refresh();
     } catch (error) {
       if (version === draftVersion.current) setErr(error instanceof Error ? error.message : "Could not re-read that document.");
@@ -510,8 +521,9 @@ export function ImportSheet({
 
   const save = async (leaveAll = false) => {
     if (!requireMember()) return;
-    if (locked || (!leaveAll && !effectiveSelectedEntries.length && !shared.length)) return;
-    if (!leaveAll && effectiveSelectedEntries.some(e => needsDates(e.item))) return;
+    if (saving.current || locked || (!leaveAll && !effectiveSelectedEntries.length && !shared.length)) return;
+    if (!leaveAll && (approvedKeys.length > 25 || effectiveSelectedEntries.length > IMPORT_ITEM_MAX)) return;
+    saving.current = true;
     setBusy(true);
     setErr(null);
     try {
@@ -547,7 +559,7 @@ export function ImportSheet({
         documentIds: reviewingFolder ? savedDocIds : manualSourceDocs.map(doc => doc.id),
         waiting: reviewingFolder,
         items: selectedItems,
-        approved: Object.keys(approved).filter(key => approved[key]),
+        approved: approvedKeys,
         shareOriginals: reviewingFolder ? undefined : shared.map(doc => doc.id),
       });
       const form = new FormData();
@@ -581,6 +593,7 @@ export function ImportSheet({
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Could not save the import.");
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   };
@@ -588,11 +601,10 @@ export function ImportSheet({
   const renderItemRow = (entry: ReviewEntry, flatIdx: number) => {
     const { item, key } = entry;
     const isChecked = pickedArray[flatIdx];
-    const copies = item.kind === "hotel" ? activeEntries.filter(e => repeatedStayPlan(item, e.item)) : [];
+    const copies = selection.copies[flatIdx]!;
     const issues = (warnings.get(key) ?? []).filter(issue => !copies.length || !issue.startsWith("Same service in this review")).filter(issue => !item.yearRequired || issue !== "Check both stay dates.");
     const source = docs.find(doc => doc.id === entry.docId);
     const drive = importedDrive(item);
-    const proposed = item.kind === "hotel" && item.proposedStay;
     const { choices: attachments, unavailable } = attachmentOptions[flatIdx]!;
     const change = (value: ImportItem) => {
       if (bookingItem(item) !== bookingItem(value)) {
@@ -612,23 +624,20 @@ export function ImportSheet({
       }
       setEdits(current => ({ ...current, [key]: value }));
       if (!isChecked || item.kind !== value.kind) setPickedByKey(current => ({ ...current, [key]: false }));
-      setApproved({});
     };
     return (
-      <div key={key} className="min-w-0 rounded-xl border border-[var(--border)] bg-[var(--bg)]/40 p-2.5">
+      <div key={key} data-review-row={flatIdx} tabIndex={-1} className="scroll-mt-24 min-w-0 rounded-xl border border-[var(--border)] bg-[var(--bg)]/40 p-2.5">
         <RenderObservation surface="review" id={entry.docId} kind={item.kind} index={flatIdx} />
         <label className="flex items-start gap-2">
           <input
             type="checkbox"
             checked={isChecked}
-            disabled={locked || !source || unavailable || !!needsDates(item) ||
-              (reviewingFolder && readingDocs.includes(source)) || item.participantIds?.length === 0}
+            disabled={locked || flags[flatIdx]!.disabled}
             onChange={(e) => {
-              setApproved({});
               setSelectionEdited(true);
               const checked = e.target.checked;
               setPickedByKey((current) => ({ ...current,
-                ...(checked ? Object.fromEntries(copies.map(e => [e.key, false])) : {}),
+                ...(checked ? Object.fromEntries(copies.map(id => [id, false])) : {}),
                 [key]: checked }));
             }}
             className="mt-1"
@@ -645,8 +654,7 @@ export function ImportSheet({
                 <PinIcon className="h-3.5 w-3.5" />
               )}
               {item.kind === "idea" ? categoryLabel(item.category ?? "events") :
-                item.kind === "hotel" ? (item.proposedStay ? "Proposed stay" :
-                  item.proposedStay === false || item.confirmation ? "Confirmed stay" : "Hotel") : item.kind}
+                item.kind === "hotel" ? "Hotel" : item.kind}
               {item.optionalPlan && " · Optional"}
             </span>
             <span className="block break-words text-sm font-bold text-[var(--ink)]">{item.title}</span>
@@ -669,7 +677,7 @@ export function ImportSheet({
           </span>
         </label>
         {copies.length > 0 && <p className="text-xs text-[var(--ink-secondary)]">
-          {copies.some(e => e.item.proposedStay === false) ? "A confirmed copy is available." : "Also listed in another file."} Selecting this stay replaces its other copy.
+          Also in another file
         </p>}
         {item.sectionKey === "archive-trains" && item.notes.match(/^\d+ passengers/) &&
           <p className="text-xs text-[var(--ink-secondary)]">{item.notes.split("\n")[0]}</p>}
@@ -693,9 +701,6 @@ export function ImportSheet({
             </select>
           </label>}
           {source?.isDuplicate && <p className="text-xs text-[var(--amber-ink)]">Duplicate source on this trip.</p>}
-          {source && <button type="button" className="journey-action max-w-full" onClick={e => setOriginal({ doc: source, opener: e.currentTarget })}>
-            <span className="truncate">View original · {source.name}</span>
-          </button>}
         </>}
         {unavailable && <p className="mt-2 text-xs text-[var(--amber-ink)]">
           This attachment is unavailable. Choose a source, then select the item again.
@@ -709,7 +714,7 @@ export function ImportSheet({
             {attachments.map(doc => <option key={doc.id} value={doc.id}>{doc.name}</option>)}
           </select>
         </label>}
-        {bootstrap && bookingItem(item) && (proposed ? (
+        {bootstrap && bookingItem(item) && (item.kind === "hotel" ? (
           <details className="text-xs">
             <summary className="min-h-11 cursor-pointer py-3 font-semibold [overflow-wrap:anywhere]">Who’s staying · {item.participantIds === null ? "Everyone" :
               bootstrap.members.filter(m => item.participantIds?.includes(m.id)).map(m => m.name).join(", ") || "Choose travelers"}</summary>
@@ -717,6 +722,13 @@ export function ImportSheet({
           </details>
         ) : <ImportTravelers item={item} trip={bootstrap} disabled={locked} onChange={change} />)}
         <ImportEditFields item={item} disabled={locked} onChange={value => change({ ...value, targetId: undefined })} />
+        {flags[flatIdx]!.check || flags[flatIdx]!.disabled ? (
+          <div className="flex flex-wrap items-center justify-end gap-x-4 text-xs">
+            {selection.check.some(i => i > flatIdx) && <button type="button" className="journey-action min-h-11"
+              onClick={() => checkRow(selection.check.find(i => i > flatIdx)!)}>Next to check ↓</button>}
+            <button type="button" className="journey-action min-h-11" onClick={() => jump(reviewEnd.current)}>Summary ↓</button>
+          </div>
+        ) : null}
       </div>
     );
   };
@@ -724,47 +736,56 @@ export function ImportSheet({
   const dirty = (manualItems && selectionEdited) || activeEntries.some(e => edits[e.key] || (reviewingFolder && e.key in pickedByKey)) ||
     Object.values(approved).some(Boolean) || shared.length;
   const discard = () => !dirty || window.confirm("Discard the edits and selections in this review?");
-  const planGroups = docs.flatMap(doc => {
-    if (doc.isDuplicate || doc.extractionStatus === "failed" || readingDocs.includes(doc) ||
-      unfinished(doc.sectionProgress) || (!reviewingFolder && unfinished(manualProgress))) return [];
-    const plans = activeEntries.filter(({ key, docId, item }, index) =>
-      docId === doc.id && item.sectionKey && item.kind === "idea" && !item.optionalPlan &&
-      !item.proposedStay && !recoverableKeys.has(key) && !warnings.has(key) &&
-      item.participantIds?.length !== 0 && !attachmentOptions[index]!.unavailable);
-    return plans.length >= 10 ? [{ doc, plans }] : [];
-  });
+  const bulk = (action: "all" | "optional" | "clear") => {
+    setSelectionEdited(true);
+    if (action === "clear") setApproved({});
+    const additions = new Set(action === "optional" ? selection.optional : selection.ready);
+    setPickedByKey(current => ({ ...current, ...Object.fromEntries(activeEntries.map(({ key }, i) =>
+      [key, action !== "clear" && (pickedArray[i] || additions.has(key))])) }));
+  };
+  const jump = (node?: HTMLElement | null) => {
+    node?.focus({ preventScroll: true });
+    node?.scrollIntoView({ block: "start" });
+  };
+  const checkRow = (index: number) => jump(reviewEnd.current?.closest(".sheet-panel")
+    ?.querySelector<HTMLElement>('[data-review-row="' + index + '"]'));
+  const flights = activeEntries.filter(e => e.item.kind === "flight");
+  const me = bootstrap?.members?.find(m => m.id === bootstrap.me?.id);
+  const showFlightChoice = me && flights.length > 1 && flights.every(({ item, key }) =>
+    item.participantIds?.length === 0 && !item.travelers && !item.reservation && !warnings.has(key));
   const reviewHeader = (
     <>
-      {activeEntries.length > 0 && <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-        <span aria-live="polite">{effectiveSelectedEntries.length} of {activeEntries.length} selected</span>
-        <button type="button" className="journey-action" onClick={() => {
-          reviewEnd.current?.focus({ preventScroll: true });
-          reviewEnd.current?.scrollIntoView({ block: "start" });
-        }}>Review &amp; save ↓</button>
-      </div>}
-      {planGroups.map(({ doc, plans }) => {
-        const clear = plans.every(({ key }) => pickedByKey[key]);
-        return <div key={doc.id} className="text-xs text-[var(--ink-secondary)]">
-          <button type="button" className="journey-action" disabled={locked} onClick={() => {
-            setPickedByKey(current => ({ ...current, ...Object.fromEntries(plans.map(({ key }) => [key, !clear])) }));
-            setSelectionEdited(true);
-            setApproved({});
-          }}>{clear ? "Clear" : "Select"} {plans.length} plans</button>
-          <p className="[overflow-wrap:anywhere]">{doc.name} · Optional plans, bookings and flagged rows stay as selected.</p>
-        </div>;
-      })}
+      {activeEntries.length > 0 && <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-x-2">
+          <span className="text-sm font-bold" aria-live="polite">{effectiveSelectedEntries.length} selected</span>
+          <button type="button" className="journey-action min-h-11" onClick={() => jump(reviewEnd.current)}>Summary ↓</button>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 border-t border-[var(--border)]">
+          <button type="button" className="journey-action min-h-11 disabled:opacity-50"
+            disabled={locked || !selection.ready.length} onClick={() => bulk("all")}>Select all</button>
+          <button type="button" className="min-h-11 font-semibold disabled:opacity-50"
+            disabled={locked || !effectiveSelectedEntries.length} onClick={() => bulk("clear")}>Clear</button>
+          {selection.optional.length > 0 && <button type="button" className="journey-action min-h-11"
+            disabled={locked} onClick={() => bulk("optional")}>+ {selection.optional.length} optional</button>}
+          {selection.check.length > 0 && <button type="button" className="min-h-11 font-bold text-[var(--amber-ink)]"
+            onClick={() => checkRow(selection.check[0]!)}>Check {selection.check.length} ↓</button>}
+        </div>
+        {selection.copies.some(ids => ids.length) && <p className="pb-2 text-[var(--ink-secondary)]">
+          Select all keeps one copy of each matching stay. Tap another copy to switch.
+        </p>}
+        {showFlightChoice && <button type="button" className="journey-action min-h-11" disabled={locked}
+          onClick={() => setEdits(current => ({ ...current, ...Object.fromEntries(flights.map(({ key, item }) =>
+            [key, { ...item, participantIds: [me.id] }])) }))}>Set just me on all {flights.length} flights</button>}
+      </section>}
       {recoverable.length > 1 && <section className="rounded-xl border border-[var(--amber-border)] bg-[var(--amber-bg)] px-3 py-2 text-xs">
         <p>Found date ranges in {recoverable.length} activity notes. Check the source before treating these as hotel stays.</p>
         <button type="button" disabled={locked} className="journey-action" onClick={() => {
           setEdits(current => ({ ...current, ...Object.fromEntries(recoverable.map(e => [e.key, changeKind(e.item, "hotel")])) }));
           setPickedByKey(current => ({ ...current, ...Object.fromEntries(recoverable.map(e => [e.key, false])) }));
-          setApproved({});
         }}>Review {recoverable.length} as hotels</button>
       </section>}
       {ranges.length > 0 && <ImportYear count={ranges.length} applied={applied} suggested={yearSuggestion(ranges)}
         onApply={applyYear} disabled={locked} />}
-      {activeItems.some(item => item.proposedStay) &&
-        <p className="text-xs text-[var(--ink-secondary)]">Proposed stays aren’t booked. Mark them booked later in Stays.</p>}
       {err && <p role="alert" className="text-sm text-[var(--danger)]">{err}</p>}
     </>
   );
@@ -772,8 +793,10 @@ export function ImportSheet({
   const renderProposalsAndFooter = () => (
     <div ref={reviewEnd} tabIndex={-1} className="scroll-mt-32 space-y-3 pt-1">
       {activeEntries.length > 0 && <p className="text-sm font-bold">
-        {effectiveSelectedEntries.length} of {activeEntries.length} selected
+        {effectiveSelectedEntries.length} selected · {activeEntries.length} source rows
       </p>}
+      {selection.check.length > 0 && <button type="button" className="journey-action min-h-11"
+        onClick={() => checkRow(selection.check[0]!)}>Review {selection.check.length} skipped ↑</button>}
       {reviewingFolder && effectiveSelectedEntries.some(e => unfinished(docs.find(d => d.id === e.docId)?.sectionProgress)) &&
         <p className="text-xs text-[var(--amber-ink)]">Some sections are missing. Retry them before saving to keep this review together.</p>}
       {activeEntries.some(e => bookingItem(e.item)) && <p className="text-xs text-[var(--ink-secondary)]">
@@ -782,6 +805,16 @@ export function ImportSheet({
       <datalist id="import-cities">{cities.map(city => <option key={city.id} value={cityLabel(cities, city)} />)}</datalist>
       {effectiveSelectedEntries.length > IMPORT_ITEM_MAX && <p role="alert" className="text-sm text-[var(--danger)]">Select up to {IMPORT_ITEM_MAX} plans per save. Review remaining documents separately.</p>}
       {activeEntries.length > 0 && !effectiveSelectedEntries.length && <p className="text-xs text-[var(--ink-secondary)]">Select an item to save it to Journey.</p>}
+      {approvalKeys.length > 0 && <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm font-bold">
+        <span>Trip &amp; cities · optional</span>
+        {approvalKeys.length > 1 && approvalKeys.length <= 25 && <button type="button" disabled={locked}
+          className="journey-action min-h-11" onClick={() => setApproved(uncheckedDateChanges ? signatures : {})}>
+          {uncheckedDateChanges ? "Approve all" : "Clear approvals"}
+        </button>}
+      </div>}
+      {approvalKeys.some(key => approved[key] && approved[key] !== signatures[key]) &&
+        <p role="status" className="text-xs text-[var(--amber-ink)]">Dates changed. Check the updated ranges.</p>}
+      {approvedKeys.length > 25 && <p role="alert" className="text-xs">Approve up to 25 changes at once.</p>}
       {proposals.map((proposal) => {
         const showRow = !proposal.city || Boolean(proposal.range) || proposal.tooLong;
         if (!showRow) return null;
@@ -795,10 +828,8 @@ export function ImportSheet({
                 <input
                   type="checkbox"
                   disabled={busy}
-                  checked={approved[proposal.key] ?? false}
-                  onChange={(e) =>
-                    setApproved((current) => ({ ...current, [proposal.key]: e.target.checked }))
-                  }
+                  checked={approvedKeys.includes(proposal.key)}
+                  onChange={() => toggleApproval(proposal.key)}
                   className="mt-1"
                 />
                 <span>
@@ -823,8 +854,8 @@ export function ImportSheet({
           <input
             type="checkbox"
             disabled={busy}
-            checked={approved.trip ?? false}
-            onChange={(e) => setApproved((current) => ({ ...current, trip: e.target.checked }))}
+            checked={approvedKeys.includes("trip")}
+            onChange={() => toggleApproval("trip")}
           />
           <span>
             {bootstrap?.trip.startDate ? "Extend" : "Set"} trip dates · {tripDateLabel(tripDates)}
@@ -869,16 +900,19 @@ export function ImportSheet({
           ))}
         </fieldset>
       )}
+      {reviewingFolder && effectiveSelectedEntries.length > 0 && <p className="text-xs text-[var(--ink-secondary)]">
+        Only checked plans are saved. Files with no selections stay waiting.
+      </p>}
       {effectiveSelectedEntries.length > 0 || shared.length > 0 ? (
         <button
           type="button"
-          disabled={busy || !!retryingDocId || !!leavingDocId || effectiveSelectedEntries.length > IMPORT_ITEM_MAX}
+          disabled={locked || approvedKeys.length > 25 || effectiveSelectedEntries.length > IMPORT_ITEM_MAX}
           onClick={() => void save(false)}
           className="min-h-[44px] w-full rounded-xl bg-[var(--tokyo)] text-sm font-bold text-black disabled:opacity-50"
         >
           {busy
             ? "Saving…"
-            : shared.length ? `Save · Keep ${shared.length} original${shared.length === 1 ? "" : "s"}` : `Save selected (${effectiveSelectedEntries.length})`}
+            : !effectiveSelectedEntries.length ? `Keep ${shared.length} original${shared.length === 1 ? "" : "s"}` : `Save selected (${effectiveSelectedEntries.length})`}
         </button>
       ) : null}
 
@@ -923,7 +957,7 @@ export function ImportSheet({
       title={reviewingFolder ? "Review documents" : manualItems ? "Review plans" : "Add documents"}
       subtitle={
         reviewingFolder
-          ? "Check each original. Only selected items are added. Unselected documents stay waiting."
+          ? "Select all picks ready plans. Check skipped rows before saving."
           : manualItems ? "Check dates and travelers. Select only plans to share."
           : "Review sends files and text to the trip assistant. Remove private details first. Originals stay private."
       }
@@ -960,7 +994,6 @@ export function ImportSheet({
               const isReading = status === "idle" || status === "queued" || status === "reading";
               const stale = status === "reading" && (!doc.extractionStartedAt ||
                 reviewTime - Date.parse(doc.extractionStartedAt) >= 5 * 60_000);
-              const showOrig = Boolean(expandedOriginal[doc.id]);
               return (
                 <div
                   key={doc.id}
@@ -1029,15 +1062,6 @@ export function ImportSheet({
                   <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-2">
                     <button
                       type="button"
-                      onClick={() =>
-                        setExpandedOriginal((cur) => ({ ...cur, [doc.id]: !cur[doc.id] }))
-                      }
-                      className="inline-flex min-h-11 items-center rounded-lg border border-[var(--border)] px-2.5 text-xs font-semibold text-[var(--ink-secondary)]"
-                    >
-                      {showOrig ? "Hide original" : "View original"}
-                    </button>
-                    <button
-                      type="button"
                       disabled={isReading || locked}
                       onClick={() => {
                         if (!docEntries.some(({ entry }) => edits[entry.key] || entry.key in pickedByKey) ||
@@ -1049,24 +1073,6 @@ export function ImportSheet({
                     </button>
                   </div>
 
-                  {showOrig ? (
-                    <div className="mt-2 max-h-48 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs text-[var(--ink-muted)]">
-                      {doc.kind === "email" ? (
-                        <pre className="whitespace-pre-wrap break-words font-sans">{doc.body || "(Empty email)"}</pre>
-                      ) : doc.imageId ? (
-                        <a
-                          href={`/api/images/${encodeURIComponent(doc.imageId)}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="font-semibold text-[var(--osaka)] underline"
-                        >
-                          Open {doc.name}
-                        </a>
-                      ) : (
-                        <p>No preview available.</p>
-                      )}
-                    </div>
-                  ) : null}
                 </div>
               );
             })}
