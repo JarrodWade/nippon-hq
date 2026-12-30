@@ -12,6 +12,7 @@ import {
   calendarHeading,
   fixedKind,
   joinOutlineBullets,
+  namedGuide,
   nightsLabel,
   outlineRows,
 } from "./import-outline-lines";
@@ -507,7 +508,8 @@ function labelFormat(lines: Line[]) {
 function outlineItem(line: Line, key: string, label: string) {
   const type = labelKinds.find((kind) => label === kind || label === "optional_" + kind);
   if (!type) throw new InvalidProposal("schema");
-  const title = line.text
+  const guide = line.text.match(namedGuide);
+  const title = (guide?.[1] ?? line.text)
     .replace(nightsLabel, "")
     .replace(/\s+\d{1,2}:\d\d\s*(?:am|pm)?$/i, "")
     .trim();
@@ -518,11 +520,27 @@ function outlineItem(line: Line, key: string, label: string) {
     )
   )
     throw new InvalidProposal("privacy");
-  return project(
-    { type, line: 1, title, city: "", optional: label.startsWith("optional_") || title.endsWith("?") },
-    line,
-    key,
-  );
+  const proposal = {
+    type,
+    line: 1,
+    title,
+    city: "",
+    optional: label.startsWith("optional_") || title.endsWith("?"),
+  };
+  if (guide) {
+    const item = project({ ...proposal, type: "sites" }, line, key);
+    return { ...item, notes: "Check original: only a guide is listed for this place." };
+  }
+  try {
+    return project(proposal, line, key);
+  } catch (error) {
+    // A bare place name can look like lodging to the classifier. Retain
+    // the dated place for review, never manufacture a hotel or re-ask the
+    // model to override a lack of evidence. Reapply all title safeguards.
+    if (type !== "hotel" || !(error instanceof InvalidProposal) || error.reason !== "booking") throw error;
+    const item = project({ ...proposal, type: "sites" }, line, key);
+    return { ...item, notes: "Check original: is this a visit or a stay? Edit the type if needed." };
+  }
 }
 
 // Preserve source order, even when only a subset needed the model. A failed
@@ -680,7 +698,7 @@ export async function extractSections(input: Input) {
   if (compact)
     warnings.add("Review the short titles and dates. Descriptions, prices and packing lists were left out.");
   const digest = createHash("sha256")
-    .update(compact ? "outline-v1" : "itinerary-v1")
+    .update(compact ? "outline-v2" : "itinerary-v1")
     .update(JSON.stringify(sections))
     .digest("hex");
   const old = input.previous?.digest === digest ? input.previous : null;

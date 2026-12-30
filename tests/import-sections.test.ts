@@ -560,3 +560,24 @@ test("keep ticket PDFs out of the outline reader and never guess the year of an 
   expect(undated?.items.every((i) => !i.checkIn && !i.checkOut)).toBe(true);
   expect(call).not.toHaveBeenCalled();
 });
+
+test("a bare place labeled as lodging and a named guide stay dated for manual review", async () => {
+  const plan = outline(true);
+  const text = plan.text.replace("Coffee stand", "Lake Suisen\n○ Harbor Premade Guide");
+  call.mockImplementation(async (req) => {
+    const labels = labelRequest(req);
+    return response(
+      Object.fromEntries(
+        Object.entries(labels).map(([k, v]) => [k, v === "Lake Suisen" ? "hotel" : "sites"]),
+      ),
+    );
+  });
+  const result = await extractSections({ ...plan, text });
+  expect(result?.items.filter((i) => i.notes.startsWith("Check original:"))).toMatchObject([
+    { kind: "idea", title: "Lake Suisen", checkIn: "2032-05-09", checkOut: null },
+    { kind: "idea", title: "Harbor", checkIn: "2032-05-09" },
+  ]);
+  expect(result?.items.filter((i) => i.kind === "hotel")).toHaveLength(2);
+  expect(result?.progress.failed).toBe(0);
+  expect(call).toHaveBeenCalledTimes(result!.progress.total);
+});
