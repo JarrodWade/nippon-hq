@@ -22,11 +22,11 @@ function Svg({ className, children }: IconProps & { children: ReactNode }) {
   );
 }
 
-export function DirectionsIcon({ className }: IconProps) {
+export function LocationIcon({ className }: IconProps) {
   return (
     <Svg className={className}>
-      <rect x="4.5" y="4.5" width="15" height="15" rx="2" transform="rotate(45 12 12)" />
-      <path d="M9 15v-3a1 1 0 0 1 1-1h6m-2.5-2.5L16 11l-2.5 2.5" />
+      <path d="M20 10c0 5.5-8 12-8 12S4 15.5 4 10a8 8 0 1 1 16 0Z" />
+      <circle cx="12" cy="10" r="2.75" />
     </Svg>
   );
 }

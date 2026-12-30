@@ -11,7 +11,7 @@ import { formatDurationMinutes } from "@/lib/duration";
 import { connection, flexible, knownEndpoint, movableRows, type Booking, type JourneyDay, type JourneyItem } from "@/lib/journey";
 import { ticketDocuments, myAssignments } from "@/lib/journey-reservations";
 import { tonightAt } from "@/lib/journey-today";
-import { directions, ideaLocation, placeQuery, travelRoute } from "@/lib/journey-places";
+import { directions, googleMapsLocation, ideaLocation, placeQuery, travelRoute } from "@/lib/journey-places";
 import { formatDateWithWeekday, categoryLabel } from "./city-theme";
 import { jumpTo } from "./DateStrip";
 import { beginJourneyDrag } from "./journey-drag";
@@ -20,7 +20,7 @@ import { JourneyTransfer } from "./JourneyTransfer";
 import type { JourneyJump } from "./JourneyToday";
 import { DocumentThumbs } from "./DocumentAttach";
 import { safeHttpUrl } from "./safe-url";
-import { BedIcon, CategoryIcon, DirectionsIcon, FlightIcon, MoreIcon, PlusIcon, TrainIcon } from "./TripIcons";
+import { BedIcon, CategoryIcon, FlightIcon, LocationIcon, MoreIcon, PlusIcon, TrainIcon } from "./TripIcons";
 import { DayStationBadge } from "./StationBadge";
 import { RenderObservation } from "./RenderObservation";
 
@@ -133,12 +133,16 @@ export function Activity({ idea, actions, backlog = false, distance, compact = f
   const subtitle = [idea.area, label && !idea.area.includes(label) && label].filter(Boolean).join(" · ");
   const query = placeQuery(idea.title, idea.area, label, idea.mapUrl);
   const route = travelRoute(idea);
-  const links = idea.category === "travel" ? [["Map", idea.mapUrl]] : [["Map", idea.mapUrl], ["Link", idea.url], ["Reserve", idea.reservationUrl], ["Ticket", idea.ticketUrl]];
-  const navigation = knownEndpoint(route?.to ?? query) && (
+  const destination = route?.to ?? query;
+  const location = compact ? googleMapsLocation(destination, idea.mapUrl) : null;
+  const links = idea.category === "travel" ? [] : [["Link", idea.url], ["Reserve", idea.reservationUrl], ["Ticket", idea.ticketUrl]];
+  if (idea.mapUrl && idea.mapUrl.trim() !== location) links.unshift([compact && route ? "Route" : "Map", idea.mapUrl]);
+  const navigation = knownEndpoint(destination) && (
     <a className={compact ? "journey-shortcut" : "journey-action"} target="_blank" rel="noopener noreferrer"
-      aria-label={compact ? "Directions to " + idea.title : undefined} title={compact ? "Directions" : undefined}
-      href={route && safeHttpUrl(idea.mapUrl) || directions(route?.to ?? query, undefined, idea.mapUrl, null, actions.mode)}>
-      {compact ? <DirectionsIcon className="size-5" /> : "Directions ↗"}
+      aria-label={compact ? "Open " + (route?.to || idea.title) + " in Google Maps" : undefined}
+      title={compact ? "Open in Google Maps" : undefined}
+      href={location ?? ((route && safeHttpUrl(idea.mapUrl)) || directions(destination, undefined, idea.mapUrl, null, actions.mode))}>
+      {compact ? <LocationIcon className="size-5" /> : "Directions ↗"}
     </a>
   );
   return (

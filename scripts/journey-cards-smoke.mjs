@@ -82,14 +82,20 @@ try {
     await shot("cards-"+width);
   }
   await page.setViewportSize({width:375,height:812});
-  const direction=page.getByRole("link",{name:"Directions to Ueno Park"});
-  assert.equal(new URL(await direction.getAttribute("href")).searchParams.get("travelmode"),"transit");
+  const pin=page.getByRole("link",{name:"Open Ueno Park in Google Maps"});
+  assert.equal(await pin.getAttribute("href"),"https://www.google.com/maps/search/?api=1&query=Ueno+Park");
+  const fallback=new URL(await page.getByRole("link",{name:"Open Glitch Coffee in Google Maps"}).getAttribute("href"));
+  assert.equal(fallback.pathname,"/maps/search/");
+  assert.equal(fallback.searchParams.get("query"),"Glitch Coffee Tokyo");
+  const transfer=new URL(await page.locator(".journey-suggestion a").first().getAttribute("href"));
+  assert.equal(transfer.pathname,"/maps/dir/");
+  assert.equal(transfer.searchParams.get("travelmode"),"transit");
   await cards.first().getByText("Ueno Park").tap();
   await page.getByText("Edit Ueno Park").waitFor();
   const more=button("More actions for Ueno Park");
   await more.tap();
   assert.ok(await button("Move Ueno Park up").isDisabled());
-  assert.equal(await cards.first().getByRole("link",{name:"Map",exact:true}).count(),1);
+  assert.equal(await cards.first().getByRole("link",{name:"Map",exact:true}).count(),0);
   await shot("open");
   await button("Move Ueno Park down").tap();
   await cards.nth(1).getByText("Ueno Park").waitFor();

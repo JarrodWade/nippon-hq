@@ -1,7 +1,7 @@
 import { essentials } from "../src/lib/offline";
 import { describe, expect, it } from "vitest";
 import { buildJourney, connection, connectionLabel, movableRows, placement } from "../src/lib/journey";
-import { directions, ideaLocation, mapPoint } from "../src/lib/journey-places";
+import { directions, googleMapsLocation, ideaLocation, mapPoint } from "../src/lib/journey-places";
 import { currentTransfer } from "../src/lib/transit-store";
 import { leaveBy, transferSignature, transferWindow } from "../src/lib/journey-transit";
 import { journeyToday } from "../src/lib/journey-today";
@@ -180,6 +180,19 @@ describe("Journey and shared trip summaries", () => {
     await say("Schedule Picnic on 2027-03-04");
     expect((await journey()).days[2].items.some(i => i.label === "Picnic")).toBe(true);
   }));
+});
+
+it("opens the saved location or a Google Maps search without starting directions", () => {
+  for (const url of ["https://maps.app.goo.gl/abc", "https://www.google.co.jp/maps/place/Ueno+Park",
+    "https://www.google.com/maps/search/?api=1&query=Park&query_place_id=park"]) {
+    expect(googleMapsLocation("Ueno Park", url)).toBe(url);
+  }
+  for (const url of [null, "javascript:void(0)", "https://example.org/maps/place/Park"]) {
+    expect(googleMapsLocation("A & B Tokyo", url)).toBe("https://www.google.com/maps/search/?api=1&query=A%20%26%20B%20Tokyo");
+  }
+  const pin = new URL(googleMapsLocation("Ride", "https://www.google.com/maps/dir/?api=1&origin=Tokyo&destination=Kyoto+Station&destination_place_id=end"));
+  expect(pin.pathname).toBe("/maps/search/");
+  expect(Object.fromEntries(pin.searchParams)).toEqual({ api: "1", query: "Kyoto Station", query_place_id: "end" });
 });
 
 it("uses saved pins or labelled city-centre distances, without treating the Maps viewport as the place", () => fixture(async () => {
