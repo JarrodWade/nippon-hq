@@ -16,6 +16,7 @@ import {
   nightsLabel,
   outlineRows,
 } from "./import-outline-lines";
+import { waitForImportSlot } from "./import-slots";
 import { trainTimeFromWhen } from "./train-import";
 import { xaiRespond } from "./xai";
 
@@ -63,6 +64,8 @@ const MAX_LINES = 24;
 const LABEL_LINES = 34;
 const MAX_CHARS = 1800;
 const MAX_CALLS = 12;
+// Leave room in the 300s route for mixed-media files and audit writes.
+export const SECTION_BATCH_MS = 180_000;
 const ARCHIVE =
   /^(?:the\s+)?(?:original|outdated|superseded|previous|old)\s*(?:$|[:—–-]|(?:[\w -]{0,35}\s+)?(?:itinerary|plan|schedule|version|draft)\b)/i;
 const OPTIONAL =
@@ -726,7 +729,7 @@ export async function extractSections(input: Input) {
     .sort((a, b) => Number(failed.has(a.key)) - Number(failed.has(b.key)))
     .slice(0, input.offline ? 0 : MAX_CALLS);
   let scheduled = queue.length;
-  const deadline = Math.min(input.deadline ?? Infinity, performance.now() + 145000);
+  const deadline = Math.min(input.deadline ?? Infinity, performance.now() + SECTION_BATCH_MS);
   let limited = false,
     stopped = false;
   let persistence = Promise.resolve();
@@ -734,36 +737,46 @@ export async function extractSections(input: Input) {
     while (queue.length && !limited && !stopped && performance.now() < deadline - 2000) {
       const next = queue.shift();
       if (!next) break;
-      if (!(await reserveLlmCall(input.sessionHash, input.userId))) {
-        if (!limited) count("budget");
-        limited = true;
-        break;
-      }
-      const timeout = Math.min(24000, Math.floor(deadline - performance.now()));
-      if (stopped || timeout < 1000) break;
+      const release = await waitForImportSlot(deadline, () => limited || stopped);
+      if (!release) break;
       try {
-        const result = await readSection(
-          input,
-          next.lines,
-          next.key,
-          timeout,
-          done[next.key],
-          count,
-          compact,
-        );
-        done[next.key] = result;
-        if (result.retry?.length) failed.add(next.key);
-        else failed.delete(next.key);
-      } catch (error) {
-        count(
-          error instanceof InvalidProposal
-            ? error.reason
-            : error instanceof Error &&
-                (error.name === "TimeoutError" || /timed out|timeout/i.test(error.message))
-              ? "timeout"
-              : "provider",
-        );
-        failed.add(next.key);
+        if (limited || stopped || performance.now() >= deadline - 2000) break;
+        if (!(await reserveLlmCall(input.sessionHash, input.userId))) {
+          if (!limited) count("budget");
+          limited = true;
+          break;
+        }
+        // Give slow calls room while reserving time for unseen sections.
+        const remaining = Math.floor(deadline - performance.now());
+        const waves = Math.ceil((queue.length + 1) / 2);
+        const timeout = Math.min(remaining, next.retried ? 50_000 : 40_000, Math.max(24_000, Math.floor(remaining / waves)));
+        if (stopped || timeout < 1000) break;
+        try {
+          const result = await readSection(
+            input,
+            next.lines,
+            next.key,
+            timeout,
+            done[next.key],
+            count,
+            compact,
+          );
+          done[next.key] = result;
+          if (result.retry?.length) failed.add(next.key);
+          else failed.delete(next.key);
+        } catch (error) {
+          count(
+            error instanceof InvalidProposal
+              ? error.reason
+              : error instanceof Error &&
+                  (error.name === "TimeoutError" || /timed out|timeout/i.test(error.message))
+                ? "timeout"
+                : "provider",
+          );
+          failed.add(next.key);
+        }
+      } finally {
+        await release();
       }
       // Queue at the tail so a bad section never starves unseen sections.
       // One extra attempt per section, within the same deadline and budget.
