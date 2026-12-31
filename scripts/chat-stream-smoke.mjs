@@ -17,7 +17,8 @@ const engine = safari ? "webkit" : "chrome";
 const me = { id: "synthetic", name: "Emi" };
 const trip = { name: "Spring in Kyoto", startDate: "2032-04-01", endDate: "2032-04-04" };
 const bootstrap = { trip, me, members: [me], cities: [], stays: [], flights: [], trains: [],
-  ideas: [{ id: "gallery", title: "Gallery Kyoto", scheduledDate: "2032-04-03", category: "events", area: "Kyoto", notes: "", documents: [], cityId: null, day: null, startTime: null }], status: { llm: "live" } };
+  ideas: [{ id: "dining", title: "Hikiniku to come", scheduledDate: "2032-04-02", category: "food", area: "Dogenzaka, Shibuya", notes: "", documents: [], cityId: null, day: null, startTime: "13:00" },
+    { id: "gallery", title: "Gallery Kyoto", scheduledDate: "2032-04-03", category: "events", area: "Kyoto", notes: "", documents: [], cityId: null, day: null, startTime: null }], status: { llm: "live" } };
 
 // Render the app's components and CSS with a fixture trip and no Next router.
 const entry = resolve("scripts/synthetic-chat-entry.jsx");
@@ -32,7 +33,7 @@ const sources = new Map([
   ["next/link", 'export default "a";'],
   ["./TripProvider", `
     const state = {bootstrap: ${JSON.stringify(bootstrap)}, expenses: [], requireMember: () => true,
-      refresh: async () => {}, showToast: () => {}, undoChange: async () => true};
+      upsertExpenseLocal: () => {}, upsertIdeaLocal: () => {}, toastUndo: () => {}, refresh: async () => {}, showToast: () => {}, undoChange: async () => true};
     export const useTrip = () => state;
   `],
 ]);
@@ -188,7 +189,82 @@ try {
   await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
   assert.equal(ticketWrites[1].name, "Manual pass");
   assert.equal(ticketWrites[1].ideaId, null);
+  const photo = saved[0];
+  const reservation = { kind: "food", name: "Hikiniku To Come Shibuya", date: "2032-04-02", time: "13:00" };
+  const showReview = async photoReview => {
+    saved = [photo, { ...message("answer", "Photo review", 22), requestId: photo.requestId, photoReview }];
+    await page.reload();
+  };
+  const writes = [];
+  await page.route("**/api/wallet", async route => {
+    if (route.request().method() !== "GET") {
+      writes.push("receipt");
+      return route.fulfill({ json: { id: "r" } });
+    }
+    return route.fulfill({ json: { receipts: [], version: "1" } });
+  });
+  await page.route("**/api/expenses/draft", async route => {
+    writes.push("group");
+    return route.fulfill({ json: { expense: { id: "draft" } } });
+  });
+  let adjustment;
+  await page.route("**/api/ideas/dining", async route => {
+    assert.equal(route.request().method(), "PATCH");
+    adjustment = route.request().postDataJSON();
+    return route.fulfill({ json: { idea: { id: "dining", ...adjustment }, changeId: 1 } });
+  });
+  await showReview({ kind: "bookings", items: [reservation] });
+  await button("Confirm").click();
+  await page.getByText("✓ Confirmed").waitFor();
+  assert.equal(adjustment, undefined);
+  await showReview({ kind: "bookings", items: [{ ...reservation, time: "15:00" }] });
+  await button("Adjust in Journey").waitFor();
+  await shot("chat-adjust");
+  await button("Adjust in Journey").click();
+  assert.equal(await page.locator("#idea-time").inputValue(), "15:00");
+  await page.getByRole("button", { name: /Date.*Apr 2.*2032/ }).waitFor();
+  assert.equal(await page.getByLabel("Title", { exact: true }).inputValue(), "Hikiniku to come");
+  assert.equal(adjustment, undefined);
+  await button("Save").click();
+  await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
+  assert.equal(adjustment.scheduledDate, reservation.date);
+  assert.equal(adjustment.startTime, "15:00");
+  assert.deepEqual(adjustment.documents, []);
+  assert.equal(adjustment.confirmationImageId, null);
+  await showReview({ kind: "bookings", items: [{ ...reservation, kind: "flight", name: "Japan Airlines",
+    origin: "HND", destination: "CTS", number: "JL501", endTime: "14:30" }] });
+  await button("Add to Journey").click();
+  assert.equal(await page.locator("#flight-depart-date").inputValue(), reservation.date);
+  assert.equal(await page.locator("#flight-depart-time").inputValue(), reservation.time);
+  await page.keyboard.press("Escape");
+  await showReview({ kind: "bookings", items: [{ ...reservation, kind: "train", name: "Nozomi",
+    origin: "Tokyo", destination: "Kyoto", number: "17" }] });
+  await button("Add to Journey").click();
+  assert.equal(await page.locator("#train-origin").inputValue(), "Tokyo");
+  assert.equal(await page.locator("#train-date").inputValue(), reservation.date);
+  await page.keyboard.press("Escape");
+  await showReview({ kind: "bookings", items: [{ ...reservation, kind: "stay", name: "Kyoto Inn", endDate: "2032-04-04" }] });
+  await button("Add to Journey").click();
+  assert.equal(await page.locator("#stay-name").inputValue(), "Kyoto Inn");
+  assert.equal(await page.locator("#stay-check-in-time").inputValue(), reservation.time);
+  await page.keyboard.press("Escape");
+  await showReview({ kind: "receipt", shop: "Tokyo Cafe", date: "2032-04-02", total: "600", currency: "JPY" });
+  await button("Group expense").click();
+  await button("Create shared draft").waitFor();
+  assert.deepEqual(writes, []);
+  await page.keyboard.press("Escape");
+  await button("Save privately").click();
+  assert.equal(await page.locator('input[name="shop"]').inputValue(), "Tokyo Cafe");
+  assert.equal(await page.locator('input[name="amount"]').inputValue(), "600");
+  await button("Save receipt").click();
+  await page.getByText("Saved privately →").waitFor();
+  assert.deepEqual(writes, ["receipt"]);
+  await button("Group expense").click();
+  await button("Create shared draft").click();
+  await page.getByText("Review draft →").waitFor();
+  assert.deepEqual(writes, ["receipt", "group"]);
   saved = [];
+  console.log(engine, "receipt privacy and reservation match, adjust and add passed");
   console.log(engine, "ticket review, activity, privacy and manual save passed");
   // Measure the Daruma itself against the label, independent of viewport
   // movement. Track the eye outlines independently of the pupil highlights.

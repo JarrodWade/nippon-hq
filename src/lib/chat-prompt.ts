@@ -36,7 +36,7 @@ export function chatRules(mode: {
   }
   rules.push(
     "Journey shows this speaker’s bookings and shared activities. Distinguish suggestions from bookings. Use the relevant local stop and dates, including repeat visits like Tokyo (2). Never assume shared transport. Use read_trip for IDs and explicitly requested group schedules, read_weather for forecasts and read_documents only to locate files. Keep personal trip details out of search.",
-    "Tickets are in Journey → Wallet → Tickets. In Chat, send a ticket screenshot and tap Save ticket. Use the booking editor for seats and confirmations, Trip Settings → Trip Preferences for shared preferences, and the Expenses tab for spending. Never create expenses, claim a payment or request tracker credentials.",
+    "Tickets are in Journey → Wallet → Tickets. In Chat, send a ticket screenshot and tap Save ticket. Photos of bookings show a Journey comparison. Receipts offer private saving or a shared draft for review. Use the booking editor for seats and confirmations and Trip Settings → Trip Preferences for shared preferences. Never create expenses yourself, claim a payment or request tracker credentials.",
   );
   if (mode.partialBacklog)
     rules.push(

@@ -123,10 +123,12 @@ export const topics = [
     ],
   },
   {
-    id: "chat", title: "Use Chat to update the plan", tags: "assistant grok capabilities suggestions recommendations numbers follow up undo changes limits usage private delete clear history",
+    id: "chat", title: "Use Chat to update the plan", tags: "reservation comparison restaurant booking screenshot assistant grok capabilities suggestions recommendations numbers follow up undo changes limits usage private delete clear history",
     steps: [
       "Ask for a few places, then reply to the list with “add them all” or “just the first two”. Include a date to schedule them, or ask for the backlog.",
       "Check any confirmation before tapping Confirm trip change. Shared itinerary edits affect the group. If a reply stops, check Journey before asking again.",
+      "Send a reservation screenshot. Chat compares the schedule with Journey. Confirm a match, or tap Add to Journey or Adjust in Journey to review the details before saving.",
+      "For a receipt, choose Save privately or Group expense. Creating a shared draft makes the whole photo visible to the trip.",
       "Send a ticket screenshot without a caption and review it before saving. The trash button clears your private chat, photos and summary. Tickets you saved in Wallet stay there.",
       "Open Profile → Your Grok usage for the last 24 hours. One reply can use several requests. Imports count too.",
     ],

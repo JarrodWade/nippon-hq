@@ -337,7 +337,28 @@ export const chatTicketSchema = z.strictObject({
 });
 export type ChatTicket = z.infer<typeof chatTicketSchema>;
 
+// Only public labels and local scheduling details enter the private review.
+// IDs, participants, payment details and confirmation numbers are never tool arguments.
+const photoLabel = chatTicketSchema.shape.name;
+export const photoBookingSchema = z.strictObject({
+  kind: z.enum(["food", "coffee", "events", "sites", "stay", "train", "flight"]),
+  name: photoLabel,
+  date: calendarDateSchema.nullable(), time: clockTimeSchema.nullable(),
+  endDate: calendarDateSchema.nullable(), endTime: clockTimeSchema.nullable(),
+  origin: photoLabel.nullable(), destination: photoLabel.nullable(),
+  number: z.string().trim().max(16).regex(/^[A-Za-z0-9 -]*\d[A-Za-z0-9 -]*$/).nullable(),
+});
+export type PhotoBooking = z.infer<typeof photoBookingSchema>;
+export const photoReviewSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("bookings"), pass: z.enum(["static", "live"]).nullable().optional(), items: z.array(photoBookingSchema).min(1).max(8) }),
+  z.strictObject({ kind: z.literal("receipt"), shop: photoLabel.max(100).nullable(),
+    date: calendarDateSchema.nullable(), currency: z.enum(["JPY", "USD"]).nullable(),
+    total: z.string().regex(/^\d{1,10}(?:\.\d{1,2})?$/).nullable() }),
+]);
+export type PhotoReview = z.infer<typeof photoReviewSchema>;
+
 export const chatMessageSchema = z.object({
+  photoReview: photoReviewSchema.optional(),
   ticketDraft: chatTicketSchema.optional(),
   ticketSaved: z.boolean().optional(),
   requestId: z.string().optional(),
