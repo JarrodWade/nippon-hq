@@ -1,7 +1,7 @@
 import { essentials } from "../src/lib/offline";
 import { describe, expect, it } from "vitest";
 import { buildJourney, connection, connectionLabel, movableRows, placement } from "../src/lib/journey";
-import { directions, googleMapsLocation, ideaLocation, mapPoint } from "../src/lib/journey-places";
+import { activityMapLink, directions, googleMapsLocation, ideaLocation, mapPoint } from "../src/lib/journey-places";
 import { currentTransfer } from "../src/lib/transit-store";
 import { leaveBy, transferSignature, transferWindow } from "../src/lib/journey-transit";
 import { journeyToday } from "../src/lib/journey-today";
@@ -180,6 +180,16 @@ describe("Journey and shared trip summaries", () => {
     await say("Schedule Picnic on 2027-03-04");
     expect((await journey()).days[2].items.some(i => i.label === "Picnic")).toBe(true);
   }));
+});
+
+it("opens saved autocomplete coordinates by name while preserving explicit Maps links", () => {
+  const link = (mapUrl: string) => activityMapLink({ title: "Tea & Cake", area: "Ginza", mapUrl }, "Tokyo");
+  const point = "https://www.google.com/maps/search/?api=1&query=35.68%2C139.76";
+  expect(new URL(link(point)!).searchParams.get("query")).toBe("Tea & Cake Ginza Tokyo");
+  for (const url of [point + "&query_place_id=shop", "https://maps.app.goo.gl/abc",
+    "https://www.google.com/maps/place/Tea/data=!3d35.68!4d139.76", directions("Kyoto", "Tokyo")]) {
+    expect(link(url)).toBe(url);
+  }
 });
 
 it("opens the saved location or a Google Maps search without starting directions", () => {

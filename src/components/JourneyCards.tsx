@@ -11,7 +11,7 @@ import { formatDurationMinutes } from "@/lib/duration";
 import { connection, flexible, knownEndpoint, movableRows, type Booking, type JourneyDay, type JourneyItem } from "@/lib/journey";
 import { ticketDocuments, myAssignments } from "@/lib/journey-reservations";
 import { tonightAt } from "@/lib/journey-today";
-import { directions, googleMapsLocation, ideaLocation, placeQuery, travelRoute } from "@/lib/journey-places";
+import { activityMapLink, directions, googleMapsLocation, ideaLocation, placeQuery, travelRoute } from "@/lib/journey-places";
 import { formatDateWithWeekday, categoryLabel } from "./city-theme";
 import { jumpTo } from "./DateStrip";
 import { beginJourneyDrag } from "./journey-drag";
@@ -134,9 +134,10 @@ export function Activity({ idea, actions, backlog = false, distance, compact = f
   const query = placeQuery(idea.title, idea.area, label, idea.mapUrl);
   const route = travelRoute(idea);
   const destination = route?.to ?? query;
-  const location = compact ? googleMapsLocation(destination, idea.mapUrl) : null;
+  const mapLink = activityMapLink(idea, label);
+  const location = compact ? googleMapsLocation(destination, mapLink) : null;
   const links = idea.category === "travel" ? [] : [["Link", idea.url], ["Reserve", idea.reservationUrl], ["Ticket", idea.ticketUrl]];
-  if (idea.mapUrl && idea.mapUrl.trim() !== location) links.unshift([compact && route ? "Route" : "Map", idea.mapUrl]);
+  if (mapLink && mapLink.trim() !== location) links.unshift([compact && route ? "Route" : "Map", mapLink]);
   const navigation = knownEndpoint(destination) && (
     <a className={compact ? "journey-shortcut" : "journey-action"} target="_blank" rel="noopener noreferrer"
       aria-label={compact ? "Open " + (route?.to || idea.title) + " in Google Maps" : undefined}
