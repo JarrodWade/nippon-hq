@@ -6,6 +6,7 @@ import type { Member } from "./contract";
 import { addDays, dateText, extractImportDates, tripDateContext } from "./dates";
 import { sql, transaction } from "./db";
 import { parseSavedEmail, stripForwardPrefix } from "./email-text";
+import { plainTicketLink, redactTicketLinks, ticketLink } from "./ticket-suggestions";
 import { extractEmailAddress, getForwardingAddress } from "./forward-address";
 import { newId } from "./ids";
 import { sniffImage, sniffPdf } from "./photos";
@@ -229,7 +230,7 @@ async function receiveBooking(address: string, emailId: string, webhookFrom: str
   const returnPath = extractEmailAddress(email.returnPath);
   const attachments = await fetchReceivedAttachments(emailId);
   const parsed = emailBody(email.subject || webhookSubject, email.text, email.html);
-  const files = await keptAttachments(attachments);
+  const files = await keptAttachments(attachments, parsed.name + "\n" + parsed.body);
   const status = await rememberInbound({
     resendEmailId: emailId,
     receivedAt: email.receivedAt,
@@ -238,6 +239,7 @@ async function receiveBooking(address: string, emailId: string, webhookFrom: str
     headerFrom,
     subject: parsed.name,
     body: parsed.body,
+    ticketUrl: parsed.ticketUrl,
     ownerUserId: owner.id,
     files,
   });
@@ -396,7 +398,7 @@ export async function approvePendingMailBatch(
 export async function discardPendingMail(id: string, userId: string): Promise<void> {
   await transaction(async (q) => {
     const rows = await q(
-      `update inbound_mail set status = 'discarded'
+      `update inbound_mail set status = 'discarded', ticket_url = null
        where id = $1 and status = 'pending' and owner_user_id = $2 returning id`,
       [id, userId],
     );
@@ -422,7 +424,22 @@ export async function matchVerifiedSender(
   return findVerifiedEmailOwner(from, receivedAt);
 }
 
-function emailBody(subject: string, text: string, html: string): { name: string; body: string } {
+// Read only explicit ticket buttons. Never render email HTML or download
+// hosted images. A link can grant admission, so keep it out of model input.
+function ticketButton(html: string) {
+  const markup = html.slice(0, EMAIL_BODY_MAX).replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, "");
+  for (const match of markup.matchAll(/<a\s+([^<>]{1,3072})>([\s\S]{1,512}?)<\/a\s*>/gi)) {
+    const href = match[1].match(/(?:^|\s)href\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
+    if (!href) continue;
+    const label = match[2].replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    if (!/ticket|boarding pass|voucher|qr|barcode|チケット|電子券|入場券/i.test(label)) continue;
+    const url = ticketLink((href[1] || href[2]).replace(/&(?:amp|#38|#x26);/ig, "&"), label);
+    if (url) return url;
+  }
+  return null;
+}
+
+function emailBody(subject: string, text: string, html: string) {
   subject = stripForwardPrefix(subject) || "Forwarded email";
   const raw = text.trim()
     ? `Subject: ${subject}\n\n${text}`
@@ -431,10 +448,16 @@ function emailBody(subject: string, text: string, html: string): { name: string;
       : `Subject: ${subject}\n\n(No plain text in this email)`;
   const parsed = parseSavedEmail(raw);
   const body = (parsed.body.trim() || "(No plain text in this email)").slice(0, EMAIL_BODY_MAX);
-  return { name: subject.slice(0, 160), body };
+  const ticketUrl = ticketButton(html) ?? plainTicketLink(body);
+  if (!ticketUrl) return { name: subject.slice(0, 160), body, ticketUrl };
+  return {
+    name: redactTicketLinks(subject, ticketUrl).slice(0, 160),
+    body: redactTicketLinks(body, ticketUrl),
+    ticketUrl,
+  };
 }
 
-async function keptAttachments(attachments: ReceivedAttachment[]) {
+async function keptAttachments(attachments: ReceivedAttachment[], context: string) {
   const kept: { name: string; mime: string; bytes: Buffer }[] = [];
   for (const attachment of attachments.slice(0, ATTACHMENT_MAX)) {
     const office = officeMime(attachment.name, attachment.mime);
@@ -445,7 +468,7 @@ async function keptAttachments(attachments: ReceivedAttachment[]) {
         continue; // Ignore malformed attachments without losing the other files.
       }
     }
-    const mime = office ?? acceptedAttachment(attachment.bytes);
+    const mime = office ?? acceptedAttachment(attachment.bytes, attachment.name, context);
     if (!mime) continue;
     kept.push({
       name: attachment.name.trim().slice(0, 160) || (mime === "application/pdf" ? "Document.pdf" : "Photo"),
@@ -456,13 +479,21 @@ async function keptAttachments(attachments: ReceivedAttachment[]) {
   return kept;
 }
 
-function acceptedAttachment(bytes: Buffer): "image/jpeg" | "image/png" | "image/webp" | "application/pdf" | null {
+function acceptedAttachment(bytes: Buffer, name: string, context: string): "image/jpeg" | "image/png" | "image/webp" | "application/pdf" | null {
   if (sniffPdf(bytes)) {
     return bytes.length > 0 && bytes.length <= PDF_MAX_BYTES ? "application/pdf" : null;
   }
   const image = sniffImage(bytes);
   if (!image) return null;
-  if (bytes.length < TINY_IMAGE_BYTES || bytes.length > IMAGE_MAX_BYTES) return null;
+  if (bytes.length > IMAGE_MAX_BYTES) return null;
+  // Inline black-and-white QR PNGs can be smaller than our logo cutoff.
+  // Keep a plausible code only with ticket context, never a tracking pixel.
+  if (bytes.length < TINY_IMAGE_BYTES) {
+    if (image !== "image/png" || bytes.length < 32 || bytes.toString("ascii", 12, 16) !== "IHDR") return null;
+    const width = bytes.readUInt32BE(16), height = bytes.readUInt32BE(20);
+    if (width < 64 || width > 2048 || width !== height || /logo|pixel|icon|banner|footer/i.test(name) ||
+        !/ticket|qr|barcode|boarding pass|入場券|乗車券|チケット/i.test(name + " " + context)) return null;
+  }
   if (!completeImage(bytes, image)) return null;
   return image;
 }
@@ -494,6 +525,7 @@ async function rememberInbound(input: {
   headerFrom: string;
   subject: string;
   body: string;
+  ticketUrl: string | null;
   ownerUserId: string;
   files: { name: string; mime: string; bytes: Buffer }[];
 }): Promise<"pending" | "duplicate" | "ignored"> {
@@ -514,8 +546,8 @@ async function rememberInbound(input: {
     }
     const id = newId();
     const inserted = await q(
-      `insert into inbound_mail (id, resend_email_id, from_email, return_path, header_from, subject, body, trip_id, owner_user_id, status)
-       values ($1, $2, $3, $4, $5, $6, $7, null, $8, 'pending') on conflict (resend_email_id) do nothing returning id`,
+      `insert into inbound_mail (id, resend_email_id, from_email, return_path, header_from, subject, body, trip_id, owner_user_id, status, ticket_url)
+       values ($1, $2, $3, $4, $5, $6, $7, null, $8, 'pending', $9) on conflict (resend_email_id) do nothing returning id`,
       [
         id,
         input.resendEmailId,
@@ -525,6 +557,7 @@ async function rememberInbound(input: {
         input.subject,
         input.body,
         input.ownerUserId,
+        input.ticketUrl,
       ],
     );
     if (!inserted.length) return "duplicate";

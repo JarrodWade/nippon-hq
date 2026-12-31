@@ -112,9 +112,17 @@ export const topics = [
     ],
   },
   {
+    id: "tickets", title: "Save and share tickets", tags: "wallet admission QR codes passes PDF concert museum entry boarding screenshot offline",
+    steps: [
+      "Open Journey → Wallet → Tickets. Tap + Ticket for photos, PDFs or an issuer link. After approving a forwarded email, review possible tickets in Wallet. Use a screenshot if the email only displays a remote image.",
+      "Choose an activity to open its tickets from Journey. Tap a file to view it and swipe to the next. Use ••• to share one ticket with selected travelers. They see the whole file or link. For separate access, save each person’s code as its own file.",
+      "In Offline essentials, prepare the trip and save the selected tickets. Test in airplane mode. Copies can remain readable for up to seven days after sharing ends. Changing codes need the issuer’s live link or app.",
+    ],
+  },
+  {
     id: "wallet", title: "Keep a receipt private", tags: "wallet shopping purchase QR tax-free tax free customs receipts pictures offline",
     steps: [
-      "Open Journey → Wallet → + Receipt. Save up to four photos for one purchase. For a QR link, save a screenshot of the actual receipt too.",
+      "Open Journey → Wallet → Receipts → + Receipt. Save up to four photos for one purchase. For a QR link, save a screenshot of the actual receipt too.",
       "Only you can see these purchases in the app. Tap a receipt to zoom in or edit its amount. Totals count each priced purchase once, grouped by currency.",
       "Use Save offline on your own phone. Check Offline essentials before leaving. Anyone using this unlocked device can open the copy for up to seven days after a refresh.",
     ],
@@ -223,7 +231,8 @@ export function destination(id, trip, fromChat = false) {
     settings: ["Trip Settings", "?panel=settings"],
     drive: ["Trip Settings", "?panel=settings"],
     expenses: ["Expenses", "/expenses"],
-    wallet: ["Wallet", "/wallet"],
+    tickets: ["Tickets", "/wallet"],
+    wallet: ["Receipts", "/wallet?tab=receipts"],
     chat: ["Chat", "/chat"],
   };
   const [label, path] = links[id] ?? ["Journey", ""];

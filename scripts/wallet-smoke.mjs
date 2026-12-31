@@ -16,9 +16,18 @@ const sources = new Map([
     import "@/app/globals.css";
     createRoot(document.querySelector("#fixture")).render(<WalletView />);
   `],
-  ["next/navigation", 'export const useParams = () => ({tripId:"sample"});'],
+  ["next/navigation", 'export const useParams = () => ({tripId:"sample"}); export const useSearchParams = () => new URLSearchParams(location.search);'],
   ["next/link", 'export default "a";'],
-  ["./TripProvider", 'export const useTrip=()=>({bootstrap:{me:{id:"emi"},trip:{name:"Spring trip", currency:"JPY"}}});'],
+  ["./TripProvider", `export const useTrip=()=>({refresh:async()=>{}, bootstrap:{
+    me:{id:"emi"},trip:{name:"Spring trip", currency:"JPY"}, cities:[],
+    members:[{id:"emi",name:"Emi"},{id:"jo",name:"Jo"}],
+    ideas:[{id:"gallery",title:"Digital Art Museum",scheduledDate:"2030-03-12"}],
+    documents:[
+      {kind:"email",id:"mail",sourceInboundId:"email1",name:"Gallery tickets",body:"Admission 2030-03-12"},
+      ...[1,2].map(i=>({kind:"file",id:"file"+i,sourceInboundId:"email1",imageId:"image"+i,
+        name:"Entry "+i+".png",mime:"image/png",body:""}))
+    ]
+  }});`],
 ]);
 const bundle = await build({
   configFile: false, envFile: false, logLevel: "error",
@@ -55,13 +64,80 @@ async function sample(shop, color, item, amount) {
 const tokyo = await sample("TOKYO SHOP","#ba3027","Cotton tote","¥1,200");
 const kyoto = await sample("KYOTO MARKET","#14695c","Green tea","¥900");
 const second = await sample("TAX FREE","#343e55","Cotton tote","¥1,200");
+async function samplePass(number, color) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="660" font-family="sans-serif" fill="#192034" text-anchor="middle">
+    <rect width="480" height="660" fill="white"/>
+    <rect width="480" height="220" fill="${color}"/>
+    <circle cx="240" cy="86" r="46" fill="#fff9ec"/>
+    <text x="240" y="184" font-size="36" font-weight="bold" fill="white">GALLERY</text>
+    <text x="240" y="302" font-size="28" letter-spacing="4">ADMIT ONE</text>
+    <text x="240" y="392" font-size="55" font-weight="bold">MAR 12</text>
+    <path d="M60 507 H420" stroke="#171717" stroke-width="112" stroke-dasharray="8 4 7 6 4 4 5 3 2 6 6 4"/>
+    <text x="240" y="614" font-size="24">SAMPLE PASS · 0${number}</text>
+  </svg>`;
+  const image = sharp(Buffer.from(svg));
+  return { original: await image.png().toBuffer(), preview: await image.resize(144,168,{position:"top"}).png().toBuffer() };
+}
+const passes = [await samplePass(1,"#b43126"),await samplePass(2,"#275469")];
+// A compact two-page PDF to exercise the actual viewer and worker.
+function passPdf() {
+  let pdf = "%PDF-1.4\n";
+  const offsets = [];
+  for (const body of [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] /MediaBox [0 0 300 400] >>",
+    "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>",
+    "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>",
+    "<< /Length 19 >>\nstream\n30 30 240 340 re S\nendstream",
+  ]) {
+    offsets.push(pdf.length);
+    pdf += offsets.length + " 0 obj\n" + body + "\nendobj\n";
+  }
+  const start = pdf.length;
+  pdf += "xref\n0 6\n0000000000 65535 f \n" + offsets.map(n=>String(n).padStart(10,"0")+" 00000 n \n").join("");
+  return Buffer.from(pdf+"trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n"+start+"\n%%EOF");
+}
+const pdf = passPdf();
 let receipt, offline = false, denied = false;
+let tickets = [];
 const server = createServer(async (req, res) => {
   if (offline) return req.socket.destroy();
   const path = req.url.split("?")[0];
   const send = (type, value) => { res.setHeader("content-type", type); res.end(value); };
   if (/^\/(offline-sw|field-guide|guide-reader|reader-theme|reader|vault)\.js$|^\/(field-guide|offline)\.html$/.test(path)) {
     return send(path.endsWith("js") ? "application/javascript" : "text/html", readFileSync("public" + path));
+  }
+  if (path === "/pdf.worker.min.mjs") return send("application/javascript",readFileSync("public"+path));
+  if (path.startsWith("/api/images/")) return send("image/png",passes[path.endsWith("1") ? 0 : 1].preview);
+  if (path === "/api/tickets") {
+    const q = new URL(req.url, "http://localhost").searchParams;
+    if (q.has("id")) {
+      assert.equal(q.get("trip"), "sample");
+      if (tickets.find(t=>t.id===q.get("id"))?.mime==="application/pdf") return send("application/pdf",pdf);
+      const art = passes[Number(q.get("id")) - 1] || tokyo;
+      return send("image/png", q.has("preview") ? art.preview : art.original);
+    }
+    assert.equal(req.headers["x-wallet-owner"],"emi");
+    assert.equal(req.headers["x-nippon-trip"],"sample");
+    if (req.method === "POST") {
+      const form = await new Request("http://localhost/", { method:"POST", headers:req.headers, body:req, duplex:"half" }).formData();
+      const body = JSON.parse(form.get("details"));
+      const ticket = {...body,id:String(tickets.length+1),revision:"one",ownerId:"emi",mime:body.url?null:form.get("file")?.type||"image/png"};
+      tickets.push(ticket);
+      return send("application/json",JSON.stringify(ticket));
+    }
+    if (req.method === "PATCH") {
+      const data = await new Response(req).json();
+      const row = tickets.find(t=>t.id===data.id);
+      Object.assign(row,data,{revision:"two"});
+      return send("application/json",JSON.stringify(row));
+    }
+    if (req.method === "DELETE") {
+      const data = await new Response(req).json();
+      tickets=tickets.filter(t=>t.id!==data.id);
+      return send("application/json","{}");
+    }
+    return send("application/json",JSON.stringify({tickets}));
   }
   if (path === "/api/wallet") {
     if (denied || req.headers["x-wallet-owner"] !== "emi" || req.headers["x-nippon-trip"] !== "sample") {
@@ -99,6 +175,56 @@ try {
   const shot = name => process.env.SHOTS && page.screenshot({path:process.env.SHOTS + "/wallet-" + name + ".png"});
   page.on("pageerror", e => console.error(e.message));
   await page.goto(url);
+  await page.getByRole("button",{name:/Review 2 possible tickets/}).click();
+  await page.getByRole("button",{name:/Entry 1.png/}).click();
+  await page.locator("summary").filter({hasText:"More tickets"}).click();
+  await page.getByLabel("Entry 2.png").check();
+  await page.getByLabel("Activity").selectOption("gallery");
+  await button("Save 2 tickets");
+  await page.getByText(/2 tickets saved privately/).waitFor();
+  assert.deepEqual(tickets.map(t=>[t.documentId,t.date,t.ideaId,t.viewerIds]), [
+    ["file1","2030-03-12","gallery",[]],["file2","2030-03-12","gallery",[]],
+  ]);
+  await page.getByRole("button",{name:/^Edit or share .*1$/}).click();
+  await page.locator("summary").filter({hasText:"Share with"}).click();
+  await page.getByLabel("Jo",{exact:true}).check();
+  await shot("share-ticket");
+  await button("Save ticket");
+  await page.getByText(/Shared with 1/).waitFor();
+  assert.deepEqual(tickets.map(t=>t.viewerIds),[["jo"],[]]);
+  await page.getByText(/Shared with 1/).click();
+  const image = page.locator("dialog img");
+  await image.waitFor();
+  await image.dispatchEvent("touchstart",{touches:[{identifier:1,clientX:280,clientY:310}]});
+  await image.dispatchEvent("touchend",{changedTouches:[{identifier:1,clientX:65,clientY:310}]});
+  await page.getByText(/2 of 2/).first().waitFor();
+  await button("Close preview");
+  await button("Ticket");
+  await button("Use a ticket link");
+  await page.getByLabel("Ticket link").fill("https://issuer.example/tickets/123");
+  await page.getByLabel("Name",{exact:true}).fill("Concert");
+  await button("Save ticket");
+  assert.equal(await page.getByRole("link",{name:/Concert/}).getAttribute("href"),"https://issuer.example/tickets/123");
+  await button("Ticket");
+  await page.locator("input[type=file]").setInputFiles("public/icons/icon-192.png");
+  await page.getByLabel("Name",{exact:true}).fill("Castle admission");
+  await button("Save ticket");
+  await page.getByText("Castle admission",{exact:true}).waitFor();
+  assert.equal(tickets[3].mime,"image/png");
+  await button("Edit or share Castle admission");
+  page.once("dialog",dialog=>dialog.accept());
+  await button("Delete");
+  await page.getByText(/Ticket removed/).waitFor();
+  assert.equal(tickets.length,3);
+  await button("Ticket");
+  await page.locator("input[type=file]").setInputFiles({name:"Castle admission.pdf", mimeType:"application/pdf",buffer:pdf});
+  await button("Save ticket");
+  await page.getByText("Castle admission",{exact:true}).waitFor();
+  await shot("tickets");
+  await page.getByText("Castle admission",{exact:true}).click();
+  await page.locator('dialog canvas[aria-label="Page 2 of 2"]').waitFor({state:"attached"});
+  await button("Close viewer");
+  await button("Receipts");
   await button("Receipt");
   await page.locator("input[type=file]").setInputFiles(["public/icons/icon-192.png","public/images/icon-fuji.png"]);
   await page.getByLabel("Store",{exact:true}).fill("Tokyo Shop");
@@ -188,7 +314,7 @@ try {
     return {race,fresh,sealed,revoked,blocked,protectedCount};
   });
   assert.deepEqual(checks, {race:false,fresh:true,sealed:[3,false],revoked:[1,false],blocked:false,protectedCount:[2,false]});
-  console.log("PASS: capture, thumbnails, totals, swipe across receipts, filter, zoom, edit, cold offline launch, both photos and access revocation");
+  console.log("PASS: forwarded batch, individual sharing, swipe, issuer URL, direct upload, deletion, PDF pages, receipt gallery, totals, cold offline launch and revocation");
 } finally {
   await browser.close();
   server.close();

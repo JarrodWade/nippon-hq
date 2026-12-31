@@ -12,6 +12,7 @@ import { googleConfigured, listMembers, llmConfigured, trackerConfigured } from 
 import { getForwardingAddress } from "@/lib/forward-address";
 import { listPendingMailFor } from "@/lib/inbound-mail";
 import { listTripDocuments } from "@/lib/trip-documents";
+import { walletSummary } from "@/lib/wallet-tickets";
 import { getUserEmailState } from "@/lib/users";
 
 export async function GET(request: Request) {
@@ -32,6 +33,8 @@ export async function GET(request: Request) {
       flights: await listFlights(),
       trains: await listTrains(),
       documents: await listTripDocuments(),
+      // Journey only needs to know which activities have an accessible ticket.
+      ...await walletSummary(),
       forwardingAddress: await getForwardingAddress(),
       memberEmail: email?.email ?? null,
       memberEmailVerified: email?.verified ?? false,

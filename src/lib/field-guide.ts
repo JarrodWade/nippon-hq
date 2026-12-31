@@ -19,6 +19,9 @@ export function guideTopic(text: string) {
   if (has(/\b(?:show|hide|enable|disable|toggle|turn on|turn off) (?:the )?(?:suggested )?(?:transit|routes between stops)(?: in journey)?$/)) return "settings";
   if (has(/\b(?:undo|trip history)\b/)) return "history";
   if (has(/\b(?:receipt wallet|my purchases|private receipts?|shopping receipts?|tax[- ]free receipts?)\b|\breceipts?\b.*\b(?:private|offline|wallet)\b/)) return "wallet";
+  if (has(/\b(?:tickets? wallet|wallet tickets?)\b/) ||
+      (has(/\b(?:save|store|upload|share|open|keep|add)\b/) && has(/\b(?:tickets?|boarding pass(?:es)?)\b/) &&
+        !has(/\b(?:ticket access|forward|buy|book|price|cheap|discount)\b/))) return "tickets";
   if ((has(/\bforward(?:ed|ing)?\b/) && has(/\b(?:address|e?mails?|inbox|confirmations?|tickets?|bookings?|reservations?|hotel|flight|train|documents?)\b/)) ||
       has(/\bverif(?:y|ication)\b.*\b(?:e?mail|sender|address)\b/)) return "forward";
   if (has(/\b(?:select|approve|use|save)\b.*\brecommended\b.*\b(?:import|plans?|bookings?)\b/)) return "import";

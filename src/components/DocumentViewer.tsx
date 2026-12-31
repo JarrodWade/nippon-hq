@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type TouchEvent } from "react";
 import type { TripFolderDocument } from "@/lib/contract";
 import { apiJson } from "./api";
 import {
@@ -21,6 +21,25 @@ import { enterModal } from "./modal-stack";
 import { ModalSheet, SafeLinkedText } from "./StationBadge";
 
 export { folderDocToViewable, tripDocToViewable, type ViewableDocument } from "./document-viewer-helpers";
+
+function useAttachmentSwipe(enabled: boolean, previous: () => void, next: () => void) {
+  const start = useRef<{ x: number; y: number } | null>(null);
+  return {
+    onTouchStart(e: TouchEvent) {
+      const t = e.touches[0];
+      start.current = enabled && e.touches.length === 1 && t.clientX > 24 ? { x: t.clientX, y: t.clientY } : null;
+    },
+    onTouchCancel() { start.current = null; },
+    onTouchEnd(e: TouchEvent) {
+      const origin = start.current;
+      start.current = null;
+      if (!origin || !enabled || e.touches.length) return;
+      const dx = e.changedTouches[0].clientX - origin.x;
+      const dy = e.changedTouches[0].clientY - origin.y;
+      if (Math.abs(dx) > 52 && Math.abs(dx) > 1.5 * Math.abs(dy)) (dx < 0 ? next : previous)();
+    },
+  };
+}
 
 function useViewerDialog(opener?: HTMLElement | null) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -119,6 +138,7 @@ function PdfLightbox({
   const [zoomed, setZoomed] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
   const [saving, setSaving] = useState(false);
+  const swipe = useAttachmentSwipe(total > 1 && !zoomed, onPrev, onNext);
 
   useEffect(() => {
     const container = pagesContainerRef.current;
@@ -228,6 +248,7 @@ function PdfLightbox({
     <dialog
       ref={dialogRef}
       aria-label={doc.name || "PDF viewer"}
+      {...swipe}
       className="fixed inset-0 z-50 m-0 flex h-dvh max-h-none w-screen max-w-none flex-col overflow-hidden bg-black/95 p-0 text-white backdrop:bg-black"
       onCancel={(event) => {
         event.preventDefault();
@@ -386,6 +407,7 @@ function ImageLightbox({
   const [zoomed, setZoomed] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
   const [standalone] = useState(() => isStandalonePwa());
+  const swipe = useAttachmentSwipe(total > 1 && !zoomed, onPrev, onNext);
 
   useEffect(() => {
     setLoaded(false);
@@ -418,6 +440,7 @@ function ImageLightbox({
     <dialog
       ref={dialogRef}
       aria-label={doc.name || "Photo preview"}
+      {...swipe}
       className="fixed inset-0 m-0 flex h-dvh max-h-none w-screen max-w-none flex-col overflow-hidden bg-black/95 p-0 text-white backdrop:bg-black"
       onCancel={(event) => {
         event.preventDefault();

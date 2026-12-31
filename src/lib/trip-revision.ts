@@ -10,6 +10,8 @@ export async function tripRevision(): Promise<string> {
   const [stamp] = await sql(
     `select
       (select max(id) from change_sets where trip_id=$1) as plan,
+      (select string_agg(t.revision::text, ',' order by t.id) from wallet_tickets t where t.trip_id=$1 and
+        (t.owner_id=$2 or exists (select 1 from wallet_ticket_viewers v where v.ticket_id=t.id and v.viewer_id=$2))) as tickets,
       (select string_agg(d.id || ':' || d.xmin::text, ',' order by d.id)
        from trip_documents d where d.trip_id=$1 and d.created_by=$2 and d.deleted_at is null) as docs,
       (select string_agg(u.id || ':' || u.xmin::text || ':' || m.xmin::text, ',' order by u.id)

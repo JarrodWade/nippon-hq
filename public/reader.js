@@ -197,6 +197,15 @@ function choice(parent, text) {
   return field;
 }
 
+const ticketPrefix = "wallet-ticket:";
+const walletTicket = file => file.id?.startsWith(ticketPrefix);
+
+function filePath(file) {
+  if (file.kind) return "/api/visit-japan/qr?kind=" + file.kind;
+  if (walletTicket(file)) return "/api/tickets?id=" + encodeURIComponent(file.id.slice(ticketPrefix.length));
+  return "/api/images/" + encodeURIComponent(file.id);
+}
+
 async function download(path, access, qr) {
   const response = await fetch(path, {
     cache: "no-store",
@@ -249,7 +258,7 @@ async function prepare(trip) {
   element(
     card,
     "p",
-    "7 days · Journey, stay notes, confirmations and backlog. Revoked tickets may remain readable offline until expiry or a successful online check. External links need internet. Refresh replaces the entire copy. Select files and QR images again each time.",
+    "7 days · Journey, stay notes, confirmations and backlog. Revoked tickets may remain readable offline until expiry or a successful online check. Live ticket links need internet. Refresh replaces the entire copy. Check your selections each time.",
   );
   const selected = [];
   for (const kind of ["entry", "taxfree"]) {
@@ -258,9 +267,17 @@ async function prepare(trip) {
       selected.push({ name, kind, field: choice(card, name + " · 24 hours") });
     }
   }
-  if (access.choices.length)
-    element(card, "p", "Optional tickets and documents · PDF or image · up to 18 MB total including QR");
-  for (const file of access.choices) selected.push({ ...file, field: choice(card, file.name) });
+  if (access.choices.length) element(card, "p", "PDF or image · up to 18 MB total including QR");
+  const tickets = access.choices.filter(walletTicket);
+  if (tickets.length) element(card, "h3", "Wallet tickets");
+  for (const ticket of tickets) {
+    const field = choice(card, ticket.name);
+    field.checked = true;
+    selected.push({ ...ticket, field });
+  }
+  const other = access.choices.filter(file => !walletTicket(file));
+  if (other.length) element(card, "h3", "Other documents");
+  for (const file of other) selected.push({ ...file, field: choice(card, file.name) });
   const extra = choice(card, "Require an extra passphrase");
   extra.checked = Boolean(protectedCopy);
   const explanation = element(card, "p");
@@ -313,19 +330,21 @@ async function prepare(trip) {
         const files = [],
           qr = [],
           missing = [];
+        // Unselected tickets do not affect this copy. Selected tickets
+        // include their private label even when a download fails.
+        const omitted = new Set(fresh.choices.filter(walletTicket).map(file => file.scopeKey));
         let remaining = 24 * 1024 * 1024;
         for (const file of chosen) {
           if (view !== form) return;
           notice.textContent = "Saving " + file.name + "…";
+          if (walletTicket(file)) omitted.delete(file.scopeKey);
           try {
             if (!file.kind && !fresh.choices.some((row) => row.id === file.id)) throw Error("Removed");
-            const path = file.kind
-              ? "/api/visit-japan/qr?kind=" + file.kind
-              : "/api/images/" + encodeURIComponent(file.id);
-            const url = await download(path, fresh, file.kind);
+            const url = await download(filePath(file), fresh, file.kind);
             if (url.length > remaining) throw Error("Size limit");
             remaining -= url.length;
-            (file.kind ? qr : files).push({ name: file.name, url });
+            if (walletTicket(file)) files.push({ name: file.name, url, ticket: true });
+            else (file.kind ? qr : files).push({ name: file.name, url });
           } catch {
             missing.push(file.name);
           }
@@ -335,7 +354,7 @@ async function prepare(trip) {
         try {
           record = await seal(
             password,
-            fresh,
+            { ...fresh, scope: fresh.scope?.filter(key => !omitted.has(key)) },
             saved,
             { plan: fresh.plan, files, missing, hadQr: !!qr.length },
             qr.length ? qr : null,
@@ -402,7 +421,11 @@ function display(record, data, generation) {
       await forgetQr(record.trip);
       await home("QR images removed.");
     });
-  for (const file of [...(qr || []), ...files]) {
+  const tickets = files.filter(file => file.ticket);
+  const other = [...(qr || []), ...files.filter(file => !file.ticket)];
+  for (const file of [...tickets, ...other]) {
+    if (file === tickets[0]) element(main, "h3", "Wallet tickets");
+    if (tickets.length && file === other[0]) element(main, "h3", "QR and documents");
     const panel = element(main, "details");
     element(panel, "summary", file.name);
     panel.ontoggle = () => {
@@ -413,7 +436,9 @@ function display(record, data, generation) {
           new Blob([Uint8Array.from(binary, (c) => c.charCodeAt(0))], { type: "application/pdf" }),
         );
         urls.push(url);
-        element(panel, "iframe").src = url;
+        const preview = element(panel, "iframe");
+        preview.title = file.name;
+        preview.src = url;
         element(panel, "p", "PDF preview depends on your browser. Check all pages before departure.");
       } else {
         const image = element(panel, "img");

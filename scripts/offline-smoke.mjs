@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 let user = "one",
   scope,
+  walletDownloads = 0,
   denial = 0,
   offline = false;
 const server = createServer((req, res) => {
@@ -29,6 +30,8 @@ const server = createServer((req, res) => {
         trip: "tokyo",
         pass: { updatedAt: "v1", hasEntryQr: true },
         choices: [
+          { name: "2027-01-04 · Museum admission", id: "wallet-ticket:gate", scopeKey: "ticket1" },
+          { name: "Other admission", id: "wallet-ticket:skip", scopeKey: "skip" },
           { name: "Ticket", id: "ticket" },
           { name: "Missing", id: "lost" },
         ],
@@ -53,6 +56,12 @@ const server = createServer((req, res) => {
   if (path === "/api/images/lost") {
     res.statusCode = 404;
     return res.end();
+  }
+  if (path === "/api/tickets") {
+    assert.match(req.url, /^\/api\/tickets\?id=(gate|skip)$/);
+    assert.equal(req.headers["x-nippon-trip"], "tokyo");
+    assert.equal(req.headers["x-offline-owner"], user);
+    walletDownloads++;
   }
   if (path.startsWith("/api/")) {
     res.setHeader("content-type", "image/png");
@@ -93,6 +102,9 @@ try {
     await p.goto(base + "/offline.html?trip=tokyo");
     await click("Prepare this trip");
     assert.equal(await p.getByLabel("Entry QR").isChecked(), false);
+    assert.equal(await p.getByLabel("Museum admission").isChecked(), true);
+    await p.getByLabel("Other admission").uncheck();
+    await seen("Live ticket links need internet");
     assert.equal(await extra().isChecked(), false);
     await seen("Anyone with access to your unlocked phone");
     await snap("choices");
@@ -105,8 +117,10 @@ try {
       await p.getByPlaceholder("New offline passphrase").fill(phrase);
       await p.getByPlaceholder("Repeat passphrase").fill(phrase);
     }
+    const before = walletDownloads;
     await click("Save encrypted copy");
     await seen("Partial copy");
+    assert.equal(walletDownloads, before + 1);
   };
   const open = async (protectedMode = false) => {
     if (protectedMode) {
@@ -130,10 +144,10 @@ try {
     const theme = async () => assert.equal(await p.locator("html").getAttribute("data-theme"), protectedMode ? "light" : "dark");
     await prepare(protectedMode);
     await theme();
-    assert.deepEqual(await p.evaluate(async () => (await caches.keys()).sort()), ["nhq-reader-17", "other-app"]);
+    assert.deepEqual(await p.evaluate(async () => (await caches.keys()).sort()), ["nhq-reader-18", "other-app"]);
     assert.deepEqual(
       await p.evaluate(async () =>
-        (await (await caches.open("nhq-reader-17")).keys()).map((r) => new URL(r.url).pathname).sort(),
+        (await (await caches.open("nhq-reader-18")).keys()).map((r) => new URL(r.url).pathname).sort(),
       ),
       ["/field-guide.html", "/field-guide.js", "/guide-reader.js", "/offline.html", "/reader-theme.js", "/reader.js", "/vault.js"],
     );
@@ -187,11 +201,14 @@ try {
     await p.waitForFunction(() => document.querySelector("img")?.naturalWidth > 0);
     await p.getByText("Ticket", { exact: true }).click();
     await p.waitForFunction(() => document.images[1]?.naturalWidth > 0);
+    await p.getByText("2027-01-04 · Museum admission", { exact: true }).click();
+    await p.waitForFunction(() => document.querySelector("img[alt*='Museum admission']")?.naturalWidth > 0);
+    assert.equal(await p.getByText("Other admission").count(), 0);
     await p.getByText("Saved backlog", { exact: false }).click();
     await seen("Coffee in Ueno");
     console.log(
       protectedMode ? "passphrase" : "personal phone",
-      "cold launch, offline reload, QR, image, backlog, missing document passed",
+      "cold launch, offline reload, QR, image, wallet ticket, backlog, missing document passed",
     );
     await p.goto(base + "/trips/tokyo/entry");
     await open(protectedMode);
@@ -284,7 +301,7 @@ try {
   await prepare();
   // A new server supplies permission evidence. Legacy unscoped copies must
   // disappear on reconnect, even when the account and trip still match.
-  scope = ["ticket1"];
+  scope = ["ticket1", "skip"];
   await p.reload();
   await seen("No saved trips");
   await prepare();
@@ -294,7 +311,7 @@ try {
   scope = ["another"];
   await p.reload();
   await seen("No saved trips");
-  console.log("pre-upgrade copy, unrelated ticket addition and booking revocation passed");
+  console.log("pre-upgrade copy, deselected ticket removal, unrelated addition and ticket revocation passed");
   await prepare();
   user = "two";
   await p.reload();

@@ -75,6 +75,7 @@ const sources = new Map([
         documents:[], confirmation:"", confirmationUrl:null, notes:""}];
     }
     if (location.search.startsWith("?ropeway")) {
+      if (location.search.includes("transit")) bootstrap.walletIdeaIds = ["old"];
       bootstrap.trip.name = "Northern Japan";
       bootstrap.weather.enabled = false;
       bootstrap.cities = ["Tokyo","Sapporo","Tokyo"].map((name,i) => ({
@@ -163,6 +164,10 @@ try {
       return route.fulfill({ path: resolve("public" + pathname) });
     }
     if (pathname === "/" || /^\/trips\/sample(?:\/(?:flights|trains|stays|chat|expenses))?$/.test(pathname) || pathname === "/profile") return route.fulfill({ contentType: "text/html; charset=utf-8", body: html });
+    if (pathname === "/api/tickets") {
+      if (new URL(request.url()).searchParams.has("id")) return route.fulfill({path:resolve("public/icons/icon-192.png")});
+      return route.fulfill({json:{tickets:[{id:"pass",ideaId:"old",name:"Museum entry",mime:"image/png"}]}});
+    }
     if (pathname === "/api/transit/visibility") {
       assert.equal(request.method(), "PUT");
       assert.equal(request.headers()["x-nippon-trip"], "sample");
@@ -275,6 +280,9 @@ try {
   assert(stopCount > 2);
   const pin = page.getByRole("link", { name:"Open Old plan in Google Maps" });
   await pin.waitFor({state:"attached"});
+  await page.getByRole("button", { name: "View tickets", exact: true }).click();
+  await page.getByRole("dialog", { name: "Museum entry" }).waitFor();
+  await page.getByRole("button", { name: "Close preview" }).click();
   assert.equal(await transit.isChecked(), false);
   assert.equal(await transfers.count(), 0);
   for (const visible of [true, false]) {

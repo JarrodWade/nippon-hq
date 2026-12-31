@@ -26,6 +26,8 @@ import { RenderObservation } from "./RenderObservation";
 
 export type Actions = {
   memberId?: string;
+  ticketIdeas?: Set<string>;
+  viewTickets?: (idea: Idea) => void;
   mode?: Mode;
   country?: string;
   cities: City[];
@@ -189,6 +191,9 @@ export function Activity({ idea, actions, backlog = false, distance, compact = f
           })}
         </div>
       )}
+      {actions.ticketIdeas?.has(idea.id) && <button className="journey-action text-sm" onClick={() => actions.viewTickets?.(idea)}>
+        View tickets
+      </button>}
       {idea.category === "travel" && <span className="block text-sm font-bold">{myAssignments(idea, actions.memberId)}</span>}
       <DocumentThumbs documents={idea.category === "travel" ? ticketDocuments(idea) : idea.documents.filter(d => !d.original)} />
     </article>

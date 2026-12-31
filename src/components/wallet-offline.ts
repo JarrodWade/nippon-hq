@@ -8,7 +8,7 @@ async function prepareReader() {
   // Wait for the reader that actually understands wallet records.
   const deadline = Date.now() + 15000;
   while (Date.now() < deadline) {
-    const cache = (await caches.keys()).find(key => Number(/^nhq-reader-(\d+)$/.exec(key)?.[1]) >= 17);
+    const cache = (await caches.keys()).find(key => Number(/^nhq-reader-(\d+)$/.exec(key)?.[1]) >= 18);
     if (registration.active && !registration.installing && !registration.waiting && cache &&
       await caches.match("/reader.js", { cacheName: cache }) &&
       await caches.match("/offline.html", { cacheName: cache })) return;

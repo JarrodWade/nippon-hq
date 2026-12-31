@@ -41,6 +41,8 @@ it("uses the same guide for searchable instructions and Chat", () => {
     ["How do I upload a receipt?", "expenses"],
     ["How do I keep a receipt private?", "wallet"],
     ["Where is the receipt wallet?", "wallet"],
+    ["How do I save concert tickets?", "tickets"],
+    ["How do I share my ticket with Robby?", "tickets"],
     ["How do I use this app offline?", "offline"],
     ["How do I start a trip?", "start"],
     ["How do I undo an edit?", "history"],
