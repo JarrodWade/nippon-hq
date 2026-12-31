@@ -70,6 +70,17 @@ export function placeId(mapUrl: string | null | undefined, endpoint: string) {
   return params.get("query_place_id");
 }
 
+// The fallback autocomplete stores its point as a Maps search. Keep that
+// point for routing and distance, but open a named search for the place card.
+// Match only the generated format so shared links and Google IDs stay intact.
+export function activityMapLink(idea: Pick<Idea, "title" | "area" | "mapUrl">, city: string) {
+  const point = mapPoint(idea.mapUrl);
+  if (!point || idea.mapUrl?.trim() !== googleMapsSearchUrl(`${point.latitude},${point.longitude}`, "")) {
+    return idea.mapUrl;
+  }
+  return googleMapsSearchUrl(placeQuery(idea.title, idea.area, city, null), "");
+}
+
 // Prefer the original pin (including shared short links). For a saved leg
 // open just its destination, leaving the complete route available separately.
 export function googleMapsLocation(query: string, mapUrl: string | null) {

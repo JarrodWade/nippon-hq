@@ -16,7 +16,7 @@ const source = `
   import "@/app/globals.css";
   const ideas=["Ueno Park","Ameyoko","Tokyo National Museum","Glitch Coffee"].map((title,i)=>({
     title, id:"idea-"+i, category:i===3?"coffee":"sites", area:i===1?"":"Tokyo", documents:[],
-    mapUrl:i===0?"https://www.google.com/maps/search/?api=1&query=Ueno+Park":null,
+    mapUrl:i===0?"https://www.google.com/maps/search/?api=1&query=Ueno+Park":i===3?"https://www.google.com/maps/search/?api=1&query=35.68%2C139.76":null,
     ticketUrl:i===2?"https://example.org/ticket":null, startTime:null,
   }));
   function Demo(){
@@ -123,6 +123,10 @@ try {
   await page.goto("http://localhost/other#controls");
   await page.locator("#other").getByText("Schedule").waitFor();
   assert.equal(await page.locator("#other").getByText("To backlog").count(),1);
+  const backlog=page.locator("#other .journey-card").last();
+  assert.equal(await backlog.getByRole("link",{name:"Map",exact:true}).getAttribute("href"),fallback.href);
+  const directions=new URL(await backlog.getByRole("link",{name:"Directions ↗"}).getAttribute("href"));
+  assert.equal(directions.searchParams.get("destination"),"35.68,139.76");
   assert.deepEqual(errors,[]);
   console.log("PASS",safari?"WebKit":"Chrome","compact cards, actions, drag, arrows and non-flexible layouts");
 } finally {
