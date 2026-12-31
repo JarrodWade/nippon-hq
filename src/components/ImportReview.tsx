@@ -5,6 +5,7 @@ import type { Bootstrap, Rider } from "@/lib/contract";
 import { bookingItem, bookingRiders, proposalService, savedService, serviceMatch } from "@/lib/import-booking";
 import { IDEA_CATEGORY_VALUES, type ImportItem, type TripFolderDocument } from "@/lib/contract";
 import { parseFlightWhen } from "@/lib/flight-display";
+import { addDays, isCalendarDate } from "@/lib/dates";
 import type { ConnectionReview } from "@/lib/import-review";
 import { categoryLabel, formatDateWithWeekday } from "./city-theme";
 import { TrainIcon } from "./TripIcons";
@@ -22,6 +23,7 @@ export function ImportEditFields({ item, onChange, disabled }: {
   const input = (key: TextKey, label: string, type = "text", maxLength = 80) => (
     <label className="block min-w-0">{label}
       <input className={field} type={type} maxLength={maxLength} value={item[key] ?? ""}
+        min={key === "checkOut" && item.checkIn && isCalendarDate(item.checkIn) ? addDays(item.checkIn, 1) : undefined}
         onChange={e => onChange({ ...item, [key]: e.target.value || (key === "title" ? "" : null) })} />
     </label>
   );
@@ -39,7 +41,7 @@ export function ImportEditFields({ item, onChange, disabled }: {
   };
   return (
     <details className="mt-1 text-xs font-semibold" onToggle={e => setExpanded(e.currentTarget.open)}>
-      <summary className="min-h-11 cursor-pointer py-3 text-[var(--osaka)]">Edit type &amp; details</summary>
+      <summary className="min-h-11 cursor-pointer py-3 pr-16 text-[var(--osaka)]">Edit type &amp; details</summary>
       {expanded && <fieldset disabled={disabled} className="min-w-0 space-y-2">
         <label className="block">Type
           <select className={field} value={item.kind} onChange={e => onChange(changeKind(item, e.target.value as ImportItem["kind"]))}>

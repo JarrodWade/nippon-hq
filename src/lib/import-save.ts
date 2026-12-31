@@ -54,14 +54,17 @@ const deferredDocSchema = z.object({
   note: z.string().max(240).optional(),
 });
 
+const reviewRows = z.array(z.object({
+  id: z.string().min(1).max(100),
+  startedAt: z.string().nullable(),
+  count: z.number().int().positive().max(IMPORT_ITEM_MAX),
+  indexes: z.array(z.number().int().nonnegative()).min(1).max(IMPORT_ITEM_MAX),
+})).max(WAITING_DOCUMENT_MAX).optional();
+
 export const importSaveSchema = z.object({
   // The inbox is already stored. Only fresh uploads have the eight-file cap.
-  keepWaiting: z.array(z.object({
-    id: z.string().min(1).max(100),
-    startedAt: z.string().nullable(),
-    count: z.number().int().positive().max(IMPORT_ITEM_MAX),
-    indexes: z.array(z.number().int().nonnegative()).min(1).max(IMPORT_ITEM_MAX),
-  })).max(WAITING_DOCUMENT_MAX).optional(),
+  keepWaiting: reviewRows,
+  ignoredRows: reviewRows,
   documentIds: z.array(z.string().min(1).max(100)).min(1).max(WAITING_DOCUMENT_MAX),
   leaveDocumentIds: z.array(z.string().min(1).max(100)).max(WAITING_DOCUMENT_MAX).optional(),
   deferredDocuments: z.array(deferredDocSchema).max(IMPORT_FILE_MAX).optional(),
@@ -217,13 +220,18 @@ async function saveItems(
 }
 
 export async function saveImport(input: ImportSave, form?: FormData) {
-  if (!isAiPilotActive()) return commitImport(input, form);
+  if (!isAiPilotActive() || !input.items.length) return commitImport(input, form);
+  // In a mixed batch, a document with only dismissed rows was not imported.
+  const observed = input.ignoredRows?.length ? {
+    items: input.items,
+    documentIds: input.documentIds.filter(id => input.items.some(item => item.sourceDocumentId === id)),
+  } : input;
   const observation: ImportObservation = { originals: new Map(), reused: new Set() };
   const result = await commitImport(input, form, observation).catch(async error => {
-    await afterAiResponse(() => observeReview(input, observation, { error }));
+    await afterAiResponse(() => observeReview(observed, observation, { error }));
     throw error;
   });
-  await afterAiResponse(() => observeReview(input, observation));
+  await afterAiResponse(() => observeReview(observed, observation));
   return result;
 }
 
@@ -242,10 +250,20 @@ async function commitImport(input: ImportSave, form?: FormData, observation?: Im
   }
   const draft = documentIds.some(id => id.startsWith("preview:"));
   const keep = new Map(input.keepWaiting?.map(entry => [entry.id, entry]));
-  if (keep.size && (!input.waiting || draft || keep.size !== input.keepWaiting?.length ||
+  const ignored = new Map(input.ignoredRows?.map(entry => [entry.id, entry]));
+  if ((keep.size || ignored.size) && (!input.waiting || draft ||
+      keep.size !== (input.keepWaiting?.length ?? 0) || ignored.size !== (input.ignoredRows?.length ?? 0) ||
       input.leaveDocumentIds?.length || input.deferredDocuments?.length ||
       [...keep.keys()].some(id => !items.some(item => item.sourceDocumentId === id)))) {
     throw Object.assign(new Error("Check the remaining documents and reopen review."), { status: 400 });
+  }
+  if (ignored.size && (
+    new Set(documentIds).size !== documentIds.length ||
+    [...ignored.keys()].some(id => !documentIds.includes(id)) ||
+    documentIds.some(id => !ignored.has(id) && !items.some(item => item.sourceDocumentId === id)) ||
+    items.some(item => !item.sourceDocumentId || (item.attachmentDocumentId && ignored.has(item.attachmentDocumentId)))
+  )) {
+    throw Object.assign(new Error("Check the ignored plans and reopen review."), { status: 400 });
   }
   const share = input.shareOriginals ?? [];
   if ((draft && (documentIds.length > IMPORT_FILE_MAX || input.waiting || input.leaveDocumentIds?.length || input.deferredDocuments?.length ||
@@ -303,6 +321,7 @@ async function commitImport(input: ImportSave, form?: FormData, observation?: Im
 
       // Verify every document we are acting on still exists and is waiting (when reviewing folder).
       const hasPerDocTracking =
+        ignored.size > 0 ||
         items.some((item) => Boolean(item.sourceDocumentId)) ||
         leaveDocumentIds.length > 0 ||
         deferredDocuments.length > 0;
@@ -345,34 +364,49 @@ async function commitImport(input: ImportSave, form?: FormData, observation?: Im
         for (const id of documentIds) appliedDocIds.add(id);
       }
 
-      const leftovers = new Map<string, ImportItem[]>();
-      const actedIds = new Set([...appliedDocIds, ...skippedDocIds]);
-      // Serialise partial saves with extraction retries until commit.
-      if (keep.size) await q(
-        "select id from trip_documents where trip_id=$1 and created_by=$2 and id=any($3::text[]) order by id for update",
-        [tripId, currentUser().id, [...keep.keys()]],
-      );
+      const leftovers = new Map<string, { items: ImportItem[]; warnings: string[] }>();
+      const actedIds = new Set([...appliedDocIds, ...skippedDocIds, ...ignored.keys()]);
+      // Lock the folder before its rows, like requeueDocumentForExtraction.
+      // Keep retries from replacing the reviewed extraction until commit.
+      if (keep.size || ignored.size) {
+        await q("select pg_advisory_xact_lock(87231404, hashtext($1))", [tripId]);
+        await q(
+          "select id from trip_documents where trip_id=$1 and created_by=$2 and id=any($3::text[]) order by id for update",
+          [tripId, currentUser().id, [...actedIds]],
+        );
+      }
       for (const id of actedIds) {
         const doc = await getTripDocument(id);
-        const pending = keep.get(id);
-        if (pending) {
-          // Only retain server-owned source rows from this exact extraction.
-          const rows = doc?.extractedItems ?? [];
-          const indexes = new Set(pending.indexes);
-          if (!doc || !["ready", "needs_attention"].includes(doc.extractionStatus ?? "") ||
-              (doc.extractionStartedAt ?? null) !== pending.startedAt || rows.length !== pending.count ||
-              indexes.size !== pending.indexes.length || indexes.size >= rows.length ||
-              pending.indexes.some(i => !rows[i])) {
-            throw Object.assign(new Error("These documents changed. Reopen review."), { status: 409 });
-          }
-          leftovers.set(id, rows.filter((_, i) => indexes.has(i)).map(row =>
-            row.attachmentDocumentId && appliedDocIds.has(row.attachmentDocumentId)
-              ? { ...row, attachmentDocumentId: null } : row));
-        }
-        if (!draft && doc?.extractedItems) observation?.originals.set(id, doc.extractedItems);
         if (!doc || (input.waiting && doc.status !== "waiting")) {
           throw Object.assign(new Error("These documents changed. Reopen the review."), { status: 409 });
         }
+        if (!draft && doc.extractedItems) observation?.originals.set(id, doc.extractedItems);
+        const pending = keep.get(id);
+        const dismiss = ignored.get(id);
+        if (!pending && !dismiss) continue;
+        const rows = doc.extractedItems ?? [];
+        const selected = items.filter(item => item.sourceDocumentId === id).length;
+        const indexes = [...(pending?.indexes ?? []), ...(dismiss?.indexes ?? [])];
+        if (!["ready", "needs_attention"].includes(doc.extractionStatus ?? "") ||
+            [pending, dismiss].some(entry => entry && (entry.startedAt !== (doc.extractionStartedAt ?? null) ||
+              entry.count !== rows.length)) ||
+            new Set(indexes).size !== indexes.length || indexes.some(i => !rows[i]) ||
+            indexes.length + selected > rows.length) {
+          throw Object.assign(new Error("These documents changed. Reopen review."), { status: 409 });
+        }
+        // Without any selection, ignoring rows must leave every other proposal
+        // intact. With a selection, quick save names the rows to review later.
+        const remaining = rows.filter((_, i) => selected ? pending?.indexes.includes(i) : !dismiss?.indexes.includes(i));
+        const unfinished = doc.sectionProgress?.pending || doc.sectionProgress?.failed;
+        if (remaining.length || unfinished) {
+          const warnings = new Set(doc.extractionWarnings);
+          if (selected && remaining.length) warnings.add("The other plans were saved. Review these remaining items.");
+          leftovers.set(id, {
+            items: remaining.map(row => row.attachmentDocumentId && appliedDocIds.has(row.attachmentDocumentId)
+              ? { ...row, attachmentDocumentId: null } : row),
+            warnings: [...warnings],
+          });
+        } else if (!selected) skippedDocIds.add(id);
       }
 
       // 1. Create or update approved cities first (never silently, never stretching across another city).
@@ -444,13 +478,17 @@ async function commitImport(input: ImportSave, form?: FormData, observation?: Im
         const createdTargets = targetsByDoc.get(id) ?? [];
 
         if (createdTargets.length) await attachDocumentToCreatedTargets(id, createdTargets, actor);
-        const remaining = leftovers.get(id);
-        const updated = remaining
-          ? await saveDocumentExtraction(id, {
-              reviewed: true, extractionStatus: "needs_attention", extractedItems: remaining,
-              extractionMeta: { warnings: ["The other plans were saved. Review these remaining items."] },
-            })
-          : await updateTripDocument(id, { status: "kept", extractionStatus: "applied", category: docCategory });
+        if (leftovers.has(id)) continue;
+        const updated = await updateTripDocument(id, { status: "kept", extractionStatus: "applied", category: docCategory });
+        if (!updated) throw Object.assign(new Error("Document not found"), { status: 404 });
+      }
+
+      for (const [id, remaining] of leftovers) {
+        reviewed.add(id);
+        const updated = await saveDocumentExtraction(id, {
+          reviewed: true, extractionStatus: "needs_attention", extractedItems: remaining.items,
+          extractionMeta: { warnings: remaining.warnings },
+        });
         if (!updated) throw Object.assign(new Error("Document not found"), { status: 404 });
       }
 
