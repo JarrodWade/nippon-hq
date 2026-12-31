@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { approve, askDay, clean as key, replyText, resolveDay } from "./chat-language";
-import { displayRecommendation, offeredIdeas, placeKey as identity, savedOffer, type PrivateOffer } from "./chat-recommendations";
+import { readRecommendation, offeredIdeas, placeKey as identity, savedOffer, type PrivateOffer } from "./chat-recommendations";
 import { cityHint } from "./journey-places";
 import { placeMatches, suggestDay, type Schedule } from "./chat-places";
 import { recommendation } from "./chat-offer";
@@ -87,8 +87,11 @@ async function context(requestId: string) {
       rows[start + 1]?.role === "user" && rows[start + 1].request_id === rows[start].request_id &&
       rows[start + 2]?.role === "assistant") start += 2;
   }
-  return rows.slice(start).map(row => row.role === "assistant" && !row.offer && !row.actions.length
-    ? { ...row, text: displayRecommendation(row.text, true) } : row);
+  return rows.slice(start).map(row => {
+    if (row.role !== "assistant" || row.offer || row.actions.length) return row;
+    const recovered = readRecommendation(row.text);
+    return recovered.offer ? { ...row, ...recovered, plan_revision: "legacy" } : { ...row, text: recovered.text };
+  });
 }
 
 // For less literal replies the model chooses from visible positions and

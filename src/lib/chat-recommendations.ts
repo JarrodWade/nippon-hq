@@ -3,7 +3,7 @@ import { IDEA_CATEGORY_VALUES, type IdeaCreate, type ChatMessage } from "./contr
 import { isExcludedUrl, type XaiFunctionTool } from "./xai";
 import { clean } from "./chat-language";
 import { ambiguousActivityTitle } from "./chat-intent";
-import { answerText } from "./chat-stream";
+import { answerText, invalidRecommendation, toolMarkup } from "./chat-stream";
 
 export const placeKey = (s: string) =>
   clean(s)
@@ -77,26 +77,51 @@ export const recommendationTool: XaiFunctionTool = {
   parameters: z.toJSONSchema(response, { target: "draft-7" }),
 };
 
-// A hosted search can end with a final message containing the function
-// arguments. Only recognize a whole recommendation object, never embedded
-// instructions, an arbitrary tool name or a substring of ordinary prose.
-export function placePayload(text: string) {
-  const body = text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1");
-  if (/^\{\s*"(?:intro|places|suggestedDate)"\s*:/.test(body) && /"places"\s*:/.test(body)) return body;
+// Hosted search sometimes prints a pseudo-XML call instead of making one.
+// Its places attribute can contain *unescaped* JSON quotes. Only decode a
+// complete recommendation. Never dispatch arbitrary tools from message text.
+function taggedPlaces(body: string) {
+  if (body.length > 24000 || !/^<grok\s+[^<>]*\/\s*>$/i.test(body)) return;
+  let rest = body.slice(5, body.lastIndexOf("/")).trim();
+  const fields = new Map<string, string>();
+  while (rest) {
+    const attr = /^(type|intro|places|suggestedDate)\s*=\s*(["'])([\s\S]*?)\2(?=\s+[\w-]+\s*=|$)/.exec(rest);
+    if (!attr || fields.has(attr[1])) return;
+    const [, name, quote, raw] = attr;
+    let value = raw;
+    if (quote === '"' && raw.includes('\\"')) {
+      try { value = JSON.parse('"' + raw + '"'); } catch { /* unescaped JSON with quoted venue names */ }
+    }
+    fields.set(name, value.replaceAll("&quot;", '"').replaceAll("&#34;", '"')
+      .replaceAll("&apos;", "'").replaceAll("&amp;", "&"));
+    rest = rest.slice(attr[0].length).trimStart();
+  }
+  if (fields.get("type") !== "recommend_places" || !fields.has("places")) return;
+  try {
+    return JSON.stringify({ intro: fields.get("intro"), suggestedDate: fields.get("suggestedDate"),
+      places: JSON.parse(fields.get("places")!) });
+  } catch { return; }
 }
 
-// Older messages may include the source appendix added by answerText.
-// Recover them on read without changing the transcript or granting new
-// permissions. Only corroborated links may be used by legacy selection.
-export function displayRecommendation(text: string, forSelection = false) {
-  if (!/^\s*(?:\{|```)/.test(text)) return text;
-  const [raw, sources] = text.split("\n\n**Sources**\n");
+export function placePayload(text: string) {
+  const body = text.trim().replace(/^```(?:json|xml)?\s*([\s\S]*?)\s*```$/i, "$1");
+  if (/^\{\s*"(?:intro|places|suggestedDate)"\s*:/.test(body) && /"places"\s*:/.test(body)) return body;
+  return taggedPlaces(body);
+}
+
+// Reconstruct old cards from the stored assistant message on read. Only
+// links in its original Sources appendix may cross into the shared trip.
+export function readRecommendation(text: string): { text: string; offer?: PrivateOffer } {
+  if (!toolMarkup.test(text) && !/^\s*(?:\{|```)/.test(text)) return { text };
+  const [raw, sources, extra] = text.split("\n\n**Sources**\n");
   const args = placePayload(raw);
-  if (!args || !sources || !sources.split("\n").every(line => /^- https?:\/\/\S+$/.test(line))) return text;
-  const links = new Set(sources.split("\n").map(line => line.slice(2)));
-  const reply = recommendationReply(args, links, !forSelection);
-  if (!reply) return "I couldn't verify that list. Nothing was added. Please try again.";
-  return answerText({ text: reply.text, citations: [], output: [], toolCalls: [], searched: true }, [], false, "");
+  if (!args) return { text: toolMarkup.test(text) ? invalidRecommendation : text };
+  const links = sources?.split("\n") ?? [];
+  if (extra !== undefined || !links.every(line => /^- https?:\/\/\S+$/.test(line))) return { text: invalidRecommendation };
+  const reply = recommendationReply(args, new Set(links.map(line => line.slice(2))), false);
+  if (!reply) return { text: invalidRecommendation };
+  const safe = answerText({ text: reply.text, citations: [], output: [], toolCalls: [], searched: false }, [], false, "");
+  return safe === reply.text ? reply : { text: safe };
 }
 
 export function recommendationReply(args: string, citations: Set<string>, searched: boolean,

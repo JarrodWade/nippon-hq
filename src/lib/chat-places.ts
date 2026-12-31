@@ -1,6 +1,6 @@
 import { groupPlanChanges, lockPlanChanges } from "./changes";
 import { clean } from "./chat-language";
-import { placeKey, visiblePlaces } from "./chat-recommendations";
+import { placeKey, readRecommendation, visiblePlaces } from "./chat-recommendations";
 import type { City, IdeaCreate, PlaceChoice } from "./contract";
 import { transaction } from "./db";
 import type { JourneyDay } from "./journey";
@@ -79,11 +79,12 @@ export function confirmPlaces(messageId: string, choice: PlaceChoice, dates: () 
   return transaction(async q => {
     await lockPlanChanges();
     const actor = { name: currentUser().name, via: "assistant" as const };
-    const [row] = await q<{ offer: unknown }>(
-      "select tool_results->0->'offer' as offer from chat_messages where trip_id = $1 and thread_user_id = $2 and id = $3 and role = 'assistant' and not is_demo and actions = '[]'::jsonb for update",
+    const [row] = await q<{ offer: unknown; text: string }>(
+      "select text, tool_results->0->'offer' as offer from chat_messages where trip_id = $1 and thread_user_id = $2 and id = $3 and role = 'assistant' and not is_demo and actions = '[]'::jsonb for update",
       [currentTripId(), currentUser().id, messageId],
     );
-    const review = visiblePlaces(row?.offer);
+    const recovered = row && !row.offer ? readRecommendation(row.text) : undefined;
+    const review = visiblePlaces(row?.offer ?? recovered?.offer);
     if (!review || choice.selected.some(id => !review.items.some(i => i.id === id))) conflict("That selection is no longer available.");
     const date = choice.date;
     if (date && !(await dates()).includes(date)) conflict("That day is no longer in Journey.");
@@ -108,8 +109,11 @@ export function confirmPlaces(messageId: string, choice: PlaceChoice, dates: () 
     const receipt = summary + (skipped ? " Already in the trip: " + skipped + "." : "");
     const confirmed = { kind: "places", consumed: true, date,
       items: review.items, confirmedIds: selected.map(item => item.id) };
-    await q("update chat_messages set actions = $2::jsonb, text = text || $3, tool_results = jsonb_set(tool_results, '{0,offer}', $4::jsonb) where id = $1",
-      [messageId, JSON.stringify([{ kind: "undo-change", label: "Undo", itemId: String(changeId) }]), "\n\n" + receipt, JSON.stringify(confirmed)]);
+    await q(`update chat_messages set actions = $2::jsonb, text = $3,
+      tool_results = jsonb_set(case when tool_results = '[]'::jsonb then '[{"actions":[]}]'::jsonb
+        else tool_results end, '{0,offer}', $4::jsonb) where id = $1`,
+      [messageId, JSON.stringify([{ kind: "undo-change", label: "Undo", itemId: String(changeId) }]),
+        (recovered?.text ?? row.text) + "\n\n" + receipt, JSON.stringify(confirmed)]);
     return { receipt, saved: changes.length, skipped };
   });
 }

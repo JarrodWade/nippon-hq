@@ -1071,3 +1071,32 @@ it("keeps same-name venues in separate cities distinct during both proposal and 
   await undoChange(Number(saved.actions[0].itemId), "Jarrod");
   await undoChange(original.changeId!, "Sam");
 });
+
+it("recovers old Grok tags on refresh, validates selection against the locked message and keeps Undo", async () => {
+  const { tap, send, model } = await setup();
+  const raw = '<grok type="recommend_places" intro="Try these." places="' + JSON.stringify(winterPlaces) +
+    '" />\n\n**Sources**\n- ' + winterPlaces[0].url;
+  const seed = async (requestId: string) => {
+    await insertMessage({ role: "user", authorId: "m-jarrod", text: "Any sights?", requestId });
+    return insertMessage({ role: "assistant", authorId: null, text: raw, requestId });
+  };
+  const original = await seed("legacy-tag");
+  const list = (await listMessages()).at(-1)!;
+  expect(list.text).toContain("Try these.");
+  expect(list.placeReview?.items.map(i => i.title)).toEqual(winterPlaces.map(i => i.title));
+  expect((await sql("select text from chat_messages where id=$1", [original.id]))[0].text).toBe(raw);
+  list.placeReview!.selected = [1, 3];
+  expect((await tap(list)).status).toBe(200);
+  expect((await tap(list)).status).toBe(409);
+  const saved = (await listMessages()).at(-1)!;
+  expect(saved.placeReview).toBeUndefined();
+  expect(saved.text).not.toContain("<grok");
+  expect(saved.text).toContain("Added 2");
+  expect((await addedPlaces()).filter(i => i.url).map(i => i.url)).toEqual([winterPlaces[0].url]);
+  await undoChange(Number(saved.actions[0].itemId), "Jarrod");
+  await seed("legacy-tag-followup");
+  const picks = await send("Just the first two");
+  expect(picks.placeReview?.items.map(i => i.title)).toEqual(winterPlaces.slice(0,2).map(i => i.title));
+  expect(model).not.toHaveBeenCalled();
+  expect(await addedPlaces()).toHaveLength(0);
+});
