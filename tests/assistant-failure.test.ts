@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { POST as messages } from "../src/app/api/messages/route";
-import { openTestSession, TEST_PASSWORD } from "./helpers";
+import { POST as confirm } from "../src/app/api/messages/confirm/route";
+import { listMessages } from "../src/lib/store";
+import { mutateHeaders, openTestSession, TEST_PASSWORD } from "./helpers";
 import { closeServer, completed, functionCall, json, listen, reasoningItem } from "./stub";
 
 describe("assistant failure after a tool", () => {
@@ -10,7 +12,7 @@ describe("assistant failure after a tool", () => {
     process.env.PGLITE_MEMORY = "1";
   });
 
-  it("keeps Undo when xAI fails after an itinerary tool", async () => {
+  it("can confirm and undo without contacting xAI again after a proposal", async () => {
     const stub = await listen((_req, res, body) => {
       if (body.includes("function_call_output")) {
         json(res, 500, { error: "nope" });
@@ -44,9 +46,14 @@ describe("assistant failure after a tool", () => {
     );
     expect(response.status).toBe(200);
     const assistant = (await response.json()).messages[1];
-    expect(assistant.text).toContain("couldn't reach Grok");
+    expect(assistant.actions[0].kind).toBe("confirm-change");
     expect(assistant.expenseId).toBeNull();
-    expect(assistant.actions.some((a: { kind: string }) => a.kind === "undo-change")).toBe(true);
+    const saved = await confirm(new Request("http://local/api/messages/confirm", {
+      method: "POST", headers: mutateHeaders(cookie),
+      body: JSON.stringify({ messageId: assistant.id, actionId: assistant.actions[0].itemId }),
+    }));
+    expect(saved.status).toBe(200);
+    expect((await listMessages()).find(m => m.id === assistant.id)?.actions[0].kind).toBe("undo-change");
 
     await closeServer(stub.server);
     delete process.env.XAI_API_KEY;

@@ -1,4 +1,4 @@
-import { lockPlanChanges } from "./changes";
+import { groupPlanChanges, lockPlanChanges } from "./changes";
 import { findCity } from "./city-match";
 import type { ChatAction } from "./contract";
 import { sql, transaction } from "./db";
@@ -19,7 +19,6 @@ type Intent = {
   operation: string;
   verb: string;
   subject: string;
-  reviewOnly: boolean;
   activityOnly: boolean;
 };
 const normalize = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
@@ -50,7 +49,7 @@ export function chatGuidance(text: string) {
   const value = normalize(text).replaceAll("’", "'").replace(/[.!?]+$/, "");
   const question = value.replace(/^(?:(?:ok(?:ay)?|wait|so|then|well)[, ]+)+/, "");
   if (/^(?:what (?:all )?can you (?:actually )?do|what are your (?:capabilities|limitations)|what can you help (?:me )?with|how can you help(?: me)?)(?: here| for (?:me|us)| in (?:this )?(?:chat|app))?$/.test(question)) {
-    return "I can check your itinerary, research places, translate, check weather and help change the shared trip. I can add cafés and restaurants to the backlog or a date. I ask before applying inferred details. Use Expenses to log spending. " + example;
+    return "I can check your itinerary, research places, translate, check weather and help change the shared trip. I can add cafés and restaurants to the backlog or a date. You confirm changes before I save them. Use Expenses to log spending. " + example;
   }
   if (capabilityQuestion(question)) {
     return "I can add places to the shared trip. An activity without a date goes to the backlog. " + example + " This question didn’t change the trip.";
@@ -75,7 +74,6 @@ export function writeIntents(text: string): Intent[] {
   const original = raw.replace(/^(?:(?:can|could|would|will) you )?(?:please )?/, "");
   const value = addRequest(original);
   const extended = original !== value;
-  const reviewOnly = extended || raw.includes("?") || /^(?:can|could|would|will) you /.test(raw);
   const clauses = value.split(new RegExp("(?:,? and |; )(?=(?:please )?(?:" + Object.keys(commands).join("|") + ") )"));
   const intents: Intent[] = [];
   for (const clause of clauses) {
@@ -85,7 +83,7 @@ export function writeIntents(text: string): Intent[] {
     // New conversational forms only authorize a preview for a single activity.
     if (extended && (operation !== "add" || clauses.length !== 1)) return [];
     const activityOnly = extended || (operation === "add" && backlog.test(subject));
-    intents.push({ operation, verb, subject, reviewOnly, activityOnly });
+    intents.push({ operation, verb, subject, activityOnly });
   }
   return intents;
 }
@@ -97,44 +95,7 @@ export function ambiguousActivityTitle(title: string) {
 }
 
 type Fields = Record<string, unknown>;
-type Proposal = ChatAction & { proposal: { tool: string; fields: Fields; revision: string } };
-
-/** Only exact, fully specified activity commands can bypass the review button.
- * Extra model fields (even notes) always require explicit confirmation. */
-export async function exactActivityCommand(tool: string, fields: Fields, intent: Intent) {
-  if (intent.reviewOnly) return false;
-  const subject = intent.subject.replace(/[.!?]$/, "");
-  if (tool === "add_idea" && typeof fields.title === "string" && fields.title.trim()) {
-    if (Object.keys(fields).some(k => !["title", "category", "scheduledDate", "city"].includes(k))) return false;
-    const title = normalize(fields.title);
-    if (ambiguousActivityTitle(title)) return false;
-    if (backlog.test(subject)) {
-      if (/\b(?:or|and|them|those|these|both|all)\b|[,;]/.test(title)) return false;
-      return !fields.city && !fields.scheduledDate && subject.replace(backlog, "") === title;
-    }
-    if (fields.city && fields.scheduledDate) return false;
-    if (fields.city && typeof fields.city === "string") {
-      const city = normalize(fields.city);
-      if ((await listCities()).filter(c => normalize(c.name) === city).length !== 1) return false;
-    }
-    const where = fields.city || fields.scheduledDate;
-    const wanted = subject.replace(/^(?:an? )/, "");
-    return where ? ["to", "on", "in"].some(p => wanted === title + " " + p + " " + normalize(String(where))) : wanted === title;
-  }
-  if (tool !== "update_idea" || !Object.hasOwn(fields, "scheduledDate") ||
-      Object.keys(fields).some(k => !["id", "scheduledDate"].includes(k))) return false;
-  const ideas = await listIdeas(null);
-  const idea = ideas.find(i => i.id === fields.id);
-  if (!idea) return false;
-  const title = normalize(idea.title);
-  if (ambiguousActivityTitle(title) || ideas.filter(i => normalize(i.title) === title).length !== 1) return false;
-  if (fields.scheduledDate === null) {
-    return (intent.verb === "unschedule" && subject === title) ||
-      (intent.verb === "move" && [title + " to backlog", title + " to the backlog"].includes(subject));
-  }
-  return ["move", "schedule"].includes(intent.verb) &&
-    ["on", "to"].some(p => subject === title + " " + p + " " + fields.scheduledDate);
-}
+export type Proposal = ChatAction & { proposal: { tool: string; fields: Fields; revision: string; more?: { tool: string; fields: Fields }[] } };
 
 async function targetLabel(tool: string, fields: Fields) {
   const parts = (...values: unknown[]) => values.filter(Boolean).join(" · ");
@@ -189,7 +150,7 @@ export async function reviewChange(tool: string, fields: Fields, intent?: Intent
 
 export function confirmChange(
   messageId: string, actionId: string,
-  apply: (name: string, fields: Fields) => Promise<{ action?: ChatAction }>,
+  apply: (name: string, fields: Fields) => Promise<{ action?: ChatAction; result?: unknown }>,
 ) {
   return transaction(async q => {
     await lockPlanChanges();
@@ -202,8 +163,16 @@ export function confirmChange(
     if (!action || !("proposal" in action) || action.proposal.revision !== await revision()) {
       throw Object.assign(new Error("This preview expired or the trip changed. Ask again for a fresh preview."), { status: 409 });
     }
-    const { tool, fields } = action.proposal;
-    const result = await apply(tool, fields);
+    const { tool, fields, more } = action.proposal;
+    const result = more ? await groupPlanChanges({ name: currentUser().name, via: "assistant" },
+      "Updated activities from Chat", async () => {
+        for (const item of [{ tool, fields }, ...more]) {
+          const applied = await apply(item.tool, item.fields);
+          if (!applied.result || typeof applied.result !== "object" || !("id" in applied.result))
+            throw Object.assign(new Error("Check those activities in Journey."), { status: 409 });
+        }
+      }).then(({ changeId }) => ({ action: changeId ? { kind: "undo-change", label: "Undo", itemId: String(changeId) } : undefined }))
+      : await apply(tool, fields);
     if (!result.action) throw Object.assign(new Error("No change made. Check the details in Journey."), { status: 400 });
     const actions = row.actions.map(a => a === action ? result.action : a);
     await q("update chat_messages set actions = $2::jsonb, text = $3 where id = $1",

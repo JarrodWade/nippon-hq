@@ -12,7 +12,7 @@ export type SelectionCounts = { selected: number; saved: number; existing: numbe
 export class ChatTiming {
   private readonly durations: Partial<Record<Stage, number>> = {};
   private calls = 0;
-  private selectionOutcome?: "saved" | "no_change" | "failed";
+  private selectionOutcome?: "proposed" | "saved" | "no_change" | "failed";
   private selectionCounts?: SelectionCounts;
   private requested?: number;
   private readonly pilot = isAiPilotActive();
@@ -82,14 +82,14 @@ export class ChatTiming {
 
     // A write's receipt commits independently before the final assistant message.
     const hasReceipt = reply?.actions.some(a => a.kind === "undo-change") ?? false;
-    const proposal = reply?.actions.some(a => a.kind === "confirm-change") ?? false;
+    const proposal = this.selectionOutcome === "proposed" || !!reply?.actions.some(a => a.kind === "confirm-change");
     if (this.selectionOutcome || this.requested !== undefined) {
       const saved = this.selectionOutcome === "saved" && hasReceipt;
       const duplicate = !saved && !!this.selectionCounts?.existing;
       const failed = !this.selectionOutcome || this.selectionOutcome === "failed";
-      const clarification = !saved && !duplicate && !failed;
+      const clarification = !proposal && !saved && !duplicate && !failed;
       this.check({ saveIntent: true, readOnly: false, clarification }, failed ? "failed" : clarification ? "blocked" : undefined);
-      recordAiOutcome("selection", failed ? "failed" : saved ? "ok" : duplicate ? "skipped" : "blocked", {
+      recordAiOutcome("selection", failed ? "failed" : proposal || saved ? "ok" : duplicate ? "skipped" : "blocked", {
         ...(this.requested !== undefined && { requested: this.requested }),
         ...this.selectionCounts, saveIntent: true, hasReceipt: saved, duplicate, clarification,
       }, requestId);

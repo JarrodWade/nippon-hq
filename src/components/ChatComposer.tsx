@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import { MESSAGE_TEXT_MAX, type ChatMessage } from "@/lib/contract";
 import type { Preview } from "./chat-stream-reader";
 import { sendChatTurn, type ChatProgress } from "./chat-wait";
@@ -10,6 +10,8 @@ import { requestRoundedLocation } from "./location";
 import { prepareReceiptPhoto } from "./photo";
 import { useTrip } from "./TripProvider";
 import { WorkingSpinner } from "./WorkingSpinner";
+
+const ImportSheet = lazy(() => import("./ImportSheet").then(module => ({ default: module.ImportSheet })));
 
 type PhotoDraft = {
   file: File;
@@ -41,6 +43,7 @@ export function ChatComposer({
 }) {
   const { bootstrap, requireMember, refresh } = useTrip();
   const [text, setText] = useState("");
+  const [documentFile, setDocumentFile] = useState<File>();
   const [photo, setPhoto] = useState<PhotoDraft | null>(null);
   const [preparingPhoto, setPreparingPhoto] = useState(false);
   const [sending, setSending] = useState(false);
@@ -268,19 +271,28 @@ export function ChatComposer({
         </div>
       ) : null}
 
+      {documentFile && bootstrap && <Suspense fallback={<p role="status">Opening document review…</p>}>
+        <ImportSheet open cities={bootstrap.cities} initialFile={documentFile} onClose={() => setDocumentFile(undefined)} />
+      </Suspense>}
       <form onSubmit={(e) => void handleSubmit(e)} className="flex items-end gap-2">
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/*"
+          accept="image/*,.pdf,.xlsx,.docx"
           className="hidden"
-          onChange={(e) => void handleFileChange(e.target.files?.[0] ?? null)}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file && /\.(pdf|xlsx|docx)$/i.test(file.name)) {
+              e.target.value = "";
+              setDocumentFile(file);
+            } else void handleFileChange(file ?? null);
+          }}
         />
         <button
           type="button"
           disabled={busy || preparingPhoto}
           onClick={() => fileInputRef.current?.click()}
-          aria-label="Attach a photo"
+          aria-label="Attach a photo or trip document"
           className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] active:scale-95 disabled:opacity-50"
         >
           {preparingPhoto ? (

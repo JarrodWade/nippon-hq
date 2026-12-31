@@ -357,7 +357,19 @@ export const photoReviewSchema = z.discriminatedUnion("kind", [
 ]);
 export type PhotoReview = z.infer<typeof photoReviewSchema>;
 
+export const placeChoiceSchema = z.object({
+  selected: z.array(z.number().int().min(1).max(5)).min(1).max(5).refine(ids => new Set(ids).size === ids.length),
+  date: calendarDateSchema.nullable(),
+});
+export type PlaceChoice = z.infer<typeof placeChoiceSchema>;
 export const chatMessageSchema = z.object({
+  placeReview: placeChoiceSchema.extend({
+    selected: z.array(z.number().int().min(1).max(5)).max(5),
+    needsDate: z.boolean().optional(),
+    items: z.array(z.object({
+      id: z.number(), title: z.string(), category: ideaCategorySchema, area: z.string().optional(), url: z.string().optional(),
+    })),
+  }).optional(),
   photoReview: photoReviewSchema.optional(),
   ticketDraft: chatTicketSchema.optional(),
   ticketSaved: z.boolean().optional(),

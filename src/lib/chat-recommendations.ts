@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { IDEA_CATEGORY_VALUES, type IdeaCreate } from "./contract";
+import { IDEA_CATEGORY_VALUES, type IdeaCreate, type ChatMessage } from "./contract";
 import { isExcludedUrl, type XaiFunctionTool } from "./xai";
 import { clean } from "./chat-language";
 import { ambiguousActivityTitle } from "./chat-intent";
@@ -39,18 +39,31 @@ const response = z.strictObject({
 
 // IDs are the displayed positions within one private assistant message.
 // Only these validated, visible fields can cross into the shared trip.
-const item = place.omit({ reason: true }).extend({ id: z.number().int().min(1).max(5), url: publicLink.optional() });
+const item = place.omit({ reason: true }).extend({ area: line(80).optional(), id: z.number().int().min(1).max(5), url: publicLink.optional() });
 export const savedOffer = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("places"), items: z.array(item).min(1).max(5) }),
+  z.strictObject({ kind: z.literal("places"), items: z.array(item).min(1).max(5),
+    date: z.iso.date().nullable().optional(), consumed: z.boolean().optional() }),
   z.strictObject({
     kind: z.enum(["confirm", "date", "pick"]),
     sourceId: z.string().min(1),
     ids: z.array(z.number().int().min(1).max(5)).max(5),
     dates: z.array(z.iso.date()).max(5),
     destination: z.string().max(40).optional(),
+    items: z.array(item).min(1).max(5).optional(),
+    consumed: z.boolean().optional(),
   }),
 ]);
 export type PrivateOffer = z.infer<typeof savedOffer>;
+
+export function visiblePlaces(value: unknown): ChatMessage["placeReview"] {
+  const parsed = savedOffer.safeParse(value);
+  if (!parsed.success || parsed.data.consumed || !parsed.data.items) return;
+  const { items } = parsed.data;
+  const date = parsed.data.kind === "places" ? parsed.data.date : null;
+  if (items.some((item, i) => item.id !== i + 1) || new Set(items.map(i => placeKey(i.title))).size !== items.length) return;
+  const selected = parsed.data.kind === "places" ? items.map(item => item.id) : parsed.data.ids;
+  return { items, selected, date: date ?? null, ...(parsed.data.kind === "date" && { needsDate: true }) };
+}
 
 export const recommendationTool: XaiFunctionTool = {
   type: "function",
@@ -107,7 +120,7 @@ export function recommendationReply(args: string, citations: Set<string>, search
       searched || citations.has(url) ? " [" + new URL(url).hostname.replace(/^www\./, "") + "](" + url + ")" : "";
     return i + 1 + ". **" + title + "** · " + category + " · " + area + "\n" + reason + link;
   });
-  const question = items.length === 1 ? "Want me to add it to the backlog?" : "Which should I add to the backlog?";
+  const question = items.length === 1 ? "Add it to the backlog?" : "Add these to the backlog?";
   const offer: PrivateOffer = { kind: "places", items };
   return { text: [intro, ...lines, question].filter(Boolean).join("\n\n"), offer };
 }

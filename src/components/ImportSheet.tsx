@@ -80,11 +80,13 @@ function summarizeDocItems(items: ImportItem[]): string {
 export function ImportSheet({
   open,
   cities,
+  initialFile,
   waitingDocuments = [],
   onClose,
 }: {
   open: boolean;
   cities: City[];
+  initialFile?: File;
   waitingDocuments?: TripFolderDocument[];
   onClose: () => void;
 }) {
@@ -196,6 +198,7 @@ export function ImportSheet({
 
   useEffect(() => {
     reset();
+    if (open && initialFile) void attach([initialFile]);
     // Release private originals on dismissal too.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, bootstrap?.me?.id]);

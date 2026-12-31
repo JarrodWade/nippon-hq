@@ -1,10 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { afterEach, expect, it, vi } from "vitest";
-import { assistantTurn } from "../src/lib/assistant";
+import { assistantTurn, confirmAssistantChange } from "../src/lib/assistant";
 import { undoChange } from "../src/lib/changes";
 import { ideaCreateSchema, ideaPatchSchema } from "../src/lib/contract";
-import { insertMessage, turnMessages } from "../src/lib/store";
+import { insertMessage, listMessages } from "../src/lib/store";
 import { demoReply } from "../src/lib/demo";
 import { createCity, createIdea, deleteCity, getIdea, listIdeas, updateCity, updateIdea } from "../src/lib/plan";
 import { completed, functionCall, messageOutput } from "./stub";
@@ -114,6 +114,7 @@ it("chat reads and changes Journey dates independently of city, with undo", asyn
     return Response.json(completed(requests.length === 1 ? [
       functionCall("read", "read_trip", {}),
       functionCall("taipei", "read_trip", { city: "Taipei" }),
+    ] : requests.length === 2 ? [
       functionCall("add", "add_idea", { ...activity, title: "Osaka stop" }),
       functionCall("move", "update_idea", { id: value.id, scheduledDate: null }),
     ] : [messageOutput("Done")]));
@@ -138,10 +139,16 @@ it("chat reads and changes Journey dates independently of city, with undo", asyn
   const filtered = output("taipei");
   expect(filtered.ideas.map((idea: { id: string }) => idea.id)).toEqual([value.id]);
   expect(snapshot.ideas).toContainEqual(expect.objectContaining({ id: value.id, scheduledDate }));
+  expect(await getIdea(value.id)).toEqual(beforeMove);
+  expect(turn.actions.map(a => a.kind)).toEqual(["confirm-change"]);
+  expect(turn.actions[0].label).toMatch(/Osaka stop[\s\S]*Taipei walk/);
+  const proposal = await insertMessage({ ...turn, requestId, role: "assistant", authorId: null });
+  await confirmAssistantChange(proposal.id, proposal.actions[0].itemId);
   expect((await listIdeas(null)).find(i => i.title === "Osaka stop")).toMatchObject({ scheduledDate, cityId: null });
   expect(await getIdea(value.id)).toMatchObject({ scheduledDate: null });
-  expect(turn.actions).toHaveLength(2);
-  expect((await turnMessages(requestId)).progress).toEqual({ requestId, label: "Trip updated" });
-  await undoChange(Number(turn.actions[1].itemId), "Jarrod");
+  const receipt = (await listMessages()).find(m => m.id === proposal.id)!;
+  expect(receipt.actions[0].kind).toBe("undo-change");
+  await undoChange(Number(receipt.actions[0].itemId), "Jarrod");
+  expect((await listIdeas(null)).some(i => i.title === "Osaka stop")).toBe(false);
   expect(await getIdea(value.id)).toEqual(beforeMove);
 });

@@ -62,11 +62,12 @@ it("reports only verified tool stages across reconnects and stores one final rep
   }));
   const completed = await (await send()).json();
   const checking = { requestId, label: "Checking weather" };
-  expect(snapshots).toEqual([null, checking, checking, null, { requestId, label: "Trip updated" }]);
+  expect(snapshots).toEqual([null, checking, checking, null]);
+  expect(completed.messages[1].actions[0].kind).toBe("confirm-change");
   expect(completed).toMatchObject({ pending: false, progress: null });
   expect(completed.messages.map((m: { role: string }) => m.role)).toEqual(["user", "assistant"]);
   expect((await (await send()).json()).messages).toEqual(completed.messages);
-  expect(model).toHaveBeenCalledTimes(3);
+  expect(model).toHaveBeenCalledTimes(2);
 });
 
 it("isolates the same request across concurrent trips and private threads", async () => {

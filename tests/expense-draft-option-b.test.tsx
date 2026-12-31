@@ -404,7 +404,7 @@ describe("Option B: Chat stays conversational and renders legacy expenseId rows 
 
     const composerHtml = renderToStaticMarkup(React.createElement(ChatComposer));
     expect(composerHtml).toContain('placeholder="Ask or update the trip"');
-    expect(composerHtml).toContain('aria-label="Attach a photo"');
+    expect(composerHtml).toContain('aria-label="Attach a photo or trip document"');
     expect(composerHtml).not.toContain("log an expense");
     expect(composerHtml).not.toContain("or receipt");
   });
