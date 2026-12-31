@@ -25,27 +25,35 @@ export const topics = [
     ],
   },
   {
-    id: "forward", title: "Forward a booking email", tags: "hotel flight train confirmation verification verify sender address missing mail inbox",
+    id: "forward", title: "Forward a booking email", tags: "import tickets hotel flight train reservation confirmation verification verify sender address missing mail inbox",
     steps: [
-      "Open Profile → Forwarding Emails. Add your sending address and confirm it from your inbox. If you sent mail before verification, forward it again.",
-      "In Journey, tap + beside Documents. Copy the address under Forward bookings to. Forward the confirmation there from your verified address.",
-      "Review the waiting email, choose the trip and approve it. The email and attachments stay in your private Documents. Use Save recommended in Review documents to save the ready plans together.",
+      "Open Profile → Forwarding Emails. Verify the address you’ll send from. If you forwarded a message before verifying, send it again.",
+      "In Journey, tap + beside Documents. Copy the address under Forward bookings to and forward the original email there.",
+      "Choose the trip and approve the waiting email. The original and attachments stay in your private Documents.",
+      "For itinerary plans, open Review documents → Save recommended. For tickets, open Wallet → Tickets and review the suggested files or links. Approving the email alone doesn’t save a ticket.",
     ],
   },
   {
-    id: "import", title: "Import photos, files or a daily plan", tags: "handwritten notes camera screenshot HEIC scan document upload itinerary Word Excel xlsx docx PDF Google Sheets Docs spreadsheet review booking retry failed sections select all approve all recommended travelers stay hotel date range year",
+    id: "import", title: "Import photos, files or a daily plan", tags: "handwritten notes camera screenshot HEIC scan documents upload itinerary Word Excel xlsx docx PDF Google Sheets Docs spreadsheet review bookings select all approve all recommended travelers dates",
     steps: [
-      "In Journey, tap Add → Import bookings or Review documents. Add a clear photo of each page, a PDF, a .docx or an .xlsx, or paste text. Remove private details before sending to the assistant.",
-      "Export Google Docs or Sheets as Word, Excel or PDF first. A shared link alone won’t work. For an unreadable iPhone photo, try a screenshot.",
-      "Tap Review. If hotel ranges omit the year, check the suggested year or enter the starting year, then tap Apply. For older activity rows choose Review as hotel or Edit type & details → Hotel.",
-      "Flights default to you. If the passenger name differs, only the schedule is saved. Stays and ground travel default to Everyone. You can still change travelers.",
-      "Tap Save recommended to save ready plans and matching dates and cities in one step. Undo reverses the itinerary changes. Use Review first and Save selected to make your own choices. Check unusual dates, duplicate bookings and optional ideas separately.",
-      "Long Word and text PDF plans are read in sections. The app retries unfinished sections once when time and usage allow. Partial reviews leave trip and city dates unchanged. In Review documents, tap Retry unfinished sections to keep completed sections. For a partial Import bookings preview, paste the missing part separately.",
-      "Review up to 20 waiting documents or upload 8 sources at once. Save up to 180 plans at a time. Original booking uploads stay with the uploader. Share a separate ticket file only with the people who should see its entire contents.",
+      "Open Journey → Add → Import bookings. If you see Review documents instead, you already have items waiting. You can also tap + beside Documents.",
+      "Add clear photos of individual pages, a PDF, .docx or .xlsx file, or paste text. Export Google Docs as Word or PDF and Google Sheets as Excel first. A shared link alone won’t work.",
+      "Review up to 20 waiting documents or upload up to 8 sources at once. Remove sensitive details you don’t want the assistant to read.",
+      "Flights start with you. If the passenger name differs, only the schedule is saved. Stays and ground travel start with Everyone. Check the travelers before saving.",
+      "Save recommended adds ready plans and matching dates and cities together. Check flagged dates, duplicates and optional ideas separately. To choose yourself, tap Review first, then Save selected. Save up to 180 plans at once.",
     ],
   },
   {
-    id: "bookings", title: "Find or add flights, trains and stays", tags: "shortcuts booking lists hotel manual tickets airline stations arrival overnight stay reservation passengers solo",
+    id: "review", title: "Fix or ignore an import", tags: "ignore undo skip remove wrong incorrect duplicate type missing year hotel spreadsheet workbook xlsx dates check-in checkout check out retry failed unfinished sections partial import documents",
+    steps: [
+      "Open Review documents. Tap Edit type & details to correct a booking. If a hotel appears as an activity, choose Hotel and check the dates.",
+      "Check inferred checkouts against your bookings. A later stay can suggest the previous hotel’s end date. If a year is missing, check the starting year before tapping Apply.",
+      "Tap Ignore to skip a row or Undo to bring it back before saving. In Review documents, finish with Save selected or Save ignored choices. The original stays in Documents.",
+      "If a long plan is incomplete, tap Retry unfinished sections to keep the parts already read. For a one-time Import bookings preview, paste the missing section separately. Partial reviews leave trip and city dates unchanged.",
+    ],
+  },
+  {
+    id: "bookings", title: "Find or add flights, trains and stays", tags: "shortcuts booking lists hotel manual airline stations arrival overnight stay reservation passengers solo",
     steps: [
       "In Journey, tap Add and choose Flight, Train or Hotel. Use local dates and times at each end. Check the arrival date on overnight trips.",
       "Journey shows your flights, trains, stays and other transport. Food, coffee, events, sights and their backlog are shared.",
@@ -57,10 +65,20 @@ export const topics = [
     ],
   },
   {
-    id: "backlog", title: "Save an idea and schedule it", tags: "backlog activity activities place restaurant cafe unscheduled move date day",
+    id: "backlog", title: "Save, schedule or move an activity", tags: "backlog ideas activities flexible stops reorder drag handle iPhone unscheduled day date time hotel calendar",
     steps: [
-      "Tap Journey → Add → Activity. Give it a title and leave Date empty to save it in Backlog.",
-      "In Backlog, tap Schedule and choose a day. Leave Time blank for a flexible stop.",
+      "In Journey, tap Backlog → Add an activity. Pick a category, then tap a place suggestion to save it immediately. Or type a title and tap Add.",
+      "Tap Schedule and choose a day. If you’ve added a hotel, look for the stay beside the date. Leave Time blank to keep the stop flexible.",
+      "Drag a flexible stop by its handle to reorder it within the day. You can also tap ••• → Up or Down. For a timed stop, edit its time.",
+      "Use ••• → To backlog on a flexible stop, or To backlog on a timed one. Changes to shared activities appear for everyone on the trip.",
+    ],
+  },
+  {
+    id: "nearby", title: "Find saved places near you", tags: "near me nearby backlog map pin maps link Google walking distance filters city category food coffee cafe restaurant",
+    steps: [
+      "Open Backlog and filter by type or city. Tap Near me to use your location once on this device. Tap it again to clear it.",
+      "Places with saved pins show estimated distances. Use Update location after moving, or limit the list by estimated walking time.",
+      "Tap Walk or Directions to open Maps without scheduling the stop. Check the route there. To fix a pin, edit the activity title and choose the correct place suggestion.",
     ],
   },
   {
@@ -96,40 +114,53 @@ export const topics = [
     ],
   },
   {
-    id: "settings", title: "Change trip settings and preferences", tags: "shared notes dates transport destination currency change walking transit",
+    id: "settings", title: "Change trip settings and preferences", tags: "leave by routes transfer estimates shared notes dates transport destination currency change walking transit",
     steps: [
       "Open Journey → Settings or tap the trip name → Trip Settings. Check travel mode and currency after changing the destination.",
-      "Turn on Transit beside Weather in Journey for suggested routes. Tap a route for Maps or Leave by to estimate when to go for a timed stop. Transit starts off for each person on each trip. Booked travel and map pins stay visible either way.",
+      "Turn on Transit beside Weather for suggested routes between stops. It starts off and remembers your choice for this trip. Booked travel and map pins stay visible either way.",
+      "Tap a route for Google Maps. For a timed stop, tap Leave by, enter travel time and how early to arrive, then tap Save estimate. Only you see this estimate.",
       "In Trip Preferences, enter a note and tap Share with everyone on this trip. Chat can use it. Keep private information out of shared notes.",
     ],
   },
   {
-    id: "chat", title: "Use Chat to update the plan", tags: "assistant grok capabilities suggestions undo changes limits private",
+    id: "chat", title: "Use Chat to update the plan", tags: "assistant grok capabilities suggestions recommendations numbers follow up undo changes limits usage private delete clear history",
     steps: [
-      "Ask Chat for ideas or help with your itinerary. For a clear offer to save a place, reply yes or name the places and day.",
-      "Review any confirmation prompt. Look for a saved result before assuming a change went through. Check Journey before retrying.",
-      "Send a ticket screenshot without a caption. Tap Save ticket to keep a private copy in Wallet. Trip plan edits are shared. Log spending in Expenses.",
+      "Ask for a few places, then reply to the list with “add them all” or “just the first two”. Include a date to schedule them, or ask for the backlog.",
+      "Check any confirmation before tapping Confirm trip change. Shared itinerary edits affect the group. If a reply stops, check Journey before asking again.",
+      "Send a ticket screenshot without a caption and review it before saving. The trash button clears your private chat, photos and summary. Tickets you saved in Wallet stay there.",
+      "Open Profile → Your Grok usage for the last 24 hours. One reply can use several requests. Imports count too.",
     ],
   },
   {
-    id: "tickets", title: "Save and share tickets", tags: "wallet admission QR codes passes PDF concert museum entry boarding screenshot offline",
+    id: "tickets", title: "Save tickets from Chat, email or files", tags: "wallet trip add upload tickets screenshots screeny photos QR codes passes PDF concert museum admission boarding pass issuer link forwarded emails attachments",
     steps: [
-      "Send a screenshot in Chat and tap Save ticket. Edit lets you change the activity. If Chat misses a ticket, open the photo and tap Add as ticket.",
-      "Open Journey → Wallet → Tickets. Tap + Ticket for photos, PDFs or an issuer link. After approving a forwarded email, review possible tickets in Wallet. Use a screenshot if the email only displays a remote image.",
-      "Tap Link on a suggested activity or choose one yourself, then save. Open View tickets in Journey and swipe between files. Use ••• in Wallet to share a ticket. Each traveler you select sees the entire file or link, so save separate codes as separate files.",
-      "In Offline essentials, prepare the trip and save the selected tickets. Test in airplane mode. Copies can remain readable for up to seven days after sharing ends. Changing codes need the issuer’s live link or app.",
+      "Send a ticket screenshot in Chat with no caption. Check the name, date and suggested activity. Tap Save ticket for a private copy, or Edit to make changes.",
+      "If Chat misses a ticket, tap your sent photo → Add as ticket. You can also open Journey → Wallet → Tickets → + Ticket for photos, PDFs or an issuer link.",
+      "After approving a forwarded email, open Wallet → Tickets. Review possible tickets or tap Add from Documents. Check More tickets from this email for additional files. If a static QR appears only in the email, save a screenshot.",
+      "For a changing barcode or an app-only pass, use the issuer’s live link or app. A screenshot can go stale. Links need internet.",
     ],
   },
   {
-    id: "wallet", title: "Keep a receipt private", tags: "wallet shopping purchase QR tax-free tax free customs receipts pictures offline",
+    id: "ticket-sharing", title: "Link, share or find tickets", tags: "saved tickets add attach boarding passes activity event itinerary journey edit group friend permission access private revoke QR multiple codes file past tickets gate",
     steps: [
-      "Open Journey → Wallet → Receipts → + Receipt. Save up to four photos for one purchase. For a QR link, save a screenshot of the actual receipt too.",
-      "Only you can see these purchases in the app. Tap a receipt to zoom in or edit its amount. Totals count each priced purchase once, grouped by currency.",
-      "Use Save offline on your own phone. Check Offline essentials before leaving. Anyone using this unlocked device can open the copy for up to seven days after a refresh.",
+      "In Wallet → Tickets, tap ••• beside your ticket. Choose Activity or tap Link on a suggested match, then save. Linking a ticket to a group activity doesn’t share the photo.",
+      "In Chat, tap Edit on the preview. If there’s no match, Create shared activity opens a separate form. Save the activity, then save the ticket.",
+      "To share, open ••• → Share with, select travelers and save. Each person can see the entire file, including every page. Save separate QR codes as separate files if each person needs only one.",
+      "Tap View tickets on the Journey activity or open Wallet → Tickets. Swipe between files. Look under Past tickets for older dates.",
+      "To stop sharing, deselect the traveler and save. Downloaded copies can remain. Offline copies can last up to seven days.",
     ],
   },
   {
-    id: "expenses", title: "Log or split an expense", tags: "costs money spending receipt photo draft dollars yen USD JPY tracker payment",
+    id: "wallet", title: "Keep receipts in your private Wallet", tags: "receipts receipt photo pictures purchase shopping total tax-free tax free customs QR offline personal price",
+    steps: [
+      "For personal purchases, open Journey → Wallet → Receipts → + Receipt. For a group split, use Expenses instead. Expense photos are visible to the trip.",
+      "Save up to four photos per purchase. If a QR opens an online receipt, capture the receipt itself too. Add an optional amount or mark Tax-free purchase to find it later.",
+      "Tap a receipt to zoom in. My total counts each priced purchase once and keeps currencies separate. Use Tax-free to filter the list.",
+      "Check for Available offline or tap Save offline. Find your copies in Offline essentials → Open receipts. Anyone using the unlocked phone can view them for up to seven days. Receipts stay online if this trip uses an extra offline passphrase.",
+    ],
+  },
+  {
+    id: "expenses", title: "Log or split an expense", tags: "group shared costs money spending receipt photo draft dollars yen USD JPY tracker payment",
     steps: [
       "Choose USD or JPY in Trip Settings. In Expenses, type an amount and description and tap Draft, or add a receipt photo.",
       "Check the total, payer and shares before logging. Drafts and photos are visible to everyone on the trip.",
@@ -137,11 +168,12 @@ export const topics = [
     ],
   },
   {
-    id: "offline", title: "Keep a trip available offline", tags: "no internet airplane plane wifi download passphrase refresh device copy",
+    id: "offline", title: "Prepare a trip for offline use", tags: "offline essentials airplane mode no internet wifi download passphrase refresh device copy expired wallet tickets QR",
     steps: [
-      "While online, open Journey → Offline → Prepare this trip on the phone you’ll carry. Choose what to save, then tap Save encrypted copy.",
-      "An extra passphrase cannot be recovered. Without one, anyone using your unlocked phone can open the copy.",
-      "Test in airplane mode. Copies expire after 7 days. Revoked tickets may remain readable until the next successful online check or expiry. Use Refresh online after changes and reselect files and QR images. Chat and edits need a connection.",
+      "While online, open Journey → Offline → Prepare this trip on the phone you’ll carry. Ticket images and PDFs start selected under Wallet tickets. Choose any other documents and QR images you need.",
+      "Tap Save encrypted copy. Without an extra passphrase, anyone using the unlocked device can open it. A forgotten passphrase can’t be recovered.",
+      "Test in airplane mode. Open Offline essentials, choose the trip and check Wallet tickets. Issuer links, changing codes, Chat and edits need a connection.",
+      "Use Refresh online after changes. Recheck all selections because refresh replaces the copy. Trip copies last seven days. Japan Entry QR images last 24 hours.",
     ],
   },
   {
@@ -183,11 +215,21 @@ export function findTopic(id) {
 export function searchTopics(query) {
   const words = query.toLowerCase().match(/[a-z0-9]+/g) ?? [];
   if (query.trim() && !words.length) return [];
-  const terms = words.filter(word => !/^(how|can|do|i|we|the|a|an|my|our|in|to|on|is|where|you|please|with)$/.test(word));
-  return topics.filter(({title, tags, steps}) => {
-    const text = [title, tags, ...steps].join(" ").toLowerCase();
-    return terms.every(word => text.includes(word));
-  });
+  const terms = words.filter(word => !/^(how|can|do|i|we|the|a|an|my|our|in|to|on|is|are|where|you|please|with|from|of|for|it|this|that|as)$/.test(word));
+  // Rank the actual task above topics that only mention it in passing.
+  return topics.flatMap(topic => {
+    const title = topic.title.toLowerCase();
+    const tags = topic.tags.toLowerCase();
+    const steps = topic.steps.join(" ").toLowerCase();
+    let score = 0;
+    for (const term of terms) {
+      if (title.includes(term)) score += 3;
+      else if (tags.includes(term)) score += 2;
+      else if (steps.includes(term)) score += 1;
+      else return [];
+    }
+    return [{ topic, score }];
+  }).sort((a, b) => b.score - a.score).map(row => row.topic);
 }
 
 // Fragments keep trip context out of HTTP requests and service worker cache keys.
@@ -227,12 +269,15 @@ export function destination(id, trip, fromChat = false) {
     history: ["History", "?panel=history"],
     invite: ["Trip members", "?panel=members"],
     import: ["Review imports", "?panel=import"],
+    review: ["Review imports", "?panel=import"],
     bookings: ["Add a booking", "?panel=add"],
     backlog: ["Backlog", "?jump=backlog"],
+    nearby: ["Backlog", "?jump=backlog"],
     settings: ["Trip Settings", "?panel=settings"],
     drive: ["Trip Settings", "?panel=settings"],
     expenses: ["Expenses", "/expenses"],
     tickets: ["Tickets", "/wallet"],
+    "ticket-sharing": ["Tickets", "/wallet"],
     wallet: ["Receipts", "/wallet?tab=receipts"],
     chat: ["Chat", "/chat"],
   };

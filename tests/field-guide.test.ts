@@ -16,8 +16,8 @@ it("uses the same guide for searchable instructions and Chat", () => {
     ["How do I approve recommended bookings?", "import"],
     ["How do I select all imported plans?", "import"],
     ["How can I upload a Google Sheet?", "import"],
-    ["How can I retry unfinished sections?", "import"],
-    ["How do I change the year on a hotel spreadsheet?", "import"],
+    ["How can I retry unfinished sections?", "review"],
+    ["How do I change the year on a hotel spreadsheet?", "review"],
     ["Can I import photos of handwritten notes?", "import"],
     ["How do I share this trip?", "invite"],
     ["How do I invite a friend to my trip?", "invite"],
@@ -38,11 +38,32 @@ it("uses the same guide for searchable instructions and Chat", () => {
     ["How do I see the Daruma animations?", "motion"],
     ["How can I save an idea?", "backlog"],
     ["How do I add a drive?", "drive"],
-    ["How do I upload a receipt?", "expenses"],
+    ["How do I upload a receipt?", "wallet"],
     ["How do I keep a receipt private?", "wallet"],
     ["Where is the receipt wallet?", "wallet"],
     ["How do I save concert tickets?", "tickets"],
-    ["How do I share my ticket with Robby?", "tickets"],
+    ["How do I share my ticket with Robby?", "ticket-sharing"],
+    ["How do I forward a ticket email?", "forward"],
+    ["Can I send a ticket screenshot to Chat?", "tickets"],
+    ["Where do I find a forwarded ticket?", "tickets"],
+    ["How do I link my ticket to an activity?", "ticket-sharing"],
+    ["How do I add a ticket to an event?", "ticket-sharing"],
+    ["How do I share a ticket screenshot?", "ticket-sharing"],
+    ["Can I see my tickets offline?", "offline"],
+    ["How do I get my tickets without internet?", "offline"],
+    ["Where can I see my saved tickets?", "ticket-sharing"],
+    ["How do I give access to my ticket?", "bookings"],
+    ["How do I split a receipt?", "expenses"],
+    ["How can I save a tax-free receipt?", "wallet"],
+    ["How do I ignore one row in review?", "review"],
+    ["How can I undo ignore during import?", "review"],
+    ["How do I fix an inferred checkout on an import?", "review"],
+    ["How do I reorder flexible stops?", "backlog"],
+    ["How do I filter the backlog by city?", "nearby"],
+    ["How do I find saved places near me?", "nearby"],
+    ["How do I use Leave by?", "settings"],
+    ["Where is my Grok usage?", "chat"],
+    ["How do I clear my chat?", "chat"],
     ["How do I use this app offline?", "offline"],
     ["How do I start a trip?", "start"],
     ["How do I undo an edit?", "history"],
@@ -58,6 +79,8 @@ it("uses the same guide for searchable instructions and Chat", () => {
 
 it("leaves edits, ambiguity and travel questions to existing Chat", () => {
   for (const text of [
+    "How do I buy tickets for a concert?", "How do I get a refund for my ticket?",
+    "Can I transfer my ticket?", "Where can I buy a boarding pass?",
     "How do I get to my hotel?", "How do I get to a cafe in my backlog?",
     "How is the weather in Kyoto?", "Where can I see snow in Japan?", "How can I save money on my flight?", "Can I add a bag to my flight?",
     "How do I drive from Phoenix to Montgomery?", "How do I book a train?",
@@ -121,4 +144,18 @@ it("persists a guide reply after the question, without calling Grok or issuing a
     ]);
     expect(spy).not.toHaveBeenCalled();
   } finally { spy.mockRestore(); }
+});
+
+it("ranks the specific Wallet or itinerary task first and links into the right trip", () => {
+  for (const [query, id] of [
+    ["tickets", "tickets"], ["ticket screenshot", "tickets"], ["share a ticket", "ticket-sharing"],
+    ["private receipts", "wallet"], ["forward a ticket", "forward"], ["ticket offline", "offline"],
+    ["my saved tickets", "ticket-sharing"], ["add a ticket to an event", "ticket-sharing"],
+    ["share boarding passes", "ticket-sharing"], ["import email", "forward"], ["group expense", "expenses"],
+    ["ignore", "review"], ["inferred checkout", "review"], ["near me", "nearby"], ["drag", "backlog"],
+  ]) expect(searchTopics(query)[0]?.id, query).toBe(id);
+  expect(destination("ticket-sharing", "sample")?.href).toBe("/trips/sample/wallet");
+  expect(destination("wallet", "sample")?.href).toBe("/trips/sample/wallet?tab=receipts");
+  expect(destination("review", "sample")?.href).toBe("/trips/sample?panel=import");
+  expect(destination("nearby", "sample")?.href).toBe("/trips/sample?jump=backlog");
 });
