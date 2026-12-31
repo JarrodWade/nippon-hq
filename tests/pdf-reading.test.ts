@@ -1,7 +1,14 @@
 import { deflateSync } from "node:zlib";
 import { beforeAll, describe, expect, it } from "vitest";
 import { extractDocumentUnit } from "../src/lib/document-extract";
-import { extractPdfText, extractPdfTextAsync, pdfWithText, readImportPdf } from "../src/lib/pdf-text";
+import {
+  extractCidPdfText,
+  extractPdfText,
+  extractPdfTextAsync,
+  pdfWithCidText,
+  pdfWithText,
+  readImportPdf,
+} from "../src/lib/pdf-text";
 import { sql } from "../src/lib/db";
 import { runWithTrip } from "../src/lib/trip-context";
 import { addTripEmail, addTripFile } from "../src/lib/trip-documents";
@@ -74,6 +81,44 @@ describe("PDF text extraction", () => {
     const asyncText = await extractPdfTextAsync(pdf);
     expect(asyncText).toContain("Haruka 24");
   });
+
+  it("extracts Type0 / ToUnicode Haruka e-ticket text instead of binary garbage", async () => {
+    const title = "[E-Ticket] HARUKA TICKET KYOTO - KIX (01/10/2023~) 1WAY";
+    const pdf = pdfWithCidText(title);
+    expect(extractCidPdfText(pdf)).toContain("HARUKA TICKET KYOTO - KIX");
+    const asyncText = await extractPdfTextAsync(pdf);
+    expect(asyncText).toContain("HARUKA");
+    expect(asyncText).toContain("KYOTO");
+    expect(asyncText).toContain("KIX");
+    expect(asyncText).not.toMatch(/[\x00-\x08\x0e-\x1f]/);
+  });
+
+  it("extracts a non-Haruka Type0 / ToUnicode train e-ticket", async () => {
+    const title = "[E-Ticket] THUNDERBIRD TICKET OSAKA - KIX (01/04/2027~) 1WAY";
+    const pdf = pdfWithCidText(title);
+    const asyncText = await extractPdfTextAsync(pdf);
+    expect(asyncText).toContain("THUNDERBIRD");
+    expect(asyncText).toContain("OSAKA");
+    expect(asyncText).toContain("KIX");
+    expect(looksLikeTrainTicket(asyncText)).toBe(true);
+    const parsed = parseTrainTicket(asyncText);
+    expect(parsed?.kind).toBe("train");
+    expect(parsed?.fromPlace).toBe("Osaka");
+    expect(parsed?.toPlace).toBe("Kansai Airport");
+    expect(parsed?.trainName).toBe("Thunderbird");
+    expect(parsed?.departAt).toBeNull();
+  });
+
+  it("does not treat unreadable PDF stream bytes as document text", async () => {
+    const garbage = Buffer.alloc(240, 0x80);
+    const pdf = Buffer.concat([
+      Buffer.from("%PDF-1.4\n1 0 obj << /Length 240 >> stream\n", "latin1"),
+      garbage,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+    expect(extractPdfText(pdf)).toBe("");
+    expect(await extractPdfTextAsync(pdf)).toBe("");
+  });
 });
 
 describe("Haruka Express train ticket recognition", () => {
@@ -108,6 +153,50 @@ describe("Haruka Express train ticket recognition", () => {
     expect(parsed?.kind).toBe("train");
     expect(parsed?.fromPlace).toBe("Kansai Airport");
     expect(parsed?.toPlace).toBe("京都");
+  });
+
+  it("classifies a Haruka e-ticket title as a train and keeps only fields the PDF shows", () => {
+    const sample = "[E-Ticket] HARUKA TICKET KYOTO - KIX (01/10/2023~) 1WAY";
+    expect(looksLikeTrainTicket(sample)).toBe(true);
+    const parsed = parseTrainTicket(sample, {
+      tripYear: 2026,
+      tripMonth: 3,
+      windowStart: "2026-03-01",
+      windowEnd: "2026-03-31",
+    });
+    expect(parsed).not.toBeNull();
+    expect(parsed?.kind).toBe("train");
+    expect(parsed?.fromPlace).toBe("Kyoto");
+    expect(parsed?.toPlace).toBe("Kansai Airport");
+    expect(parsed?.trainName).toBe("Haruka");
+    expect(parsed?.trainNumber).toBeNull();
+    expect(parsed?.departAt).toBeNull();
+    expect(parsed?.arriveAt).toBeNull();
+    expect(parsed?.seat).toBeNull();
+    expect(parsed?.car).toBeNull();
+    expect(parsed?.notes).toContain("Valid from 01/10/2023");
+    expect(parsed?.notes).toContain("One way");
+  });
+
+  it("classifies a non-Haruka airport-express e-ticket from station codes", () => {
+    const thunderbird = "[E-Ticket] THUNDERBIRD TICKET OSAKA - KIX (01/04/2027~) 1WAY";
+    expect(looksLikeTrainTicket(thunderbird)).toBe(true);
+    expect(parseTrainTicket(thunderbird)).toMatchObject({
+      kind: "train",
+      fromPlace: "Osaka",
+      toPlace: "Kansai Airport",
+      trainName: "Thunderbird",
+      departAt: null,
+    });
+
+    const nex = "[E-Ticket] N'EX TICKET TOKYO - NRT 1WAY";
+    expect(looksLikeTrainTicket(nex)).toBe(true);
+    expect(parseTrainTicket(nex)).toMatchObject({
+      kind: "train",
+      fromPlace: "Tokyo",
+      toPlace: "Narita Airport",
+      departAt: null,
+    });
   });
 });
 
@@ -174,5 +263,69 @@ describe("multi-PDF Haruka Express extraction", () => {
     expect(trains[0]?.toPlace).toBe("Kyoto");
     expect(trains[1]?.fromPlace).toBe("Kyoto");
     expect(trains[1]?.toPlace).toBe("Kansai Airport");
+  });
+
+  it("extracts a hashed Haruka e-ticket PDF into a train item", async () => {
+    await openTestSession("Jarrod");
+    const [jarrod] = await sql<{ id: string; name: string }>(
+      "select id, name from users where name = 'Jarrod' limit 1",
+    );
+    expect(jarrod).toBeDefined();
+    const pdf = pdfWithCidText("[E-Ticket] HARUKA TICKET KYOTO - KIX (01/10/2023~) 1WAY");
+    const result = await runWithTrip(
+      { tripId: "trip-nippon-v3", user: jarrod!, role: "owner" },
+      async () => {
+        const doc = await addTripFile({
+          bytes: pdf,
+          mime: "application/pdf",
+          name: "cbe58282651449965210f34ca0da280e.pdf",
+          extractionStatus: "queued",
+        });
+        return extractDocumentUnit(
+          { primary: doc, siblings: [] },
+          { sessionHash: "test-session-haruka-eticket", userId: jarrod!.id, force: true },
+        );
+      },
+    );
+
+    expect(result).not.toBeNull();
+    const trains = (result?.extractedItems ?? []).filter((item) => item.kind === "train");
+    expect(trains).toHaveLength(1);
+    expect(trains[0]?.fromPlace).toBe("Kyoto");
+    expect(trains[0]?.toPlace).toBe("Kansai Airport");
+    expect(trains[0]?.trainName).toBe("Haruka");
+    expect(trains[0]?.departAt).toBeNull();
+  });
+
+  it("extracts a hashed non-Haruka Type0 e-ticket PDF into a train item", async () => {
+    await openTestSession("Jarrod");
+    const [jarrod] = await sql<{ id: string; name: string }>(
+      "select id, name from users where name = 'Jarrod' limit 1",
+    );
+    expect(jarrod).toBeDefined();
+    const pdf = pdfWithCidText("[E-Ticket] THUNDERBIRD TICKET OSAKA - KIX (01/04/2027~) 1WAY");
+    const result = await runWithTrip(
+      { tripId: "trip-nippon-v3", user: jarrod!, role: "owner" },
+      async () => {
+        const doc = await addTripFile({
+          bytes: pdf,
+          mime: "application/pdf",
+          name: "9f3a1c0e7b2d4a88c1e0f6aa21bd7740.pdf",
+          extractionStatus: "queued",
+        });
+        return extractDocumentUnit(
+          { primary: doc, siblings: [] },
+          { sessionHash: "test-session-thunderbird-eticket", userId: jarrod!.id, force: true },
+        );
+      },
+    );
+
+    expect(result).not.toBeNull();
+    const trains = (result?.extractedItems ?? []).filter((item) => item.kind === "train");
+    expect(trains).toHaveLength(1);
+    expect(trains[0]?.fromPlace).toBe("Osaka");
+    expect(trains[0]?.toPlace).toBe("Kansai Airport");
+    expect(trains[0]?.trainName).toBe("Thunderbird");
+    expect(trains[0]?.departAt).toBeNull();
   });
 });

@@ -38,9 +38,6 @@ const EXPLICIT_AIRLINE_FLIGHT =
 
 const RAIL_BOOKING_OPERATOR = /smart\s*ex|smartex|expy\.jp|eki-?net|west\s*qr|jr[\s-]*west|jr西日本|スマート\s*EX|えきねっと/i;
 
-const CARRIER_KEYWORD_RE =
-  /\b(?:airlines?|airways|tigerair|eva\s*air|china\s*airlines|starlux|peach\s*aviation|zipair|scoot|jetstar|cathay\s*pacific|singapore\s*airlines|korean\s*air|asiana|boarding\s*(?:pass|gate)|e-?ticket|flight\s*(?:no\.?|number|#))\b|航空券|搭乗券|フライト|航空|航班/i;
-
 export function looksLikeEventTicket(text: string): boolean {
   return EVENT_TICKET_RE.test(text);
 }
@@ -89,8 +86,12 @@ const STATIONS = [
   "New Chitose Airport",
   "Kansai-Airport",
   "Kansai Airport",
+  "KIX",
   "Narita Airport",
+  "NRT",
   "Haneda Airport",
+  "HND",
+  "CTS",
   "Kagoshima-Chuo",
   "Shin-Yamaguchi",
   "Shin-Shirakawa",
@@ -329,8 +330,21 @@ const STATION_JP_TO_EN: Record<string, string> = {
 function canonicalStation(value: string): string {
   const cleaned = cleanStationName(value);
   if (STATION_JP_TO_EN[cleaned]) return STATION_JP_TO_EN[cleaned]!;
-  if (cleaned.toLowerCase() === "kansai-airport" || cleaned.toLowerCase() === "kansai international airport") {
+  if (
+    cleaned.toLowerCase() === "kansai-airport" ||
+    cleaned.toLowerCase() === "kansai international airport" ||
+    cleaned.toUpperCase() === "KIX"
+  ) {
     return "Kansai Airport";
+  }
+  if (cleaned.toUpperCase() === "NRT" || cleaned.toLowerCase() === "narita airport") {
+    return "Narita Airport";
+  }
+  if (cleaned.toUpperCase() === "HND" || cleaned.toLowerCase() === "haneda airport") {
+    return "Haneda Airport";
+  }
+  if (cleaned.toUpperCase() === "CTS" || cleaned.toLowerCase() === "new chitose airport") {
+    return "New Chitose Airport";
   }
   const exact = STATIONS.find((name) => cleanStationName(name).toLowerCase() === cleaned.toLowerCase());
   return exact ? cleanStationName(exact) : cleaned;
@@ -430,6 +444,25 @@ function parseRouteLeg(text: string): RouteLeg | null {
         };
       }
     }
+    const hyphen = line.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+    if (hyphen?.[1] && hyphen[2]) {
+      const leftStations = findStations(hyphen[1]);
+      const rightStations = findStations(hyphen[2]);
+      if (
+        leftStations[0] &&
+        rightStations[0] &&
+        leftStations[0].toLowerCase() !== rightStations[0].toLowerCase()
+      ) {
+        return {
+          origin: leftStations[0],
+          destination: rightStations[0],
+          departTime: parseClock(hyphen[1]),
+          arriveTime: parseClock(hyphen[2]),
+          trainName: null,
+          trainNumber: null,
+        };
+      }
+    }
   }
 
   const stationAlts = [...STATIONS]
@@ -453,6 +486,26 @@ function parseRouteLeg(text: string): RouteLeg | null {
         destination,
         departTime: toMatch[2] ? parseClock(toMatch[2]) : null,
         arriveTime: toMatch[4] ? parseClock(toMatch[4]) : null,
+        trainName: null,
+        trainNumber: null,
+      };
+    }
+  }
+
+  const hyphenRe = new RegExp(
+    `(${stationAlts})(?:\\s+Station|駅)?\\s+[-–—]\\s+(${stationAlts})(?:\\s+Station|駅)?`,
+    "i",
+  );
+  const hyphenMatch = text.match(hyphenRe);
+  if (hyphenMatch?.[1] && hyphenMatch[2]) {
+    const origin = canonicalStation(hyphenMatch[1]);
+    const destination = canonicalStation(hyphenMatch[2]);
+    if (origin.toLowerCase() !== destination.toLowerCase()) {
+      return {
+        origin,
+        destination,
+        departTime: null,
+        arriveTime: null,
         trainName: null,
         trainNumber: null,
       };
@@ -501,6 +554,13 @@ function allClocks(text: string): string[] {
   return clocks;
 }
 
+function withoutValidityWindows(text: string): string {
+  return text
+    .replace(/\(\s*\d{1,2}[/.]\d{1,2}[/.]20\d{2}\s*~?\s*\)/g, " ")
+    .replace(/\b\d{1,2}[/.]\d{1,2}[/.]20\d{2}\s*~/g, " ")
+    .replace(/\b(?:valid(?:ity)?(?:\s+(?:from|period|until))?|expires?)\b[:\s]*\d{1,2}[/.]\d{1,2}[/.]20\d{2}~?/gi, " ");
+}
+
 function dateFrom(text: string, dates?: ImportDateContext): string | null {
   const labeledRe =
     /^\s*[-*•]?\s*(?:departure\s*date|boarding\s*date|travel\s*date|ride\s*date|use\s*date|date\s+of\s+(?:departure|travel|boarding)|date|乗車日|出発日|利用日)\s*[:：\-]?\s*(.+)$/gim;
@@ -508,7 +568,7 @@ function dateFrom(text: string, dates?: ImportDateContext): string | null {
     const parsed = normalizeImportDate(match[1], dates);
     if (parsed) return parsed;
   }
-  const body = nonMetadataText(text);
+  const body = withoutValidityWindows(nonMetadataText(text));
   return (
     normalizeImportDate(body.match(/\b(20\d{2}-\d{2}-\d{2})\b/)?.[1] ?? null, dates) ??
     normalizeImportDate(body, dates)
@@ -649,6 +709,10 @@ function notesFrom(text: string): string {
   if (/^\s*-?\s*ic\s+card\s+for\s+boarding\b|touch\s+your\s+ic\s+card|交通系icカード/im.test(text)) {
     notes.push("IC card boarding");
   }
+  const validity = text.match(/\(\s*(\d{1,2}[/.]\d{1,2}[/.]20\d{2})\s*~\s*\)/) ??
+    text.match(/\bvalid(?:ity)?(?:\s+from)?\s*[:\-]?\s*(\d{1,2}[/.]\d{1,2}[/.]20\d{2})/i);
+  if (validity?.[1]) notes.push(`Valid from ${validity[1]}`);
+  if (/\b1\s*way\b|\bone[-\s]?way\b/i.test(text)) notes.push("One way");
   return notes.join(" · ");
 }
 
@@ -662,9 +726,13 @@ export function looksLikeTrainTicket(text: string): boolean {
     const named = trainNameAndNumber(cleaned);
     if (named.trainName && named.trainNumber) return true;
     if (RAIL_BOOKING_OPERATOR.test(text)) return true;
-    // Airport express rail tickets mention "Kansai Airport" / "関西国際空港" / "KIX" without any airline flight.
-    if (hasExplicitRailSignal(text) && !EXPLICIT_AIRLINE_FLIGHT.test(cleaned) && !CARRIER_KEYWORD_RE.test(cleaned)) {
-      return true;
+    // "E-Ticket" alone is not enough to treat the file as a flight.
+    // Rail tickets often use that wording, including airport expresses.
+    if (!EXPLICIT_AIRLINE_FLIGHT.test(cleaned) && findAirportCodes(cleaned).length < 2) {
+      if (hasExplicitRailSignal(text)) return true;
+      const named = trainNameAndNumber(cleaned);
+      const route = parseRouteLeg(cleaned);
+      if (route && (named.trainName || TRANSIT_CUE_RE.test(cleaned))) return true;
     }
     return false;
   }

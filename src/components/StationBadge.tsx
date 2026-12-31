@@ -176,6 +176,7 @@ export function ModalSheet({
 
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape" && dismissibleRef.current && onCloseRef.current) {
+        if (document.querySelector("dialog[open]")) return;
         e.preventDefault();
         e.stopPropagation();
         onCloseRef.current();
@@ -183,6 +184,7 @@ export function ModalSheet({
       }
 
       if (e.key === "Tab") {
+        if (document.querySelector("dialog[open]")) return;
         const focusables = Array.from(
           container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
         ).filter((el) => el.offsetParent !== null || el === document.activeElement);

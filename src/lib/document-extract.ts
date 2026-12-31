@@ -809,10 +809,12 @@ async function loadUnitPayload(unit: ExtractionUnit): Promise<{
     } else if (doc.mime === "application/pdf") {
       pdfCount += 1;
       const { text: extracted, pdfSheet, pdfTruncated } = await readImportPdf(image.bytes);
+      const extractedSignals = extracted ? scanDocumentSignals(`${doc.name}\n${extracted}`) : null;
       if (extracted) {
         textSections.push({ index, name: doc.name, text: extracted, pdfSheet, pdfTruncated });
       }
-      if (needsPdfScan(extracted)) {
+      // Footer-only or non-booking text still needs a visual scan.
+      if (!extractedSignals?.hasBookingKeywords || needsPdfScan(extracted)) {
         lowTextPdfs.push({ index, name: doc.name, bytes: image.bytes });
       }
     }
@@ -1043,6 +1045,15 @@ export async function extractDocumentUnit(
             issues: [...verification.issues, retryMsg],
             warnings: verification.warnings,
           };
+        }
+      }
+
+      if (items.length === 0) {
+        const parsedTrain = parseTrainTicket(prepared.text, dates);
+        if (parsedTrain) {
+          items = [placeExtractedItem(parsedTrain, cities, members, dates, prepared.text)];
+          verification = verifyDocumentExtraction(prepared.text, signals, items, prepared);
+          source = "parser";
         }
       }
     }
