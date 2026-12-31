@@ -8,7 +8,7 @@ import { currentTrip, runWithTrip } from "../src/lib/trip-context";
 import { createTrip } from "../src/lib/trips";
 import { createTrain } from "../src/lib/trains";
 import { shareTripFact } from "../src/lib/chat-memory";
-import { createCity, createIdea, listIdeas } from "../src/lib/plan";
+import { createCity, createIdea, createStay, listIdeas } from "../src/lib/plan";
 import { openTestSession } from "./helpers";
 import { completed, functionCall, messageOutput, reasoningItem, webSearchCall } from "./stub";
 
@@ -31,7 +31,7 @@ async function fixture(text: string, id: string) {
   const cookie = await openTestSession();
   vi.stubEnv("XAI_API_KEY", "synthetic");
   vi.stubEnv("XAI_BASE_URL", "http://127.0.0.1:1/v1");
-  const calls: { stream: boolean; input: unknown[]; tools: { type: string; name?: string }[] }[] = [];
+  const calls: { stream: boolean; input: unknown[]; tools: { type: string; name?: string }[]; max_turns?: number }[] = [];
   const feeds: ReadableStreamDefaultController<Uint8Array>[] = [];
   const frames: unknown[] = [];
   const controller = new AbortController();
@@ -305,6 +305,55 @@ it("previews a saved departure before inference finishes without exposing draft 
     missing.feeds[0].enqueue(finish(messageOutput("Which train?")));
     await missing.turn;
     expect(missing.frames.filter(Boolean)).toEqual(preparation);
+  });
+});
+
+it("bounds a restaurant search near two hotels without losing place choices or trip preferences", async () => {
+  const scope = currentTrip();
+  const trip = await createTrip(scope.user, { name: "Test", startDate: "2031-04-04", endDate: "2031-04-15" });
+  await runWithTrip({ ...scope, tripId: trip.id }, async () => {
+    const actor = { name: "Traveler", via: "app" as const };
+    const { value: city } = await createCity({ name: "Tokyo", timeZone: "Asia/Tokyo", startDate: "2031-04-04", endDate: "2031-04-15" }, actor);
+    for (const [name, checkIn, checkOut] of [["Park Inn Ueno", "2031-04-04", "2031-04-07"], ["Harbor Inn Ginza", "2031-04-12", "2031-04-15"]]) {
+      await createStay({ cityId: city.id, name, checkIn, checkOut, notes: "PRIVATE_NOTE",
+        confirmationUrl: "https://example.test/PRIVATE_CODE" }, actor);
+    }
+    await createTrain({ origin: "Tokyo", destination: "Kyoto", trainName: "Hikari", date: "2031-04-07", departTime: "12:00" }, actor);
+    await createIdea({ cityId: city.id, category: "food", title: "Station grill" }, actor);
+    await shareTripFact("Avoid shellfish.");
+    const question = "What are your top recommendations for hamburg in Tokyo. Ideally near my hotels";
+    const failed = await fixture(question, "near-timeout");
+    failed.feeds[0].error(new DOMException("Timed out", "TimeoutError"));
+    const failure = (await failed.turn).messages[1];
+    expect(failure.text).toContain("couldn't reach Grok");
+    expect(failed.calls).toHaveLength(1);
+    const f = await fixture(question, "near-stays");
+    const retryContent = f.calls[0].input.map(item => (item as { content: string }).content);
+    expect(retryContent.filter(text => text === question)).toHaveLength(1);
+    expect(retryContent).not.toContain(failure.text);
+    expect((await turnMessages("near-timeout")).messages[1].text).toBe(failure.text);
+    const req = f.calls[0];
+    if (process.env.CHAT_COMPARE_DRY_RUN === "1") console.info("Restaurant fixture", {
+      bytes: Buffer.byteLength(JSON.stringify(req)), tools: req.tools.length, turns: req.max_turns,
+    });
+    f.feeds[0].enqueue(finish(webSearchCall(), functionCall("choices", "recommend_places", {
+      places: [{ title: "Park Grill", area: "Ueno", category: "food", reason: "Hamburg steak.", url: "https://example.test/grill" }],
+    })));
+    const result = await f.turn;
+    expect(f.calls).toHaveLength(1);
+    expect(result.messages[1].text).toContain("Park Grill");
+    expect(result.messages[1].actions).toEqual([]);
+    expect((await listIdeas(null)).map(i => i.title)).toEqual(["Station grill"]);
+    const prompt = JSON.stringify(req.input);
+    for (const value of ["Park Inn Ueno", "Harbor Inn Ginza", "Station grill", "Avoid shellfish."]) expect(prompt).toContain(value);
+    expect(prompt).not.toMatch(/PRIVATE_|Hikari|read_trip|read_documents|read_weather/);
+    expect(req.tools.map(t => t.name ?? t.type)).toEqual(["web_search", "recommend_places"]);
+    expect(req.max_turns).toBe(2);
+    const mixed = await fixture("Recommend restaurants near my hotels in Tokyo before our next train", "near-mixed");
+    mixed.feeds[0].enqueue(finish(messageOutput("Check the train.")));
+    await mixed.turn;
+    expect(mixed.calls[0].tools.some(t => t.name === "read_trip")).toBe(true);
+    expect(mixed.calls[0].max_turns).toBe(4);
   });
 });
 

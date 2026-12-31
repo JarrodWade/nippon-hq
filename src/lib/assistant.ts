@@ -1,4 +1,4 @@
-import { chatRules } from "./chat-prompt";
+import { chatRules, hotelPlaceRequest } from "./chat-prompt";
 import { recommendationReply, recommendationTool, type PrivateOffer } from "./chat-recommendations";
 import { namedGroup, saveSelection } from "./chat-selection";
 import { followup, saveFollowup } from "./chat-offer";
@@ -790,6 +790,7 @@ async function runTool(
 }
 
 const BACKLOG_PREVIEW = 40;
+const NO_REPLY = "The assistant couldn't reach Grok. Try again in a moment.";
 
 async function tripBrief(cityList: Promise<City[]>) {
   const [trip, cities, stays, allIdeas, allFlights, allTrains, members] = await Promise.all([
@@ -867,6 +868,20 @@ async function tripBrief(cityList: Promise<City[]>) {
     }.`,
   ];
   return { brief: lines.join(" "), viewer, trip, cities, stays: hotels, ideas, flights, trains, days, backlog };
+}
+
+// Reuse the same personal schedule as Journey. Never send hotel notes,
+// confirmation details, or another traveler's separate bookings.
+function hotelSearchContext(plan: Awaited<ReturnType<typeof tripBrief>>) {
+  return [
+    `Destination: ${destination(plan.trip).destinationCountry}.`,
+    "Hotels: " + plan.stays.map(stay => {
+      const city = plan.cities.find(c => c.id === stay.cityId);
+      return [stay.proposedStay ? "Unconfirmed" : "", stay.name, city && cityLabel(plan.cities, city),
+        stay.checkIn, stay.checkOut].filter(Boolean).join(" · ");
+    }).join("; "),
+    "Already planned or saved: " + (plan.ideas.map(idea => idea.title).join("; ") || "none"),
+  ].join("\n");
 }
 
 function appContext(
@@ -991,24 +1006,35 @@ export async function assistantTurn(input: {
         return { text: picked.text, offer: picked.offer, expenseId: null, actions: picked.action ? [picked.action] : [], isDemo: false };
       }
     }
-    const turnTools = buildTurnTools(cities, plan.trip, input.text).filter(t => t.type !== "function" || !WRITE_TOOLS.has(t.name) ||
-      intents.some(i => matchesTool(i, t.name)));
     const direct = !!live && !gap && !input.imageId && !input.here && !intents.length && directAnswer(input.text);
     const recommend = !direct && !intents.length && !input.imageId;
+    const nearHotels = recommend && !gap && !input.here && !nearbyRequest(input.text) &&
+      plan.stays.length > 0 && plan.ideas.length <= 80 && hotelPlaceRequest(input.text);
+    const turnTools = buildTurnTools(cities, plan.trip, input.text).filter(t => {
+      if (t.type !== "function") return true;
+      if (nearHotels) return false;
+      return !WRITE_TOOLS.has(t.name) || intents.some(i => matchesTool(i, t.name));
+    });
     if (recommend) turnTools.push(recommendationTool);
     const rules = chatRules({
-      request: input.text, direct, write: !!intents.length, recommend, gap: !!gap,
+      request: input.text, direct, write: !!intents.length, recommend, gap: !!gap, nearHotels,
       addActivity: turnTools.some(t => t.type === "function" && t.name === "add_idea"),
       partialBacklog: plan.backlog.length > BACKLOG_PREVIEW,
     });
     const context = appContext(
-      input.me, input.members, brief, tripMemoryBrief(memoryList), summary,
+      input.me, input.members, nearHotels ? hotelSearchContext(plan) : brief, tripMemoryBrief(memoryList), summary,
       here, formatCurrentTimeContext(input.timeZone, new Date(), plan.trip.destinationCountry, cities), gap,
     );
     const items: XaiInputItem[] = [
       { role: "system", content: rules },
       ...(!direct ? [{ role: "user" as const, content: context }] : []),
     ];
+    // Keep the private transcript intact. An exact retry needs the original
+    // context, without the same question and transport failure repeated.
+    while (nearHotels && recentHistory.at(-1)?.role === "assistant" && recentHistory.at(-1)?.text === NO_REPLY &&
+      recentHistory.at(-2)?.role === "user" && recentHistory.at(-2)?.text === input.text) {
+      recentHistory.splice(-2);
+    }
     for (const msg of recentHistory) {
       if (msg.role === "user") items.push({ role: "user", content: msg.text || "(photo)" });
       else items.push({ role: "assistant", content: msg.text });
@@ -1066,6 +1092,7 @@ export async function assistantTurn(input: {
       } : undefined;
       const result = await timing.measure("model", () => xaiRespond({
         feature: "chat", input: items, tools: direct ? [] : turnTools, ...(stream && { stream }),
+        ...(nearHotels && { focusedSearch: true }),
       }));
       if (result.searched) searched = true;
       for (const url of result.citations) citations.add(url);
@@ -1103,6 +1130,7 @@ export async function assistantTurn(input: {
         timing.check({ citations: sourced, hasSources: sourced > 0 });
         return { text, ...(text === reply.text && { offer: reply.offer }), actions, expenseId: null, isDemo: false };
       }
+      if (nearHotels) throw new Error("Unexpected tool on a hotel-area search");
       // Do not return just the first preview from a multi-place draft.
       if (result.toolCalls.filter(c => c.name === "add_idea").length > 1) {
         const group = !input.imageId && !actions.length && !denied && intents.some(i => matchesTool(i, "add_idea"))
@@ -1202,7 +1230,7 @@ export async function assistantTurn(input: {
     return {
       text: actions.length
         ? "The assistant couldn't reach Grok. Changes were saved. Check the trip before continuing."
-        : "The assistant couldn't reach Grok. Try again in a moment.",
+        : NO_REPLY,
       expenseId: null,
       actions,
       isDemo: false,

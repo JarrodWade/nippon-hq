@@ -8,7 +8,7 @@ import {
   flushAiEvents,
   isAiPilotActive,
 } from "../src/lib/ai-health";
-import { xaiRespond } from "../src/lib/xai";
+import { webSearchTool, xaiRespond } from "../src/lib/xai";
 import { openTestSession, readHeaders } from "./helpers";
 import { completed, messageOutput } from "./stub";
 
@@ -106,7 +106,56 @@ it("captures only completed SSE usage and redacts invalid evidence, provider fai
   expect(events.map((e) => e.status)).toEqual(["ok", "ok", "limited", "invalid", "timeout"]);
   expect(events[0]).toMatchObject({ model: "other", inputTokens: 75, outputTokens: 15 });
   expect(events[1].inputTokens).toBeUndefined();
+  expect(events[2].evidence.providerStatus).toBe(429);
+  expect(events[4].evidence.headersMs).toBeUndefined();
   expect(JSON.stringify(await sql("select * from ai_health_events"))).not.toContain(canary);
+});
+
+it("measures overlapping search activity before a timeout without logging queries or event contents", async () => {
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  try {
+    await withAiPilot(pilot, async () => {
+      const frames = [
+        [350, "response.created", ""],
+        [400, "response.web_search_call.in_progress", "a"],
+        [420, "response.web_search_call.searching", "b"],
+        [800, "response.web_search_call.completed", "a"],
+        [1000, "response.web_search_call.completed", "b"],
+        [1500, "response.web_search_call.in_progress", "c"],
+      ] as const;
+      let i = 0;
+      await expect(xaiRespond({
+        ...request, tools: [webSearchTool()], focusedSearch: true,
+        stream: { onText: vi.fn(), onSearch: vi.fn() },
+        fetchImpl: async () => {
+          clock.mockReturnValue(250);
+          return new Response(new ReadableStream({
+            pull(controller) {
+              const frame = frames[i++];
+              if (!frame) {
+                clock.mockReturnValue(60000);
+                controller.error(new DOMException(canary, "TimeoutError"));
+                return;
+              }
+              const [time, type, item_id] = frame;
+              clock.mockReturnValue(time);
+              const data = JSON.stringify({ type, item_id, query: canary });
+              controller.enqueue(new TextEncoder().encode("data: " + data + "\n\n"));
+            },
+          }, { highWaterMark: 0 }), { headers: { "content-type": "text/event-stream" } });
+        },
+      })).rejects.toThrow();
+      await flushAiEvents();
+    });
+  } finally {
+    clock.mockRestore();
+  }
+  const events = await readAiEvents(pilot);
+  expect(events).toHaveLength(1);
+  expect(events[0]).toMatchObject({ status: "timeout", latencyMs: 60000, evidence: {
+    providerStatus: 200, headersMs: 250, firstEventMs: 350, firstSearchMs: 400, searchMs: 59100, searchLimit: 2,
+  } });
+  expect(JSON.stringify(events)).not.toContain(canary);
 });
 
 it("separates requests, links opaque operations, bounds data, expires and purges on write", async () => {

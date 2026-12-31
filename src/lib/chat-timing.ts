@@ -98,6 +98,9 @@ export class ChatTiming {
     const recommendations = answer.match(/^(?:\s*(?:[-*]|\d+[.)])\s+)?\*\*[^*\n]+\*\*\s*·\s*(?:sites|coffee|food|travel|events)\s*·/gim)?.length ?? 0;
     recordAiOutcome("chat", !committed ? "failed" : this.status === "ok" && this.errors ? "partial" : this.status, {
       ...this.evidence, elapsedMs, committed, rounds: this.calls, streamed: this.emitted,
+      acceptMs: this.durations.accept, contextMs: this.durations.context, imageMs: this.durations.image,
+      checksMs: this.durations.checks, modelMs: this.durations.model, toolsMs: this.durations.tools,
+      commitMs: this.durations.commit,
       toolCalls: this.tools, toolErrors: this.errors, hasReceipt, proposal,
       recommendations, words: answer.match(/\S+/g)?.length ?? 0, characters: answer.length,
     }, requestId);

@@ -191,6 +191,7 @@ export function recordAiCall(
   started: number,
   usage: unknown,
   searches?: number,
+  evidence: AiEvidence = {},
 ) {
   if (!feature || !isAiPilotActive()) return;
   const u = object(usage);
@@ -198,7 +199,7 @@ export function recordAiCall(
     kind: "call",
     feature,
     status,
-    evidence: {},
+    evidence,
     model: model.safeParse(requestedModel).success ? requestedModel : "other",
     latencyMs: Math.max(0, Math.round(performance.now() - started)),
     inputTokens: count(u.input_tokens),

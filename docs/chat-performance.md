@@ -16,7 +16,15 @@ Questions about free time before a commitment reuse the loaded itinerary and sha
 
 ## Measuring a turn
 
-Both settings default to off. Set `CHAT_TIMINGS=1` on a test server to emit one `chat.timing` record per processed turn. The record includes elapsed milliseconds, model call count and whether a reply committed. A stored failure message also counts as a commit. Stage durations aggregate across rounds. Model time includes provider-side search. The total ends before memory compaction.
+The private AI Health review records numeric timings for the pilot account. Call latency starts at the provider request. `headersMs` measures time until response headers and `firstEventMs` measures time until the first parsed stream event, which can be a status. `firstSearchMs` and `searchMs` measure the start and total duration of observed search activity. Overlapping searches count once. An interrupted search is measured up to interruption. Missing events are inconclusive, and provider HTTP 200 alone does not establish completion.
+
+For each turn, `modelMs` includes all model calls and their hosted searches. Never add search time to model time. Compare it with `contextMs`, `toolsMs`, and `commitMs` to locate delays. A committed failure message is still a failed answer. The provider deadline is 60 seconds per call. The private review packet includes a turn after 30 minutes.
+
+Short, standalone requests for place recommendations near a saved hotel use the viewer’s stays, saved place names and preferences. The model can search the web and return place choices. The hosted search budget is two turns. Each turn can contain multiple parallel searches. Timing, itinerary and multi-part questions keep the normal budget and app tools. An exact manual retry omits the repeated unanswered question and error from the model input but keeps both in the conversation.
+
+Run `CHAT_COMPARE_DRY_RUN=1 npm test -- tests/chat-stream.test.ts -t "bounds a restaurant" --reporter verbose` to inspect the synthetic request size, tool count and search budget. A smaller request does not demonstrate faster live search. Compare completed replies, citations and saved choices in addition to latency before widening the scope.
+
+Both optional logging settings default to off. Set `CHAT_TIMINGS=1` on a test server to emit one `chat.timing` record per processed turn for the pilot. The record includes elapsed milliseconds, model call count and whether a reply committed. Stage durations aggregate across rounds. The total ends before memory compaction.
 
 Build with `NEXT_PUBLIC_CHAT_TIMINGS=1` to log `chat.delivery` in the browser. It measures from the POST attempt through acknowledgement and the last read, excluding location acquisition, React rendering and subsequent refreshes. Optional `firstTextMs` measures first preview delivery (including a Journey time) before browser paint. Neither record includes IDs, prompts, coordinates, tool arguments or response text.
 
