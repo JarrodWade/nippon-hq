@@ -1,6 +1,7 @@
 import { chatRules, hotelPlaceRequest } from "./chat-prompt";
 import { bookingTool, parsePhotoReview, parseTicketDraft, photoRule, receiptTool, ticketTool } from "./chat-ticket";
 import { placePayload, recommendationReply, recommendationTool, type PrivateOffer } from "./chat-recommendations";
+import { suggestDay } from "./chat-places";
 import { namedGroup, reviewSelection, proseOffer, recoverPlaces } from "./chat-selection";
 import { followup, reviewFollowup } from "./chat-offer";
 import { guideAnswer } from "./field-guide";
@@ -949,11 +950,13 @@ export async function assistantTurn(input: {
     return { ...demo, isDemo: true };
   }
 
+  let snapshot: ReturnType<typeof tripBrief> | undefined;
+  const schedule = () => snapshot ??= tripBrief(listCities());
   const dates = chatDates;
   timing.check({ hasImage: !!input.imageId });
   if (!input.imageId) {
     try {
-      const result = await reviewSelection(input, timing, dates, () => tripBrief(listCities()));
+      const result = await reviewSelection(input, timing, dates, schedule);
       if (result) {
         timing.selection(result.offer?.kind === "places" ? "proposed" : "no_change", result.counts);
         return { text: result.text, offer: result.offer, expenseId: null, actions: result.action ? [result.action] : [], isDemo: false };
@@ -990,10 +993,9 @@ export async function assistantTurn(input: {
   try {
     live?.({ type: "status", label: "Checking trip details" });
     const contextStart = performance.now();
-    const cityList = listCities();
     const [history, plan, memoryList, { summary, through }] = await Promise.all([
       promptHistory(input.requestId, CHAT_COMPACT_AFTER),
-      tripBrief(cityList),
+      schedule(),
       listTripMemory(),
       privateContext(),
     ]);
@@ -1169,7 +1171,13 @@ export async function assistantTurn(input: {
       // sibling calls or promote a draft into a trip change.
       if (placeText || result.toolCalls.some(c => c.name === recommendationTool.name)) {
         const only = recommend && !denied && !actions.length && (!!placeText || result.toolCalls.length === 1);
-        const reply = only && recommendationReply(placeText ?? result.toolCalls[0].arguments, citations, searched);
+        const reply = only && recommendationReply(placeText ?? result.toolCalls[0].arguments, citations, searched,
+          (date, choices) => {
+            if (nearHotels || /\bbacklog\b/i.test(input.text)) return false;
+            const { startDate, endDate } = plan.trip;
+            if ((startDate && date < startDate) || (endDate && date > endDate)) return false;
+            return !!suggestDay(plan, choices, cityHint(input.text, cities), [date]);
+          });
         if (!reply) {
           timing.check({ refusal: true }, "blocked");
           return { text: actions.length ? "Only the changes with Undo below were saved." :

@@ -4,7 +4,8 @@ import { placeKey, visiblePlaces } from "./chat-recommendations";
 import type { City, IdeaCreate, PlaceChoice } from "./contract";
 import { transaction } from "./db";
 import type { JourneyDay } from "./journey";
-import { createIdea, listIdeas, updateIdea } from "./plan";
+import { ideaLocation } from "./journey-places";
+import { createIdea, listCities, listIdeas, updateIdea } from "./plan";
 import { currentTripId, currentUser } from "./trip-context";
 
 export type Schedule = { cities: City[]; days: JourneyDay[] };
@@ -45,6 +46,29 @@ export function suggestDay(plan: Schedule, places: IdeaCreate[], requested: stri
   return candidates.sort((a,b) => b.score - a.score)[0];
 }
 
+// Compare the same way before showing a proposal and under the save lock.
+// A chain's name alone is not permission to reschedule a particular branch.
+export async function placeMatches() {
+  const [existing, cities] = await Promise.all([listIdeas(null), listCities()]);
+  return (item: Pick<IdeaCreate, "title" | "area" | "url">) => {
+    const area = clean(item.area ?? "");
+    const name = placeKey(item.title);
+    const matches = existing.filter(i => {
+      if (placeKey(i.title) !== name) return false;
+      if (!area) return true;
+      if (i.area && clean(i.area) !== area) return false;
+      const location = clean(cities.find(c => c.id === i.cityId)?.name || ideaLocation(i, cities).label);
+      return !location || area.includes(location) || name.includes(location);
+    });
+    const [idea] = matches;
+    const anchored = idea && ((area && (clean(idea.area) === area || name.includes(area))) ||
+      (item.url && item.url === idea.url) || (area && clean(ideaLocation(idea, cities).label) === area));
+    const movable = anchored && matches.length === 1 && !idea.day && !idea.scheduledDate &&
+      !idea.startTime && !idea.participantIds?.length ? idea : undefined;
+    return { found: matches.length > 0, movable };
+  };
+}
+
 function conflict(reason: string): never {
   throw Object.assign(new Error(reason), { status: 409 });
 }
@@ -64,12 +88,11 @@ export function confirmPlaces(messageId: string, choice: PlaceChoice, dates: () 
     const date = choice.date;
     if (date && !(await dates()).includes(date)) conflict("That day is no longer in Journey.");
     const selected = review.items.filter(item => choice.selected.includes(item.id));
-    const existing = await listIdeas(null);
+    const match = await placeMatches();
     const changes = selected.flatMap(({ title, area, category, url }) => {
-      const matches = existing.filter(i => placeKey(i.title) === placeKey(title));
-      const idea = matches[0];
-      if (idea && (!date || matches.length !== 1 || idea.day || idea.scheduledDate || idea.startTime)) return [];
-      return [{ title, area, category, url, existingId: idea?.id }];
+      const { found, movable } = match({ title, area, url });
+      if (found && (!date || !movable)) return [];
+      return [{ title, area, category, url, existingId: movable?.id }];
     });
     if (!changes.length) conflict("Already in the trip. Nothing was added.");
     const destination = date ? "on " + date : "to the backlog";
@@ -84,7 +107,7 @@ export function confirmPlaces(messageId: string, choice: PlaceChoice, dates: () 
     const skipped = selected.length - changes.length;
     const receipt = summary + (skipped ? " Already in the trip: " + skipped + "." : "");
     const confirmed = { kind: "places", consumed: true, date,
-      items: selected.filter(item => changes.some(c => c.title === item.title)).map((item, i) => ({ ...item, id: i + 1 })) };
+      items: review.items, confirmedIds: selected.map(item => item.id) };
     await q("update chat_messages set actions = $2::jsonb, text = text || $3, tool_results = jsonb_set(tool_results, '{0,offer}', $4::jsonb) where id = $1",
       [messageId, JSON.stringify([{ kind: "undo-change", label: "Undo", itemId: String(changeId) }]), "\n\n" + receipt, JSON.stringify(confirmed)]);
     return { receipt, saved: changes.length, skipped };

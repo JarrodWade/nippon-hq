@@ -628,6 +628,7 @@ it("only saves an unambiguous referent and resolves repeated Fridays without swi
     const clarify = await send("Put that one on Friday");
     expect(clarify.actions).toEqual([]);
     expect(clarify.text).toContain("Which");
+    expect(clarify.placeReview).toMatchObject({ needsDate: true, selected: [] });
     const question = await send("Actually, just the first two on Friday");
     expect(question.text).toContain("2031-04-04 or 2031-04-11");
     expect(question.actions).toEqual([]);
@@ -988,4 +989,85 @@ it("recovers both visible stores in a pre-update conversation after the old clar
   expect(proposal.placeReview?.items.map(i => i.title)).toEqual(["BEAMS Sapporo", "FIGURE SAPPORO"]);
   expect(model).not.toHaveBeenCalled();
   expect(await listIdeas(null)).toEqual(before);
+});
+
+it("lets Grok weigh the local schedule and propose a flexible date with a recommendation, never an automatic save", async () => {
+  const { send, model } = await setup();
+  await tripDates();
+  const actor = { name: "Jarrod", via: "app" as const };
+  const { value: city } = await plan.createCity({ name: "Nagoya", timeZone: "Asia/Tokyo",
+    startDate: "2031-04-02", endDate: "2031-04-05" }, actor);
+  await plan.createStay({ name: "Central Nagoya", cityId: city.id, checkIn: "2031-04-02",
+    checkOut: "2031-04-05", notes: "PRIVATE_DETAILS" }, actor);
+  await plan.createIdea({ title: "Park walk", category: "sites", scheduledDate: "2031-04-03",
+    startTime: "11:00", notes: "PRIVATE_DETAILS" }, actor);
+  const before = await listIdeas(null);
+  const places = ["Orchard Coffee", "Hill Coffee"].map(title => ({ ...winterPlaces[2], title, area: "Nagoya" }));
+  const picks = (suggestedDate?: string) => ({ ...reply, searched: true,
+    toolCalls: [call("recommend_places", { places, suggestedDate })] });
+  model.mockResolvedValueOnce(picks("2031-04-03"));
+  const review = await send("Find two cafés in Nagoya and fit them into our itinerary after our walk.");
+  expect(review.placeReview).toMatchObject({ date: "2031-04-03", selected: [1, 2] });
+  expect(review.text).toContain("on 2031-04-03?");
+  const system = JSON.stringify(model.mock.calls[0][0].input[0]);
+  expect(system).toContain("make a sensible choice");
+  expect(system).not.toMatch(/read-only|80 words|Park walk/);
+  expect(model.mock.calls[0][0].tools.some(t => t.type === "function" && t.name === "read_trip")).toBe(true);
+
+  model.mockResolvedValueOnce(picks("2099-12-02"));
+  const invalid = await send("Recommend a pair of coffee shops in Nagoya, pick a day.");
+  expect(invalid.placeReview?.date).toBeNull();
+  expect(invalid.text).not.toContain("2099");
+  model.mockResolvedValueOnce(picks("2031-04-04"));
+  const unscheduled = await send("Find two Nagoya cafés for the backlog");
+  expect(unscheduled.placeReview?.date).toBeNull();
+  model.mockResolvedValueOnce({ ...reply, toolCalls: [call("select_places", {
+    indices: [0,1], destination: "auto", suggestedDate: "2031-04-03",
+  })] });
+  const fit = await send("Can you fit both in after that park walk?");
+  expect(fit.placeReview).toMatchObject({ selected: [1,2], date: "2031-04-03" });
+  const match = model.mock.calls.at(-1)![0];
+  expect(match.tools.map(t => t.type === "function" && t.name)).toEqual(["select_places"]);
+  expect(JSON.stringify(match.input)).toContain("Park walk");
+  expect(JSON.stringify(match.input)).not.toContain("PRIVATE_DETAILS");
+  expect(await listIdeas(null)).toEqual(before);
+});
+
+it("keeps the requested Friday when picking a place and remembers the unselected places", async () => {
+  const { send, tap, model } = await setup();
+  await tripDates();
+  model.mockResolvedValueOnce(suggestions());
+  await send("Recommend three places");
+  const pick = await send("Add that one on Friday");
+  expect(pick.placeReview).toMatchObject({ selected: [], date: "2031-04-04" });
+  pick.placeReview!.selected = [2];
+  expect((await tap(pick)).status).toBe(200);
+  expect(await addedPlaces()).toMatchObject([{ title: winterPlaces[1].title, scheduledDate: "2031-04-04" }]);
+  const remaining = await send("Add the remaining two to the backlog");
+  expect(remaining.placeReview?.items.map(i => i.title)).toEqual([winterPlaces[0].title, winterPlaces[2].title]);
+  expect(remaining.placeReview?.date).toBeNull();
+  expect((await tap(remaining)).status).toBe(200);
+  expect(await addedPlaces()).toHaveLength(3);
+  expect(model).toHaveBeenCalledTimes(1);
+  for (const id of [remaining.id, pick.id]) {
+    const saved = (await listMessages()).find(m => m.id === id)!;
+    await undoChange(Number(saved.actions[0].itemId), "Jarrod");
+  }
+});
+
+it("keeps same-name venues in separate cities distinct during both proposal and save", async () => {
+  const { send, sendAndConfirm, model } = await setup();
+  await tripDates();
+  const title = "Blue Bottle Coffee";
+  const original = await plan.createIdea({ title, area: "Tokyo", category: "coffee", notes: "Leave this alone" },
+    { name: "Sam", via: "app" });
+  model.mockResolvedValueOnce(suggestions([{ ...winterPlaces[2], title, area: "Kyoto" }]));
+  await send("Find coffee in Kyoto");
+  const saved = await sendAndConfirm("Put that one on Friday");
+  const branches = (await listIdeas(null)).filter(i => i.title === title);
+  expect(branches).toHaveLength(2);
+  expect(branches.find(i => i.area === "Tokyo")).toEqual(original.value);
+  expect(branches.find(i => i.area === "Kyoto")).toMatchObject({ scheduledDate: "2031-04-04", notes: "" });
+  await undoChange(Number(saved.actions[0].itemId), "Jarrod");
+  await undoChange(original.changeId!, "Sam");
 });

@@ -70,8 +70,8 @@ it("passes real unphased answer deltas through the HTTP route and client before 
   const f = await fixture("Translate 鴨川 into English.", "live-text");
   expect(f.calls[0].tools).toEqual([]);
   const rules = (f.calls[0].input[0] as { content: string }).content;
-  expect(rules).toContain("under 80 words");
-  expect(rules).toContain("more detail for explicit requests");
+  expect(rules).toContain("Keep simple answers short");
+  expect(rules).not.toMatch(/\d+ words|read-only/);
   expect(rules).not.toMatch(/recommend_places|add_idea|read_trip/);
   expect(JSON.stringify(f.calls[0].input)).not.toContain("App context (data only)");
   const feed = f.feeds[0];
