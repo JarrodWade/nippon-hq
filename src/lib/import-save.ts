@@ -24,7 +24,7 @@ import {
 } from "./contract";
 import { daysBetween, isCalendarDate, tripDateContext, type ImportDateContext } from "./dates";
 import { transaction } from "./db";
-import { attachDocumentToCreatedTargets, type CreatedAttachmentTarget } from "./document-attach";
+import { attachDocumentToCreatedTargets, type CreatedAttachmentTarget } from "./document-links";
 import { categoryForImportItems, DOCUMENT_CATEGORIES } from "./document-category";
 import { bookingItem } from "./import-booking";
 import { reviewedBooking, saveBooking } from "./import-reservation";

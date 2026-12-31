@@ -7,7 +7,7 @@ import { addTripMember, createTrip, deleteTrip, removeTripMember } from "../src/
 import { currentUser, runWithTrip } from "../src/lib/trip-context";
 import { imageVisibleTo, saveImage } from "../src/lib/store";
 import { addTripFile, claimDocumentForExtraction, getTripDocument, listTripDocuments, deleteTripDocument } from "../src/lib/trip-documents";
-import { attachDocumentToCreatedTargets } from "../src/lib/document-attach";
+import { attachDocumentToCreatedTargets } from "../src/lib/document-links";
 import { GET as exportTrip } from "../src/app/api/export/route";
 import { GET as image } from "../src/app/api/images/[id]/route";
 import { openTestSession, readHeaders } from "./helpers";

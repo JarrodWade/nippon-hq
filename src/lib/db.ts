@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { readdir, readFile } from "node:fs/promises";
-import { PGlite } from "@electric-sql/pglite";
+import type { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import { databaseTarget } from "./database-target";
 
@@ -68,6 +68,7 @@ async function local(): Promise<PGlite> {
 }
 
 async function startLocal(): Promise<PGlite> {
+  const { PGlite } = await import("@electric-sql/pglite");
   const memory =
     process.env.NODE_ENV === "production" || process.env.VITEST === "true" || process.env.PGLITE_MEMORY === "1";
   const db = new PGlite(memory ? undefined : ".pglite");
