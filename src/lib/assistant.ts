@@ -1,5 +1,5 @@
 import { chatRules, hotelPlaceRequest } from "./chat-prompt";
-import { recommendationReply, recommendationTool, type PrivateOffer } from "./chat-recommendations";
+import { placePayload, recommendationReply, recommendationTool, type PrivateOffer } from "./chat-recommendations";
 import { namedGroup, saveSelection } from "./chat-selection";
 import { followup, saveFollowup } from "./chat-offer";
 import { guideAnswer } from "./field-guide";
@@ -1087,7 +1087,7 @@ export async function assistantTurn(input: {
       const stream = live ? {
         requireFinalPhase: !direct,
         onText: intents.length || denied || actions.length || readDocs || input.imageId || input.here
-          ? () => {} : previewWriter(input.requestId, live),
+          ? () => {} : previewWriter(input.requestId, live, recommend),
         onSearch: (active: boolean) => live({ type: "status", label: active ? "Researching" : "Preparing a reply" }),
       } : undefined;
       const result = await timing.measure("model", () => xaiRespond({
@@ -1096,7 +1096,8 @@ export async function assistantTurn(input: {
       }));
       if (result.searched) searched = true;
       for (const url of result.citations) citations.add(url);
-      if (result.toolCalls.length === 0) {
+      const placeText = recommend && !result.toolCalls.length && (searched || nearHotels) ? placePayload(result.text) : undefined;
+      if (!result.toolCalls.length && !placeText) {
         timing.check({ citations: result.citations.length, hasSources: result.citations.length > 0 });
         if (denied) timing.check({ refusal: true }, "blocked");
         else if (intents.length) timing.check({ clarification: result.text.includes("?"), missing: intents.length }, "partial");
@@ -1117,9 +1118,9 @@ export async function assistantTurn(input: {
       if (direct) throw new Error("Unexpected tool call on a direct turn");
       // A recommendation is a terminal, read-only response. Never execute
       // sibling calls or promote a draft into a trip change.
-      if (result.toolCalls.some(c => c.name === recommendationTool.name)) {
-        const only = recommend && !denied && !actions.length && result.toolCalls.length === 1;
-        const reply = only && recommendationReply(result.toolCalls[0].arguments, citations, searched);
+      if (placeText || result.toolCalls.some(c => c.name === recommendationTool.name)) {
+        const only = recommend && !denied && !actions.length && (!!placeText || result.toolCalls.length === 1);
+        const reply = only && recommendationReply(placeText ?? result.toolCalls[0].arguments, citations, searched);
         if (!reply) {
           timing.check({ refusal: true }, "blocked");
           return { text: actions.length ? "Only the changes with Undo below were saved." :
