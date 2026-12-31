@@ -15,6 +15,7 @@ import { apiJson } from "./api";
 import type { Preview } from "./chat-stream-reader";
 import { useChatViewport } from "./useChatViewport";
 import { ChatComposer } from "./ChatComposer";
+import { ChatTicketCard } from "./ChatTicketCard";
 import { ChatMarkdown } from "./ChatMarkdown";
 import {
   normalizeChatProgress,
@@ -144,7 +145,8 @@ function ChatThread({
   const [loading, setLoading] = useState(!initialMessages);
   const [error, setError] = useState<string | null>(null);
   const [doneActions, setDoneActions] = useState<Record<string, string>>({});
-  const [photoPreview, setPhotoPreview] = useState<{ url: string; opener: HTMLElement } | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<{ url: string; id: string; opener: HTMLElement } | null>(null);
+  const [manualTicket, setManualTicket] = useState<string>();
   const { historyRef, composerRef, followReply, scrollToLatest } = useChatViewport();
   const [awaitingReply, setAwaitingReply] = useState(initialPending);
   const [progress, setProgress] = useState<ChatProgress | null>(() =>
@@ -443,6 +445,18 @@ function ChatThread({
   const me = bootstrap?.me;
   const currentTrip = bootstrap ? displayTrip(bootstrap, bootstrap) : null;
   const visibleMessages = archiveVisible ? mergeMessages(archiveMessages, messages) : messages;
+  // Pair by turn within the active private thread, never by position or
+  // the most recent image. Group archives and optimistic uploads are excluded.
+  const photos = useMemo(() => new Map(messages.filter(m => m.requestId && m.role === "user" && m.imageUrl &&
+    m.author?.id === me?.id && !m.id.startsWith(LOCAL_MESSAGE_PREFIX)).map(m => [m.requestId, m])), [messages, me?.id]);
+  const selectedPhoto = photoPreview || manualTicket ? Array.from(photos.values()).find(m => m.id === (photoPreview?.id ?? manualTicket)) : undefined;
+  const selectedDraft = selectedPhoto && messages.find(m => m.role === "assistant" && m.requestId === selectedPhoto.requestId)?.ticketDraft;
+  function ticketSaved(id: string) {
+    setManualTicket(undefined);
+    setMessages(prev => prev.map(m => m.id === id ? { ...m, ticketSaved: true } : m));
+    showToast("Ticket saved in Wallet");
+    void refresh();
+  }
   const canClearChat = messages.some((m) => !m.id.startsWith(LOCAL_MESSAGE_PREFIX));
   const tripDateText = (trip: { startDate?: string | null; endDate?: string | null; month?: number | null }) => {
     if (trip.startDate) {
@@ -600,7 +614,7 @@ function ChatThread({
                 className="sheet-panel mt-2 rounded-2xl border border-[var(--danger)]/35 bg-[var(--surface)] p-3.5 shadow-lg"
               >
                 <p className="text-xs leading-relaxed text-[var(--ink)]">
-                  Clear your <strong>{currentTrip.name}</strong> chat? Your messages, private chat photos and summary will be deleted. Trip Preferences, the trip plan and other members’ chats stay intact.
+                  Clear your <strong>{currentTrip.name}</strong> chat? Your messages, private chat photos and summary will be deleted. Saved Wallet tickets, Trip Preferences, the trip plan and other members’ chats stay intact.
                 </p>
                 <div className="mt-3 flex items-center justify-end gap-2">
                   <button
@@ -837,6 +851,7 @@ function ChatThread({
               const isUser = msg.role === "user";
               const isMine = isUser && me && msg.author?.id === me.id;
               const linkedExpense = msg.expenseId ? expenseById.get(msg.expenseId) : undefined;
+              const ticketPhoto = msg.ticketDraft && !isUser ? photos.get(msg.requestId) : undefined;
 
               return (
                 <div
@@ -875,7 +890,7 @@ function ChatThread({
                       <button
                         type="button"
                         onClick={(event) => {
-                          if (msg.imageUrl) setPhotoPreview({ url: msg.imageUrl, opener: event.currentTarget });
+                          if (msg.imageUrl) setPhotoPreview({ url: msg.imageUrl, id: msg.id, opener: event.currentTarget });
                         }}
                         className="mb-2 block aspect-[4/3] w-[260px] max-w-[65vw] overflow-hidden rounded-xl border border-black/10 bg-[var(--surface-elevated)]"
                         aria-label="View full photo"
@@ -890,7 +905,9 @@ function ChatThread({
                       </button>
                     ) : null}
 
-                    {msg.text ? <ChatMarkdown text={msg.text} /> : null}
+                    {msg.text && !ticketPhoto?.ticketSaved ? <ChatMarkdown text={msg.text} /> : null}
+                    {ticketPhoto && bootstrap && <ChatTicketCard data={bootstrap} trip={tripId} photo={ticketPhoto}
+                      draft={msg.ticketDraft} onSaved={() => ticketSaved(ticketPhoto.id)} />}
 
                     {msg.replyFailure ? <p role="alert" className="mt-2 text-sm">{msg.replyFailure}</p> : null}
                     {msg.actions.length > 0 ? (
@@ -1046,8 +1063,14 @@ function ChatThread({
 
       </div>
 
+      {manualTicket && selectedPhoto && bootstrap && <ChatTicketCard data={bootstrap} trip={tripId} photo={selectedPhoto}
+        draft={selectedDraft || undefined} onSaved={() => ticketSaved(selectedPhoto.id)} onClose={() => setManualTicket(undefined)} />}
       {photoPreview ? (
         <DocumentViewer
+          onAddTicket={selectedPhoto && !selectedPhoto.ticketSaved && !selectedDraft?.live ? () => {
+            setManualTicket(selectedPhoto.id);
+            setPhotoPreview(null);
+          } : undefined}
           documents={[
             {
               id: photoPreview.url,

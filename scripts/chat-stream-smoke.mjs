@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { build } from "vite";
+import sharp from "sharp";
 import { readXaiStream } from "../src/lib/xai-stream.ts";
 
 const { chromium, webkit } = createRequire(import.meta.url)("playwright-core");
@@ -15,7 +16,8 @@ const safari = process.argv.includes("--webkit");
 const engine = safari ? "webkit" : "chrome";
 const me = { id: "synthetic", name: "Emi" };
 const trip = { name: "Spring in Kyoto", startDate: "2032-04-01", endDate: "2032-04-04" };
-const bootstrap = { trip, me, members: [me], cities: [], stays: [], flights: [], trains: [], ideas: [], status: { llm: "live" } };
+const bootstrap = { trip, me, members: [me], cities: [], stays: [], flights: [], trains: [],
+  ideas: [{ id: "gallery", title: "Gallery Kyoto", scheduledDate: "2032-04-03", category: "events", area: "Kyoto", notes: "", documents: [], cityId: null, day: null, startTime: null }], status: { llm: "live" } };
 
 // Render the app's components and CSS with a fixture trip and no Next router.
 const entry = resolve("scripts/synthetic-chat-entry.jsx");
@@ -28,7 +30,6 @@ const sources = new Map([
   `],
   ["next/navigation", 'export const useParams = () => ({tripId: "synthetic"});'],
   ["next/link", 'export default "a";'],
-  ["./DocumentViewer", 'export const DocumentViewer = () => null;'],
   ["./TripProvider", `
     const state = {bootstrap: ${JSON.stringify(bootstrap)}, expenses: [], requireMember: () => true,
       refresh: async () => {}, showToast: () => {}, undoChange: async () => true};
@@ -80,6 +81,13 @@ const done = "Check the forecast before setting out.";
 history.push(message("long", "Long reply. " + "Walk along the river and return to Kyoto Station. ".repeat(32), 15));
 const ready = Promise.withResolvers();
 const errors = [];
+const ticket = { name: "Gallery Kyoto", date: "2032-04-03", time: "14:30", live: false };
+const pass = await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="450" text-anchor="middle" font-family="sans-serif">
+  <rect width="600" height="450" fill="#fffcea"/><rect width="600" height="108" fill="#21445b"/>
+  <text x="300" y="72" font-size="48" fill="white">Gallery Kyoto</text>
+  <text x="300" y="180" font-size="32">3 APR 2032 · 14:30</text>
+  <path d="M85 280 H515" stroke="#191919" stroke-width="104" stroke-dasharray="3 5 2 3 7 6 4 4 5 3 2 6 6 4"/>
+  <text x="300" y="400" font-size="22">SAMPLE PASS</text></svg>`)).png().toBuffer();
 let posts = 0;
 let saved = [];
 let pending = false;
@@ -92,6 +100,7 @@ const server = createServer(async (req, res) => {
     if (url.pathname === "/chat.css") return send("text/css", css);
     if (url.pathname === "/images/yooo-avatar.jpg") return send("image/jpeg", readFileSync("public/images/yooo-avatar.jpg"));
     if (url.pathname === "/api/trips") return send("application/json", '{"trips":[]}');
+    if (url.pathname === "/api/images/entry") return send("image/png", pass);
     if (url.pathname !== "/api/messages") return res.writeHead(404).end();
     assert.equal(req.headers["x-nippon-trip"], "synthetic");
     if (req.method === "GET") {
@@ -99,13 +108,20 @@ const server = createServer(async (req, res) => {
       return send("application/json", JSON.stringify({ messages, pending }));
     }
     assert.equal(req.method, "POST");
-    assert.equal(++posts, 1);
     assert.equal(req.headers.accept, "application/x-ndjson");
     assert.equal(req.headers["x-chat-stream"], "1");
     const form = await new Request(url, { method: "POST", headers: req.headers, body: req, duplex: "half" }).formData();
-    assert.equal(form.get("text"), request);
     const requestId = form.get("requestId");
     assert.ok(requestId);
+    if (form.has("image")) {
+      assert.equal(form.get("text"), null);
+      assert.deepEqual(Buffer.from(await form.get("image").arrayBuffer()), pass);
+      saved = [{ ...message("photo", "", 21), role: "user", author: me, requestId, imageUrl: "/api/images/entry" },
+        { ...message("answer", "This looks like a ticket. Check the details before saving.", 22), requestId, ticketDraft: ticket }];
+      return send("application/x-ndjson", JSON.stringify({ messages: saved.slice(0, 1), pending: true }) + "\n");
+    }
+    assert.equal(++posts, 1);
+    assert.equal(form.get("text"), request);
     pending = true;
     saved = [{ ...message("question", request, 20), requestId, role: "user", author: me }];
     res.writeHead(200, { "x-chat-measure": "1", "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
@@ -130,6 +146,50 @@ try {
   await page.route("**/*", route => route.request().url().startsWith(origin + "/") ? route.continue() : route.abort());
   await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
   const shot = name => process.env.SHOTS && page.screenshot({ path: process.env.SHOTS + "/" + engine + "-" + name + ".png" });
+  const button = name => page.getByRole("button", { name, exact: true });
+  const ticketWrites = [];
+  await page.route("**/api/tickets", async route => {
+    const req = route.request();
+    const form = await new Response(req.postDataBuffer(), { headers: req.headers() }).formData();
+    ticketWrites.push(JSON.parse(form.get("details")));
+    await route.fulfill({ json: { id: "saved" } });
+  });
+  await page.goto(origin + "/trips/synthetic/chat");
+  await page.getByText(history.at(-1).text).waitFor();
+  await page.locator('input[type="file"]').setInputFiles({ name: "ticket.png", mimeType: "image/png", buffer: pass });
+  await button("Send message").click();
+  await page.getByText("Link to Gallery Kyoto").waitFor();
+  await page.waitForFunction(() => document.querySelector('img[src="/api/images/entry"]')?.naturalWidth > 0);
+  await shot("chat-ticket");
+  await button("Dismiss").click();
+  assert.equal(ticketWrites.length, 0);
+  await button("Review ticket").click();
+  await button("Edit").click();
+  assert.equal(await page.getByLabel("Activity", { exact: true }).inputValue(), "gallery");
+  if (process.env.SHOTS) {
+    await page.getByRole("dialog").evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished)));
+    await shot("chat-ticket-edit");
+  }
+  await page.getByLabel("Activity", { exact: true }).selectOption("");
+  await button("+ Create shared activity").click();
+  assert.equal(await page.getByLabel("Title", { exact: true }).inputValue(), ticket.name);
+  await page.keyboard.press("Escape");
+  await page.getByLabel("Activity", { exact: true }).selectOption("gallery");
+  await button("Save ticket").click();
+  await page.getByText("Saved in Wallet →").waitFor();
+  assert.deepEqual(ticketWrites, [{ name: ticket.name, date: ticket.date, ideaId: "gallery", chatMessageId: "photo",
+    documentId: null, viewerIds: [], url: null }]);
+  saved = [saved[0], { ...message("answer", "A travel photo.", 22), requestId: saved[0].requestId }];
+  await page.reload();
+  await button("View full photo").click();
+  await button("Add as ticket").click();
+  await page.getByLabel("Name", { exact: true }).fill("Manual pass");
+  await button("Save ticket").click();
+  await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
+  assert.equal(ticketWrites[1].name, "Manual pass");
+  assert.equal(ticketWrites[1].ideaId, null);
+  saved = [];
+  console.log(engine, "ticket review, activity, privacy and manual save passed");
   // Measure the Daruma itself against the label, independent of viewport
   // movement. Track the eye outlines independently of the pupil highlights.
   async function checkDaruma(view, surface) {

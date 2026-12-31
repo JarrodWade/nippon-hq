@@ -108,12 +108,13 @@ export const topics = [
     steps: [
       "Ask Chat for ideas or help with your itinerary. For a clear offer to save a place, reply yes or name the places and day.",
       "Review any confirmation prompt. Look for a saved result before assuming a change went through. Check Journey before retrying.",
-      "Your conversation is private. Saved changes are shared. Log spending in Expenses.",
+      "Send a ticket screenshot without a caption. Tap Save ticket to keep a private copy in Wallet. Trip plan edits are shared. Log spending in Expenses.",
     ],
   },
   {
     id: "tickets", title: "Save and share tickets", tags: "wallet admission QR codes passes PDF concert museum entry boarding screenshot offline",
     steps: [
+      "Send a screenshot in Chat and tap Save ticket. Edit lets you change the activity. If Chat misses a ticket, open the photo and tap Add as ticket.",
       "Open Journey → Wallet → Tickets. Tap + Ticket for photos, PDFs or an issuer link. After approving a forwarded email, review possible tickets in Wallet. Use a screenshot if the email only displays a remote image.",
       "Tap Link on a suggested activity or choose one yourself, then save. Open View tickets in Journey and swipe between files. Use ••• in Wallet to share a ticket. Each traveler you select sees the entire file or link, so save separate codes as separate files.",
       "In Offline essentials, prepare the trip and save the selected tickets. Test in airplane mode. Copies can remain readable for up to seven days after sharing ends. Changing codes need the issuer’s live link or app.",

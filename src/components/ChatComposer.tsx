@@ -73,7 +73,10 @@ export function ChatComposer({
     setError(null);
     setPreparingPhoto(true);
     try {
-      const prepared = await prepareReceiptPhoto(file);
+      // Preserve fine QR edges on screenshots. Larger images and camera
+      // photos still use the normal resize and metadata stripping path.
+      const prepared = file.type === "image/png" && file.size <= 3 * 1024 * 1024
+        ? file : await prepareReceiptPhoto(file);
       const previewUrl = URL.createObjectURL(prepared);
       setPhoto((prev) => {
         if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
@@ -248,7 +251,7 @@ export function ChatComposer({
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-semibold text-[var(--ink)]">{photo.file.name}</p>
             <p className="text-[11px] tabular-nums text-[var(--ink-muted)]">
-              JPEG · {Math.max(1, Math.round(photo.file.size / 1024))} KB
+              {photo.file.type === "image/png" ? "PNG" : "JPEG"} · {Math.max(1, Math.round(photo.file.size / 1024))} KB
             </p>
           </div>
           <button
