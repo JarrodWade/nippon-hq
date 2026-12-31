@@ -115,7 +115,7 @@ export const topics = [
     id: "tickets", title: "Save and share tickets", tags: "wallet admission QR codes passes PDF concert museum entry boarding screenshot offline",
     steps: [
       "Open Journey → Wallet → Tickets. Tap + Ticket for photos, PDFs or an issuer link. After approving a forwarded email, review possible tickets in Wallet. Use a screenshot if the email only displays a remote image.",
-      "Choose an activity to open its tickets from Journey. Tap a file to view it and swipe to the next. Use ••• to share one ticket with selected travelers. They see the whole file or link. For separate access, save each person’s code as its own file.",
+      "Tap Link on a suggested activity or choose one yourself, then save. Open View tickets in Journey and swipe between files. Use ••• in Wallet to share a ticket. Each traveler you select sees the entire file or link, so save separate codes as separate files.",
       "In Offline essentials, prepare the trip and save the selected tickets. Test in airplane mode. Copies can remain readable for up to seven days after sharing ends. Changing codes need the issuer’s live link or app.",
     ],
   },

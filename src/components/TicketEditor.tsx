@@ -1,10 +1,13 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { Bootstrap } from "@/lib/contract";
+import { participates } from "@/lib/flight-people";
+import { activityDate, suggestTicketActivity } from "@/lib/ticket-activity";
 import { TICKET_URL_MAX, ticketFileHints, ticketUrl, type TicketSuggestion } from "@/lib/ticket-suggestions";
 import type { WalletTicket } from "@/lib/wallet-ticket";
 import { apiJson } from "./api";
+import { formatDateWithWeekday } from "./city-theme";
 import { DocumentViewer, folderDocToViewable, type ViewableDocument } from "./DocumentViewer";
 import { FormActions, FormGroup, FormInput, FormRow, FormSelect, iosField } from "./FormBits";
 import { MemberAvatar } from "./MemberAvatar";
@@ -31,10 +34,15 @@ async function uploadFile(file: File) {
 
 export function TicketEditor({ trip, user, data, existing, suggestion, siblings, onDocuments, onClose, onChanged }: Props) {
   const doc = data.documents.find(d => d.id === suggestion?.documentId);
-  const initialIdea = data.ideas.find(i => i.id === (existing ? existing.ideaId : doc?.attachedKind === "idea" ? doc.attachedId : null));
+  const activities = useMemo(() => data.ideas.map(i => ({
+    id: i.id, title: i.title, scheduledDate: activityDate(i, data.cities),
+    eligible: !i.isSample && participates(i, data),
+  })), [data]);
+  const initialIdea = activities.find(i => i.id === (existing ? existing.ideaId : doc?.attachedKind === "idea" ? doc.attachedId : null));
   const [ideaId, setIdeaId] = useState(initialIdea?.id || "");
-  const [name, setName] = useState(existing?.name || suggestion?.name || "");
-  const [date, setDate] = useState(existing ? existing.date || "" : suggestion?.date || initialIdea?.scheduledDate || "");
+  // A replacement file can change the suggested fields. Preserve manual edits.
+  const [editedName, setName] = useState<string>();
+  const [editedDate, setDate] = useState<string>();
   const [link, setLink] = useState(!!(existing?.url || suggestion?.url));
   const [url, setUrl] = useState(existing?.url || suggestion?.url || "");
   const [files, setFiles] = useState<File[]>([]);
@@ -47,6 +55,21 @@ export function TicketEditor({ trip, user, data, existing, suggestion, siblings,
   const members = data.members.filter(m => m.id !== user);
   const headers = { "x-nippon-trip": trip, "x-wallet-owner": user };
   const batch = files.length > 1 || others.length > 0;
+  const fileHints = useMemo(() => files.map(f => ticketFileHints(f.name)), [files]);
+  const single = fileHints.length === 1 ? fileHints[0] : undefined;
+  const name = editedName ?? existing?.name ?? suggestion?.name ?? single?.name ?? "";
+  const date = editedDate ?? (existing ? existing.date || "" : suggestion?.date || initialIdea?.scheduledDate || single?.date || "");
+  const sources = suggestion ? [suggestion, ...siblings.filter(s => others.includes(s.documentId))] : [];
+  const hints = batch ? (sources.length ? sources : fileHints).map(h => ({
+    name: editedName ?? h.name, date: editedDate ?? h.date,
+  })) : [{ name, date }];
+  const match = ideaId ? null : suggestTicketActivity(hints, activities.filter(a => a.eligible));
+  function chooseActivity(id: string) {
+    const idea = activities.find(i => i.id === id);
+    setIdeaId(id);
+    if (!name && idea) setName(idea.title.slice(0, 120));
+    if (!date && idea?.scheduledDate) setDate(idea.scheduledDate);
+  }
   useEffect(() => {
     const next = files.map((f, i) => ({
       id: String(i), url: URL.createObjectURL(f), name: f.name,
@@ -60,10 +83,7 @@ export function TicketEditor({ trip, user, data, existing, suggestion, siblings,
     if (!input.length) return;
     if (input.length > 8) return setError("Choose up to eight tickets at a time.");
     setError("");
-    const hints = ticketFileHints(input[0].name);
     setFiles(input);
-    if (!name) setName(input.length > 1 ? "" : hints.name);
-    if (!date && input.length === 1 && hints.date) setDate(hints.date);
     if (input.length > 1) setViewers([]);
   }
 
@@ -86,12 +106,11 @@ export function TicketEditor({ trip, user, data, existing, suggestion, siblings,
         }) });
         return onChanged("Ticket updated.");
       }
-      const sources = suggestion ? [suggestion, ...siblings.filter(s => others.includes(s.documentId))] : [];
       const count = Math.max(files.length, sources.length, 1);
       for (let i = 0; i < count; i++) {
         const form = new FormData();
         const file = files[i];
-        const hint = sources[i] || (file && ticketFileHints(file.name));
+        const hint = sources[i] || fileHints[i];
         const title = details.name || hint?.name || (source && new URL(source).hostname) || "Ticket";
         form.set("details", JSON.stringify({
           ...details, documentId: sources[i]?.documentId ?? null,
@@ -169,15 +188,18 @@ export function TicketEditor({ trip, user, data, existing, suggestion, siblings,
             onChange={e => setUrl(e.target.value)} /></FormRow>}
           <FormRow label="Name"><FormInput value={name} maxLength={120} onChange={e => setName(e.target.value)} placeholder="e.g. teamLab Borderless" /></FormRow>
           <FormRow label="Date"><FormInput type="date" value={date} onChange={e => setDate(e.target.value)} /></FormRow>
-          {!!data.ideas.length && <FormRow label="Activity"><FormSelect value={ideaId} onChange={e => {
-            const idea = data.ideas.find(i => i.id === e.target.value);
-            setIdeaId(idea?.id || "");
-            if (!name && idea) setName(idea.title.slice(0, 120));
-            if (!date && idea?.scheduledDate) setDate(idea.scheduledDate);
-          }}>
+          {!!activities.length && <FormRow label="Activity"><FormSelect value={ideaId} onChange={e => chooseActivity(e.target.value)}>
             <option value="">None</option>
-            {data.ideas.map(i => <option key={i.id} value={i.id}>{i.title}{i.scheduledDate && " · " + i.scheduledDate}</option>)}
+            {activities.map(i => <option key={i.id} value={i.id}>{i.title}{i.scheduledDate && " · " + i.scheduledDate}</option>)}
           </FormSelect></FormRow>}
+          {match && <button type="button" onClick={() => chooseActivity(match.id)}
+            className="flex min-h-14 w-full items-center gap-3 bg-[var(--tokyo)]/5 px-3.5 py-2 text-left text-sm">
+            <span className="min-w-0 flex-1">
+              <span className="block text-xs text-[var(--ink-muted)]">Suggested activity · {formatDateWithWeekday(match.scheduledDate) || "Backlog"}</span>
+              <strong className="block break-words">{match.title}</strong>
+            </span>
+            <span className="journey-action">Link</span>
+          </button>}
         </FormGroup>
         {batch ? <p className="text-sm text-[var(--ink-muted)]">Each file becomes a private ticket. Share them individually after saving.</p> :
           !!members.length && <details open={!!existing?.viewerIds.length}>

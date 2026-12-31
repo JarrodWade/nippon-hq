@@ -21,9 +21,13 @@ const sources = new Map([
   ["./TripProvider", `export const useTrip=()=>({refresh:async()=>{}, bootstrap:{
     me:{id:"emi"},trip:{name:"Spring trip", currency:"JPY"}, cities:[],
     members:[{id:"emi",name:"Emi"},{id:"jo",name:"Jo"}],
-    ideas:[{id:"gallery",title:"Digital Art Museum",scheduledDate:"2030-03-12"}],
+    ideas:[
+      {id:"later",title:"Digital Art Museum",scheduledDate:"2030-03-13"},
+      {id:"gallery",title:"Digital Art Museum",scheduledDate:"2030-03-12"},
+      {id:"park",title:"Osaka Castle admission",scheduledDate:"2030-03-15"}
+    ],
     documents:[
-      {kind:"email",id:"mail",sourceInboundId:"email1",name:"Gallery tickets",body:"Admission 2030-03-12"},
+      {kind:"email",id:"mail",sourceInboundId:"email1",name:"Digital Art Museum tickets",body:"Admission 2030-03-12"},
       ...[1,2].map(i=>({kind:"file",id:"file"+i,sourceInboundId:"email1",imageId:"image"+i,
         name:"Entry "+i+".png",mime:"image/png",body:""}))
     ]
@@ -179,13 +183,29 @@ try {
   await page.getByRole("button",{name:/Entry 1.png/}).click();
   await page.locator("summary").filter({hasText:"More tickets"}).click();
   await page.getByLabel("Entry 2.png").check();
-  await page.getByLabel("Activity").selectOption("gallery");
+  const match = page.getByRole("button",{name:/Suggested activity/});
+  const activity = page.getByRole("combobox",{name:"Activity"});
+  assert.equal(await activity.inputValue(),"");
+  await page.getByLabel("Date",{exact:true}).fill("");
+  assert.equal(await match.count(),0);
+  await page.getByLabel("Date",{exact:true}).fill("2030-03-12");
+  await match.waitFor();
+  await page.getByLabel("Date",{exact:true}).blur();
+  await shot("activity-match");
+  await match.click();
+  assert.equal(await activity.inputValue(),"gallery");
+  assert.equal(await match.count(),0);
+  await activity.selectOption("later");
+  assert.equal(await activity.inputValue(),"later");
+  await activity.selectOption("gallery");
   await button("Save 2 tickets");
   await page.getByText(/2 tickets saved privately/).waitFor();
   assert.deepEqual(tickets.map(t=>[t.documentId,t.date,t.ideaId,t.viewerIds]), [
     ["file1","2030-03-12","gallery",[]],["file2","2030-03-12","gallery",[]],
   ]);
   await page.getByRole("button",{name:/^Edit or share .*1$/}).click();
+  assert.equal(await activity.inputValue(),"gallery");
+  assert.equal(await match.count(),0);
   await page.locator("summary").filter({hasText:"Share with"}).click();
   await page.getByLabel("Jo",{exact:true}).check();
   await shot("share-ticket");
@@ -207,21 +227,26 @@ try {
   assert.equal(await page.getByRole("link",{name:/Concert/}).getAttribute("href"),"https://issuer.example/tickets/123");
   await button("Ticket");
   await page.locator("input[type=file]").setInputFiles("public/icons/icon-192.png");
-  await page.getByLabel("Name",{exact:true}).fill("Castle admission");
+  await page.getByLabel("Name",{exact:true}).fill("Osaka Castle admission");
+  await match.waitFor();
   await button("Save ticket");
-  await page.getByText("Castle admission",{exact:true}).waitFor();
+  await page.getByText("Osaka Castle admission",{exact:true}).waitFor();
   assert.equal(tickets[3].mime,"image/png");
-  await button("Edit or share Castle admission");
+  assert.equal(tickets[3].ideaId,null);
+  await button("Edit or share Osaka Castle admission");
   page.once("dialog",dialog=>dialog.accept());
   await button("Delete");
   await page.getByText(/Ticket removed/).waitFor();
   assert.equal(tickets.length,3);
   await button("Ticket");
-  await page.locator("input[type=file]").setInputFiles({name:"Castle admission.pdf", mimeType:"application/pdf",buffer:pdf});
+  await page.locator("input[type=file]").setInputFiles({name:"Osaka Castle admission.pdf", mimeType:"application/pdf",buffer:pdf});
+  await match.click();
+  assert.equal(await activity.inputValue(),"park");
+  assert.equal(await page.getByLabel("Date",{exact:true}).inputValue(),"2030-03-15");
   await button("Save ticket");
-  await page.getByText("Castle admission",{exact:true}).waitFor();
+  await page.getByText("Osaka Castle admission",{exact:true}).waitFor();
   await shot("tickets");
-  await page.getByText("Castle admission",{exact:true}).click();
+  await page.getByText("Osaka Castle admission",{exact:true}).click();
   await page.locator('dialog canvas[aria-label="Page 2 of 2"]').waitFor({state:"attached"});
   await button("Close viewer");
   await button("Receipts");
@@ -314,7 +339,7 @@ try {
     return {race,fresh,sealed,revoked,blocked,protectedCount};
   });
   assert.deepEqual(checks, {race:false,fresh:true,sealed:[3,false],revoked:[1,false],blocked:false,protectedCount:[2,false]});
-  console.log("PASS: forwarded batch, individual sharing, swipe, issuer URL, direct upload, deletion, PDF pages, receipt gallery, totals, cold offline launch and revocation");
+  console.log("PASS: activity suggestions and overrides, forwarded batch, individual sharing, swipe, issuer URL, direct upload, deletion, PDF pages, receipt gallery, totals, cold offline launch and revocation");
 } finally {
   await browser.close();
   server.close();
