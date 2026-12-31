@@ -1,12 +1,12 @@
 const MAX_EDGE = 1600;
 const MAX_BYTES = 2_800_000;
 
-async function decodeToCanvas(file: File): Promise<HTMLCanvasElement> {
+async function decodeToCanvas(file: File, edge = MAX_EDGE): Promise<HTMLCanvasElement> {
   if (typeof createImageBitmap === "function") {
     try {
       const bitmap = await createImageBitmap(file);
       try {
-        return drawScaled(bitmap, bitmap.width, bitmap.height);
+        return drawScaled(bitmap, bitmap.width, bitmap.height, edge);
       } finally {
         bitmap.close();
       }
@@ -25,7 +25,7 @@ async function decodeToCanvas(file: File): Promise<HTMLCanvasElement> {
         : "Could not read that photo."));
       el.src = url;
     });
-    return drawScaled(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
+    return drawScaled(img, img.naturalWidth || img.width, img.naturalHeight || img.height, edge);
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -35,9 +35,10 @@ function drawScaled(
   source: CanvasImageSource,
   width: number,
   height: number,
+  edge: number,
 ): HTMLCanvasElement {
   const longest = Math.max(width, height, 1);
-  const scale = longest > MAX_EDGE ? MAX_EDGE / longest : 1;
+  const scale = Math.min(1, edge / longest);
   const targetW = Math.max(1, Math.round(width * scale));
   const targetH = Math.max(1, Math.round(height * scale));
   const canvas = document.createElement("canvas");
@@ -66,6 +67,16 @@ function canvasToJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob>
 
 export async function prepareReceiptPhoto(file: File): Promise<File> {
   return prepareTripPhoto(file, "receipt");
+}
+
+export async function walletPhotoFile(file: File, count: number) {
+  const canvas = await decodeToCanvas(file, 2400);
+  const limit = Math.min(MAX_BYTES, 4000000 / count);
+  for (const quality of [0.91, 0.83, 0.74]) {
+    const photo = await canvasToJpeg(canvas, quality);
+    if (photo.size <= limit) return photo;
+  }
+  throw Error("Try a closer crop or fewer photos so the print stays readable.");
 }
 
 export function isPdfFile(file: File): boolean {

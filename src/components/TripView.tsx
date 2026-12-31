@@ -249,7 +249,7 @@ export function TripView() {
             </button>
           </div>
           <JourneyToday mode={actions.mode} summary={summary} onJump={goTo} />
-          <div className="journey-tools flex min-h-12 flex-wrap items-center justify-between sm:justify-start sm:gap-x-5">
+          <div className="journey-tools flex min-h-12 flex-wrap items-center justify-between">
             <button type="button" className="journey-action" aria-haspopup="dialog" onClick={openWeather}>
               <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                 <circle cx="12" cy="12" r="4" />
@@ -287,6 +287,12 @@ export function TripView() {
                 />
               ) : null}
             </Link>}
+            <Link href={`/trips/${tripId}/wallet`} className="journey-action">
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+                <path d="M20 9V6H5a2 2 0 0 1 0-4h13v4M3 4v15a2 2 0 0 0 2 2h15v-5M22 10h-6a3 3 0 0 0 0 6h6z" />
+              </svg>
+              Wallet
+            </Link>
             <a className="journey-action" aria-label="Offline essentials" href={`/offline.html?trip=${encodeURIComponent(tripId)}`}>
               <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />

@@ -36,7 +36,7 @@ function params(record, part, iv) {
   };
 }
 
-export async function seal(password, access, saved, data, qr) {
+export async function seal(password, access, saved, data, qr, walletKey) {
   const record = {
     user: access.user,
     trip: access.trip,
@@ -48,7 +48,7 @@ export async function seal(password, access, saved, data, qr) {
   let key;
   if (password === null) {
     record.mode = "personal";
-    key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    key = walletKey ?? await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
     if (!usable(key)) throw Error("Secure device storage unavailable");
     record.deviceKey = key;
   } else {
@@ -99,21 +99,24 @@ function transaction(change, generationOnly = false) {
       const db = open.result;
       const tx = db.transaction("packs", "readwrite");
       const store = tx.objectStore("packs");
-      const read = generationOnly ? store.getAll("generation") : store.getAll();
+      // String keys are Journey packs, [0, trip] a wallet index, [1, trip, ...]
+      // encrypted photos. Never load the photo collection for an access check.
+      const read = generationOnly ? store.getAll("generation") : store.getAll(IDBKeyRange.upperBound([1], true));
       let result;
       read.onsuccess = () => {
-        const records = read.result.filter((r) => r.trip);
+        const records = read.result.filter((r) => r.trip && !r.wallet);
+        const wallets = read.result.filter((r) => r.wallet);
         const generation = read.result.find((r) => !r.trip)?.generation || 0;
         let changed;
         try {
-          changed = change(store, records, generation);
+          changed = change(store, records, generation, wallets);
         } catch (error) {
           tx.abort();
           reject(error);
           return;
         }
         if (changed) store.put({ generation: generation + 1 }, "generation");
-        result = { records, generation, changed };
+        result = { records, wallets, generation, changed };
       };
       tx.oncomplete = () => resolve(result);
       tx.onabort = () => reject(tx.error);
@@ -125,11 +128,14 @@ function transaction(change, generationOnly = false) {
 export const revision = async () => (await transaction(() => false, true)).generation;
 export const readVault = () => transaction(() => false);
 export const save = (record, expected, replaceProtectedId = null) =>
-  transaction((store, records, generation) => {
+  transaction((store, records, generation, wallets) => {
     if (generation !== expected || !valid(record)) return false;
     const previous = records.find((old) => old.trip === record.trip);
     if (personal(record) && previous && !personal(previous) && previous.id !== replaceProtectedId) return false;
     for (const old of records) if (old.user !== record.user) store.delete(old.trip);
+    for (const wallet of wallets) {
+      if (wallet.user !== record.user || (!personal(record) && wallet.trip === record.trip)) eraseWallet(store, wallet.trip);
+    }
     store.put(record, record.trip);
     // A browser that cannot clone CryptoKey through IndexedDB must roll back
     // the entire refresh, retaining the last usable copy.
@@ -158,6 +164,7 @@ export const forgetQr = (trip) =>
 export const remove = (trip) =>
   transaction((store) => {
     store.delete(trip);
+    eraseWallet(store, trip);
     return true;
   });
 
@@ -194,7 +201,20 @@ export function stillAllowed(saved, current) {
 }
 
 export async function reconcile(owner) {
-  const { records } = await readVault();
+  const { records, wallets } = await readVault();
+  await Promise.all(wallets.map(async old => {
+    let revoke = !valid(old) || (owner && owner !== old.user);
+    if (!revoke && !owner && navigator.onLine) {
+      try {
+        const res = await fetch("/api/wallet?check=1", {
+          headers: { "x-nippon-trip": old.trip, "x-wallet-owner": old.user },
+          cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000),
+        });
+        revoke = [401, 403, 404].includes(res.status) || (res.ok && (await res.json()).version !== old.version);
+      } catch { /* Keep an unexpired copy through network outages. */ }
+    }
+    if (revoke) await forgetWallet(old.trip, old.id);
+  }));
   await Promise.all(
     records.map(async (old) => {
       const access = valid(old) && !owner && navigator.onLine ? await accessFor(old.trip).catch(() => null) : null;
@@ -214,4 +234,67 @@ export async function reconcile(owner) {
       });
     }),
   );
+}
+
+function eraseWallet(store, trip) {
+  store.delete([0, trip]);
+  store.delete(IDBKeyRange.bound([1, trip], [1, trip, []]));
+}
+
+export const forgetWallet = (trip, expectedId) =>
+  transaction((store, records, generation, wallets) => {
+    if (expectedId && !wallets.some(r => r.trip === trip && r.id === expectedId)) return false;
+    eraseWallet(store, trip);
+    return true;
+  });
+
+// Receipt photos are immutable. Bind their ciphertext to the account,
+// trip and photo, so refreshing the index only downloads new photos.
+function photoParams(record, id, index, iv) {
+  return { name: "AES-GCM", iv, additionalData: encode(JSON.stringify(["wallet", record.user, record.trip, id, index])) };
+}
+
+export async function saveWallet(user, trip, version, data, receipts, download, expected) {
+  const { records, wallets, generation } = await readVault();
+  if (generation !== expected || records.some(r => r.trip === trip && !personal(r))) return false;
+  const previous = wallets.find(r => r.user === user && r.trip === trip && valid(r));
+  const record = await seal(null, { user, trip, pass: { updatedAt: version } }, Date.now(), data, null, previous?.deviceKey);
+  record.wallet = true;
+  record.photoIds = receipts.map(r => r.id);
+  const pending = [];
+  for (const row of receipts) {
+    if (previous?.photoIds.includes(row.id)) continue;
+    for (let index = 0; index < row.photos; index++) {
+      const file = await download(row.id, index);
+      const iv = random(12);
+      const bytes = await crypto.subtle.encrypt(photoParams(record, row.id, index, iv), record.deviceKey, await file.arrayBuffer());
+      pending.push({ key: [1, trip, row.id, index], value: { iv, bytes, type: file.type } });
+    }
+  }
+  const result = await transaction((store, plans, current, saved) => {
+    if (current !== expected || !valid(record)) return false;
+    for (const plan of plans) if (plan.user !== user) store.delete(plan.trip);
+    for (const old of saved) if (old.user !== user || (old.trip === trip && !previous)) eraseWallet(store, old.trip);
+    for (const id of previous?.photoIds ?? []) {
+      if (!record.photoIds.includes(id)) store.delete(IDBKeyRange.bound([1, trip, id], [1, trip, id, []]));
+    }
+    for (const { key, value } of pending) store.put(value, key);
+    store.put(record, [0, trip]);
+    const check = store.get([0, trip]);
+    check.onsuccess = () => { if (!usable(check.result?.deviceKey)) store.transaction.abort(); };
+    return true;
+  });
+  return result.changed;
+}
+
+export async function walletPhoto(record, id, index) {
+  if (!valid(record) || !record.photoIds.includes(id)) throw Error("Expired");
+  let request;
+  await transaction((store, plans, generation, wallets) => {
+    if (wallets.some(row => row.id === record.id)) request = store.get([1, record.trip, id, index]);
+    return false;
+  });
+  const { iv, bytes, type } = request.result;
+  const plain = await crypto.subtle.decrypt(photoParams(record, id, index, iv), record.deviceKey, bytes);
+  return new Blob([plain], { type });
 }

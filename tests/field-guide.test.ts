@@ -39,6 +39,8 @@ it("uses the same guide for searchable instructions and Chat", () => {
     ["How can I save an idea?", "backlog"],
     ["How do I add a drive?", "drive"],
     ["How do I upload a receipt?", "expenses"],
+    ["How do I keep a receipt private?", "wallet"],
+    ["Where is the receipt wallet?", "wallet"],
     ["How do I use this app offline?", "offline"],
     ["How do I start a trip?", "start"],
     ["How do I undo an edit?", "history"],
@@ -86,7 +88,7 @@ it("never uses an external destination, an injected path or arbitrary panel", ()
   for (const topic of topics) {
     const url = new URL(destination(topic.id, "trip_42")!.href, "https://local.test");
     expect(url.origin).toBe("https://local.test");
-    expect(url.pathname).toMatch(/^\/(?:trips\/trip_42(?:\/(?:expenses|chat))?|profile|offline\.html)?$/);
+    expect(url.pathname).toMatch(/^\/(?:trips\/trip_42(?:\/(?:expenses|chat|wallet))?|profile|offline\.html)?$/);
   }
   for (const id of ["weather","cities","reminders"])
     expect(destination(id, "sample")?.href).toBe("/trips/sample?panel=" + id);
