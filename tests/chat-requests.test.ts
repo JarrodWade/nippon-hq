@@ -391,13 +391,13 @@ it("saves explicit subsets, including a validated natural-language selection", a
   expect(selection?.[0].tools).toHaveLength(1);
 });
 
-it("rejects unsupported indices, negations, stale lists, unclear yes and ungrounded multi-tool drafts", async () => {
+it("rejects unsupported indices, negations, demo lists, unclear yes and ungrounded multi-tool drafts", async () => {
   const { send, model } = await setup();
   for (const response of ["Yes", "No, don't add those", "Add them all except the first", "Plz add them all except the first", "Add the Moiwa hike", "Add the first two"]) {
     model.mockResolvedValueOnce({ ...reply, text: hikes });
     await clearPrivateChat();
     const offered = await send("Suggest hikes");
-    if (response === "Add the first two") await sql("update chat_messages set created_at = now() - interval '17 minutes' where request_id = $1", [offered.requestId]);
+    if (response === "Add the first two") await sql("update chat_messages set is_demo = true where request_id = $1", [offered.requestId]);
     if (response.includes("Moiwa")) model.mockResolvedValueOnce({ ...reply, toolCalls: [call("select_places", { indices: [0,1,99] })] });
     expect((await send(response)).actions, response).toEqual([]);
     expect(await savedHikes()).toEqual([]);
@@ -459,7 +459,7 @@ it("requires every model call in an explicit named group to match before saving 
   }
 });
 
-it("handles numbered hike recommendations and expires them after a trip change", async () => {
+it("keeps numbered hike recommendations across days and unrelated trip changes", async () => {
   const { send, model } = await setup();
   const text = hikeNames.map((name, i) => (i+1) + ". **" + name + "** — An easy trail.").join("\n") +
     "\nWant me to add them all to the backlog?";
@@ -468,13 +468,17 @@ it("handles numbered hike recommendations and expires them after a trip change",
   const answer = await send("Please yea");
   expect(answer.text).toContain("Added 4");
   await undoChange(Number(answer.actions[0].itemId), "Jarrod");
+  await clearPrivateChat();
   model.mockResolvedValueOnce({ ...reply, text });
   const offered = await send("Suggest hikes");
   const update = await plan.createIdea({ title: "Something else", category: "food" }, { name: "Sam", via: "assistant" });
   await sql("update change_sets set at = (select created_at from chat_messages where id = $1) where id = $2",
     [offered.id, update.changeId]);
   expect(JSON.stringify(offered)).not.toContain("planRevision");
-  expect((await send("Add all four")).text).toContain("out of date");
+  await sql("update chat_messages set created_at = created_at - interval '30 days' where request_id = $1", [offered.requestId]);
+  const retry = await send("Add all four");
+  expect(retry.text).toContain("Added 4");
+  await undoChange(Number(retry.actions[0].itemId), "Jarrod");
   expect(await savedHikes()).toEqual([]);
   await undoChange(update.changeId!, "Sam");
 });
@@ -663,7 +667,7 @@ it("binds corrections and confirmation pronouns to the visible subset", async ()
   }
 });
 
-it("rejects incomplete, duplicate, untrusted or stale structured offers", async () => {
+it("rejects incomplete, duplicate, untrusted or demo structured offers", async () => {
   const { send, model } = await setup();
   for (const extra of [
     { notes: "secret" },
@@ -681,7 +685,7 @@ it("rejects incomplete, duplicate, untrusted or stale structured offers", async 
   model.mockResolvedValueOnce(suggestions());
   await clearPrivateChat();
   const offer = await send("Recommend some winter places");
-  await sql("update chat_messages set created_at = created_at - interval '16 minutes' where request_id = $1", [
+  await sql("update chat_messages set is_demo = true where request_id = $1", [
     offer.requestId,
   ]);
   expect((await send("Save them all")).text).toContain("out of date");
@@ -701,7 +705,8 @@ it("retains the requested day through a place clarification and keeps day number
   const { send, model } = await setup();
   await tripDates("2031-04-13");
   model.mockResolvedValueOnce(suggestions());
-  await send("Suggest three places");
+  const list = await send("Suggest three places");
+  await sql("update chat_messages set created_at = created_at - interval '1 day' where request_id = $1", [list.requestId]);
   expect((await send("Put that one on Friday")).text).toContain("friday");
   expect((await send("the second one")).text).toContain("2031-04-04 or 2031-04-11");
   expect((await send("day 2")).actions).toHaveLength(0);
@@ -711,7 +716,7 @@ it("retains the requested day through a place clarification and keeps day number
   expect(model).toHaveBeenCalledTimes(1);
 });
 
-it("requires a real choice, blocks stale and cross-user replies and never reparses private offers as legacy prose", async () => {
+it("requires a real choice, blocks cross-user replies and never reparses private offers as legacy prose", async () => {
   const { send, model } = await setup();
   for (const response of ["add it?", "add it？", "yes?", "schedule it", "Add the rest", "maybe add it", "no thanks"]) {
     model.mockResolvedValueOnce(suggestions(winterPlaces.slice(0, 1)));
@@ -725,9 +730,54 @@ it("requires a real choice, blocks stale and cross-user replies and never repars
   model.mockResolvedValueOnce(suggestions());
   await send("Recommend some more");
   const changed = await plan.createIdea({ title: "Trip changed", category: "food" }, { name: "Sam", via: "assistant" });
-  expect((await send("Add all")).text).toContain("out of date");
+  const result = await send("Add all");
+  expect(result.text).toContain("Added 3");
+  await undoChange(Number(result.actions[0].itemId), "Jarrod");
   await undoChange(changed.changeId!, "Sam");
   expect(await addedPlaces()).toHaveLength(0);
+});
+
+it("reopens a months-old list, skips a friend's later addition and undoes only new places", async () => {
+  const { send, model } = await setup();
+  model.mockResolvedValueOnce(suggestions());
+  const list = await send("Suggest three places");
+  await sql("update chat_messages set created_at = created_at - interval '90 days' where request_id = $1", [list.requestId]);
+  const existing = await plan.createIdea({ title: winterPlaces[0].title, category: "sites" }, { name: "Sam", via: "assistant" });
+  expect((await listMessages()).at(-1)?.id).toBe(list.id);
+  const saved = await send("Could you add them al?");
+  expect(saved.text).toContain("Added 2");
+  expect(saved.text).toContain("Already in the trip: 1");
+  expect(model).toHaveBeenCalledTimes(1);
+  await undoChange(Number(saved.actions[0].itemId), "Jarrod");
+  expect((await addedPlaces()).map(i => i.id)).toEqual([existing.value.id]);
+  await undoChange(existing.changeId!, "Sam");
+});
+
+it("allows an explicit retry after the old expiry refusal but never skips other conversation", async () => {
+  const { send, model } = await setup();
+  model.mockResolvedValueOnce(suggestions());
+  await send("Recommend winter places");
+  await insertMessage({ role: "user", authorId: "m-jarrod", text: "Could you add them al?", requestId: "old-attempt" });
+  await insertMessage({ role: "assistant", authorId: null, text: "That list is out of date. Which places should I add now?", requestId: "old-attempt" });
+  const result = await send("Add all three");
+  expect(result.text).toContain("Added 3");
+  expect(model).toHaveBeenCalledTimes(1);
+  await undoChange(Number(result.actions[0].itemId), "Jarrod");
+  model.mockResolvedValueOnce(suggestions());
+  await send("Recommend winter places");
+  await send("Tell me about trains");
+  expect((await send("Add them all")).actions).toEqual([]);
+  expect(await addedPlaces()).toHaveLength(0);
+});
+
+it("retains a single clear place recommendation overnight", async () => {
+  const { send, model } = await setup();
+  model.mockResolvedValueOnce({ ...reply, text: offerText });
+  const list = await send("Suggest coffee");
+  await sql("update chat_messages set created_at = created_at - interval '1 day' where request_id = $1", [list.requestId]);
+  const result = await send("Yes");
+  expect(result.text).toContain("Added Sora Coffee");
+  await undoChange(Number(result.actions[0].itemId), "Jarrod");
 });
 
 it("stores only cited links, skips duplicates, ignores non-list commentary and replays a grouped receipt", async () => {

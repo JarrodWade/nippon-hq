@@ -7,7 +7,7 @@ import { sql } from "./db";
 import { createIdea, listIdeas } from "./plan";
 import { currentTripId, currentUser } from "./trip-context";
 import { isExcludedUrl, xaiRespond, type XaiToolCall } from "./xai";
-import { ambiguousActivityTitle, revision } from "./chat-intent";
+import { ambiguousActivityTitle } from "./chat-intent";
 import { reserveLlmCall } from "./llm-budget";
 import type { ChatTiming, SelectionCounts } from "./chat-timing";
 
@@ -18,7 +18,7 @@ const ordinals = ["first", "second", "third", "fourth", "fifth"];
 const count = (s: string) => Number(s) || numbers.indexOf(s);
 const negative = /\b(?:no|perhaps|explain|why|how|whether|not|never|don'?t|cannot|can'?t|unless|if|maybe|should|without|instead|except|but|exclude|skip|avoid|before|after|later|wait|stop|cancel|only if|or)\b/;
 const bulk = /^(?:(?:please|yes|yeah|ok|sure)[, ]+)*(?:(?:can|could|would|will) you (?:please )?)?(?:add|save|put) (?:them|these|those|all|both|the rest|the other|the remaining)\b/;
-type Row = { offer: unknown; id: string; role: string; request_id: string; text: string; fresh: boolean; plan_revision: string | null; actions: ChatAction[] };
+type Row = { offer: unknown; id: string; role: string; request_id: string; text: string; is_demo: boolean; plan_revision: string | null; actions: ChatAction[] };
 type Input = { requestId: string; text: string; me: string; sessionHash: string; userId?: string | null };
 type Result = { offer?: PrivateOffer; text: string; action?: ChatAction; counts?: SelectionCounts };
 
@@ -69,13 +69,22 @@ function places(text: string, question = "") {
 
 async function context(requestId: string, locked = false) {
   const rows = await sql<Row>(
-    `select id, role, request_id, text, actions, tool_results->0->'offer' as offer, tool_results->0->>'planRevision' as plan_revision, created_at > now() - interval '15 minutes' and not is_demo as fresh
+    `select id, role, request_id, text, actions, tool_results->0->'offer' as offer, tool_results->0->>'planRevision' as plan_revision, is_demo
      from chat_messages where trip_id = $1 and thread_user_id = $2
      order by created_at desc, id desc limit 11 ${locked ? "for update" : ""}`,
     [currentTripId(), currentUser().id],
   );
   if (rows[0]?.request_id !== requestId || rows[0].role !== "user" || rows[1]?.role !== "assistant") return [];
-  return rows.slice(1).map(row => row.role === "assistant" && !row.offer && !row.actions.length
+  // A previous expiry refusal made no change. Let an explicit retry refer
+  // to the same adjacent list, never past a different conversation or save.
+  let start = 1;
+  if (bulk.test(replyText(rows[0].text))) {
+    while (rows[start]?.role === "assistant" && rows[start].text === stale &&
+      !rows[start].offer && !rows[start].actions.length && !rows[start].is_demo &&
+      rows[start + 1]?.role === "user" && rows[start + 1].request_id === rows[start].request_id &&
+      rows[start + 2]?.role === "assistant") start += 2;
+  }
+  return rows.slice(start).map(row => row.role === "assistant" && !row.offer && !row.actions.length
     ? { ...row, text: displayRecommendation(row.text, true) } : row);
 }
 
@@ -112,7 +121,7 @@ function selection(text: string, items: IdeaCreate[]) {
     .replace(/ you (?:just )?(?:mentioned|listed|suggested)$/, "").replace(/^the /, "")
     .replace(/ (?:places|spots|options|ones?|suggestions|activities)$/, "");
   const all = items.map((_, i) => i);
-  if (/^(?:all(?: of)?(?: them| those| these)?|them all|those|these|them|both)$/.test(subject)) {
+  if (/^(?:all(?: of)?(?: them| those| these)?|them all?|those|these|them|both)$/.test(subject)) {
     return subject === "both" && items.length !== 2 ? [] : all;
   }
   const numbered = /^all (two|three|four|five|[1-5])$/.exec(subject);
@@ -134,22 +143,15 @@ function selection(text: string, items: IdeaCreate[]) {
 
 // Revalidate both the conversation and the trip after any model round trip.
 // A single change set makes rollback and Undo cover only newly inserted rows.
-async function save(input: Input, timing: ChatTiming, rows: Row[], selected: IdeaCreate[], expectedRemaining?: number, date?: string): Promise<Result> {
+async function save(input: Input, timing: ChatTiming, rows: Row[], selected: IdeaCreate[], expectedRemaining?: number, day?: { date: string; dates: () => Promise<string[]> }): Promise<Result> {
   return runTurnWrite(input.requestId, async () => {
     await lockPlanChanges();
     const latest = await context(input.requestId, true);
-    if (rows.some((r, i) => !latest[i]?.fresh || latest[i].id !== r.id || latest[i].text !== r.text || JSON.stringify(latest[i].offer) !== JSON.stringify(r.offer))) return { text: stale };
-    if (rows[0]?.plan_revision != null) {
-      if (rows[0].plan_revision !== await revision()) return { text: stale };
-    } else if (rows.length) {
-      // Backward compatibility for an offer made just before a release.
-      const changes = await sql(
-        `select 1 from change_sets where trip_id = $1 and kind = 'plan'
-         and at > (select created_at from chat_messages where id = $2) limit 1`,
-        [currentTripId(), rows[0].id],
-      );
-      if (changes.length) return { text: stale };
-    }
+    if (rows.some((r, i) => !latest[i] || latest[i].is_demo || latest[i].id !== r.id || latest[i].text !== r.text || JSON.stringify(latest[i].offer) !== JSON.stringify(r.offer))) return { text: stale };
+    // Recommendations only create missing ideas. A different plan revision
+    // is fine as long as the chosen day still exists and the place is new.
+    const date = day?.date;
+    if (day && !(await day.dates()).includes(day.date)) return { text: askDay };
     const existing = new Set((await listIdeas(null)).map(x => identity(x.title)));
     const missing = selected.filter(x => !existing.has(identity(x.title)));
     if (expectedRemaining && missing.length !== expectedRemaining) return { text: ask };
@@ -197,7 +199,7 @@ async function structuredSelection(
   if (scope.some((id) => !all[id - 1])) return { text: stale };
   const items = scope.map((id) => all[id - 1]);
   // History also offers bare titles here. Let an unrelated new question
-  // continue to the main assistant, even if the old list has expired.
+  // continue to the main assistant, even if an older list is still visible.
   const natural = /^(?:the |those |these |let's |i'll |i would |i'd |go with |save )/.test(text);
   if (answering && !selection(text, items) && !natural) return;
   const linked = rows.slice(0, index + 2);
@@ -205,11 +207,11 @@ async function structuredSelection(
     linked.length !== index + 2 ||
     linked.some(
       (r, i) =>
-        !r.fresh ||
+        r.is_demo ||
         r.actions.length ||
         (i % 2
           ? r.role !== "user" || r.request_id !== linked[i - 1].request_id
-          : r.role !== "assistant" || r.plan_revision !== original.plan_revision),
+          : r.role !== "assistant"),
     )
   )
     return { text: stale };
@@ -236,7 +238,7 @@ async function structuredSelection(
       linked,
       ids.map((id) => all[id - 1]),
       undefined,
-      date,
+      date ? { date, dates } : undefined,
     );
   };
 
@@ -367,7 +369,7 @@ export async function saveSelection(input: Input, timing: ChatTiming, dates: () 
   if (!items.length) return plural || (offer && yes) ? { text: ask } : undefined;
   if (answering && !selection(text, items)) return;
   const linked = rows.slice(0, index + 2);
-  if (linked.length !== index + 2 || linked.some((r, i) => !r.fresh || (i % 2 === 1 && (r.role !== "user" || r.request_id !== linked[i-1].request_id)))) return { text: stale };
+  if (linked.length !== index + 2 || linked.some((r, i) => r.is_demo || (i % 2 === 1 && (r.role !== "user" || r.request_id !== linked[i-1].request_id)))) return { text: stale };
   if (linked.some(r => r.role === "user" && /\b(?:translate|rewrite|repeat|example|pretend|quote)\b/i.test(r.text))) return { text: ask };
   // An intervening Undo is only a link if it represents a save from
   // this list. A change to an unrelated activity cannot carry the list on.
