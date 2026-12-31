@@ -571,8 +571,7 @@ function dateFrom(text: string, dates?: ImportDateContext): string | null {
   const body = withoutValidityWindows(nonMetadataText(text));
   return (
     normalizeImportDate(body.match(/\b(20\d{2}-\d{2}-\d{2})\b/)?.[1] ?? null, dates) ??
-    normalizeImportDate(body, dates) ??
-    normalizeImportDate(withoutValidityWindows(text), dates)
+    normalizeImportDate(body, dates)
   );
 }
 

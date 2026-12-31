@@ -163,9 +163,12 @@ export async function extractPdfTextAsync(bytes: Buffer, tables?: string[][], co
       await destroyTask().catch(() => undefined);
     }
   }
-  const best = pickBestPdfText(pdfjsText, extractCidPdfText(bytes), extractPdfText(bytes));
-  if (!best && tables) tables.length = 0;
-  return best;
+  // Prefer pdfjs or ToUnicode text so line breaks stay intact. The sync
+  // scanner collapses whitespace and is only a last resort.
+  const best = pickBestPdfText(pdfjsText, extractCidPdfText(bytes));
+  if (best) return best;
+  if (tables) tables.length = 0;
+  return extractPdfText(bytes);
 }
 
 // Keep the original text for native bookings and scans. Table recognition

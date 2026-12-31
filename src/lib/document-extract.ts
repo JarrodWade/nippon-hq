@@ -810,11 +810,11 @@ async function loadUnitPayload(unit: ExtractionUnit): Promise<{
       pdfCount += 1;
       const { text: extracted, pdfSheet, pdfTruncated } = await readImportPdf(image.bytes);
       const extractedSignals = extracted ? scanDocumentSignals(`${doc.name}\n${extracted}`) : null;
-      const usableText = Boolean(extracted && extractedSignals?.hasBookingKeywords);
-      if (usableText) {
+      if (extracted) {
         textSections.push({ index, name: doc.name, text: extracted, pdfSheet, pdfTruncated });
       }
-      if (!usableText || needsPdfScan(extracted)) {
+      // Footer-only or non-booking text still needs a visual scan.
+      if (!extractedSignals?.hasBookingKeywords || needsPdfScan(extracted)) {
         lowTextPdfs.push({ index, name: doc.name, bytes: image.bytes });
       }
     }
