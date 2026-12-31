@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { sql } from "../src/lib/db";
-import { personalLlmUsage, reserveLlmCall } from "../src/lib/llm-budget";
+import { personalLlmUsage, reserveGoogleSuggestCall, reserveLlmCall } from "../src/lib/llm-budget";
 import { openTestSession } from "./helpers";
 
 it("doubles only the fixed personal allowance and still enforces the shared ceiling", async () => {
@@ -24,4 +24,17 @@ it("doubles only the fixed personal allowance and still enforces the shared ceil
 
   await seed("another", "m-joel", 160);
   expect(await reserveLlmCall("fresh", "m-robby")).toBe(false);
+});
+
+it("allows one traveler all 200 autocomplete requests while keeping the shared rolling cap", async () => {
+  await openTestSession();
+  const before = await personalLlmUsage("m-jarrod");
+  await sql(`insert into llm_usage(session_hash, user_id, used_at)
+    select 'google-suggest', 'm-jarrod', now() from generate_series(1, 199)`);
+  expect(await reserveGoogleSuggestCall("m-jarrod")).toBe(true);
+  expect(await reserveGoogleSuggestCall("m-jarrod")).toBe(false);
+  expect(await reserveGoogleSuggestCall("m-joel")).toBe(false);
+  expect(await personalLlmUsage("m-jarrod")).toEqual(before);
+  await sql("update llm_usage set used_at = now() - interval '25 hours' where session_hash = 'google-suggest'");
+  expect(await reserveGoogleSuggestCall("m-joel")).toBe(true);
 });
