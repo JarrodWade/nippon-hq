@@ -21,14 +21,20 @@ const nextConfig: NextConfig = {
       ],
     }));
   },
+  // Both hosted environments require Postgres. Only the local fallback in db.ts
+  // loads PGlite, so local builds and tests retain it.
+  outputFileTracingExcludes: process.env.VERCEL_ENV === "production" || process.env.VERCEL_ENV === "preview"
+    ? { "/*": ["./node_modules/@electric-sql/pglite/**/*", "./.next/node_modules/@electric-sql/pglite-*"] }
+    : {},
   outputFileTracingIncludes: {
     "/api/friends": ["./public/avatars/*.jpg"],
-    "/api/import": pdfRuntime,
-    "/api/import/save": pdfRuntime,
-    "/api/inbound": pdfRuntime,
-    "/api/documents": pdfRuntime,
-    "/api/documents/extract": pdfRuntime,
-    "/api/documents/*/extract": pdfRuntime,
+    // Turbopack matches entry paths by substring. Include /route so child routes
+    // that only save, render, or download documents do not inherit native canvas.
+    "/api/import/route": pdfRuntime,
+    "/api/inbound/route": pdfRuntime,
+    "/api/documents/route": pdfRuntime,
+    "/api/documents/extract/route": pdfRuntime,
+    "/api/documents/*/extract/route": pdfRuntime,
   },
   serverExternalPackages: ["@electric-sql/pglite", "pdfjs-dist"],
 };

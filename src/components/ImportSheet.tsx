@@ -6,7 +6,7 @@ import { CITY_DAYS_MAX, type City, type ImportItem, type SectionProgress, type T
 import { cityLabel } from "@/lib/city-match";
 import { stayYearFromFilename } from "@/lib/import-hotels";
 import { importedDrive } from "@/lib/import-intent";
-import { reviewBatch, reviewAttachment, reviewConnections, reviewWarnings, type ReviewEntry } from "@/lib/import-review";
+import { reviewBatch, reviewAttachment, reviewConnections, reviewWarnings, suggestedCheckouts, type ReviewEntry } from "@/lib/import-review";
 import { evidence, recommendedPicks, reviewSelection } from "./import-selection";
 import { bookingItem } from "@/lib/import-booking";
 import { defaultTravelers, differentPassenger, outOfTrip, scheduleOnly } from "@/lib/import-recommendations";
@@ -103,7 +103,7 @@ export function ImportSheet({
   const [manualProgress, setManualProgress] = useState<SectionProgress>();
   const [manualTruncated, setManualTruncated] = useState(false);
   const [manualWarnings, setManualWarnings] = useState<string[]>([]);
-  const [manualDates, setManualDates] = useState<Record<string, boolean>>({});
+  const [manualDates, setManualDates] = useState<Record<string, boolean | "checkoutCleared">>({});
   const [appliedYears, setAppliedYears] = useState<Record<string, number>>({});
   const [edits, setEdits] = useState<Record<string, ImportItem>>({});
   const [original, setOriginal] = useState<{ doc: TripFolderDocument; opener: HTMLElement } | null>(null);
@@ -139,7 +139,7 @@ export function ImportSheet({
   }, [manualItems, manualSourceDocs]);
 
   const docs = reviewingFolder ? folderBatch : manualSourceDocs;
-  const activeEntries = useMemo(() => (reviewingFolder ? folderEntries : manualEntries.filter(e => !savedKeys.has(e.key))).map(entry => {
+  const drafts = useMemo(() => (reviewingFolder ? folderEntries : manualEntries.filter(e => !savedKeys.has(e.key))).map(entry => {
     const edit = edits[entry.key];
     const item = edit?.participantIds !== undefined ? edit :
       defaultTravelers(edit ?? entry.item, bootstrap?.members ?? [], bootstrap?.me?.id);
@@ -262,6 +262,28 @@ export function ImportSheet({
   if (!open) return null;
 
   const locked = busy || !!retryingDocId || !!leavingDocId;
+  const sourceYears = new Map(docs.map(doc => [doc.id, stayYearFromFilename(doc.name)]));
+  const outdated = ({ item, docId }: ReviewEntry) =>
+    (sourceYears.get(docId) && bookingDates(item).some(day =>
+      Math.abs(Number(day.slice(0, 4)) - sourceYears.get(docId)!) > 1)) ||
+    /\b(?:outdated|superseded|old (?:itinerary|version)|original (?:itinerary|plan)|previous (?:itinerary|version))\b/i
+      .test(docs.find(d => d.id === docId)?.name.replace(/[_-]/g, " ") ?? "") ||
+    /\b(?:cancelled|canceled|superseded|outdated|replaced by)\b/i.test(item.title + " " + item.notes);
+  const attachmentOptions = drafts.map(({ docId, item }) =>
+    reviewAttachment(docs.find(d => d.id === docId), item.attachmentDocumentId, waitingDocuments));
+  const outsideDrafts = outOfTrip(drafts.map(e => e.item), bootstrap?.trip);
+  const exclude = new Set(drafts.filter((entry, i) => {
+    const doc = docs.find(d => d.id === entry.docId);
+    return !doc || doc.isDuplicate || doc.extractionStatus === "failed" || attachmentOptions[i]!.unavailable ||
+      readingDocs.includes(doc) || unfinished(doc.sectionProgress) || doc.sectionProgress?.uncertain ||
+      (!reviewingFolder && (manualTruncated || unfinished(manualProgress))) ||
+      outsideDrafts[i] || outdated(entry) || manualDates[entry.key] === "checkoutCleared";
+  }).map(e => e.key));
+  const suggestions = bootstrap ? suggestedCheckouts(bootstrap, drafts, exclude, omitted) : new Map<string, { date: string; hotel: string }>();
+  const activeEntries = drafts.map(entry => {
+    const suggested = suggestions.get(entry.key);
+    return suggested ? { ...entry, item: { ...entry.item, checkOut: suggested.date } } : entry;
+  });
   const activeItems = activeEntries.map(entry => entry.item);
   const distant = outOfTrip(activeItems, bootstrap?.trip);
   const mismatched = activeItems.map(item => differentPassenger(item, bootstrap?.members ?? []));
@@ -282,13 +304,6 @@ export function ImportSheet({
     setAppliedYears(current => ({ ...current, ...Object.fromEntries(ranges.map(e => [e.key, year])) }));
     return true;
   };
-  const sourceYears = new Map(docs.map(doc => [doc.id, stayYearFromFilename(doc.name)]));
-  const outdated = ({ item, docId }: ReviewEntry) =>
-    (sourceYears.get(docId) && bookingDates(item).some(day =>
-      Math.abs(Number(day.slice(0, 4)) - sourceYears.get(docId)!) > 1)) ||
-    /\b(?:outdated|superseded|old (?:itinerary|version)|original (?:itinerary|plan)|previous (?:itinerary|version))\b/i
-      .test(docs.find(d => d.id === docId)?.name.replace(/[_-]/g, " ") ?? "") ||
-    /\b(?:cancelled|canceled|superseded|outdated|replaced by)\b/i.test(item.title + " " + item.notes);
   const wrongFlight = new Set(activeEntries.filter((_, i) => mismatched[i]).map(e => e.key));
   const priority = (entry: ReviewEntry) => evidence(entry) - (wrongFlight.has(entry.key) ? 48 : 0) +
     (pickedByKey[entry.key] ? 256 : 0) - (outdated(entry) ? 128 : 0) - (docs.find(d => d.id === entry.docId)?.isDuplicate ? 128 : 0);
@@ -298,8 +313,6 @@ export function ImportSheet({
     const key = activeEntries[i]!.key;
     warnings.set(key, [...(warnings.get(key) ?? []), "Outside the trip dates. Check the month and year."]);
   });
-  const attachmentOptions = activeEntries.map(({ docId, item }) =>
-    reviewAttachment(docs.find(d => d.id === docId), item.attachmentDocumentId, waitingDocuments));
   for (const entry of activeEntries) {
     if (outdated(entry)) warnings.set(entry.key, [...(warnings.get(entry.key) ?? []), "Check the year and latest booking before selecting this plan."]);
   }
@@ -317,6 +330,7 @@ export function ImportSheet({
   const { pickedArray } = selection;
   const recommended = recommendedPicks(activeEntries, selection, flags, omitted);
   const readyItems = activeItems.filter((_, i) => recommended[i]);
+  const inferredCount = activeEntries.filter((entry, i) => recommended[i] && suggestions.has(entry.key)).length;
   const mismatchCount = recommended.filter((yes, i) => yes && mismatched[i]).length;
   const readyKeys = new Set(activeEntries.filter((_, i) => recommended[i]).map(e => e.key));
   const held = activeEntries.filter((entry, i) => !recommended[i] &&
@@ -681,6 +695,7 @@ export function ImportSheet({
     const source = docs.find(doc => doc.id === entry.docId);
     const drive = importedDrive(item);
     const { choices: attachments, unavailable } = attachmentOptions[flatIdx]!;
+    const suggestion = suggestions.get(key);
     const change = (value: ImportItem) => {
       if (bookingItem(item) !== bookingItem(value)) {
         const privateSource = bookingItem(item);
@@ -689,13 +704,18 @@ export function ImportSheet({
       }
       if (item.kind !== value.kind || item.checkIn !== value.checkIn || item.checkOut !== value.checkOut) {
         const typed = item.kind === value.kind && value.kind === "hotel";
-        setManualDates(current => ({ ...current, [key]: typed }));
+        const cleared = typed && item.checkOut && !value.checkOut;
+        setManualDates(current => ({ ...current, [key]: cleared ? "checkoutCleared" : typed }));
         if (value.kind === "hotel" && (value.stayRange || value.yearRequired)) value = { ...value, yearRequired: !validStayDates(value) };
         setAppliedYears(current => {
           const next = { ...current };
           delete next[key];
           return next;
         });
+      }
+      // An unrelated edit must not turn the suggested checkout into a fixed date.
+      if (suggestion && value.kind === "hotel" && value.checkOut === suggestion.date) {
+        value = { ...value, checkOut: null };
       }
       setEdits(current => ({ ...current, [key]: value }));
       if (!isChecked || item.kind !== value.kind) setPickedByKey(current => ({ ...current, [key]: false }));
@@ -740,7 +760,7 @@ export function ImportSheet({
                 <span className="block">{item.fromPlace || "Origin unclear"} → {item.toPlace || "Destination unclear"}</span>
                 <span className="block">{[item.departAt || (item.kind === "train" && item.checkIn) || "Departure unclear",
                   item.arriveAt || "Arrival unclear"].map(value => value.replace("T", " ").replace(/(\d\d:\d\d):00$/, "$1")).join(" → ")}</span>
-                {[item.car && "Car " + item.car, item.seat && "Seat " + item.seat, item.confirmation].filter(Boolean).join(" · ")}
+                {[item.travelers, item.confirmation].filter(Boolean).join(" · ")}
               </> : <>
                 <span className="block">{[item.area, item.city && !item.area?.includes(item.city) && item.city].filter(Boolean).join(" · ")}</span>
                 {item.kind === "idea"
@@ -752,6 +772,9 @@ export function ImportSheet({
             </span>
           </span>
         </label>
+        {suggestion && <p className="text-xs text-[var(--ink-secondary)]">
+          Checkout inferred from check-in at {suggestion.hotel}.
+        </p>}
         {mismatched[flatIdx] && <p className="text-xs text-[var(--amber-ink)]">
           Passenger name doesn’t match. Only the flight schedule will be saved, without the ticket or seat.
         </p>}
@@ -876,6 +899,9 @@ export function ImportSheet({
           {activeItems.some(item => item.kind !== "flight" && bookingItem(item)) && "Stays and ground travel default to everyone. "}
           {holdDates ? "Trip and city dates stay unchanged." : "Includes matching dates and cities."}
         </p>
+        {inferredCount > 0 && <p className="mt-1 text-[var(--ink-secondary)]">
+          {inferredCount} {inferredCount === 1 ? "checkout" : "checkouts"} inferred from the next hotel.
+        </p>}
         {mismatchCount > 0 && <p className="mt-1 text-[var(--amber-ink)]">
           {mismatchCount} {mismatchCount === 1 ? "flight has" : "flights have"} a different passenger name. Only the schedule will be saved.
         </p>}

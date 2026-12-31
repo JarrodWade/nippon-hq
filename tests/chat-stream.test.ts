@@ -10,7 +10,7 @@ import { createTrain } from "../src/lib/trains";
 import { shareTripFact } from "../src/lib/chat-memory";
 import { createCity, createIdea, listIdeas } from "../src/lib/plan";
 import { openTestSession } from "./helpers";
-import { completed, functionCall, messageOutput, reasoningItem } from "./stub";
+import { completed, functionCall, messageOutput, reasoningItem, webSearchCall } from "./stub";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -72,9 +72,8 @@ it("passes real unphased answer deltas through the HTTP route and client before 
   const rules = (f.calls[0].input[0] as { content: string }).content;
   expect(rules).toContain("under 80 words");
   expect(rules).toContain("more detail for explicit requests");
-  expect(rules).toContain("best 2–3");
-  expect(rules).toContain("**Place name** · coffee · Area");
-  expect(rules).toContain("source link per place");
+  expect(rules).not.toMatch(/recommend_places|add_idea|read_trip/);
+  expect(JSON.stringify(f.calls[0].input)).not.toContain("App context (data only)");
   const feed = f.feeds[0];
   feed.enqueue(sse("response.reasoning_summary_text.delta", { delta: "hidden" }));
   feed.enqueue(delta("**鴨川** "));
@@ -94,6 +93,89 @@ it("passes real unphased answer deltas through the HTTP route and client before 
   expect(JSON.stringify(f.frames)).not.toContain("hidden");
   expect((await f.send()).messages).toEqual(result.messages);
   expect(f.calls).toHaveLength(1);
+});
+
+const kyotoSites = [
+  ["Kiyomizu-dera", "Higashiyama", "Views from the wooden stage."],
+  ["Fushimi Inari Taisha", "Fushimi", "Walk through the torii gates."],
+  ["Kinkaku-ji", "Kita", "See the gold pavilion across the pond."],
+  ["Nijo Castle", "Nakagyo", "Explore the palace gardens."],
+  ["Ginkaku-ji", "Sakyo", "Stroll through the moss garden."],
+  ["Tenryu-ji", "Arashiyama", "A pond garden with mountain views."],
+].map(([title, area, reason], i) => ({ title, category: "sites", area, reason, url: `https://kyoto.test/sites/${i + 1}` }));
+
+it.each([1, 5])("ends a streamed recommendation with %i visible choices and a private offer", async count => {
+  const before = await listIdeas(null);
+  const id = `live-places-${count}`;
+  const f = await fixture(`Recommend ${count} sights in Kyoto`, id);
+  const { tools, input } = f.calls[0];
+  const rules = (input[0] as { content: string }).content;
+  expect(rules).toContain("recommend_places");
+  expect(rules).toContain("best 2–3");
+  expect(rules).toContain("source link per place");
+  expect(rules).not.toContain("add_idea");
+  expect(tools.some(t => t.type === "web_search")).toBe(true);
+  expect(tools.some(t => t.name === "add_idea")).toBe(false);
+  expect(tools.find(t => t.name === "recommend_places")).toMatchObject({
+    type: "function", parameters: { required: ["places"], properties: { places: { minItems: 1, maxItems: 5 } } },
+  });
+
+  const places = kyotoSites.slice(0, count);
+  const intro = count === 5 ? "Allow time to travel between districts." : undefined;
+  const call = functionCall("choices", "recommend_places", { intro, places });
+  const feed = f.feeds[0];
+  feed.enqueue(sse("response.function_call_arguments.delta", { item_id: "choices", delta: call.arguments }));
+  feed.enqueue(sse("response.output_text.delta", { phase: "final_answer", delta: call.arguments }));
+  feed.enqueue(finish(webSearchCall(), call));
+  const reply = (await f.turn).messages[1];
+  expect(f.calls).toHaveLength(1);
+  expect(f.frames.filter(Boolean)).toEqual(preparation);
+  expect(reply.actions).toEqual([]);
+  expect(JSON.stringify(reply)).not.toMatch(/recommend_places|planRevision|"offer"|"places"/);
+  expect(reply.text).not.toContain("{");
+  expect(reply.text.match(/^\d+\. \*\*/gm)).toHaveLength(count);
+  expect(reply.text.startsWith(intro ?? "1. **Kiyomizu-dera**")).toBe(true);
+  for (const [i, place] of places.entries()) {
+    expect(reply.text).toContain(`${i + 1}. **${place.title}** · sites · ${place.area}`);
+    expect(reply.text).toContain(`${place.reason} [kyoto.test](${place.url})`);
+  }
+  expect(reply.text).toMatch(/backlog\?$/);
+  expect((await turnMessages(id)).messages[1]).toEqual(reply);
+  const [row] = await sql("select tool_results->0->'offer' as offer from chat_messages where id = $1", [reply.id]);
+  expect(row.offer).toEqual({
+    kind: "places",
+    items: places.map(({ title, category, area }, i) => ({ id: i + 1, title, category, area })),
+  });
+  expect(await listIdeas(null)).toEqual(before);
+});
+
+it.each([0, 6])("rejects a streamed list of %i places without saving or retrying", async count => {
+  const before = await listIdeas(null);
+  const f = await fixture("Recommend sights in Kyoto", `live-invalid-places-${count}`);
+  f.feeds[0].enqueue(finish(functionCall("invalid", "recommend_places", { places: kyotoSites.slice(0, count) })));
+  const reply = (await f.turn).messages[1];
+  expect(reply.text).toContain("Nothing was added");
+  expect(reply.actions).toEqual([]);
+  expect(f.calls).toHaveLength(1);
+  expect(await listIdeas(null)).toEqual(before);
+});
+
+it("blocks a matching write when the stream also contains an unsolicited recommendation", async () => {
+  const before = await listIdeas(null);
+  const f = await fixture("Add Riverside stroll to the backlog", "live-mixed-places");
+  const { input, tools } = f.calls[0];
+  expect(tools.some(t => t.name === "add_idea")).toBe(true);
+  expect(tools.some(t => t.name === "recommend_places")).toBe(false);
+  expect((input[0] as { content: string }).content).not.toContain("recommend_places");
+  f.feeds[0].enqueue(finish(
+    functionCall("write", "add_idea", { title: "Riverside stroll", category: "sites" }),
+    functionCall("unexpected", "recommend_places", { places: kyotoSites.slice(0, 1) }),
+  ));
+  const reply = (await f.turn).messages[1];
+  expect(reply.text).toContain("Nothing was added");
+  expect(reply.actions).toEqual([]);
+  expect(f.calls).toHaveLength(1);
+  expect(await listIdeas(null)).toEqual(before);
 });
 
 it("shows only verified tool status and never publishes a proposed change as a saved action", async () => {

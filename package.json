@@ -4,12 +4,12 @@
   "private": true,
   "scripts": {
     "dev": "next dev --port 3000",
-    "build": "next build && node scripts/migrate.mjs",
+    "build": "npm run build:check && node scripts/migrate.mjs",
     "start": "next start --port 3000",
     "typecheck": "tsc --noEmit",
     "test": "env -u DATABASE_URL vitest run",
     "lint": "next lint",
-    "build:check": "next build",
+    "build:check": "next build && node scripts/verify-function-traces.mjs",
     "friends:setup": "node scripts/friends-setup.ts",
     "clerk:invite": "node scripts/clerk-invite-setup.ts"
   },

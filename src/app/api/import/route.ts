@@ -11,6 +11,7 @@ import { sectionEvidence } from "@/lib/import-diagnostics";
 import { IMPORT_FILE_MAX } from "@/lib/import-itinerary";
 import { previewImport } from "@/lib/import-plan";
 import { readImportPdf } from "@/lib/pdf-text";
+import { needsPdfScan } from "@/lib/office-proposals";
 import { readImportFile } from "@/lib/import-file";
 import { llmConfigured } from "@/lib/store";
 import { currentTrip } from "@/lib/trip-context";
@@ -115,7 +116,7 @@ export async function POST(request: Request) {
         sources.push({ text: officeText });
       } else if (mime === "application/pdf") {
         const { text: extracted, pdfSheet, pdfTruncated } = await readImportPdf(bytes);
-        sources.push({ text: extracted, pdfSheet, pdfTruncated, scannedPdf: extracted.trim() ? undefined : bytes });
+        sources.push({ text: extracted, pdfSheet, pdfTruncated, scannedPdf: needsPdfScan(extracted) ? bytes : undefined });
       } else {
         const imageDataUrl = `data:${mime};base64,${bytes.toString("base64")}`;
         imageDataUrls.push(imageDataUrl);

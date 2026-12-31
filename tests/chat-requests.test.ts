@@ -311,6 +311,26 @@ const hikes = hikeNames.map((title, i) => "**" + title + (i === 0 ? " (円山)" 
   "\n\nWhich one should I save to the backlog?";
 const savedHikes = async () => (await listIdeas(null)).filter(i => hikeNames.some(name => i.title.split(" (")[0] === name));
 
+it("saves the offered Sapporo list for 'Can you add them all plz' without adding prose or asking again", async () => {
+  const { send, model } = await setup();
+  const before = await listIdeas(null);
+  const text = "**Otaru Canal** · sites · Otaru\nAbout 40 minutes by JR.\n\n" +
+    "**Shiroi Koibito Park** · sites · Miyanosawa\nA short walk from Miyanosawa Station.\n\n" +
+    "Mt. Moiwa is already in your backlog for a clear-night view. Which of these should I add to the backlog?";
+  for (const request of ["Can you add them all plz", "Could you pls save all of those?", "Add them all to the backlog, plz!"]) {
+    model.mockResolvedValueOnce({ ...reply, text });
+    await send("Suggest winter sights near Sapporo");
+    const answer = await send(request);
+    expect(answer.text, request).toContain("Added 2");
+    expect(answer.actions).toMatchObject([{ kind: "undo-change" }]);
+    const added = (await listIdeas(null)).filter(item => !before.some(old => old.id === item.id));
+    expect(added.map(item => item.title).sort()).toEqual(["Otaru Canal", "Shiroi Koibito Park"]);
+    await undoChange(Number(answer.actions[0].itemId), "Jarrod");
+  }
+  expect(model).toHaveBeenCalledTimes(3);
+  expect(await listIdeas(null)).toEqual(before);
+});
+
 it("saves the four offered hikes once with one scoped Undo and no model follow-up", async () => {
   const { send, model } = await setup();
   const log = vi.spyOn(console, "info").mockImplementation(() => {});
@@ -338,7 +358,7 @@ it("resolves the remaining three and keeps the original record after undo", asyn
   model.mockResolvedValueOnce({ ...reply, toolCalls: [call("add_idea", { title: hikeNames[0], category: "sites" })] });
   const original = await send("Add Mount Maruyama to the backlog");
   const [existing] = await savedHikes();
-  for (const response of ["Yes", "Bro yes", "Please yea", "The other three hikes you just mentioned", "Add them all to the backlog please!"]) {
+  for (const response of ["Yes", "Bro yes", "Please yea", "The other three hikes you just mentioned", "Add them all to the backlog please!", "Add them all pls"]) {
     model.mockResolvedValueOnce({ ...reply, text: hikes });
     await send("Suggest four hikes");
     if (!response.startsWith("Add")) {
@@ -373,7 +393,7 @@ it("saves explicit subsets, including a validated natural-language selection", a
 
 it("rejects unsupported indices, negations, stale lists, unclear yes and ungrounded multi-tool drafts", async () => {
   const { send, model } = await setup();
-  for (const response of ["Yes", "No, don't add those", "Add them all except the first", "Add the Moiwa hike", "Add the first two"]) {
+  for (const response of ["Yes", "No, don't add those", "Add them all except the first", "Plz add them all except the first", "Add the Moiwa hike", "Add the first two"]) {
     model.mockResolvedValueOnce({ ...reply, text: hikes });
     await clearPrivateChat();
     const offered = await send("Suggest hikes");
@@ -475,4 +495,268 @@ it("links a fresh status offer through the first hike's receipt, including a cla
   await undoChange(Number(answer.actions[0].itemId), "Jarrod");
   expect((await savedHikes()).map(x => x.title)).toEqual(["Mount Maruyama (円山)"]);
   await undoChange(Number(first.actions[0].itemId), "Jarrod");
+});
+
+const winterPlaces = [
+  {
+    title: "Otaru Canal",
+    category: "sites",
+    area: "Otaru",
+    reason: "Snowy warehouses.",
+    url: "https://example.test/otaru",
+  },
+  {
+    title: "Shiroi Koibito Park",
+    category: "sites",
+    area: "Miyanosawa",
+    reason: "A short walk.",
+    url: "https://example.test/park",
+  },
+  {
+    title: "North Coffee",
+    category: "coffee",
+    area: "Sapporo",
+    reason: "Try the house roast.",
+    url: "https://example.test/coffee",
+  },
+];
+const suggestions = (places = winterPlaces) => ({
+  ...reply,
+  searched: true,
+  toolCalls: [call("recommend_places", { intro: "Mt. Moiwa is already in your backlog.", places })],
+});
+const addedPlaces = async () => (await listIdeas(null)).filter((i) => winterPlaces.some((p) => p.title === i.title));
+
+it("persists private numbered choices and resolves short conversational replies with one Undo", async () => {
+  const { send, model } = await setup();
+  for (const [request, indices] of [
+    ["Can you add them all plz", [0, 1, 2]],
+    ["just the first two", [0, 1]],
+    ["actually, just the second one", [1]],
+    ["add them all thanks", [0, 1, 2]],
+    ["save #2 and #3 pls!", [1, 2]],
+    ["the last one", [2]],
+  ] as const) {
+    model.mockResolvedValueOnce(suggestions());
+    const list = await send("Any winter sights near Sapporo?");
+    expect(list.actions).toEqual([]);
+    expect(list.text).toContain("2. **Shiroi Koibito Park**");
+    expect(JSON.stringify(list)).not.toMatch(/sourceId|planRevision|recommend_places|"offer"/);
+    const [row] = await sql<{ meta: { items: { id: number }[] } }>(
+      "select tool_results->0->'offer' as meta from chat_messages where id = $1",
+      [list.id],
+    );
+    expect(row.meta.items.map((o) => o.id)).toEqual([1, 2, 3]);
+    expect(JSON.stringify(row.meta)).not.toContain("warehouses");
+    const answer = await send(request);
+    expect(answer.actions, request).toMatchObject([{ kind: "undo-change" }]);
+    const saved = await addedPlaces();
+    expect(saved.map((x) => x.title).sort()).toEqual(indices.map((i) => winterPlaces[i].title).sort());
+    expect(saved.every((x) => !x.scheduledDate && !x.notes)).toBe(true);
+    await undoChange(Number(answer.actions[0].itemId), "Jarrod");
+    expect(await addedPlaces()).toHaveLength(0);
+  }
+  expect(model).toHaveBeenCalledTimes(6);
+});
+
+it("only saves an unambiguous referent and resolves repeated Fridays without switching places", async () => {
+  const { send, model } = await setup();
+  await tripDates();
+  model.mockResolvedValueOnce(suggestions(winterPlaces.slice(0, 1)));
+  await send("Recommend one place");
+  const single = await send("Put that one on Friday");
+  expect(single.text).toContain("2031-04-04");
+  await undoChange(Number(single.actions[0].itemId), "Jarrod");
+  await tripDates("2031-04-13");
+  for (const response of ["the second one", "2", "April 11"]) {
+    model.mockResolvedValueOnce(suggestions());
+    await send("Recommend three places");
+    const clarify = await send("Put that one on Friday");
+    expect(clarify.actions).toEqual([]);
+    expect(clarify.text).toContain("Which");
+    const question = await send("Actually, just the first two on Friday");
+    expect(question.text).toContain("2031-04-04 or 2031-04-11");
+    expect(question.actions).toEqual([]);
+    const result = await send(response);
+    expect(result.text).toContain("2031-04-11");
+    expect((await addedPlaces()).map((x) => [x.title, x.scheduledDate, x.startTime])).toEqual(
+      winterPlaces.slice(0, 2).map((x) => [x.title, "2031-04-11", null]),
+    );
+    await undoChange(Number(result.actions[0].itemId), "Jarrod");
+  }
+  expect(model).toHaveBeenCalledTimes(4);
+});
+
+it("asks before using a model-matched subset and rejects hidden or invalid indices", async () => {
+  const { send, model } = await setup();
+  for (const [fields, valid] of [
+    [{ indices: [2, 9] }, false],
+    [{ indices: [2, 2] }, false],
+    [{ indices: [2], scheduledDate: "2031-04-01" }, false],
+    [{ indices: [2] }, true],
+  ] as const) {
+    model.mockResolvedValueOnce(suggestions());
+    await send("Winter options near Sapporo");
+    model.mockResolvedValueOnce({ ...reply, toolCalls: [call("select_places", fields)] });
+    const choice = await send("Let's go with the coffee one");
+    expect(model.mock.calls.at(-1)?.[0].tools).toMatchObject([{ name: "select_places" }]);
+    expect(choice.actions).toEqual([]);
+    expect(await addedPlaces()).toHaveLength(0);
+    if (!valid) {
+      expect(choice.text).toContain("Which");
+      continue;
+    }
+    expect(choice.text).toBe("Add North Coffee to the backlog?");
+    const answer = await send("Yes pls!");
+    expect((await addedPlaces()).map((x) => x.title)).toEqual(["North Coffee"]);
+    await undoChange(Number(answer.actions[0].itemId), "Jarrod");
+  }
+});
+
+it("binds corrections and confirmation pronouns to the visible subset", async () => {
+  const { send, model } = await setup();
+  for (const text of ["add them", "actually, just the first one"]) {
+    model.mockResolvedValueOnce(suggestions());
+    await send("Suggest some places");
+    model.mockResolvedValueOnce({ ...reply, toolCalls: [call("select_places", { indices: [1, 2] })] });
+    const preview = await send("Go with the last two options");
+    expect(preview.text).toBe("Add Shiroi Koibito Park, North Coffee to the backlog?");
+    const saved = await send(text);
+    expect((await addedPlaces()).map((i) => i.title).sort()).toEqual(
+      text === "add them" ? ["North Coffee", "Shiroi Koibito Park"] : ["Shiroi Koibito Park"],
+    );
+    await undoChange(Number(saved.actions[0].itemId), "Jarrod");
+  }
+});
+
+it("rejects incomplete, duplicate, untrusted or stale structured offers", async () => {
+  const { send, model } = await setup();
+  for (const extra of [
+    { notes: "secret" },
+    { scheduledDate: "2031-04-01" },
+    { url: "javascript:invalid" },
+    { url: "https://tabelog.com/a" },
+    { title: "Otaru Canal" },
+    { title: "\n**Invalid**" },
+  ]) {
+    model.mockResolvedValueOnce(suggestions([winterPlaces[0], { ...winterPlaces[1], ...extra }]));
+    const malformed = await send("Recommend some winter places");
+    expect(malformed.text).toContain("couldn't verify");
+    expect((await send("Add them all")).actions).toEqual([]);
+  }
+  model.mockResolvedValueOnce(suggestions());
+  await clearPrivateChat();
+  const offer = await send("Recommend some winter places");
+  await sql("update chat_messages set created_at = created_at - interval '16 minutes' where request_id = $1", [
+    offer.requestId,
+  ]);
+  expect((await send("Save them all")).text).toContain("out of date");
+  expect(await addedPlaces()).toHaveLength(0);
+});
+
+it("distinguishes descriptive answers from unsupported write claims", async () => {
+  const { send, model } = await setup();
+  const text = "Saved ideas for Sapporo include Mt. Moiwa.";
+  model.mockResolvedValueOnce({ ...reply, text });
+  expect((await send("What's in my backlog?")).text).toBe(text);
+  model.mockResolvedValueOnce({ ...reply, text: "I added the park." });
+  expect((await send("Tell me about the park")).text).toContain("No trip change");
+});
+
+it("retains the requested day through a place clarification and keeps day numbers distinct from date choices", async () => {
+  const { send, model } = await setup();
+  await tripDates("2031-04-13");
+  model.mockResolvedValueOnce(suggestions());
+  await send("Suggest three places");
+  expect((await send("Put that one on Friday")).text).toContain("friday");
+  expect((await send("the second one")).text).toContain("2031-04-04 or 2031-04-11");
+  expect((await send("day 2")).actions).toHaveLength(0);
+  const answer = await send("day 4");
+  expect((await addedPlaces()).map((i) => [i.title, i.scheduledDate])).toEqual([["Shiroi Koibito Park", "2031-04-04"]]);
+  await undoChange(Number(answer.actions[0].itemId), "Jarrod");
+  expect(model).toHaveBeenCalledTimes(1);
+});
+
+it("requires a real choice, blocks stale and cross-user replies and never reparses private offers as legacy prose", async () => {
+  const { send, model } = await setup();
+  for (const response of ["add it?", "add it？", "yes?", "schedule it", "Add the rest", "maybe add it", "no thanks"]) {
+    model.mockResolvedValueOnce(suggestions(winterPlaces.slice(0, 1)));
+    await send("Recommend one sight");
+    expect((await send(response)).actions, response).toEqual([]);
+  }
+  model.mockResolvedValueOnce(suggestions());
+  const privateList = await send("Any winter sights?");
+  await sql("update chat_messages set thread_user_id = 'm-sam' where request_id = $1", [privateList.requestId]);
+  expect((await send("Add them all plz")).actions).toEqual([]);
+  model.mockResolvedValueOnce(suggestions());
+  await send("Recommend some more");
+  const changed = await plan.createIdea({ title: "Trip changed", category: "food" }, { name: "Sam", via: "assistant" });
+  expect((await send("Add all")).text).toContain("out of date");
+  await undoChange(changed.changeId!, "Sam");
+  expect(await addedPlaces()).toHaveLength(0);
+});
+
+it("stores only cited links, skips duplicates, ignores non-list commentary and replays a grouped receipt", async () => {
+  const { send, model } = await setup();
+  const existing = await plan.createIdea(
+    { title: winterPlaces[0].title, category: "sites" },
+    { name: "Sam", via: "assistant" },
+  );
+  model.mockResolvedValueOnce({ ...suggestions(), citations: [winterPlaces[1].url] });
+  await send("Suggest some winter sights");
+  const answer = await send("Add them all plz", "structured-all-123");
+  expect(answer.text).toContain("Added 2");
+  expect(answer.text).toContain("Already in the trip: 1");
+  expect((await send("Add them all plz", "structured-all-123")).id).toBe(answer.id);
+  const saved = await addedPlaces();
+  expect(saved).toHaveLength(3);
+  expect(saved.find((i) => i.title === winterPlaces[1].title)?.url).toBe(winterPlaces[1].url);
+  expect(saved.find((i) => i.title === winterPlaces[2].title)?.url).toBeNull();
+  await undoChange(Number(answer.actions[0].itemId), "Jarrod");
+  expect((await addedPlaces()).map((i) => i.id)).toEqual([existing.value.id]);
+  await undoChange(existing.changeId!, "Sam");
+});
+
+it("aligns the prompt with authorized tools, and marks a partial backlog instead of implying completeness", async () => {
+  const { send, model } = await setup();
+  const list = await listIdeas(null);
+  const template = list[0] ?? { category: "sites", title: "Quiet park", area: "Sapporo" };
+  const spy = vi.spyOn(plan, "listIdeas").mockResolvedValue(
+    Array.from({ length: 42 }, (_, i) => ({
+      ...template,
+      id: "test" + i,
+      title: "Park " + i,
+      cityId: null,
+      scheduledDate: null,
+      day: null,
+      startTime: null,
+    })) as Awaited<ReturnType<typeof listIdeas>>,
+  );
+  await send("Which places have I saved?");
+  const [rules, context] = model.mock.calls[0][0].input;
+  expect(JSON.stringify(context)).toContain("showing 40 of 42");
+  expect(JSON.stringify(rules)).toContain("backlog preview is incomplete");
+  expect(JSON.stringify(rules)).not.toContain("Park 1");
+  spy.mockRestore();
+  await send("Can you add Glitch Coffee to the backlog?");
+  const request = model.mock.calls.at(-1)![0];
+  expect(JSON.stringify(request.input[0])).toContain("can prepare a review");
+  expect(JSON.stringify(request.input[0])).not.toMatch(/Never call a write tool for a question|recommend_places/);
+  expect(request.tools.some((t) => t.type === "function" && t.name === "add_idea")).toBe(true);
+});
+
+it("schedules a subset and hands unrelated questions back to the main assistant", async () => {
+  const { send, model } = await setup();
+  await tripDates();
+  model.mockResolvedValueOnce(suggestions());
+  await send("Give me some options");
+  const save = await send("Could you schedule the first two for Friday?");
+  expect(save.text).toContain("2031-04-04");
+  expect((await addedPlaces()).map((i) => i.scheduledDate)).toEqual(["2031-04-04", "2031-04-04"]);
+  await undoChange(Number(save.actions[0].itemId), "Jarrod");
+  model.mockResolvedValueOnce(suggestions());
+  await send("Recommend more places");
+  model.mockResolvedValueOnce({ ...reply, text: "The canal is in Otaru." });
+  expect((await send("Tell me more about the first one")).text).toBe("The canal is in Otaru.");
+  expect(await addedPlaces()).toHaveLength(0);
 });

@@ -1,4 +1,4 @@
-import { approve } from "./chat-selection";
+import { approve, askDay, clean, replyText, resolveDay } from "./chat-language";
 import { lockPlanChanges } from "./changes";
 import { ambiguousActivityTitle, revision } from "./chat-intent";
 import { runTurnWrite } from "./chat-turn";
@@ -8,14 +8,13 @@ import { getIdea, listIdeas } from "./plan";
 import { currentTripId, currentUser } from "./trip-context";
 import { isExcludedUrl } from "./xai";
 
-const clean = (s: string) => s.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
 const clarify = "Please name the activity you want to add. Which place did you mean?";
-const askDay = "Which trip date should I use, or should it go in the backlog?";
 const refer = /^(?:(?:yes|yeah|sure|okay|ok)[,!]? )?(?:(?:can|could|would|will) you |let['’]s )?(?:please )?(?:add|save|put|schedule|slot in|pencil in) (?:it|(?:that|this)(?: one| place| spot| café| cafe| restaurant)?)(?: (?:to|on|for|in|into) (.+))?$/;
 
 export function followup(text: string) {
-  const value = clean(text);
-  if (approve.test(value.replace(/[.!]+$/, ""))) return { affirmative: true, destination: "" };
+  const value = replyText(text);
+  if (clean(text).endsWith("?") && !/^(?:can|could|would|will) you /.test(value)) return;
+  if (approve.test(value)) return { affirmative: true, destination: "" };
   const choice = /^(?:the )?(first|second|third|last)(?: one)?[.!]?$|^(\d{4}-\d{2}-\d{2}|(?:the )?backlog|(?:mon|tues|wednes|thurs|fri|satur|sun)day|[a-z]{3,9} \d{1,2})[.!]?$/.exec(value);
   if (choice) return { affirmative: false, choice: choice[1] ?? choice[2], destination: "" };
   const match = refer.exec(value.replace(/[.!?]+$/, "").replace(/,? please$/, ""));
@@ -24,7 +23,7 @@ export function followup(text: string) {
 
 type Fields = Record<string, unknown>;
 type Previous = {
-  id: string; role: string; text: string; fresh: boolean;
+  id: string; role: string; text: string; fresh: boolean; structured: boolean;
   actions: (ChatAction & { proposal?: { revision: string; tool: string; fields: Fields } })[];
 };
 
@@ -62,23 +61,6 @@ function recommendation(text: string, affirmative: boolean) {
   return { fields, destination: offer?.[2] ?? "" };
 }
 
-const weekdayName = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long" });
-const monthName = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long" });
-
-async function resolveDay(value: string, dates: () => Promise<string[]>) {
-  const target = clean(value).replace(/^(?:the|your|my|our|trip) /, "");
-  if (target === "backlog" || target === "trip backlog") return { date: null };
-  const candidates = (await dates()).filter((date, i) => {
-    const day = new Date(date + "T00:00:00Z");
-    const weekday = weekdayName.format(day).toLowerCase();
-    const month = monthName.format(day).toLowerCase();
-    const d = day.getUTCDate();
-    return [date, "day " + (i + 1), weekday, weekday.slice(0, 3), month + " " + d, month.slice(0, 3) + " " + d].includes(target);
-  });
-  if (candidates.length === 1) return { date: candidates[0] };
-  return { question: candidates.length ? "Which date did you mean — " + candidates.slice(0, 5).join(" or ") + "?" : askDay };
-}
-
 export async function saveFollowup(
   requestId: string, reply: NonNullable<ReturnType<typeof followup>>,
   dates: () => Promise<string[]>,
@@ -89,7 +71,7 @@ export async function saveFollowup(
     // Re-read under the same lock as plan writes and button confirmations.
     // A newer turn, another member's thread or a cleared message cannot qualify.
     const rows = await sql<Previous & { request_id: string }>(
-      `select id, request_id, role, text, actions,
+      `select id, request_id, role, text, actions, tool_results->0->>'offer' is not null as structured,
          created_at > now() - interval '15 minutes' and not is_demo and not exists (
            select 1 from change_sets c where c.trip_id = $1 and c.kind = 'plan' and c.at > m.created_at
          ) as fresh
@@ -117,7 +99,7 @@ export async function saveFollowup(
       }
       [prior, earlier] = rows.slice(3);
     }
-    if (current?.request_id !== requestId || current.role !== "user" || prior?.role !== "assistant") return fallback;
+    if (current?.request_id !== requestId || current.role !== "user" || prior?.role !== "assistant" || prior.structured) return fallback;
     const proposal = prior.actions.length === 1 ? prior.actions[0].proposal : undefined;
     const preview = proposal?.tool === "add_idea";
     // A second turn may place the just-created backlog item on a day.

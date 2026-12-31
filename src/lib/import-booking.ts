@@ -123,7 +123,8 @@ export function savedService(row: BookingRow, cities: City[]): Service {
 // collapse schedule-only copies. Two actual reservations may share a stay.
 export function repeatedStayPlan(a: ImportItem, b: ImportItem) {
   const scheduleOnly = (i: ImportItem) => i.proposedStay && !i.confirmation && !i.reservation?.confirmation;
-  if (a.kind !== "hotel" || b.kind !== "hotel" || a.sourceDocumentId === b.sourceDocumentId ||
+  if (a.kind !== "hotel" || b.kind !== "hotel" ||
+      (a.attachmentDocumentId ?? a.sourceDocumentId) === (b.attachmentDocumentId ?? b.sourceDocumentId) ||
       a.targetId === "new" || b.targetId === "new" || (!scheduleOnly(a) && !scheduleOnly(b))) return false;
   return serviceMatch(proposalService(a), proposalService(b)) === "same";
 }

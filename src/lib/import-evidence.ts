@@ -1,5 +1,6 @@
 import type { ImportItem } from "./contract";
-import { extractImportDates, normalizeImportDate, parseLabeledStayDates, type ImportDateContext } from "./dates";
+import { publicActivity } from "./import-privacy";
+import { extractImportDates, isSingleStaySource, normalizeImportDate, parseLabeledStayDates, type ImportDateContext } from "./dates";
 import { stripForwardedEmailHeaders } from "./email-text";
 import { parseFlightPlace } from "./flight-display";
 import { hasExplicitRailSignal, looksLikeEventTicket, parseTrainTicket, trainTimeFromWhen } from "./train-import";
@@ -40,6 +41,7 @@ export function stayDatesFromEvidence(text: string, dates: ImportDateContext) {
   const body = stripForwardedEmailHeaders(text).normalize("NFKC")
     .replace(/チェックイン[：:]?/g, "Check-in: ").replace(/チェックアウト[：:]?/g, "Check-out: ")
     .replace(/\s+(?=check[ -]*out\b)/gi, "\n");
+  if (!isSingleStaySource(body)) return { checkIn: null, checkOut: null, checkInTime: null, checkOutTime: null };
   const labeled = {
     ...parseLabeledStayDates(body, dates),
     checkInTime: trainTimeFromWhen(body.match(/^check[ -]*in\b(.*)$/im)?.[1]),
@@ -66,19 +68,16 @@ export function eventFromEvidence(text: string, dates: ImportDateContext): Impor
     body.match(/Kanamoto Hall|Nippon Budokan|Tokyo Dome|Sapporo Dome|Zepp \w+|カナモトホール|日本武道館/i)?.[0];
   const start = body.match(/(?:開演|\b(?:show\s*time|start(?:s| time)?))\s*[:：]?\s*(\d{1,2}:\d{2}(?:\s*[ap]m)?)/i) ??
     body.match(/(\d{1,2}:\d{2}(?:\s*[ap]m)?)\s*(?:START|開演)/i);
-  const notes = lines.filter(line => /予約番号|引換票|申込番号|座席|整理番号|料金|開場|doors|seat|reservation|confirmation|pickup|price|円|¥/i.test(line))
-    .join("\n").slice(0, 4000);
-  return {
+  return publicActivity(blankImportItem({
     kind: "idea", category: "events", title: title.slice(0, 200), city: null, area: area?.slice(0, 120) ?? null,
-    checkIn, startTime: trainTimeFromWhen(start?.[1]), notes, checkOut: null, url: null,
-    fromPlace: null, toPlace: null, departAt: null, arriveAt: null, travelers: null, confirmation: null,
-    airline: null, flightNumber: null, trainName: null, trainNumber: null, car: null, seat: null,
-  };
+    checkIn, startTime: trainTimeFromWhen(start?.[1]),
+  }));
 }
 
 /** Keep source-local evidence separate from ticket fields proposed by the extractor. */
 export function resolveImportEvidence(item: ImportItem, text: string, dates: ImportDateContext): ImportItem {
-  if (item.kind === "hotel" || (item.kind === "idea" && item.category === "events")) return item;
+  if (item.kind === "hotel") return item;
+  if (item.kind === "idea" && item.category === "events") return publicActivity(item);
   const own = [item.title, item.area, item.notes].filter(Boolean).join("\n");
   const route = Boolean(item.fromPlace && item.toPlace);
   const flight = (parseFlightPlace(item.fromPlace).code && parseFlightPlace(item.toPlace).code) ||
@@ -93,8 +92,7 @@ export function resolveImportEvidence(item: ImportItem, text: string, dates: Imp
     const evidence = eventFromEvidence(looksLikeEventTicket(text) ? text : own, dates);
     if (!evidence) return item;
     return {
-      ...item, ...evidence, url: item.url,
-      notes: evidence.notes || item.notes,
+      ...item, ...evidence,
       checkIn: evidence.checkIn ?? (item.kind === "idea" ? item.checkIn : null),
       area: evidence.area ?? item.area,
     };

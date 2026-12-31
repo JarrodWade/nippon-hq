@@ -114,7 +114,8 @@ export function answerText(
   const prose = result.text.replace(/[*_#>]/g, "");
   const firstPerson = /\b(?:i|we)(?: have|['’]ve)? (?:just |successfully )?(?:added|saved|booked|scheduled|confirmed|paid|sent|deleted|updated|removed)\b/i;
   const progress = /\b(?:adding|saving|scheduling|updating)\b[^.!?]{0,240}(?:now|backlog)|\b(?:i|we)(?:['’]ll| will) (?:add|save|schedule|update)\b/i;
-  const report = /(?:^|[.!?]\s+|\n|[,—:]\s+)(?:(?:i|we)(?:['’](?:ve|m|re)| have| am| are)?\s+)?(?:successfully |just |now )?(?:adding|saving|scheduling|updating|added|saved|updated|deleted|removed|logged|changed|done)\b/i;
+  // A noun phrase introducing existing records is not a write receipt.
+  const report = /(?:^|[.!?]\s+|\n|[,—:]\s+)(?:(?:i|we)(?:['’](?:ve|m|re)| have| am| are)?\s+)?(?:successfully |just |now )?(?:adding|saving|scheduling|updating|added|saved(?! (?:ideas|places|activities|trips|spots)\b(?: for| in| include|:))|updated|deleted|removed|logged|changed|done)\b/i;
   const passive = /\b(?:were|was|been) (?:added|saved|updated)\b|\b(?:are|is) now (?:on|in) (?:your|our|the) backlog\b|保存しました|変更しました|追加しました|削除しました/i;
   const claim = firstPerson.test(prose) || progress.test(prose) || report.test(prose) || passive.test(prose);
   if ((claim || (pending.length && /^(?:booked|scheduled|confirmed|paid|sent)\b/i.test(prose))) &&

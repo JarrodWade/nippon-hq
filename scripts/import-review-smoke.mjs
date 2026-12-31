@@ -400,6 +400,32 @@ try {
   assert.equal(quick.items.length,6);
   assert.deepEqual(quick.shareOriginals,[]);
   assert.deepEqual(quick.approved,[]);
+  // Both date inference and a manual override reach the real review payload.
+  await page.goto("http://localhost/trips/test/folder");
+  await button("Review 6 as hotels").waitFor();
+  await page.evaluate(({book,stay}) => {
+    const hotel = { kind:"hotel", title:"First Inn", proposedStay:true, notes:"", checkIn:"2032-08-28", checkOut:null };
+    window.update([{...book, id:"lodging", name:"Stops.docx", extractedItems:[
+      hotel, {...hotel, title:"Next Inn", checkIn:stay.checkIn, checkOut:stay.checkOut},
+      {...hotel, title:"Last Inn", checkIn:"2032-09-02", checkOut:"2032-09-04"},
+    ]}]);
+  }, {book, stay});
+  await page.getByText("Checkout inferred from check-in at Next Inn.").waitFor();
+  await page.getByText("Edit type & details", {exact:true}).first().tap();
+  await page.getByLabel("Check-in", {exact:true}).first().fill("2032-08-27");
+  const checkbox = page.getByRole("checkbox", {name:/First Inn/});
+  await checkbox.check();
+  await checkbox.uncheck();
+  await checkbox.check();
+  const checkout = page.getByLabel("Checkout", {exact:true}).first();
+  assert.equal(await checkout.inputValue(),"2032-08-31");
+  await page.getByLabel("Name", {exact:true}).first().fill("Revised Inn");
+  await page.getByText("Checkout inferred from check-in at Next Inn.").waitFor();
+  await checkout.fill("2032-08-30");
+  assert.equal(await page.getByText(/Checkout inferred from/).count(),0);
+  await button("Save recommended (3)").tap();
+  await page.waitForTimeout(200);
+  assert.equal(writes.at(-1).body.items[0].checkOut,"2032-08-30");
   assert.deepEqual(errors, []);
   console.log("PASS", safari ? "WebKit" : "Chrome", "375px folder, year changes, preserved edits, partial retry, scoped save, 320px bulk selection, approvals, overlapping stays");
 } finally {

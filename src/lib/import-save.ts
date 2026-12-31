@@ -1,3 +1,4 @@
+import { publicActivity } from "./import-privacy";
 import { afterAiResponse, isAiPilotActive } from "./ai-health";
 import { observeReview, type ImportObservation } from "./ai-import-review";
 import { scheduleOnly } from "./import-recommendations";
@@ -23,7 +24,7 @@ import {
 } from "./contract";
 import { daysBetween, isCalendarDate, tripDateContext, type ImportDateContext } from "./dates";
 import { transaction } from "./db";
-import { attachDocumentToCreatedTargets, type CreatedAttachmentTarget } from "./document-attach";
+import { attachDocumentToCreatedTargets, type CreatedAttachmentTarget } from "./document-links";
 import { categoryForImportItems, DOCUMENT_CATEGORIES } from "./document-category";
 import { bookingItem } from "./import-booking";
 import { reviewedBooking, saveBooking } from "./import-reservation";
@@ -229,7 +230,7 @@ export async function saveImport(input: ImportSave, form?: FormData) {
 async function commitImport(input: ImportSave, form?: FormData, observation?: ImportObservation) {
   const { approved } = input;
   let { items, documentIds } = input;
-  items = items.map(item => item.kind === "flight" && item.scheduleOnly ? scheduleOnly(item) : item);
+  items = items.map(item => item.kind === "flight" && item.scheduleOnly ? scheduleOnly(item) : publicActivity(item));
   if (items.some((item, index) => items.slice(0, index).some(other => repeatedStayPlan(item, other)))) {
     throw Object.assign(new Error("Choose one copy of each repeated stay before saving."), { status: 400 });
   }
