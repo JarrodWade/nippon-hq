@@ -99,6 +99,16 @@ describe("ChatMarkdown parser", () => {
     expect(tokens).toEqual([{ type: "text", value: "[Click](javascript:alert(1))" }]);
   });
 
+  it("keeps choice numbers when restaurant descriptions break up the list", () => {
+    const text = [
+      "1. **Grill** · food · Ueno\nCounter seats.",
+      "2. **Cafe** · coffee · Asakusa\nGood for breakfast.",
+      "3. **Diner** · food · Ginza\nOpen late.",
+    ].join("\n\n");
+    const html = renderToStaticMarkup(React.createElement(ChatMarkdown, { text }));
+    expect([...html.matchAll(/<ol\b[^>]*start="(\d+)"/g)].map(match => match[1])).toEqual(["1", "2", "3"]);
+  });
+
   it("splits paragraphs, headings, lists, and blockquotes", () => {
     const blocks = parseMarkdownBlocks([
       "## Plan",
@@ -120,7 +130,7 @@ describe("ChatMarkdown parser", () => {
       { type: "heading", level: 2, text: "Plan" },
       { type: "paragraph", lines: ["Line one", "Line two"] },
       { type: "ul", items: ["Ramen", "Coffee", "Shrine"] },
-      { type: "ol", items: ["First", "Second"] },
+      { type: "ol", start: 1, items: ["First", "Second"] },
       { type: "blockquote", lines: ["Tip: use exit 31"] },
     ]);
   });
