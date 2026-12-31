@@ -34,6 +34,7 @@ import { PendingMailSheet, type PendingMailTripChoice } from "./PendingMailSheet
 import { SafariHomeScreenHint } from "./TripShell";
 import { TransitContext } from "./JourneyTransfer";
 import { useTrip } from "./TripProvider";
+import { ActivityTickets } from "./TicketFiles";
 
 export function TripView() {
   const { tripId } = useParams<{ tripId: string }>();
@@ -75,6 +76,7 @@ export function TripView() {
   const [busy, setBusy] = useState(false);
   const [journeyJump, setJourneyJump] = useState<JourneyJump | null>(null);
   const [schedule, setSchedule] = useState<Idea | null>(null);
+  const [ticketIdea, setTicketIdea] = useState<Idea | null>(null);
   const [addChoiceOpen, setAddChoiceOpen] = useState(false);
   const [stayEditor, setStayEditor] = useState<StayEditorState>({ open: false });
   const [ideaEditor, setIdeaEditor] = useState<IdeaEditorState>({ open: false });
@@ -207,6 +209,7 @@ export function TripView() {
     }
   };
   const actions: Actions = {
+    ticketIdeas: new Set(bootstrap?.walletIdeaIds), viewTickets: setTicketIdea,
     mode: bootstrap?.trip.transportMode, country: bootstrap?.trip.destinationCountry,
     memberId: bootstrap?.me?.id, cities, edit, move, busy, savingOrder, schedule: setSchedule,
     addStay: night => requireMember() && setStayEditor({ open: true, mode: "create", night }),
@@ -221,6 +224,8 @@ export function TripView() {
   return (
     <main id="journey" className="flex-1 safe-x pt-3 pb-10">
       <SafariHomeScreenHint />
+      {ticketIdea && bootstrap?.me && <ActivityTickets key={bootstrap.me.id + bootstrap.walletRevision} idea={ticketIdea} trip={tripId}
+        user={bootstrap.me.id} onClose={() => setTicketIdea(null)} />}
 
       {loading && !bootstrap ? (
         <div className="space-y-3" aria-busy="true">

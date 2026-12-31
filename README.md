@@ -92,6 +92,12 @@ Skip this step when identity or authorization is uncertain. Friends works withou
 - Entry QR device copies require an explicit choice, expire after 24 hours and are cleared on sign-out. Keep a separate secure backup for offline airport use. Prepare the installed app before departure.
 - Reload an already-open app after upgrading. Older clients lack the revision information required to reorder, restore or edit expense drafts safely.
 
+## Tickets
+
+Journey → Wallet → Tickets accepts images and PDFs up to 4 MB per direct upload or a live HTTPS link. Save a separate copy of an existing private Document, including PDFs up to 8 MiB. The copy remains until removed from Wallet. Forwarded email suggestions use approved attachments, existing extractions, filenames and one recognized ticket link per message. Externally hosted QR images are never fetched. Save a screenshot of static codes or open the issuer’s site for changing codes.
+
+Migration 050 stores private files and grants in Postgres. Migration 051 keeps recognized email links separate from extraction text. Linking an activity adds a shortcut only for authorized viewers. Each grant covers the whole file or link. Leaving the trip revokes grants. Previously saved copies can remain available until the next successful check or expiry. Offline essentials preselects ticket files when preparing a trip. Confirm the selection and save to the device. Live links need internet.
+
 ## Receipt wallet
 
 Journey → Wallet stores personal purchases outside shared Expenses, Documents and AI processing. Migration 049 holds metadata in Postgres. Photos use private Vercel Blob paths, streamed through an owner- and trip-checked endpoint. Up to four photos (4 MB combined after compression) count as one purchase. Enter whole yen or USD. Missing amounts are excluded. A USD estimate appears for yen totals when the existing exchange rate cache is fresh.

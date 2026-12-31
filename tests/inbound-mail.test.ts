@@ -1,4 +1,9 @@
 import { word, excel } from "./office-fixtures";
+import sharp from "sharp";
+import { DELETE as deleteDocument } from "../src/app/api/documents/[id]/route";
+import { selectDocumentsForAssistant } from "../src/lib/assistant";
+import { ticketSuggestions } from "../src/lib/ticket-suggestions";
+import type { Bootstrap } from "../src/lib/contract";
 import { WORD, EXCEL } from "../src/lib/office";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -614,5 +619,63 @@ describe("inbound booking mail", () => {
     expect((await resendWebhook(signedRequest(receivedEvent(id, "hotel@example.test", "Test")))).status).toBe(503);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(await db.sql("select id from inbound_mail where resend_email_id=$1", [id])).toHaveLength(0);
+  });
+
+  it("keeps ticket buttons private, preserves small QR attachments and never loads remote markup", async () => {
+    process.env.RESEND_WEBHOOK_SECRET = WEBHOOK_SECRET;
+    process.env.RESEND_API_KEY = "re_test_local";
+    const cookie = await openTestSession("Jarrod");
+    const friend = await openTestSession("Joel");
+    const sender = "qr@example.com";
+    await saveAndConfirmEmail(cookie, sender);
+    const image = (size: number) => sharp({ create: { width: size, height: size, channels: 3, background: "black" } }).png().toBuffer();
+    const qr = await image(128), pixel = await image(1);
+    expect(qr.length).toBeLessThan(1024);
+    const links = "https://museum.example/display?id=1&code=PRIVATE";
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/mail-pass/attachments")) return Response.json({ data: [
+        { filename: "image001.png", content_type: "image/png", download_url: "https://cdn.resend.app/pass" },
+        { filename: "image002.png", content_type: "image/png", download_url: "https://cdn.resend.app/pixel" },
+        { filename: "logo.png", content_type: "image/png", download_url: "https://cdn.resend.app/logo" },
+      ] });
+      if (url.endsWith("/mail-pass")) return receivedEmail("mail-pass", sender, "Museum tickets",
+        "Entry 2027-02-12\nOpen tickets: https://museum.example/ticket/PRIVATE\nHotel: https://hotel.example/info",
+        '<img src="https://remote.example/pixel.png"><img src="cid:image001">' +
+        '<a href="https://track.example/open">Open ticket</a>' +
+        '<a href="https://museum.example/display?id=1&amp;code=PRIVATE"><span>View my tickets</span></a>');
+      if (url.startsWith("https://cdn.resend.app/")) return new Response(new Uint8Array(url.endsWith("pixel") ? pixel : qr));
+      return new Response("missing", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const posted = await resendWebhook(signedRequest(receivedEvent("mail-pass", sender, "Museum tickets")));
+    expect(posted.status).toBe(200);
+    const waiting = await inboundList(new Request("http://local/api/inbound", { headers: readHeaders(cookie) }));
+    const pending = (await waiting.json()).pending.find((m: { fromEmail: string }) => m.fromEmail === sender);
+    expect(JSON.stringify(pending)).not.toContain("PRIVATE");
+    const assigned = await inboundAction(new Request("http://local/api/inbound", {
+      method: "POST", headers: mutateHeaders(cookie), body: JSON.stringify({ approveId: pending.id, tripId: "trip-nippon-v3" }),
+    }));
+    expect(assigned.status).toBe(200);
+    const getFolder = async (as: string) => (await (await bootstrap(new Request("http://local/api/bootstrap", {
+      headers: readHeaders(as),
+    }))).json()) as Bootstrap;
+    const docs = (await getFolder(cookie)).documents.filter(d => d.sourceInboundId === pending.id);
+    expect(docs.map(d => d.name).sort()).toEqual(["Museum tickets", "image001.png"]);
+    expect(docs.find(d => d.kind === "email")?.body).not.toContain("PRIVATE");
+    expect(docs.find(d => d.kind === "email")?.body).toContain("Hotel: https://hotel.example/info");
+    expect(ticketSuggestions(docs)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ url: links, date: "2027-02-12" }),
+      expect.objectContaining({ url: null, date: "2027-02-12", suggested: true }),
+    ]));
+    expect(JSON.stringify(await getFolder(friend))).not.toContain("PRIVATE");
+    expect(JSON.stringify(selectDocumentsForAssistant(docs))).not.toContain("PRIVATE");
+    const id = docs.find(d => d.kind === "email")!.id;
+    const removed = await deleteDocument(new Request("http://local/api/documents/" + id, {
+      method: "DELETE", headers: mutateHeaders(cookie),
+    }), { params: Promise.resolve({ id }) });
+    expect(removed.status).toBe(200);
+    expect(await db.sql("select ticket_url from inbound_mail where id=$1", [pending.id])).toEqual([{ ticket_url: null }]);
+    expect(fetcher.mock.calls.some(([url]) => /museum\.example|remote\.example|track\.example/.test(String(url)))).toBe(false);
   });
 });

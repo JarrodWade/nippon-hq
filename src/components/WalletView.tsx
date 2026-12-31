@@ -1,6 +1,6 @@
 "use client";
 
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { forgetWallet, readVault, revision } from "../../public/vault.js";
 import { calendarDateInZone } from "@/lib/dates";
@@ -9,7 +9,8 @@ import { parseAmount, price, runningTotal, type Purchase, type Wallet } from "@/
 import { BackButton } from "./BackButton";
 import { FormActions, FormGroup, FormInput, FormRow, FormSelect } from "./FormBits";
 import { ModalSheet } from "./StationBadge";
-import { PlusIcon, ReceiptIcon } from "./TripIcons";
+import { PlusIcon, ReceiptIcon, TicketIcon } from "./TripIcons";
+import { TicketWallet } from "./TicketWallet";
 import { useTrip } from "./TripProvider";
 import { apiJson } from "./api";
 import { walletPhotoFile } from "./photo";
@@ -24,9 +25,19 @@ const identity = ({ id, revision }: Purchase) => ({ id, revision });
 export function WalletView() {
   const { tripId } = useParams<{ tripId: string }>();
   const { bootstrap, error } = useTrip();
+  const search = useSearchParams();
+  const [receipts, setReceipts] = useState(search.get("tab") === "receipts");
   return <main className="safe-x flex-1 pt-4 pb-10">
     <BackButton href={`/trips/${tripId}`} label="Trip" />
-    {bootstrap?.me ? <Contents key={tripId + bootstrap.me.id} trip={tripId} user={bootstrap.me.id}
+    <div role="group" aria-label="Wallet" className="mt-4 grid grid-cols-2 gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1">
+      {[false, true].map(value => <button key={String(value)} aria-pressed={receipts === value}
+        className="flex min-h-11 items-center justify-center gap-2 rounded-xl text-sm font-bold text-[var(--ink-muted)] aria-pressed:bg-[var(--ink)] aria-pressed:text-[var(--surface)]"
+        onClick={() => setReceipts(value)}>
+        {value ? <><ReceiptIcon className="size-5" /> Receipts</> : <><TicketIcon className="size-5" /> Tickets</>}
+      </button>)}
+    </div>
+    {bootstrap?.me ? !receipts ? <TicketWallet key={tripId + bootstrap.me.id} trip={tripId} user={bootstrap.me.id} data={bootstrap} /> :
+      <Contents key={tripId + bootstrap.me.id} trip={tripId} user={bootstrap.me.id}
       name={bootstrap.trip.name} currency={destination(bootstrap.trip).currency ?? "USD"} />
       : <p className="mt-4">{error || "Opening wallet…"}</p>}
   </main>;

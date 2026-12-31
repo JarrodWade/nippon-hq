@@ -198,6 +198,7 @@ export const tripFolderDocumentSchema = z.object({
   extractionError: z.string().nullable().optional(),
   isDuplicate: z.boolean().optional(),
   sourceInboundId: z.string().nullable().optional(),
+  ticketUrl: z.string().nullable().optional(),
 });
 export type TripFolderDocument = z.infer<typeof tripFolderDocumentSchema>;
 
@@ -494,6 +495,8 @@ export const manualEstimateSchema = z.object({
 export type ManualEstimate = z.infer<typeof manualEstimateSchema>;
 
 export const bootstrapSchema = z.object({
+  walletIdeaIds: z.array(z.string()).optional(),
+  walletRevision: z.string().optional(),
   weather: z.object({ enabled: z.boolean(), unit: z.enum(["c", "f"]) }).optional(),
   trip: tripSchema,
   transit: z.object({

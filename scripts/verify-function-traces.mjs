@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 
 const hosted = ["production", "preview"].includes(process.env.VERCEL_ENV);
 const readers = ["import", "inbound", "documents", "documents/extract", "documents/[id]/extract"];
-const lightweight = ["trips", "import/save", "import/render", "inbound/resend", "documents/[id]", "wallet"];
+const lightweight = ["trips", "import/save", "import/render", "inbound/resend", "documents/[id]", "wallet", "tickets"];
 
 for (const route of [...readers, ...lightweight]) {
   const trace = `.next/server/app/api/${route}/route.js.nft.json`;

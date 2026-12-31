@@ -49,6 +49,7 @@ type DocumentRow = {
   attached_id: string | null;
   attached_label: string | null;
   source_inbound_id: string | null;
+  ticket_url?: string | null;
   content_hash: string | null;
   extraction_status: string | null;
   extracted_items: unknown;
@@ -172,12 +173,16 @@ export function folderDocumentFromRow(row: DocumentRow, includeBody = false): Tr
     extractionError: row.extraction_error ?? null,
     isDuplicate: Boolean(row.is_duplicate),
     sourceInboundId: row.source_inbound_id ?? null,
+    ...(row.ticket_url ? { ticketUrl: row.ticket_url } : {}),
   };
 }
 
 export async function listTripDocuments(): Promise<TripFolderDocument[]> {
   const rows = await sql<DocumentRow>(
-    `select ${DOCUMENT_SELECT}
+    `select ${DOCUMENT_SELECT},
+       (select m.ticket_url from inbound_mail m
+         where d.kind='email' and m.id=d.source_inbound_id and m.owner_user_id=$2
+           and m.trip_id=$1 and m.status='placed') as ticket_url
      from trip_documents d
      where d.trip_id = $1 and d.created_by=$2 and d.deleted_at is null
      order by d.created_at desc, d.id desc`,
@@ -458,14 +463,18 @@ export async function deleteTripDocument(id: string): Promise<boolean> {
   return transaction(async () => {
     await lockPlanChanges();
     await lockFolder();
-    const [removed] = await sql<{ image_id: string | null }>(
+    const [removed] = await sql<{ image_id: string | null; source_inbound_id: string | null; kind: string }>(
       `update trip_documents set deleted_at = now()
        where id = $1 and trip_id = $2 and created_by=$3 and deleted_at is null
-       returning image_id`,
+       returning image_id, source_inbound_id, kind`,
       [id, currentTripId(), currentUser().id],
     );
     if (!removed) return false;
     await audit(id, "removed");
+    if (removed.kind === "email" && removed.source_inbound_id) {
+      await sql("update inbound_mail set ticket_url = null where id=$1 and trip_id=$2 and owner_user_id=$3",
+        [removed.source_inbound_id, currentTripId(), currentUser().id]);
+    }
     if (removed.image_id) {
       await sql(
         `delete from images where id = $1 and trip_id = $2
