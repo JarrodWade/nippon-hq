@@ -263,8 +263,9 @@ try {
     const tools = await page.locator(".journey-tools .journey-action").evaluateAll(items =>
       items.map(el => el.getBoundingClientRect().toJSON()));
     const peek = await page.getByRole("button", { name:"Play Kabuki greeting" }).boundingBox();
-    assert.equal(tools.length, 5);
-    assert(tools.every(r => r.width >= 44 && r.height >= 44 && r.top === tools[0].top && r.right <= peek.x), JSON.stringify({width, tools, peek}));
+    assert.equal(tools.length, 6);
+    assert.equal(await page.getByRole("link", {name:"Wallet", exact:true}).getAttribute("href"), "/trips/sample/wallet");
+    assert(tools.every(r => r.width >= 44 && r.height >= 44 && r.top === tools[0].top && (r.right <= peek.x || r.bottom <= peek.y)), JSON.stringify({width, tools, peek}));
     if ([320,390,768].includes(width)) await capture("transit-" + width);
   }
   await page.setViewportSize({width:390, height:844});

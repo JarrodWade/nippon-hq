@@ -18,6 +18,7 @@ export function guideTopic(text: string) {
   if (has(/\b(?:show|hide|enable|disable|turn on|turn off|find|see|change|open)\b.*\b(?:weather in journey|journey weather|weather (?:setting|display)|temperature units?)\b/)) return "weather";
   if (has(/\b(?:show|hide|enable|disable|toggle|turn on|turn off) (?:the )?(?:suggested )?(?:transit|routes between stops)(?: in journey)?$/)) return "settings";
   if (has(/\b(?:undo|trip history)\b/)) return "history";
+  if (has(/\b(?:receipt wallet|my purchases|private receipts?|shopping receipts?|tax[- ]free receipts?)\b|\breceipts?\b.*\b(?:private|offline|wallet)\b/)) return "wallet";
   if ((has(/\bforward(?:ed|ing)?\b/) && has(/\b(?:address|e?mails?|inbox|confirmations?|tickets?|bookings?|reservations?|hotel|flight|train|documents?)\b/)) ||
       has(/\bverif(?:y|ication)\b.*\b(?:e?mail|sender|address)\b/)) return "forward";
   if (has(/\b(?:select|approve|use|save)\b.*\brecommended\b.*\b(?:import|plans?|bookings?)\b/)) return "import";

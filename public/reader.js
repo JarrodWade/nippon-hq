@@ -1,5 +1,7 @@
 import {
   DAY,
+  forgetWallet,
+  walletPhoto,
   accessFor,
   forgetQr,
   personal,
@@ -71,14 +73,33 @@ async function run(action) {
 async function home(message = "") {
   const screen = reset(message || "Checking this device…");
   await reconcile();
-  const { records } = await readVault();
+  const { records, wallets } = await readVault();
   if (view !== screen) return;
   status.textContent =
     message ||
-    (records.length
+    (records.length || wallets.length
       ? "Saved copies · Read only. Access changes apply after a successful online check. Offline copies may remain readable for 7 days."
       : "No saved trips available. Copies expire after 7 days or may be cleared by iOS. Prepare from Journey while online.");
   if (!navigator.onLine) status.textContent = "Offline · " + status.textContent;
+  for (const wallet of wallets) {
+    const summary = await unlock(null, wallet).catch(() => null);
+    if (screen !== view) return;
+    const card = element(main, "section");
+    element(card, "h2", "Receipt wallet");
+    element(card, "p", (summary?.name ?? "Refresh online") + " · Expires " + stamp(wallet.saved + 7 * DAY));
+    if (summary) button(card, "Open receipts (" + summary.items.length + ")", async () => {
+      const { wallets, generation } = await readVault();
+      if (screen !== view) return;
+      if (!valid(wallet) || !wallets.some(row => row.id === wallet.id)) return home("Copy expired or changed.");
+      displayWallet(wallet, summary, generation);
+    }, true);
+    button(card, "Remove offline receipts", async () => {
+      if (confirm("Remove the wallet from this device? Your online receipts will stay saved.")) {
+        await forgetWallet(wallet.trip, wallet.id);
+        await home("Removed offline receipts.");
+      }
+    });
+  }
   if (target && !records.some((r) => r.trip === target)) {
     button(main, "Prepare this trip", () => prepare(target), true);
   }
@@ -118,17 +139,54 @@ async function home(message = "") {
     );
     button(card, "Refresh online", () => prepare(record.trip));
     button(card, "Remove from device", async () => {
-      if (confirm("Delete this offline copy, including any saved tickets and QR images?")) {
+      if (confirm("Delete this offline copy, including any saved tickets, receipts and QR images?")) {
         await remove(record.trip);
         await home("Removed from this device.");
       }
     });
   }
   if (!target) button(main, "Check again", () => home());
-  if (records.length) {
-    const next = Math.min(...records.map((r) => r.saved + (r.qr ? DAY : 7 * DAY)));
+  if (records.length || wallets.length) {
+    const next = Math.min(...[...records, ...wallets].map((r) => r.saved + (r.qr ? DAY : 7 * DAY)));
     timer = setTimeout(() => run(() => home("A saved copy expired.")), Math.max(0, next - Date.now()));
   }
+}
+
+function displayWallet(record, data, generation) {
+  const screen = reset("Private receipts · Read only · Expires " + stamp(record.saved + 7 * DAY));
+  element(main, "h2", data.name);
+  if (data.total) element(main, "p", data.total);
+  button(main, "Close wallet", () => home());
+  for (const row of data.items) {
+    const panel = element(main, "details");
+    element(panel, "summary", row.label);
+    panel.ontoggle = async () => {
+      if (!panel.open || panel.children.length > 1) return;
+      const photos = element(panel, "div");
+      try {
+        for (let i = 0; i < row.photos; i++) {
+          const blob = await walletPhoto(record, row.id, i);
+          if (screen !== view) return;
+          const image = element(photos, "img");
+          image.alt = row.label + " · " + (i + 1);
+          image.src = URL.createObjectURL(blob);
+          urls.push(image.src);
+        }
+      } catch { element(photos, "output", "Photo unavailable. Reopen Wallet online."); }
+    };
+  }
+  let lastCheck = Date.now();
+  async function watch() {
+    if (Date.now() - lastCheck >= 120000) {
+      lastCheck = Date.now();
+      await reconcile();
+    }
+    const changed = await revision() !== generation;
+    if (screen !== view) return;
+    if (changed || !valid(record)) return home("Copy expired or changed.");
+    timer = setTimeout(() => watch().catch(() => reset("Storage unavailable.")), 2000);
+  }
+  void watch().catch(() => reset("Storage unavailable."));
 }
 
 function choice(parent, text) {
@@ -164,7 +222,7 @@ async function download(path, access, qr) {
 async function prepare(trip) {
   const screen = view;
   status.textContent = "Checking trip access…";
-  const { records, generation } = await readVault();
+  const { records, wallets, generation } = await readVault();
   const previous = records.find((record) => record.trip === trip);
   const protectedCopy = previous && !personal(previous);
   const access = await accessFor(trip, true);
@@ -186,6 +244,8 @@ async function prepare(trip) {
   void checkForm().catch(() => reset("Locked"));
   const card = element(main, "section");
   element(card, "h2", access.plan.name);
+  if (wallets.some(r => r.trip === trip))
+    element(card, "p", "Choosing a passphrase removes the separate receipt wallet from this device.");
   element(
     card,
     "p",

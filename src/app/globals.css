@@ -637,10 +637,13 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   font-weight: 650;
 }
 #journey {
-  --journey-peek-width: clamp(46px, 100vw - 308px, 96px);
+  --journey-peek-width: clamp(36px, 100vw - 332px, 96px);
 }
 .journey-tools {
   padding-right: calc(var(--journey-peek-width) + 12px);
+}
+@media (max-width: 359px) {
+  .journey-tools { padding-right: 0; margin-bottom: 34px; }
 }
 #journey .kabuki-peek {
   width: var(--journey-peek-width);
@@ -650,7 +653,7 @@ input[type="time"].apple-form-control::-webkit-date-and-time-value {
   justify-content: center;
   padding-inline: 0;
 }
-@media (max-width: 519px) {
+@media (max-width: 659px) {
   .journey-tools .journey-action {
     flex-direction: column;
     gap: 2px;

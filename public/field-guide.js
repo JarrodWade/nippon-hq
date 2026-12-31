@@ -112,6 +112,14 @@ export const topics = [
     ],
   },
   {
+    id: "wallet", title: "Keep a receipt private", tags: "wallet shopping purchase QR tax-free tax free customs receipts pictures offline",
+    steps: [
+      "Open Journey → Wallet → + Receipt. Save up to four photos for one purchase. For a QR link, save a screenshot of the actual receipt too.",
+      "Only you can see these purchases in the app. Tap a receipt to zoom in or edit its amount. Totals count each priced purchase once, grouped by currency.",
+      "Use Save offline on your own phone. Check Offline essentials before leaving. Anyone using this unlocked device can open the copy for up to seven days after a refresh.",
+    ],
+  },
+  {
     id: "expenses", title: "Log or split an expense", tags: "costs money spending receipt photo draft dollars yen USD JPY tracker payment",
     steps: [
       "Choose USD or JPY in Trip Settings. In Expenses, type an amount and description and tap Draft, or add a receipt photo.",
@@ -215,6 +223,7 @@ export function destination(id, trip, fromChat = false) {
     settings: ["Trip Settings", "?panel=settings"],
     drive: ["Trip Settings", "?panel=settings"],
     expenses: ["Expenses", "/expenses"],
+    wallet: ["Wallet", "/wallet"],
     chat: ["Chat", "/chat"],
   };
   const [label, path] = links[id] ?? ["Journey", ""];

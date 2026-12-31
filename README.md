@@ -17,6 +17,7 @@ Set these values in the relevant Vercel environment. Use separate test accounts 
 | `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | Matching keys for the selected Clerk instance. Enable email and password sign-in, invite-only enrollment and email verification for new devices. Review session settings in Clerk. iOS can clear local site data. |
 | `ALLOWED_EMAILS` | One verified primary email per assigned profile, including independently invited travelers. Use the named JSON format below. |
 | `DATABASE_URL`, `DATABASE_URL_UNPOOLED` | Production Postgres connection and optional direct migration connection to the same database. |
+| `BLOB_READ_WRITE_TOKEN` | Server credential for a private Vercel Blob store. Keep the live credential production-only. Use separate private stores for development or previews. |
 | `PREVIEW_DATABASE_URL` | Dedicated, isolated Postgres database for previews only. Use a separate database or Neon branch with synthetic data. Never point this at production. |
 | `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET` | Sending and receiving email. Register the email.received event at `https://nipponhq.app/api/inbound/resend`. |
 | `BOOKING_FORWARD_ADDRESS` | Optional for unambiguous receiving domains. Set the exact intended mailbox if discovery is ambiguous or unavailable. |
@@ -90,6 +91,12 @@ Skip this step when identity or authorization is uncertain. Friends works withou
 - Open the trip name menu → Trip Settings → Trip Preferences to share a preference with everyone on the trip. Existing shared notes remain there. Each preference includes the author’s name and only the author or trip owner can remove it. The profile avatar → My Profile → Your Grok usage shows your own rolling 24-hour usage across trips and imports. Confirmation previews expire after 15 minutes or another plan edit. Clearing private chat removes its private photos. Migration 036 restricts historical unattributed photos with no shared references and marks private photos from older workers during rollout.
 - Entry QR device copies require an explicit choice, expire after 24 hours and are cleared on sign-out. Keep a separate secure backup for offline airport use. Prepare the installed app before departure.
 - Reload an already-open app after upgrading. Older clients lack the revision information required to reorder, restore or edit expense drafts safely.
+
+## Receipt wallet
+
+Journey → Wallet stores personal purchases outside shared Expenses, Documents and AI processing. Migration 049 holds metadata in Postgres. Photos use private Vercel Blob paths, streamed through an owner- and trip-checked endpoint. Up to four photos (4 MB combined after compression) count as one purchase. Enter whole yen or USD. Missing amounts are excluded. A USD estimate appears for yen totals when the existing exchange rate cache is fresh.
+
+The first save offers a personal-device copy. Save offline also enables it later. Reopen Wallet online to refresh the seven-day copy before travel. It is separate from the Journey download and is unavailable with a passphrase-protected trip. Remove offline receipts in Offline essentials. Sign-out clears device copies. Delete receipts from Wallet to remove them online. Delete them before leaving a trip if you no longer want the online copies. A failed Blob deletion is retried on later wallet visits. Verify with `npm test -- tests/wallet.test.ts` and `node scripts/wallet-smoke.mjs --webkit` with Playwright Core available.
 
 ## Offline essentials
 
