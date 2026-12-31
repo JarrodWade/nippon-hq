@@ -1,5 +1,5 @@
-import { recordAiCall } from "./ai-health";
-import type { AiFeature, AiStatus } from "./ai-health-types";
+import { isAiPilotActive, recordAiCall } from "./ai-health";
+import type { AiEvidence, AiFeature, AiStatus } from "./ai-health-types";
 import { answerMessage, readXaiStream, validStreamOutput, type XaiStream } from "./xai-stream";
 
 const DEFAULT_MODEL = "grok-4.7";
@@ -142,10 +142,36 @@ function readOutput(body: RawResponse, chatStream: boolean): XaiResult {
   };
 }
 
+// Keep timings even on a stream timeout. Search activity can overlap, so
+// measure the active intervals reported by the reader, not individual calls.
+function measuredStream(stream: XaiStream, started: number, evidence: AiEvidence): XaiStream {
+  let activeAt: number | undefined;
+  return {
+    ...stream,
+    onFirstEvent() {
+      evidence.firstEventMs = Math.round(performance.now() - started);
+      stream.onFirstEvent?.();
+    },
+    onSearch(active) {
+      const now = performance.now();
+      if (active) {
+        evidence.firstSearchMs ??= Math.round(now - started);
+        activeAt ??= now;
+      } else if (activeAt !== undefined) {
+        evidence.searchMs = Number(evidence.searchMs ?? 0) + Math.round(now - activeAt);
+        activeAt = undefined;
+      }
+      stream.onSearch(active);
+    },
+  };
+}
+
 export async function xaiRespond(input: {
   feature: AiFeature;
   input: XaiInputItem[];
   tools: XaiTool[];
+  /** A focused, read-only place lookup can finish with fewer hosted search turns. */
+  focusedSearch?: boolean;
   stream?: XaiStream;
   format?: { name: string; schema: Record<string, unknown> };
   fetchImpl?: typeof fetch;
@@ -154,6 +180,7 @@ export async function xaiRespond(input: {
   const requestedModel = xaiModel();
   let body: RawResponse | null = null;
   let status: AiStatus = "failed";
+  const timing: AiEvidence | undefined = input.feature === "chat" && isAiPilotActive() ? {} : undefined;
   try {
     const key = process.env.XAI_API_KEY?.trim() ?? "";
     if (!key) throw new Error("XAI_API_KEY is not set");
@@ -164,10 +191,15 @@ export async function xaiRespond(input: {
       store: false,
       // Low keeps a turn with a few searches inside the timeout; the model's default is high.
       reasoning: { effort: "low" },
-      include: ["reasoning.encrypted_content"],
+      // Only a subsequent client tool round needs the encrypted continuation.
+      ...(input.focusedSearch ? {} : { include: ["reasoning.encrypted_content"] }),
     };
     if (input.stream) request.stream = true;
-    if (input.tools.some((tool) => tool.type === "web_search")) request.max_turns = MAX_SEARCH_TURNS;
+    if (input.tools.some((tool) => tool.type === "web_search")) {
+      const limit = input.focusedSearch ? 2 : MAX_SEARCH_TURNS;
+      request.max_turns = limit;
+      if (timing) timing.searchLimit = limit;
+    }
     if (input.format) {
       request.text = {
         format: { type: "json_schema", name: input.format.name, schema: input.format.schema, strict: true },
@@ -177,18 +209,23 @@ export async function xaiRespond(input: {
     }
 
     let response: Response;
+    const deadline = AbortSignal.timeout(TIMEOUT_MS);
     try {
       response = await (input.fetchImpl ?? fetch)(`${xaiBaseUrl()}/responses`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
         body: JSON.stringify(request),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: deadline,
       });
     } catch (err) {
       // The original message is dropped because a malformed header error quotes the key.
-      const timedOut = err instanceof Error && err.name === "TimeoutError";
+      const timedOut = deadline.aborted || (err instanceof Error && err.name === "TimeoutError");
       status = timedOut ? "timeout" : "failed";
       throw new Error(timedOut ? "xAI timed out" : "xAI could not be reached");
+    }
+    if (timing) {
+      timing.headersMs = Math.round(performance.now() - started);
+      timing.providerStatus = response.status;
     }
     if (response.status === 429) status = "limited";
     if (response.status === 408 || response.status === 504) status = "timeout";
@@ -196,11 +233,11 @@ export async function xaiRespond(input: {
     try {
       const mime = input.stream && response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
       body = input.stream && mime === "text/event-stream" && response.body
-        ? await readXaiStream(response.body, input.stream)
+        ? await readXaiStream(response.body, timing ? measuredStream(input.stream, started, timing) : input.stream)
         : await response.json();
       if (input.stream && !validStreamOutput(body?.output)) throw new Error("Invalid completion");
     } catch (err) {
-      status = err instanceof Error && err.name === "TimeoutError" ? "timeout" : "invalid";
+      status = deadline.aborted || (err instanceof Error && err.name === "TimeoutError") ? "timeout" : "invalid";
       throw new Error("xAI returned an unreadable response");
     }
     if (!body || body.error) throw new Error("xAI reported an error");
@@ -211,7 +248,7 @@ export async function xaiRespond(input: {
   } finally {
     const searches = Array.isArray(body?.output)
       ? body.output.filter(item => item?.type === "web_search_call").length : undefined;
-    recordAiCall(input.feature, requestedModel, status, started, body?.usage, searches);
+    recordAiCall(input.feature, requestedModel, status, started, body?.usage, searches, timing);
   }
 }
 

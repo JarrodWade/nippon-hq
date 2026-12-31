@@ -1,4 +1,5 @@
 export type XaiStream = {
+  onFirstEvent?: () => void;
   onText: (delta: string) => void;
   onSearch: (active: boolean) => void;
   /** Tool-enabled rounds may need to wait for completion. Grok does not
@@ -86,8 +87,13 @@ export async function readXaiStream(body: ReadableStream<Uint8Array>, stream: Xa
   const items = new Map<string, { answer: boolean; phase: unknown }>();
   const searches = new Set<string>();
   let functionCall = false;
+  let firstEvent = true;
   try {
     for await (const event of events(body)) {
+      if (firstEvent) {
+        firstEvent = false;
+        stream.onFirstEvent?.();
+      }
       const type = event.type;
       if (type === "response.completed") {
         if (!object(event.response)) throw new Error("Invalid completion");

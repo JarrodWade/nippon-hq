@@ -62,6 +62,10 @@ it("enables local render timing only for the pilot, excludes a friend and flushe
   const [outcome, call] = await events();
   expect(call).toMatchObject({ feature: "chat", kind: "call", status: "ok", outputTokens: 5 });
   expect(outcome.evidence).toMatchObject({ committed: true, streamed: false, words: 2, characters: 13 });
+  expect(outcome.evidence).toMatchObject({
+    acceptMs: expect.any(Number), contextMs: expect.any(Number), checksMs: expect.any(Number),
+    modelMs: expect.any(Number), commitMs: expect.any(Number),
+  });
   expect(outcome.evidence.firstTextMs).toBeUndefined();
   expect(JSON.stringify([call, outcome])).not.toMatch(/canary|hello|Jarrod|Joel/i);
 });
