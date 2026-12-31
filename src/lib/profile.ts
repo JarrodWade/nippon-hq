@@ -1,5 +1,6 @@
+import { z } from "zod";
 import type { Member } from "./contract";
-import { sql, transaction } from "./db";
+import { sql, transaction, type Query } from "./db";
 import { newId, newToken } from "./ids";
 import { sha256 } from "./auth";
 import { assertImage } from "./photos";
@@ -134,6 +135,30 @@ export async function claimAssignedProfile({ sub, email }: Identity): Promise<Pr
   });
 }
 
+// Optional operator-approved pair. Only a successful first profile insert can
+// create it. A later claim or sign-in must never undo a friendship removal.
+const signupFriend = z.strictObject({
+  guestId: z.string(), guestEmail: z.string(), friendId: z.string(),
+  friendEmail: z.string(), friendSub: z.string().startsWith("user_").min(10),
+});
+
+async function linkSignupFriend(q: Query, guestId: string, email: string) {
+  const raw = process.env.SIGNUP_FRIEND;
+  if (!raw) return;
+  let config: unknown;
+  try { config = JSON.parse(raw); } catch { return; }
+  const pair = signupFriend.safeParse(config);
+  if (!pair.success || pair.data.guestId !== guestId ||
+      normalizeAllowlistEmail(pair.data.guestEmail) !== normalizeAllowlistEmail(email)) return;
+  const { friendId, friendEmail, friendSub } = pair.data;
+  if (friendId === guestId || profileIdForAllowlistedEmail(friendEmail) !== friendId) return;
+  await q(`insert into friendships (id, first_user, second_user)
+    select $1, least($2::text, id), greatest($2::text, id) from users
+    where id = $3 and auth_sub = $4 and lower(btrim(auth_email)) = $5 and profile_ready_at <= now()
+    on conflict (first_user, second_user) do nothing`,
+    [newId(), guestId, friendId, friendSub, normalizeAllowlistEmail(friendEmail)]);
+}
+
 export async function createProfileForSub({ sub, email, name }: Identity & { name: string }): Promise<Profile> {
   return transaction(async q => {
     await q("select pg_advisory_xact_lock($1)", [PROFILE_CLAIM_LOCK]);
@@ -147,6 +172,7 @@ export async function createProfileForSub({ sub, email, name }: Identity & { nam
       [id, cleanName(name), sub, normalizeAllowlistEmail(email)],
     );
     if (!created) throw Object.assign(new Error("That name or profile is already in use"), { status: 409 });
+    await linkSignupFriend(q, id, email);
     return asProfile(created);
   });
 }

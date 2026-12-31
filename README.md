@@ -68,6 +68,8 @@ Run `npm run clerk:invite -- m-guest-a6` to validate just that selection locally
 
 Admission, friendship and trip membership are separate. Migration 043 keeps existing friendships and invitations from 042. It replaces private codes with consent-based requests. Previous codes no longer work. No setup script or external message is needed.
 
+For a single owner-approved introduction at signup, set the optional server-only `SIGNUP_FRIEND` in production to a private JSON object with `guestId`, `guestEmail`, `friendId`, `friendEmail` and the existing traveler’s verified Clerk `friendSub`. Both assignments must match the allowlist. Only the new guest’s first profile creation links the pair. This skips the friend request, grants no trips and never restores a removed friendship on sign-in. The setting can be cleared after signup.
+
 In Profile → Friends, search by display name and tap Add friend. Only signed-in approved travelers can search. Up to eight active matches are shown, with display name and a small metadata-free picture or initial. Original photos retain their existing access rules. Search selections expire after 10 minutes. The app stores no search text. It limits each account to 40 searches and 10 request attempts per 15 minutes.
 
 Requests appear in All Trips, including for travelers without trips. Accept, decline or wait for expiry after 14 days. Cancel sent requests in Profile → Friends. A second search and a fresh request are required after cancellation, expiry or decline. Pending requests never grant trip access.
