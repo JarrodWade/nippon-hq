@@ -1,5 +1,6 @@
 import { chatRules, hotelPlaceRequest, nearestHotelQuery } from "./chat-prompt";
 import { bookingTool, parsePhotoReview, parseTicketDraft, photoRule, receiptTool, ticketTool } from "./chat-ticket";
+import { nearestBranch } from "./places/nearest";
 import { googleMapsSearchUrl } from "./places/links";
 import { nearestFormat, nearestReply, placePayload, recommendationReply, recommendationTool, type PrivateOffer } from "./chat-recommendations";
 import { suggestDay } from "./chat-places";
@@ -1026,6 +1027,15 @@ export async function assistantTurn(input: {
     const hotelLookup = recommend && !gap && !input.here && !nearbyRequest(input.text) &&
       plan.stays.length > 0 && hotelPlaceRequest(input.text);
     const nearest = hotelLookup ? nearestHotelQuery(input.text) : null;
+    if (nearest) {
+      if (!(await turnStillPending(input.requestId))) throw new Error("Chat turn expired");
+      live?.({ type: "status", label: "Researching" });
+      const branch = await nearestBranch(nearest, plan, input.userId).catch(() => undefined);
+      if (branch) {
+        timing.check({ citations: 1, hasSources: true }, "ok");
+        return { ...branch, actions: [], expenseId: null, isDemo: false };
+      }
+    }
     const nearHotels = hotelLookup && (!!nearest || plan.ideas.length <= 80);
     const turnTools: XaiTool[] = walletPhoto ? [] : buildTurnTools(cities, plan.trip, input.text).filter(t => {
       if (t.type !== "function") return true;
