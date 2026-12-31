@@ -1,6 +1,7 @@
-import { chatRules, hotelPlaceRequest } from "./chat-prompt";
+import { chatRules, hotelPlaceRequest, nearestHotelQuery } from "./chat-prompt";
 import { bookingTool, parsePhotoReview, parseTicketDraft, photoRule, receiptTool, ticketTool } from "./chat-ticket";
-import { placePayload, recommendationReply, recommendationTool, type PrivateOffer } from "./chat-recommendations";
+import { googleMapsSearchUrl } from "./places/links";
+import { nearestFormat, nearestReply, placePayload, recommendationReply, recommendationTool, type PrivateOffer } from "./chat-recommendations";
 import { suggestDay } from "./chat-places";
 import { namedGroup, reviewSelection, proseOffer, recoverPlaces } from "./chat-selection";
 import { followup, reviewFollowup } from "./chat-offer";
@@ -64,7 +65,7 @@ import { listMembers, getImage, promptHistory, llmConfigured } from "./store";
 import { locateCity } from "./weather/geocode";
 import { getTripWeather } from "./weather/get-weather";
 import { formatWeatherSummary } from "./weather/summary";
-import { answerText, departurePreview, directAnswer, previewWriter, type LiveChat } from "./chat-stream";
+import { answerText, withoutInlineCitations, departurePreview, directAnswer, previewWriter, type LiveChat } from "./chat-stream";
 import { gapContext } from "./chat-gap";
 import { ChatTiming } from "./chat-timing";
 import { webSearchTool, xaiRespond, type XaiInputItem, type XaiTool } from "./xai";
@@ -885,7 +886,7 @@ async function tripBrief(cityList: Promise<City[]>) {
 
 // Reuse the same personal schedule as Journey. Never send hotel notes,
 // confirmation details, or another traveler's separate bookings.
-function hotelSearchContext(plan: Awaited<ReturnType<typeof tripBrief>>) {
+function hotelSearchContext(plan: Awaited<ReturnType<typeof tripBrief>>, hotelsOnly = false) {
   return [
     `Destination: ${destination(plan.trip).destinationCountry}.`,
     "Hotels: " + plan.stays.map(stay => {
@@ -893,7 +894,7 @@ function hotelSearchContext(plan: Awaited<ReturnType<typeof tripBrief>>) {
       return [stay.proposedStay ? "Unconfirmed" : "", stay.name, city && cityLabel(plan.cities, city),
         stay.checkIn, stay.checkOut].filter(Boolean).join(" · ");
     }).join("; "),
-    "Already planned or saved: " + (plan.ideas.map(idea => idea.title).join("; ") || "none"),
+    ...(hotelsOnly ? [] : ["Already planned or saved: " + (plan.ideas.map(idea => idea.title).join("; ") || "none")]),
   ].join("\n");
 }
 
@@ -1022,20 +1023,24 @@ export async function assistantTurn(input: {
     }
     const direct = !!live && !gap && !input.imageId && !input.here && !intents.length && directAnswer(input.text);
     const recommend = !direct && !intents.length && !input.imageId;
-    const nearHotels = recommend && !gap && !input.here && !nearbyRequest(input.text) &&
-      plan.stays.length > 0 && plan.ideas.length <= 80 && hotelPlaceRequest(input.text);
+    const hotelLookup = recommend && !gap && !input.here && !nearbyRequest(input.text) &&
+      plan.stays.length > 0 && hotelPlaceRequest(input.text);
+    const nearest = hotelLookup ? nearestHotelQuery(input.text) : null;
+    const nearHotels = hotelLookup && (!!nearest || plan.ideas.length <= 80);
     const turnTools: XaiTool[] = walletPhoto ? [] : buildTurnTools(cities, plan.trip, input.text).filter(t => {
       if (t.type !== "function") return true;
       if (nearHotels) return false;
       return !WRITE_TOOLS.has(t.name) || intents.some(i => matchesTool(i, t.name));
     });
-    if (recommend) turnTools.push(recommendationTool);
+    if (recommend && !nearest) turnTools.push(recommendationTool);
     const rules = chatRules({
       request: input.text, direct: direct || walletPhoto, write: !!intents.length, recommend, gap: !!gap, nearHotels,
       addActivity: turnTools.some(t => t.type === "function" && t.name === "add_idea"),
       partialBacklog: plan.backlog.length > BACKLOG_PREVIEW,
     });
-    const context = appContext(
+    // A named nearest-place lookup needs the traveler's hotels, not the
+    // previous conversation, failed retries, tickets or other members.
+    const context = nearest ? [hotelSearchContext(plan, true), tripMemoryBrief(memoryList)].join("\n") : appContext(
       input.me, input.members, nearHotels ? hotelSearchContext(plan) : brief, tripMemoryBrief(memoryList), summary,
       here, formatCurrentTimeContext(input.timeZone, new Date(), plan.trip.destinationCountry, cities), gap,
     );
@@ -1049,7 +1054,7 @@ export async function assistantTurn(input: {
       recentHistory.at(-2)?.role === "user" && recentHistory.at(-2)?.text === input.text) {
       recentHistory.splice(-2);
     }
-    for (const msg of recentHistory) {
+    for (const msg of nearest ? [] : recentHistory) {
       if (msg.role === "user") items.push({ role: "user", content: msg.text || "(photo)" });
       else items.push({ role: "assistant", content: msg.text });
     }
@@ -1101,14 +1106,28 @@ export async function assistantTurn(input: {
       live?.({ type: "status", label: preparing });
       const stream = live ? {
         requireFinalPhase: !direct,
-        onText: intents.length || denied || actions.length || readDocs || input.imageId || input.here
+        onText: nearest || intents.length || denied || actions.length || readDocs || input.imageId || input.here
           ? () => {} : previewWriter(input.requestId, live, recommend),
         onSearch: (active: boolean) => live({ type: "status", label: active ? "Researching" : "Preparing a reply" }),
       } : undefined;
-      const result = await timing.measure("model", () => xaiRespond({
+      const respond = () => timing.measure("model", () => xaiRespond({
         feature: "chat", input: items, tools: direct ? [] : turnTools, ...(stream && { stream }),
         ...(nearHotels && { focusedSearch: true }),
+        ...(nearest && { format: nearestFormat }),
       }));
+      if (nearest) {
+        const result = await respond().catch(() => undefined);
+        const response = result && nearestReply(result, input.text);
+        timing.check({ citations: result?.citations.length ?? 0, hasSources: !!result?.citations.length },
+          !response ? "fallback" : response.offer ? "ok" : "partial");
+        const maps = googleMapsSearchUrl(nearest.place, nearest.area ?? "");
+        return {
+          ...(response ?? { text: "I couldn’t verify the closest location. [Check Google Maps](" + maps + ")" }),
+          actions: [], expenseId: null, isDemo: false,
+        };
+      }
+      const raw = await respond();
+      const result = { ...raw, text: withoutInlineCitations(raw.text) };
       if (result.searched) searched = true;
       for (const url of result.citations) citations.add(url);
       const placeText = recommend && !result.toolCalls.length && (searched || nearHotels || citations.size > 0) ? placePayload(result.text) : undefined;

@@ -1,9 +1,17 @@
+// Extract only the place and optional neighborhood the traveler supplied.
+// The fallback link never includes stored hotel details or coordinates.
+export function nearestHotelQuery(text: string) {
+  const match = /\b(?:closest|nearest)\s+([\p{L}][\p{L} .&'’\-]{0,63}?)\s+(?:to|near|by|from|around) (?:our|my|the) hotel(?: in ([\p{L}][\p{L} .’'\-]{0,48}?))?[?.! ]*$/iu.exec(text.trim());
+  return match && { place: match[1].trim(), area: match[2]?.trim() };
+}
+
 // Only short, self-contained requests for places near the traveler's stays.
 // Keep the ordinary tools for follow-ups, scheduling and multi-part research.
 export function hotelPlaceRequest(text: string) {
   if (text.length > 180 || /\d|https?:/i.test(text)) return false;
-  if (!/\b(?:near|around|by|close to|walking distance (?:of|from)) (?:our|my|the) hotels?\b/i.test(text)) return false;
-  if (!/\b(?:recommend(?:ations?)?|suggest(?:ions?)?|best|top|recs?|where (?:can|should) (?:i|we) (?:eat|go))\b/i.test(text)) return false;
+  const nearest = nearestHotelQuery(text);
+  if (!nearest && !/\b(?:near|around|by|close to|walking distance (?:of|from)) (?:our|my|the) hotels?\b/i.test(text)) return false;
+  if (!nearest && !/\b(?:recommend(?:ations?)?|suggest(?:ions?)?|best|top|recs?|where (?:can|should) (?:i|we) (?:eat|go))\b/i.test(text)) return false;
   const timing = /\b(?:before|after|between|when|during|next|hours?|open|now|today|tomorrow|tonight|weather|rain\w*|day|\w+day)\b/i;
   const records = /\b(?:schedule\w*|plans?|itinerary|journey|flights?|trains?|shinkansen|directions?|routes?|transit|booking\w*|tickets?|documents?|files?|backlog|saved|reservations?|group|everyone)\b/i;
   const related = /\b(?:other|more|those|these|same|again|compare|detailed|research|also|then|and|or)\b/i;
@@ -48,7 +56,9 @@ export function chatRules(mode: {
   } else {
     rules.push("Use the supplied hotels and saved places. Search relevant neighborhoods together, ideally in one round. Avoid unverified distances.");
   }
-  if (mode.recommend) {
+  if (mode.nearHotels && nearestHotelQuery(mode.request)) {
+    rules.push("Answer the single nearest-place question directly. Treat a named chain as one brand. Match the requested neighborhood to the supplied stays. Check current branches and closures with web search, preferring the official directory. Return a concise plain answer without links or markup. Include only one verified operating branch in place and name it exactly in the answer. Use null for place if unsure or if the hotel is ambiguous. Never guess distances or rank an unverified branch.");
+  } else if (mode.recommend) {
     rules.push(
       "For new venues, including store availability, search the web and finish with recommend_places alone. Pick the best 2–3 unless asked otherwise. Respect preferences, avoid duplicates, include city in area and one public source link per place. Use intro for context. The app shows a selection card without another question.",
       ...(mode.nearHotels ? [] : ["If asked to fit the picks into Journey, suggest one local date that works for all of them. Otherwise leave them in the backlog for review."]),

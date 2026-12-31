@@ -209,7 +209,10 @@ export async function xaiRespond(input: {
     }
 
     let response: Response;
-    const deadline = AbortSignal.timeout(TIMEOUT_MS);
+    // A single nearby lookup has a useful Maps fallback. Avoid waiting a
+    // full minute for that case; keep every other feature's deadline intact.
+    const quickLookup = input.feature === "chat" && input.focusedSearch && input.format?.name === "nearest_place";
+    const deadline = AbortSignal.timeout(quickLookup ? 20_000 : TIMEOUT_MS);
     try {
       response = await (input.fetchImpl ?? fetch)(`${xaiBaseUrl()}/responses`, {
         method: "POST",

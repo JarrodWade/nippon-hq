@@ -459,3 +459,63 @@ it.each([
   expect(f.calls).toHaveLength(1);
   expect(await listIdeas(null)).toEqual(before);
 });
+
+it("answers the Akasaka nearest-branch question separately from an optional one-place card", async () => {
+  const scope = currentTrip();
+  const trip = await createTrip(scope.user, { name: "Tokyo", startDate: "2031-04-04", endDate: "2031-04-15" });
+  await runWithTrip({ ...scope, tripId: trip.id }, async () => {
+    const actor = { name: "Traveler", via: "app" as const };
+    const { value: city } = await createCity({ name: "Tokyo", timeZone: "Asia/Tokyo", startDate: "2031-04-04", endDate: "2031-04-15" }, actor);
+    await createStay({ cityId: city.id, name: "Example Inn Akasaka", checkIn: "2031-04-04", checkOut: "2031-04-07", notes: "PRIVATE_NOTE" }, actor);
+    await createIdea({ cityId: city.id, category: "food", title: "PRIVATE_BACKLOG" }, actor);
+    const question = "What’s the closest yakiniku like to my hotel in Akasaka";
+    const timeout = await fixture(question, "closest-timeout");
+    timeout.feeds[0].error(new DOMException("Timed out", "TimeoutError"));
+    const failure = (await timeout.turn).messages[1];
+    expect(failure.text).toContain("google.com/maps/search/?api=1&query=yakiniku%20like%20Akasaka");
+    expect(failure.text).not.toContain("Example Inn");
+    expect(failure.placeReview).toBeUndefined();
+    expect(timeout.calls).toHaveLength(1);
+
+    const f = await fixture(question, "closest-branch");
+    const req = f.calls[0];
+    expect(req.tools.map(t => t.type)).toEqual(["web_search"]);
+    expect(req.max_turns).toBe(2);
+    expect(req).toMatchObject({text: {format: {name: "nearest_place", strict: true}}});
+    const context = JSON.stringify(req.input);
+    expect(context).toContain("Example Inn Akasaka");
+    expect(context).not.toMatch(/PRIVATE_|recommend_places|couldn’t verify/);
+    const answer = "The Akasaka branch closed. Try Yakiniku Like Shimbashi.";
+    const place = { title: "Yakiniku Like Shimbashi", category: "food", area: "Shimbashi, Tokyo" };
+    const raw = JSON.stringify({answer, place});
+    f.feeds[0].enqueue(sse("response.output_text.delta", {phase: "final_answer", delta: raw}));
+    f.feeds[0].enqueue(finish(webSearchCall(), messageOutput(raw, [{url: "https://example.test/directory"}])));
+    const result = (await f.turn).messages[1];
+    expect(JSON.stringify(f.frames)).not.toContain("Shimbashi");
+    expect(result.text).toContain(answer);
+    expect(result.text).toContain("https://example.test/directory");
+    expect(result.placeReview).toEqual({items:[{...place, id:1}], selected:[1], date:null});
+    expect(f.calls).toHaveLength(1);
+    const follow = await fixture("What's the nearest coffee shop to my hotel?", "closest-unclear");
+    const clarification = "Which hotel should I use?";
+    follow.feeds[0].enqueue(finish(messageOutput(JSON.stringify({answer: clarification, place:null}))));
+    expect((await follow.turn).messages[1].text).toBe(clarification);
+    const broken = await fixture(question, "closest-malformed");
+    broken.feeds[0].enqueue(finish(webSearchCall(), messageOutput(JSON.stringify({answer, place:{ title:"Wrong" }}))));
+    const safe = (await broken.turn).messages[1];
+    expect(safe.text).toBe(answer);
+    expect(safe.placeReview).toBeUndefined();
+    const mixed = await fixture(question + " before my train", "closest-full-trip");
+    expect(mixed.calls[0].tools.some(t => t.name === "read_trip")).toBe(true);
+    mixed.feeds[0].enqueue(finish(messageOutput("Check the departure time.")));
+    await mixed.turn;
+    expect((await listIdeas(null)).map(i => i.title)).toEqual(["PRIVATE_BACKLOG"]);
+  });
+});
+
+it("keeps prose around provider citation markup and keeps the source", async () => {
+  const f = await fixture("Is the Akasaka branch open?", "citation-guard");
+  const answer = 'The branch closed.<grok type="render_inline_citation" citation_id="2" /> Check the directory.';
+  f.feeds[0].enqueue(finish(webSearchCall(), messageOutput(answer, [{url:"https://example.test/shop"}])));
+  expect((await f.turn).messages[1].text).toBe("The branch closed. Check the directory.\n\n**Sources**\n- https://example.test/shop");
+});
