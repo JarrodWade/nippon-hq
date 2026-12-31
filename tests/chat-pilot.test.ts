@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { POST } from "../src/app/api/messages/route";
+import { POST as confirm } from "../src/app/api/messages/confirm/route";
 import { POST as find } from "../src/app/api/places/find/route";
 import { flushAiEvents, readAiEvents, withAiPilot } from "../src/lib/ai-health";
 import { compactPrivateChat } from "../src/lib/chat-memory";
@@ -95,24 +96,36 @@ it("starts server first content at a Journey preview, separates model text and i
   });
 });
 
+async function approve(reply: Response, status = 200) {
+  const m = (await reply.json()).messages[1];
+  const choice = m.placeReview;
+  const selection = choice ? { selected: choice.selected, date: choice.date } : { actionId: m.actions[0].itemId };
+  const response = await confirm(new Request("http://local/api/messages/confirm", {
+    method: "POST", headers: mutateHeaders(await openTestSession()), body: JSON.stringify({ messageId: m.id, ...selection }),
+  }));
+  expect(response.status).toBe(status);
+}
 const hikeList = "**Canary Hill** · sites · North\n\n**Forest Trail** · sites · West\n\nWhich should I save to the backlog?";
 it("needs one round for a committed exact backlog save, reconciles a batch and skips a replay", async () => {
   queue.push([functionCall("canary", "add_idea", { title: "Canary Hill", category: "sites" })]);
-  const reply = await (await post("Add Canary Hill to my backlog", "canary-one")).json();
-  expect(reply.messages[1].actions[0].kind).toBe("undo-change");
+  const reply = await post("Add Canary Hill to my backlog", "canary-one");
+  expect((await reply.clone().json()).messages[1].actions[0].kind).toBe("confirm-change");
+  await approve(reply);
   expect(provider).toHaveBeenCalledTimes(1);
   queue.push([messageOutput(hikeList)]);
   await post("Suggest two hikes", "canary-offer");
-  await post("Add them all", "canary-save");
+  await approve(await post("Add them all", "canary-save"));
   await post("Add them all", "canary-save");
   expect(provider).toHaveBeenCalledTimes(2);
   const data = await events();
   expect(data[0].evidence).toMatchObject({ retried: true, reused: true });
-  const saved = data.find(event => event.feature === "selection");
-  expect(saved?.evidence).toMatchObject({ requested: 2, existing: 1, saved: 1, hasReceipt: true, duplicate: false });
+  const saved = data.find(event => event.feature === "selection" && event.evidence.confirmed);
+  expect(saved?.evidence).toMatchObject({ requested: 1, saved: 1, hasReceipt: true });
+  const proposal = data.find(event => event.feature === "selection" && event.evidence.existing);
+  expect(proposal?.evidence).toMatchObject({ requested: 2, existing: 1, saved: 0, hasReceipt: false });
   expect(data.some(e => e.evidence.recommendations === 2)).toBe(true);
-  expect(data[0].operationId).toEqual(saved?.operationId);
-  expect(data.at(-2)?.evidence).toMatchObject({ saveIntent: true, toolCalls: 1, rounds: 1, hasReceipt: true });
+  expect(data[0].operationId).toEqual(proposal?.operationId);
+  expect(data.find(e => e.evidence.toolCalls === 1)?.evidence).toMatchObject({ saveIntent: true, toolCalls: 1, rounds: 1, hasReceipt: false, proposal: true });
   expect(JSON.stringify(data)).not.toMatch(/canary|hikes|forest/i);
 });
 
@@ -122,7 +135,7 @@ it("retains batch intent without a save count or receipt after rollback", async 
   await post("Suggest hikes", "rollback-list");
   const create = plan.createIdea;
   const insert = vi.spyOn(plan, "createIdea").mockImplementationOnce(create).mockRejectedValueOnce(new Error("canary"));
-  await post("Add them all", "rollback-save");
+  await approve(await post("Add them all", "rollback-save"), 500);
   expect(insert).toHaveBeenCalledTimes(2);
   const outcome = (await events()).find(e => e.feature === "selection");
   expect(outcome).toMatchObject({ status: "failed", evidence: { requested: 2, hasReceipt: false } });
@@ -148,7 +161,7 @@ it("tags selection, summary and place calls with bounded evidence and no content
   queue.push([messageOutput("**Elm Path** · sites · North\n\n**Cedar Trail** · sites · West\n\nWhich should I save to the backlog?")],
     [functionCall("canary", "select_places", { indices: [1] })]);
   await post("Suggest hikes", "canary-offer");
-  await post("Can you save the Cedar hike please?", "canary-selection");
+  await approve(await post("Can you save the Cedar hike please?", "canary-selection"));
   const selected = await events();
   expect(selected.find(e => e.kind === "call" && e.feature === "selection")).toBeDefined();
   expect(selected.find(e => e.kind === "outcome" && e.feature === "selection")?.evidence.saved).toBe(1);

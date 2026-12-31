@@ -1,10 +1,11 @@
 import { chatRules, hotelPlaceRequest } from "./chat-prompt";
 import { bookingTool, parsePhotoReview, parseTicketDraft, photoRule, receiptTool, ticketTool } from "./chat-ticket";
 import { placePayload, recommendationReply, recommendationTool, type PrivateOffer } from "./chat-recommendations";
-import { namedGroup, saveSelection } from "./chat-selection";
-import { followup, saveFollowup } from "./chat-offer";
+import { suggestDay } from "./chat-places";
+import { namedGroup, reviewSelection, proseOffer, recoverPlaces } from "./chat-selection";
+import { followup, reviewFollowup } from "./chat-offer";
 import { guideAnswer } from "./field-guide";
-import { chatGuidance, confirmChange, exactActivityCommand, matchesTool, reviewChange, writeIntents } from "./chat-intent";
+import { chatGuidance, confirmChange, type Proposal, matchesTool, reviewChange, writeIntents } from "./chat-intent";
 import { lockPlanChanges } from "./changes";
 import { currentUser } from "./trip-context";
 import { nearbyRequest } from "./chat-location";
@@ -89,7 +90,7 @@ const baseFunctionTools: XaiTool[] = [
   {
     type: "function",
     name: "read_trip",
-    description: "Read the speaker’s Journey and shared activities. Use group=true only for an explicit group schedule question.",
+    description: "Read structured JSON for the speaker’s cities, hotel nights, flights, trains, timed or flexible activities and backlog. Use group=true only for an explicit group schedule question.",
     parameters: { type: "object", properties: { city: { type: "string" }, group: { type: "boolean" } } },
   },
   {
@@ -118,7 +119,7 @@ const baseFunctionTools: XaiTool[] = [
   {
     type: "function",
     name: "add_idea",
-    description: "Add an activity. Use scheduledDate (YYYY-MM-DD local) or omit it for the trip backlog. City and startTime are optional.",
+    description: "Propose an activity for confirmation. Use scheduledDate (YYYY-MM-DD local) or omit it for the trip backlog. City and startTime are optional.",
     parameters: {
       type: "object",
       properties: {
@@ -393,6 +394,15 @@ export function buildTurnTools(cities: City[], trip: Trip, text: string, now = n
 
 export function askedForChange(text: string): boolean {
   return writeIntents(text).length > 0;
+}
+
+export async function chatDates() {
+  const { startDate, endDate } = await getTrip();
+  if (startDate && endDate) {
+    const span = daysBetween(startDate, endDate);
+    return span > 730 ? [] : Array.from({ length: span + 1 }, (_, i) => addDays(startDate, i));
+  }
+  return (await tripBrief(listCities())).days.map(day => day.date);
 }
 
 export async function confirmAssistantChange(messageId: string, actionId: string) {
@@ -940,30 +950,25 @@ export async function assistantTurn(input: {
     return { ...demo, isDemo: true };
   }
 
-  const dates = async () => {
-    const { startDate, endDate } = await getTrip();
-    if (startDate && endDate) {
-      const span = daysBetween(startDate, endDate);
-      return span > 730 ? [] : Array.from({ length: span + 1 }, (_, i) => addDays(startDate, i));
-    }
-    return (await tripBrief(listCities())).days.map(day => day.date);
-  };
+  let snapshot: ReturnType<typeof tripBrief> | undefined;
+  const schedule = () => snapshot ??= tripBrief(listCities());
+  const dates = chatDates;
   timing.check({ hasImage: !!input.imageId });
   if (!input.imageId) {
     try {
-      const result = await saveSelection(input, timing, dates);
+      const result = await reviewSelection(input, timing, dates, schedule);
       if (result) {
-        timing.selection(result.action ? "saved" : "no_change", result.counts);
+        timing.selection(result.offer?.kind === "places" ? "proposed" : "no_change", result.counts);
         return { text: result.text, offer: result.offer, expenseId: null, actions: result.action ? [result.action] : [], isDemo: false };
       }
     } catch {
       timing.selection("failed");
-      return { text: "I couldn't verify the save. Check the backlog before retrying.", actions: [], expenseId: null, isDemo: false };
+      return { text: "I couldn’t prepare a review. Nothing changed.", actions: [], expenseId: null, isDemo: false };
     }
   }
   const reply = !input.imageId && followup(input.text);
   if (reply) {
-    const saved = await saveFollowup(input.requestId, reply, dates, (tool, fields) => runTool(input.requestId, tool, fields, input.me));
+    const saved = await reviewFollowup(input.requestId, reply, dates, reviewChange);
     if (saved.text) {
       timing.check({ followup: true, saveIntent: true, clarification: !saved.action && saved.text.includes("?") },
         saved.action ? "ok" : "skipped");
@@ -988,10 +993,9 @@ export async function assistantTurn(input: {
   try {
     live?.({ type: "status", label: "Checking trip details" });
     const contextStart = performance.now();
-    const cityList = listCities();
     const [history, plan, memoryList, { summary, through }] = await Promise.all([
       promptHistory(input.requestId, CHAT_COMPACT_AFTER),
-      tripBrief(cityList),
+      schedule(),
       listTripMemory(),
       privateContext(),
     ]);
@@ -1010,9 +1014,9 @@ export async function assistantTurn(input: {
     const last = recentHistory.at(-1);
     if (!input.imageId && !intents.length && last?.role === "assistant" &&
         /(?:which|what|please name)[^?]*\b(?:add|save|backlog)\b/i.test(last.text)) {
-      const picked = await saveSelection(input, timing, dates, true);
+      const picked = await reviewSelection(input, timing, dates, async () => plan, true);
       if (picked) {
-        timing.selection(picked.action ? "saved" : "no_change", picked.counts);
+        timing.selection(picked.offer?.kind === "places" ? "proposed" : "no_change", picked.counts);
         return { text: picked.text, offer: picked.offer, expenseId: null, actions: picked.action ? [picked.action] : [], isDemo: false };
       }
     }
@@ -1112,13 +1116,18 @@ export async function assistantTurn(input: {
         timing.check({ citations: result.citations.length, hasSources: result.citations.length > 0 });
         if (denied) timing.check({ refusal: true }, "blocked");
         else if (intents.length) timing.check({ clarification: result.text.includes("?"), missing: intents.length }, "partial");
-        return {
-          text: denied
+        const text = denied
             ? (actions.length ? "Only the changes with Undo below were saved." : "No trip change was made. Please specify the action and item to change.")
             : answerText(result, intents, actions.length > 0, input.text, reason => {
                 timing.check({ claim: reason === "claim", refusal: reason === "refusal" },
                   reason === "empty" ? "fallback" : "blocked");
-              }),
+              });
+        const offer = recommend && !denied
+          ? proseOffer(text, input.text, plan.cities) ?? (searched && text.startsWith(result.text) && result.text
+            ? await recoverPlaces(input, text, plan.cities, timing) : undefined)
+          : undefined;
+        return {
+          text, offer,
           expenseId: null,
           actions,
           isDemo: false,
@@ -1162,7 +1171,13 @@ export async function assistantTurn(input: {
       // sibling calls or promote a draft into a trip change.
       if (placeText || result.toolCalls.some(c => c.name === recommendationTool.name)) {
         const only = recommend && !denied && !actions.length && (!!placeText || result.toolCalls.length === 1);
-        const reply = only && recommendationReply(placeText ?? result.toolCalls[0].arguments, citations, searched);
+        const reply = only && recommendationReply(placeText ?? result.toolCalls[0].arguments, citations, searched,
+          (date, choices) => {
+            if (nearHotels || /\bbacklog\b/i.test(input.text)) return false;
+            const { startDate, endDate } = plan.trip;
+            if ((startDate && date < startDate) || (endDate && date > endDate)) return false;
+            return !!suggestDay(plan, choices, cityHint(input.text, cities), [date]);
+          });
         if (!reply) {
           timing.check({ refusal: true }, "blocked");
           return { text: actions.length ? "Only the changes with Undo below were saved." :
@@ -1178,13 +1193,14 @@ export async function assistantTurn(input: {
       if (result.toolCalls.filter(c => c.name === "add_idea").length > 1) {
         const group = !input.imageId && !actions.length && !denied && intents.some(i => matchesTool(i, "add_idea"))
           ? await namedGroup(input, result.toolCalls, timing) : undefined;
-        if (group) timing.selection(group.action ? "saved" : "no_change", group.counts);
+        if (group) timing.selection(group.offer?.kind === "places" ? "proposed" : "no_change", group.counts);
         else timing.check({ refusal: true }, "blocked");
         return { text: group?.text ?? (actions.length ? "Only the changes with Undo below were saved." :
-          "No trip change was made. Which places should I add?"), actions: group?.action ? [group.action] : actions,
+          "No trip change was made. Which places should I add?"), offer: group?.offer, actions,
           expenseId: null, isDemo: false };
       }
       items.push(...result.output);
+      const previews: Proposal[] = [];
       for (const call of result.toolCalls) {
         const toolStart = performance.now();
         if (call.name === "read_documents") readDocs = true;
@@ -1219,36 +1235,13 @@ export async function assistantTurn(input: {
                 throw new Error("Use only the listed fields for this change.");
               }
               const intent = intents[index];
-              const ran = await runTurnWrite<{ result: unknown; action?: ChatAction; preview?: ChatAction }>(input.requestId, async () => {
+              const preview = await runTurnWrite(input.requestId, async () => {
                 await lockPlanChanges();
-                if (!await exactActivityCommand(call.name, fields, intent)) {
-                  // A proposal is private until explicitly approved. Do not
-                  // record a write receipt or show "Trip updated" for it.
-                  return { result: null, preview: await reviewChange(call.name, fields, intent) };
-                }
-                return run();
+                return { action: await reviewChange(call.name, fields, intent) };
               });
-              if (ran.preview) {
-                return {
-                  text: actions.length
-                    ? "Earlier changes were saved. Review this additional change before sharing it with the trip."
-                    : "Review this change before sharing it with the trip. Nothing has been changed yet.",
-                  expenseId: null, actions: [...actions, ran.preview], isDemo: false,
-                };
-              }
-              toolResult = ran.result;
-              if (ran.action) {
-                intents.splice(index, 1);
-                actions.push(ran.action);
-                // The exact, single backlog command is complete. Its committed
-                // Undo receipt can answer without a second model round trip.
-                if (step === 0 && result.toolCalls.length === 1 && !intents.length &&
-                    call.name === "add_idea" && intent.activityOnly && ran.action.kind === "undo-change" &&
-                    !input.imageId && !searched && !result.citations.length) {
-                  timing.check({ requested: 1, saved: 1 });
-                  return { text: "Added one activity to the backlog.", expenseId: null, actions, isDemo: false };
-                }
-              }
+              previews.push(preview.action);
+              intents.splice(index, 1);
+              toolResult = { review: true };
             }
           }
         } catch (err) {
@@ -1258,6 +1251,17 @@ export async function assistantTurn(input: {
         }
         if (toolResult && typeof toolResult === "object" && "error" in toolResult) timing.tool(0, 1);
         items.push({ type: "function_call_output", call_id: call.callId, output: JSON.stringify(toolResult) });
+      }
+      if (previews.length) {
+        const [first, ...rest] = previews;
+        if (rest.length) {
+          if (!previews.every(p => /^(add|update)_idea$/.test(p.proposal.tool))) {
+            return { text: "Please review different booking types separately.", actions: [], expenseId: null, isDemo: false };
+          }
+          first.label = previews.map(p => p.label).join("\n\n");
+          first.proposal.more = rest.map(({ proposal: { tool, fields } }) => ({ tool, fields }));
+        }
+        return { text: "Review before sharing. Nothing has been changed yet.", expenseId: null, actions: [first], isDemo: false };
       }
     }
     timing.check({}, "limited");

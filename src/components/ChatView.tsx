@@ -15,6 +15,8 @@ import { apiJson } from "./api";
 import type { Preview } from "./chat-stream-reader";
 import { useChatViewport } from "./useChatViewport";
 import { ChatComposer } from "./ChatComposer";
+import { buildJourney } from "@/lib/journey";
+import { ChatPlaceReview } from "./ChatPlaceReview";
 import { ChatBookingReview } from "./ChatBookingReview";
 import { ChatReceiptReview, useChatReceipts } from "./ChatReceiptReview";
 import { ChatTicketCard } from "./ChatTicketCard";
@@ -445,6 +447,16 @@ function ChatThread({
 
   const expenseById = new Map(expenses.map((e) => [e.id, e]));
   const me = bootstrap?.me;
+  const reviewDays = useMemo(() => {
+    if (!bootstrap) return [];
+    const { startDate, endDate } = bootstrap.trip;
+    const format = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+    return buildJourney(bootstrap, bootstrap).days.filter(d => !(startDate && endDate) || (d.date >= startDate && d.date <= endDate))
+      .map(({ date, items }) => {
+        const hotel = items.find(i => i.kind === "hotel" && i.phase !== "out" && !i.stay.proposedStay);
+        return { date, label: [format.format(new Date(date + "T12:00:00Z")), hotel?.label].filter(Boolean).join(" · ") };
+      });
+  }, [bootstrap]);
   const currentTrip = bootstrap ? displayTrip(bootstrap, bootstrap) : null;
   const visibleMessages = archiveVisible ? mergeMessages(archiveMessages, messages) : messages;
   // Pair by turn within the active private thread, never by position or
@@ -915,6 +927,16 @@ function ChatThread({
                     {reviewPhoto && bootstrap && msg.photoReview?.kind === "receipt" &&
                       <ChatReceiptReview trip={tripId} photo={reviewPhoto} review={msg.photoReview} inventory={receipts} />}
                     {msg.text && !reviewPhoto && !ticketPhoto?.ticketSaved ? <ChatMarkdown text={msg.text} /> : null}
+                    {bootstrap && msg.role === "assistant" && msg.placeReview &&
+                      <ChatPlaceReview review={msg.placeReview} days={reviewDays} confirm={async choice => {
+                        try {
+                          const result = await apiJson<{ receipt: string }>("/api/messages/confirm", {
+                            method: "POST", body: JSON.stringify({ messageId: msg.id, ...choice }),
+                          });
+                          void refresh();
+                          return result.receipt;
+                        } finally { void loadMessages(false); }
+                      }} />}
                     {reviewPhoto && msg.ticketDraft?.live && <p className="text-sm">Use the issuer’s app for this live code.</p>}
                     {ticketPhoto && bootstrap && <ChatTicketCard data={bootstrap} trip={tripId} photo={ticketPhoto}
                       draft={msg.ticketDraft} onSaved={() => ticketSaved(ticketPhoto.id)} />}

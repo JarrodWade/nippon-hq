@@ -263,7 +263,33 @@ try {
   await button("Create shared draft").click();
   await page.getByText("Review draft →").waitFor();
   assert.deepEqual(writes, ["receipt", "group"]);
+  const choices = [];
+  await page.route("**/api/messages/confirm", async route => {
+    choices.push(route.request().postDataJSON());
+    const receipt = "Added FIGURE SAPPORO.";
+    saved = [{ ...message("picks", receipt, 22), actions: [{ kind: "undo-change", label: "Undo", itemId: "42" }] }];
+    return route.fulfill({ json: { receipt } });
+  });
+  saved = [{ ...message("picks", "Add these to a Sapporo day?", 22), placeReview: {
+    items: ["BEAMS Sapporo", "FIGURE SAPPORO"].map((title, i) => ({ id: i + 1, title, category: "sites", area: "Sapporo" })),
+    selected: [1,2], date: "2032-04-02",
+  } }];
+  await page.reload();
+  await button("Confirm 2 places").waitFor();
+  const destination = page.getByLabel("Where to add places");
+  assert.equal(await destination.inputValue(), "2032-04-02");
+  await shot("chat-places");
+  await destination.selectOption("");
+  await page.getByRole("checkbox", { name: /BEAMS/ }).uncheck();
+  assert.deepEqual(choices, []);
+  await button("Confirm").click();
+  await button("Undo").waitFor();
+  assert.deepEqual(choices, [{ messageId: "picks", selected: [2], date: null }]);
+  await page.locator('input[type="file"]').first().setInputFiles({ name: "itinerary.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4") });
+  await page.getByText("itinerary.pdf", { exact: true }).first().waitFor();
+  await page.keyboard.press("Escape");
   saved = [];
+  console.log(engine, "recommendation selection and document handoff passed");
   console.log(engine, "receipt privacy and reservation match, adjust and add passed");
   console.log(engine, "ticket review, activity, privacy and manual save passed");
   // Measure the Daruma itself against the label, independent of viewport

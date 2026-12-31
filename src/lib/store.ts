@@ -1,4 +1,4 @@
-import { displayRecommendation, type PrivateOffer } from "./chat-recommendations";
+import { displayRecommendation, visiblePlaces, type PrivateOffer } from "./chat-recommendations";
 import { logOnly } from "./changes";
 import type { ChatAction, ChatMessage, ChatTicket, Member, PhotoReview } from "./contract";
 import { sql, transaction } from "./db";
@@ -90,7 +90,7 @@ type MessageRow = {
   request_id: string | null;
   progress_stage: string | null;
   turn_status: ChatMessage["turnStatus"] | null;
-  tool_results: { actions: ChatAction[]; expenseId?: string | null; ticketDraft?: ChatTicket; photoReview?: PhotoReview }[];
+  tool_results: { offer?: PrivateOffer; actions: ChatAction[]; expenseId?: string | null; ticketDraft?: ChatTicket; photoReview?: PhotoReview }[];
   ticket_saved: boolean | null;
   id: string;
   author_id: string | null;
@@ -130,6 +130,7 @@ function mapMessage(row: MessageRow): ChatMessage {
     role: row.role,
     text: row.role === "assistant" ? displayRecommendation(row.text) : row.text,
     imageUrl: row.image_id ? `/api/images/${row.image_id}` : null,
+    ...(row.role === "assistant" && !row.is_demo && !actions.length && { placeReview: visiblePlaces(row.tool_results[0]?.offer) }),
     ...(row.ticket_saved && { ticketSaved: true }),
     ...(row.role === "assistant" && row.tool_results[0]?.photoReview && { photoReview: row.tool_results[0].photoReview }),
     ...(row.role === "assistant" && row.tool_results[0]?.ticketDraft && { ticketDraft: row.tool_results[0].ticketDraft }),

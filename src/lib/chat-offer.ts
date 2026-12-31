@@ -29,7 +29,7 @@ type Previous = {
 
 // Only a single, visible offer can give "yes" a meaning. Never execute a
 // tool name, date guess, private notes or instructions from generated prose.
-function recommendation(text: string, affirmative: boolean) {
+export function recommendation(text: string, affirmative: boolean) {
   const [answer, sources] = text.split("\n\n**Sources**\n");
   const body = answer.trim();
   if (sources && !sources.trim().split("\n").every(line => /^- https?:\/\/\S+$/.test(line))) return;
@@ -46,6 +46,7 @@ function recommendation(text: string, affirmative: boolean) {
   if (!affirmative && cards.length > 1 && !card) return;
   if (single && named && !pronoun && clean(single[1]) !== clean(named)) return;
   const title = (card?.[1] ?? single?.[1] ?? named)?.trim();
+  if (single && /\b(?:by|near|for|before|after|with|at|in|which|because)\b/i.test(single[1])) return;
   if (!title || ambiguousActivityTitle(title) || title.length > 150 ||
       /^(?:a|an|the|some|one|any|your|my|our) (?:idea|spot|stop|place|cafe|café|coffee|suggestion|restaurant|option|one|list|reminder|note)\b/i.test(title) ||
       /[^\p{L}\p{N}\p{M} '&’().-]|\b(?:and|or|both|all|them|these|those|it|this|that|places|options|your|my|our|flight|hotel|train|expense|booking|reservation|the first|the second)\b/iu.test(title)) return;
@@ -61,19 +62,20 @@ function recommendation(text: string, affirmative: boolean) {
   return { fields, destination: offer?.[2] ?? "" };
 }
 
-export async function saveFollowup(
+export async function reviewFollowup(
   requestId: string, reply: NonNullable<ReturnType<typeof followup>>,
   dates: () => Promise<string[]>,
-  apply: (tool: "add_idea" | "update_idea", fields: Fields) => Promise<{ action?: ChatAction }>,
+  apply: (tool: "add_idea" | "update_idea", fields: Fields) => Promise<ChatAction>,
 ) {
   return runTurnWrite(requestId, async (): Promise<{ text?: string; action?: ChatAction }> => {
     await lockPlanChanges();
     // Re-read under the same lock as plan writes and button confirmations.
     // A newer turn, another member's thread or a cleared message cannot qualify.
     const rows = await sql<Previous & { request_id: string }>(
-      `select id, request_id, role, text, actions, is_demo, tool_results->0->>'offer' is not null as structured,
+      `select id, request_id, role, text, actions, is_demo, tool_results->0->>'offer' is not null and coalesce(tool_results->0->'offer'->>'consumed', 'false') <> 'true' as structured,
          created_at > now() - interval '15 minutes' and not is_demo and not exists (
            select 1 from change_sets c where c.trip_id = $1 and c.kind = 'plan' and c.at > m.created_at
+             and c.id::text is distinct from (m.actions->0->>'itemId')
          ) as fresh
        from chat_messages m where trip_id = $1 and thread_user_id = $2
        order by created_at desc, id desc limit 5 for update`,
@@ -115,9 +117,9 @@ export async function saveFollowup(
       if (!idea || idea.scheduledDate || idea.startTime || idea.day) return fallback;
       const resolved = await resolveDay(destination, dates);
       if (!resolved.date) return { text: resolved.question ?? "It’s already in the backlog." };
-      const { action } = await apply("update_idea", { id: idea.id, scheduledDate: resolved.date });
+      const action = await apply("update_idea", { id: idea.id, scheduledDate: resolved.date });
       if (!action) throw new Error("Activity was not scheduled");
-      return { text: "Scheduled " + idea.title + " for " + resolved.date + ".", action };
+      return { text: "Schedule " + idea.title + " for " + resolved.date + ".", action };
     }
     if (reply.affirmative && !preview && !/\b(?:add|save|put)\b[^?\n]*\?/i.test(prior.text)) return fallback;
     // Only recommendations tied to a real question can outlive the preview window.
@@ -142,9 +144,7 @@ export async function saveFollowup(
     if ((await listIdeas(null)).some(i => clean(i.title) === clean(title))) {
       return { text: title + " is already in the trip. I didn’t add it twice." };
     }
-    const { action } = await apply("add_idea", fields);
-    if (!action) throw new Error("Activity was not saved");
-    if (preview) await sql("update chat_messages set actions = '[]', text = $2 where id = $1", [prior.id, "Trip updated."]);
-    return { text: "Added " + title + " to " + (resolved.date ?? "the backlog") + ".", action };
+    const action = await apply("add_idea", fields);
+    return { text: "Add " + title + " to " + (resolved.date ?? "the backlog") + "?", action };
   });
 }
