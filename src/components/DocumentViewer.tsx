@@ -385,6 +385,7 @@ function PdfLightbox({
 }
 
 function ImageLightbox({
+  onAddTicket,
   doc,
   index,
   total,
@@ -393,6 +394,7 @@ function ImageLightbox({
   opener,
   onClose,
 }: {
+  onAddTicket?: () => void;
   doc: ViewableDocument;
   index: number;
   total: number;
@@ -601,6 +603,9 @@ function ImageLightbox({
                 Next →
               </button>
             </>
+          ) : onAddTicket && imgSrc && !failed ? (
+            <button type="button" className="min-h-11 rounded-full bg-white px-4 text-sm font-bold text-black"
+              onClick={onAddTicket}>Add as ticket</button>
           ) : (
             <span className="text-xs text-white/60">
               {zoomed ? "Scroll to pan · tap to fit" : "Tap image to zoom"}
@@ -886,11 +891,13 @@ function SheetDocumentBody({
 }
 
 export function DocumentViewer({
+  onAddTicket,
   documents,
   initialIndex = 0,
   opener,
   onClose,
 }: {
+  onAddTicket?: () => void;
   documents: ViewableDocument[];
   initialIndex?: number;
   opener?: HTMLElement | null;
@@ -913,6 +920,7 @@ export function DocumentViewer({
   if (current.mime.startsWith("image/")) {
     return (
       <ImageLightbox
+        onAddTicket={onAddTicket}
         doc={current}
         index={index}
         total={total}

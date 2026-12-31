@@ -16,7 +16,7 @@ const details = z.strictObject({
   viewerIds: z.array(identifier).max(100),
   url: z.string().trim().refine(value => !!ticketUrl(value)).nullable(),
 });
-const create = details.extend({ documentId: identifier.nullable() });
+const create = details.extend({ documentId: identifier.nullable(), chatMessageId: identifier.nullish() });
 const edit = details.extend(key.shape);
 type FileData = { bytes: Buffer; mime: string; preview: Buffer | null };
 const invalid = () => error("Check your ticket details and who can view it.", 400);
@@ -59,7 +59,19 @@ export function GET(request: Request) {
 async function ticketSource(data: z.infer<typeof create>, file?: File): Promise<FileData | null> {
   const { tripId, user } = currentTrip();
   let bytes: Buffer;
-  if (data.documentId) {
+  if (data.chatMessageId) {
+    // Lock until the wallet has its copy. A concurrent Clear Chat either
+    // removes the source first or clears only the reference after saving.
+    const [photo] = await sql<{ bytes: Uint8Array }>(
+      `select i.bytes from chat_messages m join images i on i.id=m.image_id and i.trip_id=m.trip_id
+       where m.trip_id=$1 and m.thread_user_id=$2 and m.author_id=$2 and m.role='user'
+         and m.id=$3 and i.private_chat and i.private_owner_id=$2
+       for share of m, i`,
+      [tripId, user.id, data.chatMessageId],
+    );
+    if (!photo) throw Object.assign(new Error("Chat screenshot unavailable."), { status: 404 });
+    bytes = Buffer.from(photo.bytes);
+  } else if (data.documentId) {
     // The source must be the owner's actual folder document. An image ID,
     // booking grant or ticket share cannot be used to copy someone else's file.
     const [doc] = await sql<{ kind: string; bytes: Uint8Array | null }>(
@@ -78,7 +90,7 @@ async function ticketSource(data: z.infer<typeof create>, file?: File): Promise<
   } else {
     return null;
   }
-  if (sniffPdf(bytes) && bytes.length <= 8 * 1024 * 1024) return { bytes, mime: "application/pdf", preview: null };
+  if (!data.chatMessageId && sniffPdf(bytes) && bytes.length <= 8 * 1024 * 1024) return { bytes, mime: "application/pdf", preview: null };
   const mime = sniffImage(bytes);
   if (mime) {
     const preview = await sharp(bytes, { limitInputPixels: 25_000_000 })
@@ -126,12 +138,12 @@ async function save(data: z.infer<typeof create> | z.infer<typeof edit>, source?
       const [count] = await q<{ total: number }>("select count(*)::int as total from wallet_tickets where trip_id=$1 and owner_id=$2", [tripId, user.id]);
       if (count.total >= 100) return error("You can save up to 100 tickets per trip.", 429);
       const [added] = await q<{ id: string }>(
-        `insert into wallet_tickets(trip_id,owner_id,name,ticket_date,idea_id,url,document_id,mime,bytes,preview)
-         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-         on conflict (trip_id, owner_id, document_id) do nothing returning id`,
-        [...values, data.documentId, source?.mime ?? null, source?.bytes ?? null, source?.preview ?? null],
+        `insert into wallet_tickets(trip_id,owner_id,name,ticket_date,idea_id,url,document_id,chat_message_id,mime,bytes,preview)
+         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         on conflict do nothing returning id`,
+        [...values, data.documentId, data.chatMessageId ?? null, source?.mime ?? null, source?.bytes ?? null, source?.preview ?? null],
       );
-      if (!added) return error("This document is already in Wallet.", 409);
+      if (!added) return error(data.chatMessageId ? "This screenshot is already in Wallet." : "This document is already in Wallet.", 409);
       id = added.id;
     }
     if (viewers.length) await q(
@@ -154,6 +166,11 @@ export function POST(request: Request) {
     if (!input.success) return invalid();
     const data = input.data;
     const file = form.get("file");
+    if (data.chatMessageId) {
+      if (request.headers.get("x-wallet-owner") !== currentTrip().user.id) return error("Account changed. Refresh the trip.", 403);
+      if (file !== null || data.documentId || data.url || data.viewerIds.length) return invalid();
+      return transaction(async () => save(data, await ticketSource(data)));
+    }
     if (file !== null && (!(file instanceof File) || form.getAll("file").length !== 1 || data.documentId || data.url)) return invalid();
     if (file && file.size > 4_000_000) return error("Use a file up to 4 MB.", 413);
     if (!file && !data.documentId && !data.url) return invalid();

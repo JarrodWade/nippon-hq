@@ -1,4 +1,5 @@
 import { chatRules, hotelPlaceRequest } from "./chat-prompt";
+import { parseTicketDraft, photoRule, ticketTool } from "./chat-ticket";
 import { placePayload, recommendationReply, recommendationTool, type PrivateOffer } from "./chat-recommendations";
 import { namedGroup, saveSelection } from "./chat-selection";
 import { followup, saveFollowup } from "./chat-offer";
@@ -20,6 +21,7 @@ import {
   trainCreateSchema,
   trainPatchSchema,
   type ChatAction,
+  type ChatTicket,
   type City,
   type Idea,
   type Trip,
@@ -920,7 +922,7 @@ export async function assistantTurn(input: {
   imageMime: string | null;
   timeZone?: string;
   here?: { latitude: number; longitude: number } | null;
-}, timing = new ChatTiming(), live?: LiveChat): Promise<{ text: string; offer?: PrivateOffer; expenseId: string | null; actions: ChatAction[]; isDemo: boolean }> {
+}, timing = new ChatTiming(), live?: LiveChat): Promise<{ text: string; offer?: PrivateOffer; ticketDraft?: ChatTicket; expenseId: string | null; actions: ChatAction[]; isDemo: boolean }> {
   const help = !input.imageId && guideAnswer(input.text);
   if (help) return help;
   if (!llmConfigured()) {
@@ -974,7 +976,12 @@ export async function assistantTurn(input: {
     return { text: guidance, expenseId: null, actions: [], isDemo: false };
   }
   const actions: ChatAction[] = [];
-  const intents = writeIntents(input.text);
+  // A request to store a pass isn't permission to add a shared trip item.
+  const walletPhoto = !!input.imageId && (!input.text ||
+    (/\b(?:save|add|keep|store|attach|upload|import|link|put)\b/i.test(input.text) &&
+      /\b(?:tickets?|passes|pass|qr|wallet|voucher|barcode)\b/i.test(input.text)) ||
+    /^(?:please )?(?:add|save|keep|store)(?: (?:it|this))?[.!? ]*$/i.test(input.text));
+  const intents = walletPhoto ? [] : writeIntents(input.text);
   timing.check({ saveIntent: intents.length > 0, readOnly: !intents.length });
   let denied = false;
   try {
@@ -994,7 +1001,9 @@ export async function assistantTurn(input: {
       facts: memoryList, hasLocation: !!here,
     });
     const start = history.findIndex(m => m.id === through) + 1;
-    const recentHistory = history.slice(start);
+    // Read a standalone image on its own. Matching happens locally against
+    // the traveler's current activities after the result has been validated.
+    const recentHistory = walletPhoto ? [] : history.slice(start);
     // Bare place names are meaningful only in response to a selection
     // question. Reuse the history read on ordinary turns.
     const last = recentHistory.at(-1);
@@ -1010,14 +1019,14 @@ export async function assistantTurn(input: {
     const recommend = !direct && !intents.length && !input.imageId;
     const nearHotels = recommend && !gap && !input.here && !nearbyRequest(input.text) &&
       plan.stays.length > 0 && plan.ideas.length <= 80 && hotelPlaceRequest(input.text);
-    const turnTools = buildTurnTools(cities, plan.trip, input.text).filter(t => {
+    const turnTools: XaiTool[] = walletPhoto ? [] : buildTurnTools(cities, plan.trip, input.text).filter(t => {
       if (t.type !== "function") return true;
       if (nearHotels) return false;
       return !WRITE_TOOLS.has(t.name) || intents.some(i => matchesTool(i, t.name));
     });
     if (recommend) turnTools.push(recommendationTool);
     const rules = chatRules({
-      request: input.text, direct, write: !!intents.length, recommend, gap: !!gap, nearHotels,
+      request: input.text, direct: direct || walletPhoto, write: !!intents.length, recommend, gap: !!gap, nearHotels,
       addActivity: turnTools.some(t => t.type === "function" && t.name === "add_idea"),
       partialBacklog: plan.backlog.length > BACKLOG_PREVIEW,
     });
@@ -1026,8 +1035,8 @@ export async function assistantTurn(input: {
       here, formatCurrentTimeContext(input.timeZone, new Date(), plan.trip.destinationCountry, cities), gap,
     );
     const items: XaiInputItem[] = [
-      { role: "system", content: rules },
-      ...(!direct ? [{ role: "user" as const, content: context }] : []),
+      { role: "system", content: input.imageId ? rules + "\n" + photoRule : rules },
+      ...(!direct && !walletPhoto ? [{ role: "user" as const, content: context }] : []),
     ];
     // Keep the private transcript intact. An exact retry needs the original
     // context, without the same question and transport failure repeated.
@@ -1047,6 +1056,7 @@ export async function assistantTurn(input: {
       const image = await timing.measure("image", () => getImage(imageId));
       if (image) {
         photoAttached = true;
+        turnTools.push(ticketTool);
         const dataUrl = `data:${input.imageMime};base64,${image.bytes.toString("base64")}`;
         items.push({
           role: "user",
@@ -1055,7 +1065,7 @@ export async function assistantTurn(input: {
               type: "input_text",
               text:
                 input.text ||
-                "Describe or translate this travel photo concisely for the traveler (such as a Japanese menu, sign, map, or schedule). If it looks like a receipt they want to log as an expense, direct them to the Expenses tab.",
+                "Preview a ticket if this is an entry or travel pass. Otherwise describe or translate this travel photo concisely. Direct expense requests to the Expenses tab.",
             },
             { type: "input_image", image_url: dataUrl, detail: "high" },
           ],
@@ -1116,6 +1126,20 @@ export async function assistantTurn(input: {
       timing.tool(result.toolCalls.length);
       live?.({ type: "reset" });
       if (direct) throw new Error("Unexpected tool call on a direct turn");
+      if (result.toolCalls.some(c => c.name === ticketTool.name)) {
+        const ticketDraft = photoAttached && step === 0 && !searched && result.toolCalls.length === 1
+          ? parseTicketDraft(result.toolCalls[0].arguments) : undefined;
+        if (!ticketDraft) timing.check({ refusal: true }, "blocked");
+        return {
+          text: ticketDraft ? (ticketDraft.live
+            ? "This pass may require a live code. Use the issuer’s app or save their link in Wallet."
+            : "This looks like a ticket. Check the details before saving.")
+            : actions.length ? "Check the changes below. No ticket was saved."
+              : photoAttached ? "I couldn’t read the ticket reliably. Open the photo and tap Add as ticket to enter it manually."
+                : "Send a screenshot of the ticket to preview it here.",
+          ticketDraft, actions, expenseId: null, isDemo: false,
+        };
+      }
       // A recommendation is a terminal, read-only response. Never execute
       // sibling calls or promote a draft into a trip change.
       if (placeText || result.toolCalls.some(c => c.name === recommendationTool.name)) {

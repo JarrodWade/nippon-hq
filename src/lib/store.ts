@@ -1,6 +1,6 @@
 import { displayRecommendation, type PrivateOffer } from "./chat-recommendations";
 import { logOnly } from "./changes";
-import type { ChatAction, ChatMessage, Member } from "./contract";
+import type { ChatAction, ChatMessage, ChatTicket, Member } from "./contract";
 import { sql, transaction } from "./db";
 import { newId } from "./ids";
 import { memberHasNotesToken } from "./notes-tokens";
@@ -10,6 +10,10 @@ import { listTripMembers } from "./trips";
 const WELCOME = "Welcome to Nippon HQ. Ask about a city, translate a photo, or update the trip plan.";
 
 const MESSAGE_SELECT = `select m.id, m.request_id, m.turn_status,
+         case when m.image_id is not null and m.role='user' then exists (
+           select 1 from wallet_tickets t where t.trip_id=m.trip_id and t.owner_id=m.thread_user_id
+             and t.chat_message_id=m.id
+         ) end as ticket_saved,
          (m.turn_status = 'pending' and m.reply_deadline <= clock_timestamp()) as expired,
          case when m.progress_stage is not null and m.reply_deadline > clock_timestamp()
            then m.progress_stage end as progress_stage,
@@ -86,7 +90,8 @@ type MessageRow = {
   request_id: string | null;
   progress_stage: string | null;
   turn_status: ChatMessage["turnStatus"] | null;
-  tool_results: { actions: ChatAction[]; expenseId?: string | null }[];
+  tool_results: { actions: ChatAction[]; expenseId?: string | null; ticketDraft?: ChatTicket }[];
+  ticket_saved: boolean | null;
   id: string;
   author_id: string | null;
   author_name: string | null;
@@ -125,6 +130,8 @@ function mapMessage(row: MessageRow): ChatMessage {
     role: row.role,
     text: row.role === "assistant" ? displayRecommendation(row.text) : row.text,
     imageUrl: row.image_id ? `/api/images/${row.image_id}` : null,
+    ...(row.ticket_saved && { ticketSaved: true }),
+    ...(row.role === "assistant" && row.tool_results[0]?.ticketDraft && { ticketDraft: row.tool_results[0].ticketDraft }),
     expenseId: failed ? row.tool_results.find((r) => r.expenseId)?.expenseId ?? null : row.expense_id,
     actions: failed ? row.tool_results.flatMap((r) => r.actions) : (actions ?? []).map(({ kind, label, itemId }) => ({ kind, label, itemId })),
     isDemo: row.is_demo,
@@ -305,6 +312,7 @@ export async function insertMessage(input: {
   expenseId?: string | null;
   actions?: ChatAction[];
   offer?: PrivateOffer;
+  ticketDraft?: ChatTicket;
   isDemo?: boolean;
 }): Promise<ChatMessage> {
   const id = newId();
@@ -322,7 +330,8 @@ export async function insertMessage(input: {
        case when $11::text is not null and $5 = 'user' then clock_timestamp() + interval '180 seconds' end,
        greatest(clock_timestamp(), (select max(created_at) + interval '1 millisecond'
          from chat_messages where trip_id = $2 and thread_user_id = $3)),
-       case when $12::boolean then jsonb_build_array(jsonb_build_object('actions', '[]'::jsonb,
+       case when $14::jsonb is not null then jsonb_build_array(jsonb_build_object('actions', '[]'::jsonb, 'ticketDraft', $14::jsonb))
+         when $12::boolean then jsonb_build_array(jsonb_build_object('actions', '[]'::jsonb,
          'offer', $13::jsonb, 'planRevision', (select coalesce(max(id), 0)::text from change_sets where trip_id = $2 and kind = 'plan')))
          else '[]'::jsonb end)`,
     [
@@ -339,6 +348,7 @@ export async function insertMessage(input: {
       input.requestId ?? null,
       Boolean(offer),
       JSON.stringify(input.offer ?? null),
+      input.role === "assistant" && input.ticketDraft ? JSON.stringify(input.ticketDraft) : null,
     ],
   );
   const rows = await sql<MessageRow>(

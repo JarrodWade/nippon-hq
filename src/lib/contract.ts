@@ -327,7 +327,19 @@ export const chatActionSchema = z.object({
 });
 export type ChatAction = z.infer<typeof chatActionSchema>;
 
+// The model can describe an admission image. It cannot select a file, an
+// activity, a recipient, or cause a write. Those choices stay in the app.
+export const chatTicketSchema = z.strictObject({
+  name: z.string().trim().min(1).max(120).regex(/^(?!.*(?:https?:|www\.|@|\d{9}))[^\p{Cc}\p{Cf}<>]+$/iu),
+  date: calendarDateSchema.nullable(),
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable(),
+  live: z.boolean(),
+});
+export type ChatTicket = z.infer<typeof chatTicketSchema>;
+
 export const chatMessageSchema = z.object({
+  ticketDraft: chatTicketSchema.optional(),
+  ticketSaved: z.boolean().optional(),
   requestId: z.string().optional(),
   turnStatus: z.enum(["pending", "completed", "failed"]).optional(),
   replyFailure: z.string().optional(),

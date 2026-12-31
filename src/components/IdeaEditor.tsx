@@ -40,11 +40,13 @@ export function IdeaEditor({
   state,
   days = [],
   cities,
+  ticket,
   onClose,
 }: {
   state: IdeaEditorState;
   days?: JourneyDay[];
   cities: City[];
+  ticket?: { title: string; time: string; onCreated: (idea: Idea) => void };
   onClose: () => void;
 }) {
   const { bootstrap, requireMember, upsertIdeaLocal, removeIdeaLocal, toastUndo, refresh } = useTrip();
@@ -105,8 +107,8 @@ export function IdeaEditor({
       setStartTime(idea.startTime ?? "");
       setDate(idea.scheduledDate ?? "");
     } else {
-      setTitle("");
-      setCategory("food");
+      setTitle(ticket?.title ?? "");
+      setCategory(ticket ? "events" : "food");
       setCityId(creating ? state.cityId : null);
       setArea("");
       setNotes("");
@@ -115,10 +117,10 @@ export function IdeaEditor({
       setReservationUrl("");
       setTicketUrl("");
       setDocuments([]);
-      setStartTime("");
+      setStartTime(ticket?.time ?? "");
       setDate(creating ? state.date ?? "" : "");
     }
-  }, [state, creating, idea]);
+  }, [state, creating, idea, ticket]);
 
   if (!state.open) return null;
   if (!creating && !idea) return null;
@@ -194,6 +196,7 @@ export function IdeaEditor({
         });
         upsertIdeaLocal(res.idea);
         toastUndo(`Added ${res.idea.title}`, booking.privateEdit ? null : res.changeId);
+        ticket?.onCreated(res.idea);
       }
       onClose();
       void refresh();
@@ -228,6 +231,7 @@ export function IdeaEditor({
     <ModalSheet
       open={state.open}
       title={creating ? "Add an activity" : "Activity"}
+      subtitle={ticket ? "This activity is shared with your trip. Your ticket photo stays private." : undefined}
       icon={
         city ? (
           <CityLineMark name={city.name} size={28} />
