@@ -1,4 +1,4 @@
-import { displayRecommendation, visiblePlaces, type PrivateOffer } from "./chat-recommendations";
+import { readRecommendation, visiblePlaces, type PrivateOffer } from "./chat-recommendations";
 import { logOnly } from "./changes";
 import type { ChatAction, ChatMessage, ChatTicket, Member, PhotoReview } from "./contract";
 import { sql, transaction } from "./db";
@@ -106,6 +106,7 @@ type MessageRow = {
 };
 
 function mapMessage(row: MessageRow): ChatMessage {
+  const recommendation = row.role === "assistant" ? readRecommendation(row.text) : undefined;
   const failed = row.turn_status === "failed";
   const actions = typeof row.actions === "string" ? (JSON.parse(row.actions) as ChatAction[]) : row.actions;
   return {
@@ -128,9 +129,9 @@ function mapMessage(row: MessageRow): ChatMessage {
           }
         : null,
     role: row.role,
-    text: row.role === "assistant" ? displayRecommendation(row.text) : row.text,
+    text: recommendation?.text ?? row.text,
     imageUrl: row.image_id ? `/api/images/${row.image_id}` : null,
-    ...(row.role === "assistant" && !row.is_demo && !actions.length && { placeReview: visiblePlaces(row.tool_results[0]?.offer) }),
+    ...(row.role === "assistant" && !row.is_demo && !actions.length && { placeReview: visiblePlaces(row.tool_results[0]?.offer ?? recommendation?.offer) }),
     ...(row.ticket_saved && { ticketSaved: true }),
     ...(row.role === "assistant" && row.tool_results[0]?.photoReview && { photoReview: row.tool_results[0].photoReview }),
     ...(row.role === "assistant" && row.tool_results[0]?.ticketDraft && { ticketDraft: row.tool_results[0].ticketDraft }),
@@ -154,7 +155,7 @@ export async function promptHistory(requestId: string, limit: number) {
      order by created_at desc, id desc limit $4`,
     [currentTripId(), currentUser().id, requestId, limit],
   );
-  return rows.reverse().map(row => row.role === "assistant" ? { ...row, text: displayRecommendation(row.text) } : row);
+  return rows.reverse().map(row => row.role === "assistant" ? { ...row, text: readRecommendation(row.text).text } : row);
 }
 
 export async function listMessages(after?: string | null): Promise<ChatMessage[]> {

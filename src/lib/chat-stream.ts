@@ -57,6 +57,8 @@ export function directAnswer(text: string) {
   return /^(?:(?:please|can you|could you)\s+)?(?:translate\b|how (?:do (?:i|you)|would (?:i|you)|can i|to) say\b|what does .+ mean\b|explain\b|tell me (?:about|a joke)\b|rewrite\b|rephrase\b|write (?:a|an)\b|teach me\b|what (?:is|are) (?:a |an |the meaning of |the difference between )|why (?:is|are|do)\b|日本語で|英語で)/i.test(value);
 }
 
+export const toolMarkup = /<\/?grok\b/i;
+export const invalidRecommendation = "I couldn’t read that recommendation list. Nothing was added. Please try again.";
 const sensitive = /vpt_|\bxai-|\bsk-(?:proj-)?[a-z0-9]|\bBearer\s|\b(?:api[_ -]?key|password|access[_-]?token|secret)\s*[:=]|<\/?(?:think|reasoning)>|encrypted_content/i;
 const actionClaim = /\b(?:are|is) now (?:on|in) (?:your|our|the) backlog\b|\b(?:i|we)(?:['’]ll| will)\s+(?:add|save|schedule|update)\b|\b(?:adding|saving|updating|scheduling|done|added|saved|updated|deleted|removed|booked|logged|scheduled|changed|confirmed|paid|sent)\b|保存しました|変更しました|追加しました|削除しました/i;
 
@@ -71,6 +73,11 @@ export function previewWriter(requestId: string, emit: LiveChat, mayRecommend = 
     if (stopped) return;
     pending += delta;
     const window = recent + delta;
+    if (toolMarkup.test(window)) {
+      stopped = true;
+      if (recent.trim()) emit({ type: "reset" });
+      return;
+    }
     if (mayRecommend && !recent.trim() && /^\s*[`{]/.test(window)) {
       stopped = true;
       return;
@@ -106,6 +113,10 @@ export function answerText(
   result: XaiResult, pending: ReturnType<typeof writeIntents>, hasChanges: boolean, request: string,
   guarded?: (reason: "claim" | "refusal" | "sensitive" | "empty") => void,
 ) {
+  if (toolMarkup.test(result.text)) {
+    guarded?.("refusal");
+    return hasChanges ? "Check the saved changes below." : invalidRecommendation;
+  }
   const activity = pending.some(i => i.operation === "add") &&
     !/\b(?:expense|receipt|bill|payment|hotel|city|flight|train)\b/i.test(request);
   if (activity && /\bi (?:can only|can['’]t|cannot|am unable to|don['’]t have (?:access|the ability))\b.{0,80}\b(?:look|read|search|add|save|edit|modify|change|write)\b/i.test(result.text)) {

@@ -1111,7 +1111,7 @@ export async function assistantTurn(input: {
       }));
       if (result.searched) searched = true;
       for (const url of result.citations) citations.add(url);
-      const placeText = recommend && !result.toolCalls.length && (searched || nearHotels) ? placePayload(result.text) : undefined;
+      const placeText = recommend && !result.toolCalls.length && (searched || nearHotels || citations.size > 0) ? placePayload(result.text) : undefined;
       if (!result.toolCalls.length && !placeText) {
         timing.check({ citations: result.citations.length, hasSources: result.citations.length > 0 });
         if (denied) timing.check({ refusal: true }, "blocked");

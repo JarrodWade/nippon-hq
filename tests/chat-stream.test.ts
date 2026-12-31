@@ -412,3 +412,50 @@ it("blocks a split unsupported progress claim in both preview and persisted answ
   expect(result.actions).toEqual([]);
   expect(JSON.stringify(f.frames)).not.toContain("Adding");
 });
+
+it.each(["literal", "escaped", "entities"])("renders Grok's Sapporo pseudo-tag as a card without streaming its markup (%s)", async encoding => {
+  const before = await listIdeas(null);
+  const f = await fixture("Hey there - is there a beams, nbhd, or wtaps in sapporo", "sapporo-" + encoding);
+  const places = [
+    ["BEAMS Sapporo", "Chuo-ku, Sapporo", "Main Odori-area store, with women's on 1F and men's on 2F. Open 11:00–20:00, seven days.", "https://www.beams.co.jp/shop/sp/"],
+    ["BEAMS Sapporo Stellar Place", "Sapporo Station, Sapporo", "Station-connected East B1F shop, easiest if you are coming off the airport train or subway.", "https://www.beams.co.jp/shop/stellar/"],
+    ["FIGURE SAPPORO", "Susukino, Sapporo", "Select shop in NORBESA that regularly stocks NEIGHBORHOOD and WTAPS. No brand flagship in the city.", "https://figure-online.net/"],
+  ].map(([title,area,reason,url]) => ({ title, area, reason, url, category: "sites" }));
+  const json = JSON.stringify(places);
+  const attr = encoding === "escaped" ? JSON.stringify(json).slice(1,-1) : encoding === "entities" ? json.replaceAll('"', "&quot;") : json;
+  const intro = "BEAMS has two Sapporo stores. There is no official NEIGHBORHOOD or WTAPS shop; FIGURE SAPPORO in Susukino stocks both as an authorized dealer. Hours are typically 11:00–20:00.";
+  const tag = '<grok type="recommend_places" intro="' + intro + '" places="' + attr + '" />';
+  const feed = f.feeds[0];
+  for (const part of ["<", "gr", "ok ", tag.slice(6, 64), tag.slice(64)]) {
+    feed.enqueue(sse("response.output_text.delta", { phase: "final_answer", delta: part }));
+  }
+  feed.enqueue(finish(webSearchCall(), messageOutput(tag, [{ url: places[2].url }])));
+  const answer = (await f.turn).messages[1];
+  expect(JSON.stringify(f.frames)).not.toMatch(/grok|recommend_places|intro=|places=|FIGURE/);
+  expect(answer.text).toContain(intro);
+  expect(answer.text).not.toMatch(/<grok|recommend_places|places=|intro=/);
+  expect(answer.placeReview?.items.map(p => p.title)).toEqual(places.map(p => p.title));
+  expect(answer.placeReview?.items.map(p => p.url)).toEqual([undefined, undefined, places[2].url]);
+  expect((await turnMessages("sapporo-" + encoding)).messages[1]).toEqual(answer);
+  expect(f.calls).toHaveLength(1);
+  expect(await listIdeas(null)).toEqual(before);
+});
+
+it.each([
+  '<grok type="recommend_places" places="[{"title":"cut off',
+  '<grok type="add_idea" title="Not authorized" />',
+  'Here you go. <grok type="recommend_places" places="[]" />',
+  '<grok type="recommend_places" places="[]" /><grok type="add_idea" />',
+])("does not print or execute incomplete, mixed or unrelated tags (%#)", async tag => {
+  const before = await listIdeas(null);
+  const f = await fixture("Find some Sapporo shops", "bad-tag-" + tag.length);
+  f.feeds[0].enqueue(sse("response.output_text.delta", { phase: "final_answer", delta: tag }));
+  f.feeds[0].enqueue(finish(webSearchCall(), messageOutput(tag)));
+  const answer = (await f.turn).messages[1];
+  expect(answer.text).toContain("Nothing was added");
+  expect(JSON.stringify([f.frames, answer])).not.toMatch(/<grok|recommend_places|add_idea/);
+  expect(answer.placeReview).toBeUndefined();
+  expect(answer.actions).toEqual([]);
+  expect(f.calls).toHaveLength(1);
+  expect(await listIdeas(null)).toEqual(before);
+});
