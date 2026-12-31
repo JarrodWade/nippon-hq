@@ -1,5 +1,5 @@
 import type { FriendList } from "@/lib/friends";
-import { clearProfilePhoto, saveProfilePhoto } from "@/lib/profile";
+import { claimAssignedProfile, createProfileForSub, clearProfilePhoto, saveProfilePhoto } from "@/lib/profile";
 import { parseProfileEmails } from "@/lib/allowlist";
 import { GET as originalPhoto } from "@/app/api/profile-photos/[id]/route";
 import sharp from "sharp";
@@ -287,4 +287,37 @@ it("bootstraps only explicitly verified pre-existing identities once, never by n
   expect(await byName("Renamed")).toBe(original);
   expect(await sql("select id from friendships where 'm-guest-extra' in (first_user, second_user)")).toEqual([]);
   await expect(run(true)).rejects.toThrow("already completed");
+});
+
+it("introduces only the configured pair once at signup, without sharing any trip or restoring a removed friendship", async () => {
+  const host = await user("Sponsor");
+  const guest = { email: "visitor@example.test", name: "Visitor", sub: "user_test_Visitor" };
+  const pair = { guestId: "m-guest-visitor", guestEmail: guest.email, friendId: host.id,
+    friendEmail: "sponsor@example.test", friendSub: "user_test_Sponsor" };
+  const base = { ...parseProfileEmails(process.env.ALLOWED_EMAILS), [pair.guestId]: guest.email };
+  vi.stubEnv("ALLOWED_EMAILS", JSON.stringify(base));
+  vi.stubEnv("SIGNUP_FRIEND", JSON.stringify(pair));
+  const created = await createProfileForSub(guest);
+  expect(created.id).toBe(pair.guestId);
+  const cookie = "nhq_test_sub=" + guest.sub + "; nhq_test_email=" + guest.email;
+  const visitor = { ...created, cookie };
+  const result = await list(visitor);
+  expect(result.friends.map((f: {name:string}) => f.name)).toEqual([host.name]);
+  expect((await list(host)).friends.map((f: {name:string}) => f.name)).toEqual([guest.name]);
+  expect((await list(visitor,"?inbox"))).toMatchObject({ invitations: [], requests: [] });
+  expect(await sql("select 1 from trip_members where user_id=$1",[created.id])).toEqual([]);
+  expect(await decide(visitor, "remove", result.friends[0].id)).toBe(200);
+  await claimAssignedProfile(guest);
+  expect((await list(visitor)).friends).toEqual([]);
+  expect((await list(host)).friends).toEqual([]);
+
+  for (const [i, override] of [{friendSub:"user_test_Different"}, {guestEmail:guest.email},
+    {friendEmail:"other@example.test"}, {guestId:pair.guestId}, null].entries()) {
+    const id = "m-guest-sample" + i;
+    const email = "sample" + i + "@example.test";
+    vi.stubEnv("ALLOWED_EMAILS", JSON.stringify({ ...base, [id]: email }));
+    vi.stubEnv("SIGNUP_FRIEND", override ? JSON.stringify({ ...pair, guestId:id, guestEmail:email, ...override }) : "{");
+    await createProfileForSub({ name: "Sample" + i, sub: "user_test_sample" + i, email });
+    expect(await sql("select 1 from friendships where $1 in (first_user,second_user)",[id])).toEqual([]);
+  }
 });
