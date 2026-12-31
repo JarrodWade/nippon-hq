@@ -1,5 +1,5 @@
 import { chatRules, hotelPlaceRequest } from "./chat-prompt";
-import { parseTicketDraft, photoRule, ticketTool } from "./chat-ticket";
+import { bookingTool, parsePhotoReview, parseTicketDraft, photoRule, receiptTool, ticketTool } from "./chat-ticket";
 import { placePayload, recommendationReply, recommendationTool, type PrivateOffer } from "./chat-recommendations";
 import { namedGroup, saveSelection } from "./chat-selection";
 import { followup, saveFollowup } from "./chat-offer";
@@ -22,6 +22,7 @@ import {
   trainPatchSchema,
   type ChatAction,
   type ChatTicket,
+  type PhotoReview,
   type City,
   type Idea,
   type Trip,
@@ -922,7 +923,7 @@ export async function assistantTurn(input: {
   imageMime: string | null;
   timeZone?: string;
   here?: { latitude: number; longitude: number } | null;
-}, timing = new ChatTiming(), live?: LiveChat): Promise<{ text: string; offer?: PrivateOffer; ticketDraft?: ChatTicket; expenseId: string | null; actions: ChatAction[]; isDemo: boolean }> {
+}, timing = new ChatTiming(), live?: LiveChat): Promise<{ text: string; offer?: PrivateOffer; ticketDraft?: ChatTicket; photoReview?: PhotoReview; expenseId: string | null; actions: ChatAction[]; isDemo: boolean }> {
   const help = !input.imageId && guideAnswer(input.text);
   if (help) return help;
   if (!llmConfigured()) {
@@ -981,7 +982,7 @@ export async function assistantTurn(input: {
     (/\b(?:save|add|keep|store|attach|upload|import|link|put)\b/i.test(input.text) &&
       /\b(?:tickets?|passes|pass|qr|wallet|voucher|barcode)\b/i.test(input.text)) ||
     /^(?:please )?(?:add|save|keep|store)(?: (?:it|this))?[.!? ]*$/i.test(input.text));
-  const intents = walletPhoto ? [] : writeIntents(input.text);
+  const intents = input.imageId ? [] : writeIntents(input.text);
   timing.check({ saveIntent: intents.length > 0, readOnly: !intents.length });
   let denied = false;
   try {
@@ -1056,7 +1057,7 @@ export async function assistantTurn(input: {
       const image = await timing.measure("image", () => getImage(imageId));
       if (image) {
         photoAttached = true;
-        turnTools.push(ticketTool);
+        turnTools.push(ticketTool, bookingTool, receiptTool);
         const dataUrl = `data:${input.imageMime};base64,${image.bytes.toString("base64")}`;
         items.push({
           role: "user",
@@ -1065,7 +1066,7 @@ export async function assistantTurn(input: {
               type: "input_text",
               text:
                 input.text ||
-                "Preview a ticket if this is an entry or travel pass. Otherwise describe or translate this travel photo concisely. Direct expense requests to the Expenses tab.",
+                "Preview this reservation, ticket or receipt for review. Otherwise describe or translate the travel photo briefly.",
             },
             { type: "input_image", image_url: dataUrl, detail: "high" },
           ],
@@ -1126,6 +1127,23 @@ export async function assistantTurn(input: {
       timing.tool(result.toolCalls.length);
       live?.({ type: "reset" });
       if (direct) throw new Error("Unexpected tool call on a direct turn");
+      if (result.toolCalls.some(c => c.name === bookingTool.name || c.name === receiptTool.name)) {
+        const first = result.toolCalls[0];
+        const photoReview = photoAttached && step === 0 && !searched && result.toolCalls.length === 1
+          ? parsePhotoReview(first.name, first.arguments) : undefined;
+        if (!photoReview) timing.check({ refusal: true }, "blocked");
+        const text = !photoReview ? "I couldn’t read this reliably. Try a clearer photo with the date visible."
+          : photoReview.kind === "receipt" ? "How would you like to keep this receipt?"
+          : photoReview.items.map(b => [b.name, b.number, b.origin, b.destination, b.date, b.time, b.endDate, b.endTime]
+            .filter(Boolean).join(" · ")).join("\n");
+        const transport = photoReview?.kind === "bookings" && photoReview.pass &&
+          photoReview.items.find(b => b.kind === "flight" || b.kind === "train");
+        const ticketDraft = transport && photoReview?.kind === "bookings"
+          ? { name: transport.name, date: photoReview.items.length === 1 ? transport.date : null,
+            time: photoReview.items.length === 1 ? transport.time : null, live: photoReview.pass === "live" }
+          : undefined;
+        return { photoReview, ticketDraft, text, actions: [], expenseId: null, isDemo: false };
+      }
       if (result.toolCalls.some(c => c.name === ticketTool.name)) {
         const ticketDraft = photoAttached && step === 0 && !searched && result.toolCalls.length === 1
           ? parseTicketDraft(result.toolCalls[0].arguments) : undefined;

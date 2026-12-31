@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import type { Flight } from "@/lib/contract";
+import type { Flight, PhotoBooking } from "@/lib/contract";
 import { joinFlightPlace, joinFlightWhen, parseFlightPlace, parseFlightWhen } from "@/lib/flight-display";
 import { BookingFields, SchedulePicker } from "./BookingFields";
 import { useBooking } from "./booking-form";
@@ -13,7 +13,7 @@ import { useTrip } from "./TripProvider";
 
 export type FlightEditorState = { open: false } | { open: true; flight?: Flight };
 
-export function FlightEditor({ state, onClose }: { state: FlightEditorState; onClose: () => void }) {
+export function FlightEditor({ state, onClose, photo }: { photo?: PhotoBooking; state: FlightEditorState; onClose: () => void }) {
   const { requireMember, toastUndo, refresh } = useTrip();
   const flight = state.open ? state.flight : undefined;
   const booking = useBooking("flight", state.open, flight);
@@ -32,20 +32,20 @@ export function FlightEditor({ state, onClose }: { state: FlightEditorState; onC
 
   useEffect(() => {
     if (!state.open) return;
-    const from = parseFlightPlace(flight?.fromPlace ?? "");
-    const to = parseFlightPlace(flight?.toPlace ?? "");
+    const from = parseFlightPlace(photo?.origin ?? flight?.fromPlace ?? "");
+    const to = parseFlightPlace(photo?.destination ?? flight?.toPlace ?? "");
     const depart = parseFlightWhen(flight?.departAt);
     const arrive = parseFlightWhen(flight?.arriveAt);
-    setAirline(flight?.airline ?? "");
-    setFlightNumber(flight?.flightNumber ?? "");
+    setAirline(flight?.airline ?? photo?.name ?? "");
+    setFlightNumber(photo?.number ?? flight?.flightNumber ?? "");
     setFromCode(from.code);
     setFromCity(from.city);
     setToCode(to.code);
     setToCity(to.city);
-    setDepartDate(depart.date);
-    setDepartTime(depart.time);
-    setArriveDate(arrive.date);
-    setArriveTime(arrive.time);
+    setDepartDate(photo?.date ?? depart.date);
+    setDepartTime(photo?.time ?? depart.time);
+    setArriveDate(photo?.endDate ?? arrive.date);
+    setArriveTime(photo?.endTime ?? arrive.time);
     setErr(null);
     // Seed once when the sheet opens. A later member poll should not wipe the form.
     // eslint-disable-next-line react-hooks/exhaustive-deps

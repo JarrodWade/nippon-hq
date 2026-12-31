@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { City, Stay } from "@/lib/contract";
+import type { City, Stay, PhotoBooking } from "@/lib/contract";
 import { addDays } from "@/lib/dates";
 import { monthHintDate } from "@/lib/date-range";
 import { googleMapsSearchUrl } from "@/lib/places/links";
@@ -22,7 +22,7 @@ export type StayEditorState =
   | { open: true; mode: "create"; city?: City | null; night?: string }
   | { open: true; mode: "edit"; city: City | null; stay: Stay };
 
-export function StayEditor({ state, onClose }: { state: StayEditorState; onClose: () => void }) {
+export function StayEditor({ state, onClose, photo }: { photo?: PhotoBooking; state: StayEditorState; onClose: () => void }) {
   const { bootstrap, requireMember, upsertStayLocal, removeStayLocal, toastUndo, refresh } = useTrip();
   const cities = bootstrap?.cities ?? [];
   const stay = state.open && state.mode === "edit" ? state.stay : null;
@@ -60,7 +60,7 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
       setCheckOutTime(stay.checkOutTime ?? "");
       setMapUrl(stay.mapUrl ?? "");
     } else {
-      setName("");
+      setName(photo?.name ?? "");
       const night = state.mode === "create" ? state.night : null;
       setCheckIn(night ?? "");
       setCheckOut(night ? addDays(night, 1) : "");
@@ -68,8 +68,12 @@ export function StayEditor({ state, onClose }: { state: StayEditorState; onClose
       setCheckOutTime("");
       setMapUrl("");
     }
+    if (photo?.date) setCheckIn(photo.date);
+    if (photo?.endDate) setCheckOut(photo.endDate);
+    if (photo?.time) setCheckInTime(photo.time);
+    if (photo?.endTime) setCheckOutTime(photo.endTime);
     setErr(null);
-  }, [state.open, stay, state, cities]);
+  }, [state.open, stay, state, cities, photo]);
 
   if (!state.open) return null;
 

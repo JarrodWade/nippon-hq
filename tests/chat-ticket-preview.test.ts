@@ -28,7 +28,7 @@ it("previews an uncaptioned ticket in the normal photo turn without writing, ext
   const [photo, answer] = await send();
   expect(model).toHaveBeenCalledTimes(1);
   expect(model.mock.calls[0][0].input).toHaveLength(2);
-  expect(model.mock.calls[0][0].tools).toMatchObject([{ name: "preview_ticket" }]);
+  expect(model.mock.calls[0][0].tools).toMatchObject([{ name: "preview_ticket" }, { name: "preview_bookings" }, { name: "preview_receipt" }]);
   expect(answer).toMatchObject({ requestId: photo.requestId, actions: [], ticketDraft: fields });
   expect(answer.text).not.toContain("123456789");
   expect(chatMessageSchema.parse((await listMessages()).find(m => m.id === answer.id)).ticketDraft).toEqual(fields);
@@ -40,7 +40,7 @@ it("keeps captions such as save this ticket out of trip mutations and flags rota
   const [, replyMessage] = await send("Save this ticket please");
   expect(replyMessage.ticketDraft?.live).toBe(true);
   expect(replyMessage.text).toMatch(/live code/);
-  expect(model.mock.calls[0][0].tools).toMatchObject([{ name: "preview_ticket" }]);
+  expect(model.mock.calls[0][0].tools).toMatchObject([{ name: "preview_ticket" }, { name: "preview_bookings" }, { name: "preview_receipt" }]);
 });
 
 it("rejects invalid dates, extra recipients, mixed writes and ticket calls with no current image", async () => {
@@ -67,4 +67,50 @@ it("leaves ordinary photos conversational", async () => {
   const [, answer] = await send();
   expect(answer.ticketDraft).toBeUndefined();
   expect(answer.text).toContain("ramen");
+});
+
+const reservation = { kind: "food", name: "Hikiniku To Come Shibuya", date: "2027-02-15", time: "13:00",
+  endDate: null, endTime: null, origin: null, destination: null, number: null };
+
+it("previews a reservation immediately and persists a private review without writing to Journey", async () => {
+  const model = vi.spyOn(xai, "xaiRespond").mockResolvedValue({ ...reply, text: "Already booked for 1.",
+    toolCalls: [call({ items: [reservation] }, "preview_bookings")] });
+  const [photo, answer] = await send();
+  expect(model).toHaveBeenCalledTimes(1);
+  expect(model.mock.calls[0][0].input).toHaveLength(2);
+  expect(answer).toMatchObject({ requestId: photo.requestId, actions: [], photoReview: { kind: "bookings", items: [reservation] } });
+  expect(answer.text).not.toContain("Already booked");
+  expect(chatMessageSchema.parse((await listMessages()).find(m => m.id === answer.id)).photoReview).toEqual(answer.photoReview);
+  expect(await listWalletTickets()).toEqual([]);
+});
+
+it("offers receipt choices without sharing or creating an expense", async () => {
+  const fields = { shop: "Coffee Stand", date: "2027-02-15", currency: "JPY", total: "700" };
+  vi.spyOn(xai, "xaiRespond").mockResolvedValue({ ...reply, toolCalls: [call(fields, "preview_receipt")] });
+  const [, answer] = await send();
+  expect(answer).toMatchObject({ actions: [], expenseId: null, photoReview: { kind: "receipt", ...fields } });
+});
+
+it("blocks forged targets, malformed dates, mixed writes and reviews without the current image", async () => {
+  const model = vi.spyOn(xai, "xaiRespond");
+  const review = (item: object) => call({ items: [item] }, "preview_bookings");
+  for (const toolCalls of [[review({ ...reservation, id: "wrong" })], [review({ ...reservation, time: "25:00" })],
+    [review({ ...reservation, date: "2027-02-30" })], [review(reservation), call({}, "add_idea")]]) {
+    model.mockResolvedValueOnce({ ...reply, toolCalls });
+    const [, answer] = await send();
+    expect(answer.photoReview).toBeUndefined();
+    expect(answer.actions).toEqual([]);
+  }
+  model.mockResolvedValueOnce({ ...reply, toolCalls: [review(reservation)] });
+  expect((await send("Check the restaurant please", false))[1].photoReview).toBeUndefined();
+});
+
+it("lets a routed boarding pass offer both schedule review and a private wallet copy", async () => {
+  const leg = { ...reservation, name: "Air", kind: "flight", origin: "HND", destination: "CTS", number: "NH101" };
+  vi.spyOn(xai, "xaiRespond").mockResolvedValue({ ...reply,
+    toolCalls: [call({ items: [leg], pass: "static" }, "preview_bookings")] });
+  const [, answer] = await send();
+  expect(answer.ticketDraft).toEqual({ name: leg.name, date: leg.date, time: leg.time, live: false });
+  expect(answer.photoReview).toMatchObject({ kind: "bookings", items: [leg] });
+  expect(await listWalletTickets()).toEqual([]);
 });

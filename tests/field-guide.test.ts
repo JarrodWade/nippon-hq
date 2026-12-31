@@ -39,6 +39,7 @@ it("uses the same guide for searchable instructions and Chat", () => {
     ["How can I save an idea?", "backlog"],
     ["How do I add a drive?", "drive"],
     ["How do I upload a receipt?", "wallet"],
+    ["Can I send a restaurant reservation screenshot to Chat?", "chat"],
     ["How do I keep a receipt private?", "wallet"],
     ["Where is the receipt wallet?", "wallet"],
     ["How do I save concert tickets?", "tickets"],

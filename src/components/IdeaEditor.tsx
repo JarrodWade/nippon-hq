@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { City, Idea, IdeaCategory, TripDocument } from "@/lib/contract";
+import type { City, Idea, IdeaCategory, TripDocument, PhotoBooking } from "@/lib/contract";
 import { googleMapsSearchUrl } from "@/lib/places/links";
 import { BookingFields, SchedulePicker } from "./BookingFields";
 import { useBooking } from "./booking-form";
@@ -41,11 +41,13 @@ export function IdeaEditor({
   days = [],
   cities,
   ticket,
+  photo,
   onClose,
 }: {
   state: IdeaEditorState;
   days?: JourneyDay[];
   cities: City[];
+  photo?: PhotoBooking;
   ticket?: { title: string; time: string; onCreated: (idea: Idea) => void };
   onClose: () => void;
 }) {
@@ -104,11 +106,11 @@ export function IdeaEditor({
       setReservationUrl(idea.category === "travel" ? "" : idea.reservationUrl ?? "");
       setTicketUrl(idea.category === "travel" ? "" : idea.ticketUrl ?? "");
       setDocuments(idea.category === "travel" ? [] : idea.documents?.filter(d => !d.original) ?? []);
-      setStartTime(idea.startTime ?? "");
-      setDate(idea.scheduledDate ?? "");
+      setStartTime(photo?.time ?? idea.startTime ?? "");
+      setDate(photo?.date ?? idea.scheduledDate ?? "");
     } else {
-      setTitle(ticket?.title ?? "");
-      setCategory(ticket ? "events" : "food");
+      setTitle(photo?.name ?? ticket?.title ?? "");
+      setCategory(photo && (photo.kind === "coffee" || photo.kind === "sites" || photo.kind === "events") ? photo.kind : ticket ? "events" : "food");
       setCityId(creating ? state.cityId : null);
       setArea("");
       setNotes("");
@@ -117,10 +119,10 @@ export function IdeaEditor({
       setReservationUrl("");
       setTicketUrl("");
       setDocuments([]);
-      setStartTime(ticket?.time ?? "");
+      setStartTime(photo?.time ?? ticket?.time ?? "");
       setDate(creating ? state.date ?? "" : "");
     }
-  }, [state, creating, idea, ticket]);
+  }, [state, creating, idea, ticket, photo]);
 
   if (!state.open) return null;
   if (!creating && !idea) return null;

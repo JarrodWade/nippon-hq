@@ -15,6 +15,8 @@ import { apiJson } from "./api";
 import type { Preview } from "./chat-stream-reader";
 import { useChatViewport } from "./useChatViewport";
 import { ChatComposer } from "./ChatComposer";
+import { ChatBookingReview } from "./ChatBookingReview";
+import { ChatReceiptReview, useChatReceipts } from "./ChatReceiptReview";
 import { ChatTicketCard } from "./ChatTicketCard";
 import { ChatMarkdown } from "./ChatMarkdown";
 import {
@@ -449,6 +451,8 @@ function ChatThread({
   // the most recent image. Group archives and optimistic uploads are excluded.
   const photos = useMemo(() => new Map(messages.filter(m => m.requestId && m.role === "user" && m.imageUrl &&
     m.author?.id === me?.id && !m.id.startsWith(LOCAL_MESSAGE_PREFIX)).map(m => [m.requestId, m])), [messages, me?.id]);
+  const receipts = useChatReceipts(tripId, bootstrap, messages.findLast(m =>
+    m.role === "assistant" && m.photoReview?.kind === "receipt" && photos.has(m.requestId))?.id);
   const selectedPhoto = photoPreview || manualTicket ? Array.from(photos.values()).find(m => m.id === (photoPreview?.id ?? manualTicket)) : undefined;
   const selectedDraft = selectedPhoto && messages.find(m => m.role === "assistant" && m.requestId === selectedPhoto.requestId)?.ticketDraft;
   function ticketSaved(id: string) {
@@ -851,6 +855,7 @@ function ChatThread({
               const isUser = msg.role === "user";
               const isMine = isUser && me && msg.author?.id === me.id;
               const linkedExpense = msg.expenseId ? expenseById.get(msg.expenseId) : undefined;
+              const reviewPhoto = msg.photoReview && !isUser ? photos.get(msg.requestId) : undefined;
               const ticketPhoto = msg.ticketDraft && !isUser ? photos.get(msg.requestId) : undefined;
 
               return (
@@ -905,7 +910,12 @@ function ChatThread({
                       </button>
                     ) : null}
 
-                    {msg.text && !ticketPhoto?.ticketSaved ? <ChatMarkdown text={msg.text} /> : null}
+                    {reviewPhoto && bootstrap && msg.photoReview?.kind === "bookings" &&
+                      msg.photoReview.items.map((booking, i) => <ChatBookingReview key={i} booking={booking} data={bootstrap} />)}
+                    {reviewPhoto && bootstrap && msg.photoReview?.kind === "receipt" &&
+                      <ChatReceiptReview trip={tripId} photo={reviewPhoto} review={msg.photoReview} inventory={receipts} />}
+                    {msg.text && !reviewPhoto && !ticketPhoto?.ticketSaved ? <ChatMarkdown text={msg.text} /> : null}
+                    {reviewPhoto && msg.ticketDraft?.live && <p className="text-sm">Use the issuer’s app for this live code.</p>}
                     {ticketPhoto && bootstrap && <ChatTicketCard data={bootstrap} trip={tripId} photo={ticketPhoto}
                       draft={msg.ticketDraft} onSaved={() => ticketSaved(ticketPhoto.id)} />}
 

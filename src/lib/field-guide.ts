@@ -23,6 +23,8 @@ export function guideTopic(text: string) {
       has(/\b(?:imports?|imported|documents?|sections?|uploads?|review|rows?)\b/)) return "review";
   if (has(/\b(?:year|date ranges?)\b.*\b(?:import|spreadsheet|workbook|xlsx)\b/)) return "review";
   if (has(/\b(?:undo|trip history)\b/)) return "history";
+  if (has(/\bchat\b/) && has(/\b(?:reservations?|bookings?|receipts?|confirmations?)\b/) &&
+      has(/\b(?:send|check|compare|upload|photo|screenshot)\b/)) return "chat";
   if (has(/\b(?:clear(?:ing)? (?:my |the )?chat|grok (?:usage|limit|requests)|chat (?:history|privacy|limits?))\b/)) return "chat";
   if (has(/\b(?:receipt wallet|my purchases|private receipts?|shopping receipts?|tax[- ]free receipts?)\b|\breceipts?\b.*\b(?:private|offline|wallet|tax[- ]free)\b/)) return "wallet";
   if (has(/\breceipts?\b/) && has(/\b(?:log|split|expenses?|group|payer|tracker)\b/)) return "expenses";

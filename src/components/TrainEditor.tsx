@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import type { Train } from "@/lib/contract";
+import type { Train, PhotoBooking } from "@/lib/contract";
 import { overnightArriveDate } from "@/lib/train-display";
 import { BookingFields, SchedulePicker } from "./BookingFields";
 import { useBooking } from "./booking-form";
@@ -13,7 +13,7 @@ import { useTrip } from "./TripProvider";
 
 export type TrainEditorState = { open: false } | { open: true; train?: Train };
 
-export function TrainEditor({ state, onClose }: { state: TrainEditorState; onClose: () => void }) {
+export function TrainEditor({ state, onClose, photo }: { photo?: PhotoBooking; state: TrainEditorState; onClose: () => void }) {
   const { requireMember, toastUndo, refresh } = useTrip();
   const train = state.open ? state.train : undefined;
   const booking = useBooking("train", state.open, train);
@@ -30,14 +30,14 @@ export function TrainEditor({ state, onClose }: { state: TrainEditorState; onClo
 
   useEffect(() => {
     if (!state.open) return;
-    setOrigin(train?.origin ?? "");
-    setDestination(train?.destination ?? "");
-    setDate(train?.date ?? "");
-    setDepartTime(train?.departTime ?? "");
-    setArriveTime(train?.arriveTime ?? "");
-    setArriveDate(train?.arriveDate ?? "");
-    setTrainName(train?.trainName ?? "");
-    setTrainNumber(train?.trainNumber ?? "");
+    setOrigin(photo?.origin ?? train?.origin ?? "");
+    setDestination(photo?.destination ?? train?.destination ?? "");
+    setDate(photo?.date ?? train?.date ?? "");
+    setDepartTime(photo?.time ?? train?.departTime ?? "");
+    setArriveTime(photo?.endTime ?? train?.arriveTime ?? "");
+    setArriveDate(photo?.endDate ?? train?.arriveDate ?? "");
+    setTrainName(train?.trainName ?? photo?.name ?? "");
+    setTrainNumber(photo?.number ?? train?.trainNumber ?? "");
     setErr(null);
     // Seed once when the sheet opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
