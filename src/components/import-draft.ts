@@ -1,7 +1,7 @@
 import type { ImportItem, SectionProgress, TripFolderDocument } from "@/lib/contract";
 import { isCalendarDate } from "@/lib/dates";
 import { bookingItem } from "@/lib/import-booking";
-import { applyStayYears } from "@/lib/import-hotels";
+import { applyStayYear, applyStayYears } from "@/lib/import-hotels";
 import type { ReviewEntry } from "@/lib/import-review";
 import { EXCEL, officeMime } from "@/lib/office";
 
@@ -63,18 +63,23 @@ export function legacyHotel(item: ImportItem, doc?: TripFolderDocument) {
 
 export function changeKind(item: ImportItem, kind: ImportItem["kind"]): ImportItem {
   const toHotel = item.kind === "idea" && kind === "hotel";
-  const range = toHotel ? rangeInNotes(item.notes) : undefined;
-  // Keep entered activity dates when correcting a stay, never infer times from
-  // a misread ticket. Private booking data must not flow into shared notes.
-  const keepDates = toHotel && (!range || validStayDates(item));
+  const range = toHotel ? item.stayRange || rangeInNotes(item.notes) : undefined;
+  // An activity shows only its start date. Trust a hidden checkout only
+  // when the corresponding original range confirms both dates.
+  const resolved = range && validStayDates(item)
+    ? applyStayYear({ ...item, kind: "hotel", stayRange: range, checkOut: null }, Number(item.checkIn!.slice(0, 4)))
+    : undefined;
+  const confirmed = !!resolved?.checkOut && resolved.checkIn === item.checkIn && resolved.checkOut === item.checkOut;
+  const needsYear = !!range && !confirmed;
+  const notes = toHotel ? item.notes.replace(/^Check original: is this a visit or a stay\? Edit the type if needed\.\s*/, "") : item.notes;
   return {
     ...item, kind, participantIds: undefined, reservation: undefined, targetId: undefined,
     travelers: null, confirmation: null, url: toHotel ? item.url : null,
-    notes: bookingItem(item) && kind === "idea" ? "" : item.notes,
+    notes: bookingItem(item) && kind === "idea" ? "" : notes,
     category: kind === "idea" ? "events" : null,
     proposedStay: kind === "hotel" ? true : undefined,
-    stayRange: keepDates ? undefined : range, yearRequired: range && !keepDates ? true : undefined, yearHint: undefined,
-    checkIn: keepDates ? item.checkIn : null, checkOut: keepDates ? item.checkOut : null,
+    stayRange: needsYear ? range : undefined, yearRequired: needsYear || undefined, yearHint: undefined,
+    checkIn: toHotel && !needsYear ? item.checkIn : null, checkOut: confirmed ? item.checkOut : null,
     checkInTime: null, checkOutTime: null, startTime: null,
     departAt: null, arriveAt: null, airline: null, flightNumber: null, trainName: null,
     trainNumber: null, fromPlace: null, toPlace: null, seat: null, car: null,

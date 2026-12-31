@@ -17,7 +17,8 @@ const rows = (...items: ImportItem[]) => items.map((item, i) => ({ item, key: St
 
 it("uses the next local check-in regardless of upload order, without editing the original", () => {
   const proposed = suggestedCheckouts(trip, rows(next, first));
-  expect([...proposed]).toEqual([["1", { date: next.checkIn, hotel: next.title }]]);
+  expect([...proposed]).toEqual([["1", { date: next.checkIn, hotel: next.title,
+    reason: "Checkout inferred from check-in at River Lodge." }]]);
   expect(first.checkOut).toBeNull();
   expect(suggestedCheckouts(trip, rows(first, next, first, next)).size).toBe(2);
   expect(suggestedCheckouts(trip, rows(first, next), new Set(), {"0":true}).size).toBe(1);

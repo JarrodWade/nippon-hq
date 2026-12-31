@@ -426,6 +426,66 @@ try {
   await button("Save recommended (3)").tap();
   await page.waitForTimeout(200);
   assert.equal(writes.at(-1).body.items[0].checkOut,"2032-08-30");
+  // Correct an uncertain visit, then remove and restore its checkout evidence.
+  await page.goto("http://localhost/trips/test/folder");
+  await button("Review 6 as hotels").waitFor();
+  const source = { id: "hakone", startedAt: "2025-03-01T12:00:00.000Z", count: 4 };
+  await page.evaluate(({ book, source, option }) => window.update([{
+    ...book, id: source.id, name: "March itinerary.docx", extractionStartedAt: source.startedAt,
+    extractedItems: [
+      { kind: "idea", category: "sites", title: "Hakone Suisen", city: "Hakone", checkIn: "2025-03-16", checkOut: "2026-12-30",
+        notes: "Check original: is this a visit or a stay? Edit the type if needed." },
+      { kind: "hotel", title: "Osaka Inn", city: "Osaka", checkIn: "2025-03-17", checkOut: "2025-03-19", notes: "" },
+      { kind: "idea", category: "sites", title: "Garden walk", checkIn: "2025-03-18", notes: "" },
+      option,
+    ],
+  }]), { book, source, option });
+  const hakone = page.locator("[data-review-row]").filter({ hasText: "Hakone Suisen" });
+  await hakone.getByText("Edit type & details", { exact: true }).tap();
+  await hakone.getByRole("combobox", { name: "Type", exact: true }).selectOption("hotel");
+  const inferred = hakone.getByText("Checkout inferred from check-in at Osaka Inn.");
+  const hakoneCheckout = hakone.getByLabel("Checkout", { exact: true });
+  await inferred.waitFor();
+  await hakone.getByText(/1 night$/).waitFor();
+  assert.equal(await hakone.getByLabel("Check-in", { exact: true }).inputValue(), "2025-03-16");
+  assert.equal(await hakoneCheckout.inputValue(), "2025-03-17");
+  await button("Save recommended (3)").waitFor();
+  await shot("hakone");
+  const beforeIgnore = writes.length;
+  await button("Ignore Osaka Inn").tap();
+  await button("Save recommended (1)").waitFor();
+  assert.equal(await inferred.count(), 0);
+  assert.equal(await hakoneCheckout.inputValue(), "");
+  await button("Undo ignore Osaka Inn").tap();
+  await inferred.waitFor();
+  assert.equal(await hakoneCheckout.inputValue(), "2025-03-17");
+  await button("Save recommended (3)").waitFor();
+  await button("Ignore Garden walk").tap();
+  await button("Undo ignore Garden walk").waitFor();
+  await button("Save recommended (2)").waitFor();
+  assert.equal(writes.length, beforeIgnore);
+  await shot("ignored");
+  await Promise.all([page.waitForResponse("**/api/import/save"), button("Save recommended (2)").tap()]);
+  assert.equal(writes.length, beforeIgnore + 1);
+  const corrected = writes.at(-1).body;
+  assert.deepEqual(corrected.items.map(item => [item.title, item.kind, item.checkIn, item.checkOut]), [
+    ["Hakone Suisen", "hotel", "2025-03-16", "2025-03-17"],
+    ["Osaka Inn", "hotel", "2025-03-17", "2025-03-19"],
+  ]);
+  assert.deepEqual(corrected.ignoredRows, [{ ...source, indexes: [2] }]);
+  assert.deepEqual(corrected.keepWaiting, [{ ...source, indexes: [3] }]);
+
+  await page.goto("http://localhost/trips/test/folder");
+  await button("Review 6 as hotels").waitFor();
+  await page.evaluate(book => window.update([{ ...book, id: "ignored-only", name: "Noise.docx",
+    extractedItems: [{ kind: "idea", category: "sites", title: "Parking sign", notes: "" }] }]), book);
+  await button("Ignore Parking sign").tap();
+  await button("Undo ignore Parking sign").waitFor();
+  await Promise.all([page.waitForResponse("**/api/import/save"), button("Save ignored choices").tap()]);
+  const skipped = writes.at(-1).body;
+  assert.deepEqual(skipped.ignoredRows, [{ id: "ignored-only", startedAt: null, count: 1, indexes: [0] }]);
+  assert.deepEqual(skipped.items, []);
+  assert.deepEqual(skipped.approved, []);
   assert.deepEqual(errors, []);
   console.log("PASS", safari ? "WebKit" : "Chrome", "375px folder, year changes, preserved edits, partial retry, scoped save, 320px bulk selection, approvals, overlapping stays");
 } finally {

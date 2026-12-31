@@ -2,8 +2,10 @@ import { passengerIds, proposalService, savedService, serviceMatch, type Service
 import type { Bootstrap, ImportItem, TripFolderDocument } from "./contract";
 import { daysBetween, isCalendarDate } from "./dates";
 import { parseFlightPlace, parseFlightWhen } from "./flight-display";
+import { lookupAirport } from "./airports";
+import { differentPassenger } from "./import-recommendations";
 import { knownEndpoint } from "./journey";
-import { directions } from "./journey-places";
+import { cityHint, directions } from "./journey-places";
 import { isClockTime, stationCityName } from "./train-display";
 import { WAITING_DOCUMENT_MAX } from "./import-itinerary";
 
@@ -91,6 +93,46 @@ function together(...facts: Pick<Fact, "participants">[]) {
   return !sets.length || sets[0]!.some(id => sets.every(set => set.includes(id)));
 }
 
+export type CheckoutSuggestion = { date: string; hotel?: string; reason: string; reviewOnly?: boolean };
+
+function travelCity(leg: Fact, place?: string | null) {
+  if (!place || !knownEndpoint(place)) return "";
+  return stationCityName(leg.kind === "flight" ? parseFlightPlace(place).city : place);
+}
+
+// Ordinary same-day travel may be a day trip. Only an earlier international
+// departure with no return contradicts a later hotel check-in on its own.
+function departureEvidence(trip: Context, stay: Fact, legs: Fact[], usable: (leg: Fact) => boolean, next?: string) {
+  const home = stationCityName(stay.city?.replace(/\s*\(\d+\)$/, "") || cityHint(stay.title, trip.cities));
+  if (!home || !knownEndpoint(home)) return;
+  const end = trip.trip?.endDate;
+  const candidates = legs.filter(f => {
+    if (!f.date || !isCalendarDate(f.date) || f.date <= stay.date! || (end && f.date > end) ||
+      (next && (f.date >= next || f.kind !== "flight")) ||
+      !usable(f) || (f.time && !isClockTime(f.time)) || travelCity(f, f.from) !== home) return false;
+    const to = travelCity(f, f.to);
+    if (!to || to === home) return false;
+    const overnight = f.end && isCalendarDate(f.end) && daysBetween(f.date, f.end) === 1;
+    if (f.kind === "flight") {
+      if (f.entry && trip.members && differentPassenger(f.entry.item, trip.members)) return false;
+      const fromAirport = lookupAirport(parseFlightPlace(f.from).code);
+      const toAirport = lookupAirport(parseFlightPlace(f.to).code);
+      const international = fromAirport && toAirport && fromAirport.country !== toAirport.country;
+      return international || (!next && (f.date === end || overnight));
+    }
+    // Unrecognized stations can be local stops within the same city.
+    const stop = trip.cities.some(c => stationCityName(c.name) === to && c.startDate === (f.end || f.date));
+    const intercity = /^(?:tokyo|kyoto|osaka|hakone|fukuoka|hiroshima|sapporo|nagoya|kobe|nara|kanazawa|sendai)$/;
+    return stop || ((overnight || f.date === end) && intercity.test(to));
+  });
+  if (!next && candidates.length !== 1) return;
+  return candidates.find(leg => !legs.some(f => {
+    const arrival = f.end || f.date;
+    return arrival && arrival >= leg.date! && (!next || arrival <= next) &&
+      usable(f) && travelCity(f, f.to) === home;
+  }));
+}
+
 // Derive at review time so changing travelers, removing the next stop or
 // correcting a date recalculates the suggestion without rewriting the source.
 export function suggestedCheckouts(trip: Context, entries: ReviewEntry[], excluded = new Set<string>(),
@@ -99,17 +141,20 @@ export function suggestedCheckouts(trip: Context, entries: ReviewEntry[], exclud
   const hotels = all.filter(f => f.kind === "hotel");
   const stays = hotels.filter(f => f.date && isCalendarDate(f.date))
     .sort((a, b) => a.date!.localeCompare(b.date!));
-  const suggestions = new Map<string, { date: string; hotel: string }>();
+  const legs = all.filter(f => f.kind === "flight" || f.kind === "train");
+  const suggestions = new Map<string, CheckoutSuggestion>();
   const eligible = (f: Fact) => {
     const row = f.entry;
-    return !!f.title.trim() && f.participants?.length !== 0 &&
+    return (f.kind !== "hotel" || !!f.title.trim()) && f.participants?.length !== 0 &&
       (!row || (!!row.docId && !excluded.has(row.key) && !row.item.yearRequired &&
         !row.item.optionalPlan && !row.item.notes.startsWith("Check original:"))) &&
-      (!f.end || (isCalendarDate(f.end) && f.end > f.date!));
+      (!f.end || (isCalendarDate(f.end) && (f.kind === "hotel" ? f.end > f.date! : f.end >= f.date!)));
   };
   const roster = (f: Fact) => [...(f.participants ?? trip.members?.map(m => m.id) ?? [])].sort().join("|");
   const names = (f: Fact) => f.entry?.item.travelers?.trim().toLowerCase().split(/[,;&\n]|\band\b/)
     .map(name => name.trim()).sort().join("|");
+  const sameTravelers = (a: Fact, b: Fact) => roster(a) === roster(b) &&
+    (!names(a) || !names(b) || names(a) === names(b));
   const samePlan = (a: Fact, b: Fact) => a === b || (a.entry?.item.proposedStay && b.entry?.item.proposedStay &&
     !a.entry.item.confirmation && !b.entry.item.confirmation && similar(a, b) &&
     a.service.time === b.service.time && a.service.arrival === b.service.arrival &&
@@ -117,21 +162,34 @@ export function suggestedCheckouts(trip: Context, entries: ReviewEntry[], exclud
   for (const stay of stays) {
     if (!stay.entry || stay.end || !eligible(stay)) continue;
     const start = stay.date!;
+    const usable = (f: Fact) => eligible(f) && !(f.entry && omitted[f.entry.key]) && sameTravelers(stay, f);
+    const saved = stay.entry.item.targetId === "new" ? undefined : stays.find(f => !f.entry &&
+      f.date === start && f.end && usable(f) && serviceMatch({ ...stay.service, end: f.end }, f.service) === "same");
+    if (saved?.end) {
+      if (!stays.some(f => f !== saved && !samePlan(f, stay) && f.date === start && together(f, stay))) {
+        suggestions.set(stay.entry.key, { date: saved.end, hotel: saved.title,
+          reason: `Checkout matches the saved stay at ${saved.title}.` });
+      }
+      continue;
+    }
     // Don't jump past an uncertain, omitted or different group's booking.
-    const first = stays.find(f => f.date! > start);
-    if (!first) continue;
-    const next = stays.find(f => samePlan(first, f) && eligible(f) && !(f.entry && omitted[f.entry.key]));
-    if (!next || roster(next) !== roster(stay)) continue;
-    if (names(stay) && names(next) && names(stay) !== names(next)) continue;
-    const end = next.date!;
-    if (daysBetween(start, end) > 14) continue;
+    const first = stays.find(f => f.date! > start && together(f, stay));
+    const next = first && stays.find(f => samePlan(first, f) && usable(f));
+    if (first && (!next || (trip.trip?.endDate && first.date! > trip.trip.endDate))) continue;
+    const departure = departureEvidence(trip, stay, legs, usable, next?.date ?? undefined);
+    if (next && departure) continue;
+    const end = next?.date || departure?.date;
+    if (!end || daysBetween(start, end) > 14) continue;
     if (hotels.some(f => (!f.date || !isCalendarDate(f.date)) && f.end && f.end > start &&
       f.end <= end && together(f, stay))) continue;
-    if (stays.some(f => !samePlan(f, stay) && !samePlan(f, next) && together(f, stay) &&
+    if (stays.some(f => !samePlan(f, stay) && (!next || !samePlan(f, next)) && together(f, stay) &&
       (f.date === start || f.date === end || (f.date! < start && f.end && f.end > start)))) continue;
-    if (all.some(f => (f.kind === "flight" || f.kind === "train") && together(f, stay) &&
+    if (legs.some(f => together(f, stay) &&
       f.date && f.end && f.end > f.date && f.date < end && f.end > start)) continue;
-    suggestions.set(stay.entry.key, { date: end, hotel: next.title });
+    if (next) suggestions.set(stay.entry.key, { date: end, hotel: next.title,
+      reason: `Checkout inferred from check-in at ${next.title}.` });
+    else if (departure) suggestions.set(stay.entry.key, { date: end, reviewOnly: true,
+      reason: `Check the suggested checkout against the ${departure.kind} from ${departure.from} to ${departure.to}.` });
   }
   return suggestions;
 }

@@ -6,7 +6,7 @@ import { CITY_DAYS_MAX, type City, type ImportItem, type SectionProgress, type T
 import { cityLabel } from "@/lib/city-match";
 import { stayYearFromFilename } from "@/lib/import-hotels";
 import { importedDrive } from "@/lib/import-intent";
-import { reviewBatch, reviewAttachment, reviewConnections, reviewWarnings, suggestedCheckouts, type ReviewEntry } from "@/lib/import-review";
+import { reviewBatch, reviewAttachment, reviewConnections, reviewWarnings, suggestedCheckouts, type CheckoutSuggestion, type ReviewEntry } from "@/lib/import-review";
 import { evidence, recommendedPicks, reviewSelection } from "./import-selection";
 import { bookingItem } from "@/lib/import-booking";
 import { defaultTravelers, differentPassenger, outOfTrip, scheduleOnly } from "@/lib/import-recommendations";
@@ -109,6 +109,8 @@ export function ImportSheet({
   const [original, setOriginal] = useState<{ doc: TripFolderDocument; opener: HTMLElement } | null>(null);
   const [selectionEdited, setSelectionEdited] = useState(false);
   const [pickedByKey, setPickedByKey] = useState<Record<string, boolean>>({});
+  // Unchecked plans can stay waiting. Ignored rows are dismissed when the review is saved.
+  const [ignored, setIgnored] = useState<Set<string>>(new Set());
   const [omitted, setOmitted] = useState<Record<string, boolean>>({});
   const [approved, setApproved] = useState<Record<string, string>>({});
   const saving = useRef(false);
@@ -139,7 +141,7 @@ export function ImportSheet({
   }, [manualItems, manualSourceDocs]);
 
   const docs = reviewingFolder ? folderBatch : manualSourceDocs;
-  const drafts = useMemo(() => (reviewingFolder ? folderEntries : manualEntries.filter(e => !savedKeys.has(e.key))).map(entry => {
+  const allDrafts = useMemo(() => (reviewingFolder ? folderEntries : manualEntries.filter(e => !savedKeys.has(e.key))).map(entry => {
     const edit = edits[entry.key];
     const item = edit?.participantIds !== undefined ? edit :
       defaultTravelers(edit ?? entry.item, bootstrap?.members ?? [], bootstrap?.me?.id);
@@ -169,6 +171,7 @@ export function ImportSheet({
     setPreviewUrls([]);
     setManualItems(null);
     setSavedKeys(new Set());
+    setIgnored(new Set());
     setManualSourceDocs([]);
     setEdits({});
     setAppliedYears({});
@@ -262,6 +265,20 @@ export function ImportSheet({
   if (!open) return null;
 
   const locked = busy || !!retryingDocId || !!leavingDocId;
+  // Keep original source indexes for persistence and observations. All planning,
+  // warnings, suggestions and bulk actions see only the remaining rows.
+  const drafts = allDrafts.filter(e => !ignored.has(e.key));
+  const ignoredCount = allDrafts.length - drafts.length;
+  const activeIndex = new Map(drafts.map((e, i) => [e.key, i]));
+  const sourceIndex = new Map(allDrafts.map((e, i) => [e.key, i]));
+  const toggleIgnored = (key: string) => {
+    setIgnored(current => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
   const sourceYears = new Map(docs.map(doc => [doc.id, stayYearFromFilename(doc.name)]));
   const outdated = ({ item, docId }: ReviewEntry) =>
     (sourceYears.get(docId) && bookingDates(item).some(day =>
@@ -269,8 +286,10 @@ export function ImportSheet({
     /\b(?:outdated|superseded|old (?:itinerary|version)|original (?:itinerary|plan)|previous (?:itinerary|version))\b/i
       .test(docs.find(d => d.id === docId)?.name.replace(/[_-]/g, " ") ?? "") ||
     /\b(?:cancelled|canceled|superseded|outdated|replaced by)\b/i.test(item.title + " " + item.notes);
+  const ignoredSources = new Set(allDrafts.filter(e => ignored.has(e.key)).map(e => e.docId));
+  const attachable = ignoredSources.size ? waitingDocuments.filter(doc => !ignoredSources.has(doc.id)) : waitingDocuments;
   const attachmentOptions = drafts.map(({ docId, item }) =>
-    reviewAttachment(docs.find(d => d.id === docId), item.attachmentDocumentId, waitingDocuments));
+    reviewAttachment(docs.find(d => d.id === docId), item.attachmentDocumentId, attachable));
   const outsideDrafts = outOfTrip(drafts.map(e => e.item), bootstrap?.trip);
   const exclude = new Set(drafts.filter((entry, i) => {
     const doc = docs.find(d => d.id === entry.docId);
@@ -279,7 +298,7 @@ export function ImportSheet({
       (!reviewingFolder && (manualTruncated || unfinished(manualProgress))) ||
       outsideDrafts[i] || outdated(entry) || manualDates[entry.key] === "checkoutCleared";
   }).map(e => e.key));
-  const suggestions = bootstrap ? suggestedCheckouts(bootstrap, drafts, exclude, omitted) : new Map<string, { date: string; hotel: string }>();
+  const suggestions = bootstrap ? suggestedCheckouts(bootstrap, drafts, exclude, omitted) : new Map<string, CheckoutSuggestion>();
   const activeEntries = drafts.map(entry => {
     const suggested = suggestions.get(entry.key);
     return suggested ? { ...entry, item: { ...entry.item, checkOut: suggested.date } } : entry;
@@ -323,7 +342,7 @@ export function ImportSheet({
     const check = !!doc?.isDuplicate || doc?.extractionStatus === "failed" ||
       (reviewingFolder && unfinished(doc?.sectionProgress)) || recoverableKeys.has(key) ||
       (item.kind === "hotel" && !validStayDates(item)) || !item.title.trim() ||
-      warnings.has(key);
+      warnings.has(key) || !!suggestions.get(key)?.reviewOnly;
     return { disabled, check, auto: !item.proposedStay && !item.sectionKey && doc?.extractionStatus !== "needs_attention" };
   });
   const selection = reviewSelection(activeEntries, pickedByKey, flags);
@@ -502,6 +521,7 @@ export function ImportSheet({
       setOmitted({});
       setSelectionEdited(false);
       setSavedKeys(new Set());
+      setIgnored(new Set());
       setManualItems(res.items);
       const chooseManually = res.whatsapp || res.incomplete || res.truncated || unfinished(res.sectionProgress) || res.items.length >= IMPORT_ITEM_MAX;
       setPickedByKey(chooseManually ? Object.fromEntries(res.items.map((_, i) => [`manual:${i}`, false])) : {});
@@ -534,7 +554,7 @@ export function ImportSheet({
       (doc.sourceInboundId && doc.sourceInboundId === d.sourceInboundId)).map(d => d.id));
     const replace = new Set(folderEntries.filter(e => affected.has(e.docId) &&
       !(resume && e.docId === doc.id && e.item.sectionKey != null)).map(e => e.key));
-    if ([...replace].some(key => edits[key] || key in pickedByKey) &&
+    if ([...replace].some(key => edits[key] || key in pickedByKey || ignored.has(key)) &&
         !window.confirm("Re-reading replaces edits and selections for this source. Continue?")) return;
     const version = draftVersion.current;
     setRetryingDocId(doc.id);
@@ -546,6 +566,7 @@ export function ImportSheet({
       });
       if (version !== draftVersion.current) return;
       const other = ([key]: [string, unknown]) => !replace.has(key);
+      setIgnored(current => new Set([...current].filter(key => !replace.has(key))));
       setEdits(current => Object.fromEntries(Object.entries(current).filter(other)));
       setPickedByKey(current => Object.fromEntries(Object.entries(current).filter(other)));
       setOmitted(current => Object.fromEntries(Object.entries(current).filter(other)));
@@ -590,7 +611,12 @@ export function ImportSheet({
     const selected = next?.effectiveSelectedEntries ?? effectiveSelectedEntries;
     const approvals = next ? safeApprovals(next, recommended).map(([key]) => key) : approvedKeys;
     if (!requireMember()) return;
-    if (saving.current || locked || (!leaveAll && !selected.length && !shared.length)) return;
+    if (saving.current || locked || (!leaveAll && !selected.length && !shared.length && !ignoredCount)) return;
+    if (!reviewingFolder && !selected.length && !shared.length) {
+      // An unshared local preview needs no server mutation.
+      if (!activeEntries.length) { reset(); onClose(); }
+      return;
+    }
     if (!leaveAll && (approvals.length > 25 || selected.length > IMPORT_ITEM_MAX)) return;
     saving.current = true;
     setBusy(true);
@@ -624,6 +650,11 @@ export function ImportSheet({
         sourceDocumentId: docId,
       }));
       const savedDocIds = [...new Set(selectedItems.map((item) => item.sourceDocumentId).filter(Boolean))] as string[];
+      const ignoredRows = reviewingFolder && ignoredCount ? docs.flatMap(doc => {
+        const rows = folderEntries.filter(e => e.docId === doc.id);
+        const indexes = rows.flatMap((e, i) => ignored.has(e.key) ? [i] : []);
+        return indexes.length ? [{ id: doc.id, startedAt: doc.extractionStartedAt ?? null, count: rows.length, indexes }] : [];
+      }) : [];
       const remainingKeys = new Set((quick ? held : activeEntries.filter(e => !selected.includes(e))).map(e => e.key));
       const keepWaiting = quick && reviewingFolder ? docs.flatMap(doc => {
         if (!savedDocIds.includes(doc.id)) return [];
@@ -632,10 +663,11 @@ export function ImportSheet({
         return indexes.length ? [{ id: doc.id, startedAt: doc.extractionStartedAt ?? null, count: rows.length, indexes }] : [];
       }) : [];
       const review = JSON.stringify({
-        documentIds: reviewingFolder ? savedDocIds : manualSourceDocs.map(doc => doc.id),
+        documentIds: reviewingFolder ? [...new Set([...savedDocIds, ...ignoredRows.map(row => row.id)])] : manualSourceDocs.map(doc => doc.id),
+        ignoredRows: ignoredRows.length ? ignoredRows : undefined,
         waiting: reviewingFolder,
         items: selectedItems,
-        approved: approvals,
+        approved: selectedItems.length ? approvals : [],
         keepWaiting: keepWaiting.length ? keepWaiting : undefined,
         shareOriginals: reviewingFolder ? undefined : shared.map(doc => doc.id),
       });
@@ -652,16 +684,21 @@ export function ImportSheet({
       });
 
       const remainingWaiting = reviewingFolder
-        ? waitingDocuments.filter(doc => keepWaiting.some(k => k.id === doc.id) ||
-          (!savedDocIds.includes(doc.id) && !selectedItems.some(item => item.attachmentDocumentId === doc.id))).length
+        ? waitingDocuments.filter(doc => {
+          const skipped = ignoredRows.find(row => row.id === doc.id);
+          if (skipped && unfinished(doc.sectionProgress)) return true;
+          if (keepWaiting.some(k => k.id === doc.id)) return true;
+          return !savedDocIds.includes(doc.id) && !selectedItems.some(item => item.attachmentDocumentId === doc.id)
+            && (!skipped || skipped.indexes.length < skipped.count);
+        }).length
         : 0;
       const manualRemainder = quick && !reviewingFolder && held.length > 0;
-      const message = quick ? `Saved ${selected.length}` : "Saved";
+      const message = !selected.length && ignoredCount ? `Ignored ${ignoredCount}` : quick ? `Saved ${selected.length}` : "Saved";
       const remaining = manualRemainder ? held.length : remainingWaiting;
       toastUndo(remaining ? `${message} · ${remaining} left to review`
-        : quick ? message : shared.length ? "Originals kept in Documents" : "Imported", changeId);
+        : quick || (!selected.length && ignoredCount) ? message : shared.length ? "Originals kept in Documents" : "Imported", changeId);
       if (manualRemainder) {
-        setSavedKeys(prev => new Set([...prev, ...activeEntries.filter(e => !remainingKeys.has(e.key)).map(e => e.key)]));
+        setSavedKeys(prev => new Set([...prev, ...allDrafts.filter(e => !remainingKeys.has(e.key)).map(e => e.key)]));
         setShare({});
         setNote("The other plans were saved. Review these now or close to discard them.");
       }
@@ -673,7 +710,10 @@ export function ImportSheet({
         setSelectionEdited(false);
         const keepEdits = <T,>(current: Record<string, T>) => Object.fromEntries(
           Object.entries(current).filter(([key]) => remainingKeys.has(key)));
+        setIgnored(new Set());
         setEdits(keepEdits);
+        setManualDates(keepEdits);
+        setAppliedYears(keepEdits);
         setPickedByKey(keepEdits);
         setOmitted(keepEdits);
         requestAnimationFrame(() => jump(reviewTop.current));
@@ -687,7 +727,16 @@ export function ImportSheet({
     }
   };
 
-  const renderItemRow = (entry: ReviewEntry, flatIdx: number) => {
+  const renderRow = (draft: ReviewEntry) => {
+    const flatIdx = activeIndex.get(draft.key);
+    if (flatIdx === undefined) return (
+      <div key={draft.key} className="flex min-h-11 items-center gap-2 rounded-xl bg-[var(--bg)]/60 px-3 text-xs">
+        <span className="min-w-0 flex-1 truncate text-[var(--ink-muted)]">Ignored · {draft.item.title || "Untitled"}</span>
+        <button type="button" className="journey-action min-h-11" disabled={locked}
+          aria-label={`Undo ignore ${draft.item.title || "Untitled"}`} onClick={() => toggleIgnored(draft.key)}>Undo</button>
+      </div>
+    );
+    const entry = activeEntries[flatIdx]!;
     const { item, key } = entry;
     const isChecked = pickedArray[flatIdx];
     const copies = selection.copies[flatIdx]!;
@@ -696,6 +745,7 @@ export function ImportSheet({
     const drive = importedDrive(item);
     const { choices: attachments, unavailable } = attachmentOptions[flatIdx]!;
     const suggestion = suggestions.get(key);
+    const nights = suggestion && item.checkIn ? daysBetween(item.checkIn, suggestion.date) : 0;
     const change = (value: ImportItem) => {
       if (bookingItem(item) !== bookingItem(value)) {
         const privateSource = bookingItem(item);
@@ -722,7 +772,7 @@ export function ImportSheet({
     };
     return (
       <div key={key} data-review-row={flatIdx} tabIndex={-1} className="scroll-mt-24 min-w-0 rounded-xl border border-[var(--border)] bg-[var(--bg)]/40 p-2.5">
-        <RenderObservation surface="review" id={entry.docId} kind={item.kind} index={flatIdx} />
+        <RenderObservation surface="review" id={entry.docId} kind={item.kind} index={sourceIndex.get(key)} />
         <label className="flex items-start gap-2">
           <input
             type="checkbox"
@@ -766,14 +816,17 @@ export function ImportSheet({
                 {item.kind === "idea"
                   ? [item.checkIn || "Backlog", item.startTime].filter(Boolean).join(" · ")
                   : item.stayRange && !item.checkIn && !item.checkOut ? item.stayRange + " · Year needed"
+                  : suggestion && item.checkIn && !item.checkInTime && !item.checkOutTime
+                    ? `${tripDateLabel({ startDate: item.checkIn, endDate: suggestion.date })} · ${nights} ${nights === 1 ? "night" : "nights"}`
                   : [[item.checkIn || "Check-in unclear", item.checkInTime].filter(Boolean).join(" "),
                     [item.checkOut || "Checkout unclear", item.checkOutTime].filter(Boolean).join(" ")].join(" → ")}
               </>}
             </span>
           </span>
         </label>
-        {suggestion && <p className="text-xs text-[var(--ink-secondary)]">
-          Checkout inferred from check-in at {suggestion.hotel}.
+        {suggestion && <p className={`mt-1 text-xs ${suggestion.reviewOnly ? "text-[var(--amber-ink)]" : "text-[var(--ink-secondary)]"}`}>
+          {suggestion.reason}
+          {suggestion.reviewOnly && " To confirm, check this stay and use Save selected."}
         </p>}
         {mismatched[flatIdx] && <p className="text-xs text-[var(--amber-ink)]">
           Passenger name doesn’t match. Only the flight schedule will be saved, without the ticket or seat.
@@ -805,7 +858,9 @@ export function ImportSheet({
           {source?.isDuplicate && <p className="text-xs text-[var(--amber-ink)]">Duplicate source on this trip.</p>}
         </>}
         {unavailable && <p className="mt-2 text-xs text-[var(--amber-ink)]">
-          This attachment is unavailable. Choose a source, then select the item again.
+          {item.attachmentDocumentId && ignoredSources.has(item.attachmentDocumentId)
+            ? "Undo Ignore on the attachment or choose Email only below."
+            : "This attachment is unavailable. Choose a source, then select the item again."}
         </p>}
         {(attachments.length > 0 || unavailable) && <label className="mt-2 block text-xs font-semibold">Attach original
           <select className="mt-1 block min-h-11 w-full rounded-lg bg-[var(--surface)] px-2 text-base"
@@ -823,7 +878,12 @@ export function ImportSheet({
             <ImportTravelers item={item} trip={bootstrap} disabled={locked} onChange={change} />
           </details>
         ) : <ImportTravelers item={item} trip={bootstrap} disabled={locked} onChange={change} />)}
-        <ImportEditFields item={item} disabled={locked} onChange={value => change({ ...value, targetId: undefined })} />
+        <div className="relative">
+          <ImportEditFields item={item} disabled={locked} onChange={value => change({ ...value, targetId: undefined })} />
+          <button type="button" className="absolute right-0 top-0 min-h-11 px-1 text-xs font-semibold text-[var(--ink-secondary)]"
+            disabled={locked || (reviewingFolder && !readyDocs.some(d => d.id === entry.docId))}
+            aria-label={`Ignore ${item.title || "Untitled"}`} onClick={() => toggleIgnored(key)}>Ignore</button>
+        </div>
         {flags[flatIdx]!.check || flags[flatIdx]!.disabled ? (
           <div className="flex flex-wrap items-center justify-end gap-x-4 text-xs">
             {selection.check.some(i => i > flatIdx) && <button type="button" className="journey-action min-h-11"
@@ -835,7 +895,7 @@ export function ImportSheet({
     );
   };
 
-  const dirty = (manualItems && selectionEdited) || activeEntries.some(e => edits[e.key] || (reviewingFolder && e.key in pickedByKey)) ||
+  const dirty = ignoredCount > 0 || (manualItems && selectionEdited) || activeEntries.some(e => edits[e.key] || (reviewingFolder && e.key in pickedByKey)) ||
     Object.values(approved).some(Boolean) || shared.length;
   const discard = () => !dirty || window.confirm("Discard the edits and selections in this review?");
   const bulk = (action: "all" | "optional" | "clear") => {
@@ -887,6 +947,11 @@ export function ImportSheet({
     <>
       {ranges.length > 0 && <ImportYear count={ranges.length} applied={applied} suggested={yearSuggestion(ranges)}
         onApply={applyYear} disabled={locked} />}
+      {ignoredCount > 0 && <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-[var(--ink-secondary)]">
+        <span role="status">{ignoredCount} ignored · Undo before saving</span>
+        {!readyItems.length && reviewingFolder && <button type="button" className="journey-action min-h-11"
+          disabled={locked} onClick={() => void save(false, true)}>Save ignored choices</button>}
+      </div>}
       {activeEntries.length > 0 && <section ref={reviewTop} tabIndex={-1}
         className="scroll-mt-36 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-x-2">
@@ -900,7 +965,7 @@ export function ImportSheet({
           {holdDates ? "Trip and city dates stay unchanged." : "Includes matching dates and cities."}
         </p>
         {inferredCount > 0 && <p className="mt-1 text-[var(--ink-secondary)]">
-          {inferredCount} {inferredCount === 1 ? "checkout" : "checkouts"} inferred from the next hotel.
+          {inferredCount} {inferredCount === 1 ? "checkout" : "checkouts"} inferred from your itinerary.
         </p>}
         {mismatchCount > 0 && <p className="mt-1 text-[var(--amber-ink)]">
           {mismatchCount} {mismatchCount === 1 ? "flight has" : "flights have"} a different passenger name. Only the schedule will be saved.
@@ -1067,9 +1132,9 @@ export function ImportSheet({
         </fieldset>
       )}
       {reviewingFolder && effectiveSelectedEntries.length > 0 && <p className="text-xs text-[var(--ink-secondary)]">
-        Only checked plans are saved. Files with no selections stay waiting.
+        Only checked plans are saved. {ignoredCount ? "Ignored items leave review. Original documents are kept." : "Files with no selections stay waiting."}
       </p>}
-      {effectiveSelectedEntries.length > 0 || shared.length > 0 ? (
+      {effectiveSelectedEntries.length > 0 || shared.length > 0 || (ignoredCount > 0 && (reviewingFolder || !activeEntries.length)) ? (
         <button
           type="button"
           disabled={locked || approvedKeys.length > 25 || effectiveSelectedEntries.length > IMPORT_ITEM_MAX}
@@ -1078,6 +1143,7 @@ export function ImportSheet({
         >
           {busy
             ? "Saving…"
+            : !effectiveSelectedEntries.length && !shared.length ? reviewingFolder ? "Save ignored choices" : "Done"
             : !effectiveSelectedEntries.length ? `Keep ${shared.length} original${shared.length === 1 ? "" : "s"}` : `Save selected (${effectiveSelectedEntries.length})`}
         </button>
       ) : null}
@@ -1106,6 +1172,7 @@ export function ImportSheet({
             setManualSourceDocs([]);
             setManualItems(null);
             setSavedKeys(new Set());
+            setIgnored(new Set());
             setPickedByKey({});
             setOmitted({});
             setErr(null);
@@ -1149,6 +1216,7 @@ export function ImportSheet({
           <div className="space-y-3">
             {folderBatch.map((doc) => {
               const badge = extractionBadge(doc);
+              const sourceRows = allDrafts.filter(e => e.docId === doc.id);
               const docEntries = activeEntries
                 .map((entry, flatIdx) => ({ entry, flatIdx }))
                 .filter(({ entry }) => entry.docId === doc.id);
@@ -1169,7 +1237,7 @@ export function ImportSheet({
                       <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
                         {isReading
                           ? stale ? "Reading interrupted. Retry this document." : status === "reading" ? "Reading…" : "Waiting to start"
-                          : summarizeDocItems(docEntries.map(row => row.entry.item))}
+                          : sourceRows.length && !docEntries.length ? "All items ignored" : summarizeDocItems(docEntries.map(row => row.entry.item))}
                       </p>
                     </div>
                     <span
@@ -1222,9 +1290,9 @@ export function ImportSheet({
                     </ul>
                   ) : null}
 
-                  {docEntries.length > 0 ? (
+                  {sourceRows.length > 0 ? (
                     <div className="mt-2.5 space-y-2">
-                      {docEntries.map(({ entry, flatIdx }) => renderItemRow(entry, flatIdx))}
+                      {sourceRows.map(renderRow)}
                     </div>
                   ) : null}
 
@@ -1233,7 +1301,7 @@ export function ImportSheet({
                       type="button"
                       disabled={isReading || locked}
                       onClick={() => {
-                        if (!docEntries.some(({ entry }) => edits[entry.key] || entry.key in pickedByKey) ||
+                        if (!sourceRows.some(entry => edits[entry.key] || entry.key in pickedByKey || ignored.has(entry.key)) ||
                             window.confirm("Leave this file in Documents and discard its review edits?")) void leaveSingleDoc(doc);
                       }}
                       className="ml-auto inline-flex min-h-11 items-center rounded-lg px-2 text-xs font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)] disabled:opacity-50"
@@ -1421,10 +1489,10 @@ export function ImportSheet({
           {original && <DocumentViewer documents={[{
             ...original.doc, url: previewUrls[manualSourceDocs.indexOf(original.doc)] ?? null,
           }]} initialIndex={0} opener={original.opener} onClose={() => setOriginal(null)} />}
-          {activeEntries.length === 0 ? (
+          {allDrafts.length === 0 ? (
             <p className="text-sm text-[var(--ink-muted)]">Nothing clear enough to import.</p>
           ) : (
-            activeEntries.map((entry, idx) => renderItemRow(entry, idx))
+            allDrafts.map(renderRow)
           )}
           {renderProposalsAndFooter()}
         </div>
