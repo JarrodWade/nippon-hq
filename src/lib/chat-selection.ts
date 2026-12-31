@@ -1,5 +1,5 @@
 import { approve, askDay, clean as key, replyText, resolveDay } from "./chat-language";
-import { offeredIdeas, placeKey as identity, savedOffer, type PrivateOffer } from "./chat-recommendations";
+import { displayRecommendation, offeredIdeas, placeKey as identity, savedOffer, type PrivateOffer } from "./chat-recommendations";
 import { groupPlanChanges, lockPlanChanges } from "./changes";
 import { runTurnWrite, turnStillPending } from "./chat-turn";
 import { ideaCreateSchema, type IdeaCreate, type ChatAction } from "./contract";
@@ -75,7 +75,8 @@ async function context(requestId: string, locked = false) {
     [currentTripId(), currentUser().id],
   );
   if (rows[0]?.request_id !== requestId || rows[0].role !== "user" || rows[1]?.role !== "assistant") return [];
-  return rows.slice(1);
+  return rows.slice(1).map(row => row.role === "assistant" && !row.offer && !row.actions.length
+    ? { ...row, text: displayRecommendation(row.text, true) } : row);
 }
 
 // The model can interpret a conversational subset but cannot supply fields,

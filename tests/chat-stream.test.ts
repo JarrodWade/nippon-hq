@@ -336,12 +336,16 @@ it("bounds a restaurant search near two hotels without losing place choices or t
     if (process.env.CHAT_COMPARE_DRY_RUN === "1") console.info("Restaurant fixture", {
       bytes: Buffer.byteLength(JSON.stringify(req)), tools: req.tools.length, turns: req.max_turns,
     });
-    f.feeds[0].enqueue(finish(webSearchCall(), functionCall("choices", "recommend_places", {
+    const raw = JSON.stringify({
       places: [{ title: "Park Grill", area: "Ueno", category: "food", reason: "Hamburg steak.", url: "https://example.test/grill" }],
-    })));
+    });
+    f.feeds[0].enqueue(sse("response.output_text.delta", { phase: "final_answer", delta: "{" }));
+    f.feeds[0].enqueue(sse("response.output_text.delta", { phase: "final_answer", delta: raw.slice(1) }));
+    f.feeds[0].enqueue(finish(webSearchCall(), messageOutput(raw)));
     const result = await f.turn;
     expect(f.calls).toHaveLength(1);
-    expect(result.messages[1].text).toContain("Park Grill");
+    expect(result.messages[1].text).toContain("1. **Park Grill**");
+    expect(JSON.stringify(f.frames)).not.toContain("Park Grill");
     expect(result.messages[1].actions).toEqual([]);
     expect((await listIdeas(null)).map(i => i.title)).toEqual(["Station grill"]);
     const prompt = JSON.stringify(req.input);

@@ -1,4 +1,4 @@
-import type { PrivateOffer } from "./chat-recommendations";
+import { displayRecommendation, type PrivateOffer } from "./chat-recommendations";
 import { logOnly } from "./changes";
 import type { ChatAction, ChatMessage, Member } from "./contract";
 import { sql, transaction } from "./db";
@@ -123,7 +123,7 @@ function mapMessage(row: MessageRow): ChatMessage {
           }
         : null,
     role: row.role,
-    text: row.text,
+    text: row.role === "assistant" ? displayRecommendation(row.text) : row.text,
     imageUrl: row.image_id ? `/api/images/${row.image_id}` : null,
     expenseId: failed ? row.tool_results.find((r) => r.expenseId)?.expenseId ?? null : row.expense_id,
     actions: failed ? row.tool_results.flatMap((r) => r.actions) : (actions ?? []).map(({ kind, label, itemId }) => ({ kind, label, itemId })),
@@ -145,7 +145,7 @@ export async function promptHistory(requestId: string, limit: number) {
      order by created_at desc, id desc limit $4`,
     [currentTripId(), currentUser().id, requestId, limit],
   );
-  return rows.reverse();
+  return rows.reverse().map(row => row.role === "assistant" ? { ...row, text: displayRecommendation(row.text) } : row);
 }
 
 export async function listMessages(after?: string | null): Promise<ChatMessage[]> {

@@ -62,7 +62,7 @@ const actionClaim = /\b(?:are|is) now (?:on|in) (?:your|our|the) backlog\b|\b(?:
 
 // Keep possible credential prefixes and action verbs behind the boundary
 // until they are complete, even if split across provider frames.
-export function previewWriter(requestId: string, emit: LiveChat) {
+export function previewWriter(requestId: string, emit: LiveChat, mayRecommend = false) {
   let checkedAt = -Infinity;
   let pending = "";
   let recent = "";
@@ -71,6 +71,10 @@ export function previewWriter(requestId: string, emit: LiveChat) {
     if (stopped) return;
     pending += delta;
     const window = recent + delta;
+    if (mayRecommend && !recent.trim() && /^\s*[`{]/.test(window)) {
+      stopped = true;
+      return;
+    }
     recent = window.slice(-128);
     if (sensitive.test(window) || actionClaim.test(window) || pending.length > 16384) {
       stopped = true;

@@ -3,6 +3,7 @@ import { IDEA_CATEGORY_VALUES, type IdeaCreate } from "./contract";
 import { isExcludedUrl, type XaiFunctionTool } from "./xai";
 import { clean } from "./chat-language";
 import { ambiguousActivityTitle } from "./chat-intent";
+import { answerText } from "./chat-stream";
 
 export const placeKey = (s: string) =>
   clean(s)
@@ -58,6 +59,28 @@ export const recommendationTool: XaiFunctionTool = {
     "Present 1–5 researched places without saving. Give each a brief reason and a public HTTPS source without tracking or query parameters. Optional intro for timing or context. No Markdown or instructions. Return this call only.",
   parameters: z.toJSONSchema(response, { target: "draft-7" }),
 };
+
+// A hosted search can end with a final message containing the function
+// arguments. Only recognize a whole recommendation object, never embedded
+// instructions, an arbitrary tool name or a substring of ordinary prose.
+export function placePayload(text: string) {
+  const body = text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1");
+  if (/^\{\s*"(?:intro|places)"\s*:/.test(body) && /"places"\s*:/.test(body)) return body;
+}
+
+// Older messages may include the source appendix added by answerText.
+// Recover them on read without changing the transcript or granting new
+// permissions. Only corroborated links may be used by legacy selection.
+export function displayRecommendation(text: string, forSelection = false) {
+  if (!/^\s*(?:\{|```)/.test(text)) return text;
+  const [raw, sources] = text.split("\n\n**Sources**\n");
+  const args = placePayload(raw);
+  if (!args || !sources || !sources.split("\n").every(line => /^- https?:\/\/\S+$/.test(line))) return text;
+  const links = new Set(sources.split("\n").map(line => line.slice(2)));
+  const reply = recommendationReply(args, links, !forSelection);
+  if (!reply) return "I couldn't verify that list. Nothing was added. Please try again.";
+  return answerText({ text: reply.text, citations: [], output: [], toolCalls: [], searched: true }, [], false, "");
+}
 
 export function recommendationReply(args: string, citations: Set<string>, searched: boolean) {
   let value: unknown;

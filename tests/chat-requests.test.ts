@@ -527,6 +527,40 @@ const suggestions = (places = winterPlaces) => ({
 });
 const addedPlaces = async () => (await listIdeas(null)).filter((i) => winterPlaces.some((p) => p.title === i.title));
 
+it("formats a searched place list returned as text and supports add all without a second model call", async () => {
+  const { send, model } = await setup();
+  const payload = JSON.stringify({ intro: "Two picks.", places: winterPlaces.slice(0, 2) });
+  model.mockResolvedValueOnce({ ...reply, searched: true, text: payload, citations: [winterPlaces[0].url] });
+  const list = await send("What do you recommend near my hotels?");
+  expect(list.text).toContain("1. **" + winterPlaces[0].title);
+  expect(list.text).not.toMatch(/"places"|\*\*Sources\*\*/);
+  expect(await addedPlaces()).toHaveLength(0);
+  const receipt = await send("add them all");
+  expect(receipt.actions[0].kind).toBe("undo-change");
+  expect(model).toHaveBeenCalledTimes(1);
+  const ideas = await addedPlaces();
+  expect(ideas).toHaveLength(2);
+  expect(ideas.find(i => i.title === winterPlaces[1].title)?.url).toBeFalsy();
+  await undoChange(Number(receipt.actions[0].itemId), "Jarrod");
+});
+
+it("repairs older raw recommendations on read without editing stored messages or sharing unverified links", async () => {
+  const { send, model } = await setup();
+  const raw = JSON.stringify({ intro: "Try these.", places: winterPlaces.slice(0, 2) }) +
+    "\n\n**Sources**\n- https://example.test/other";
+  await insertMessage({ role: "user", authorId: "m-jarrod", text: "Suggest nearby sights", requestId: "prior-list" });
+  const original = await insertMessage({ role: "assistant", authorId: null, text: raw, requestId: "prior-list" });
+  const history = await listMessages();
+  expect(history.at(-1)?.text).toContain("1. **" + winterPlaces[0].title);
+  expect(history.at(-1)?.text).not.toContain('"places"');
+  expect((await sql("select text from chat_messages where id=$1", [original.id]))[0].text).toBe(raw);
+  const receipt = await send("add them all");
+  expect(receipt.actions[0].kind).toBe("undo-change");
+  expect(model).not.toHaveBeenCalled();
+  expect((await addedPlaces()).filter(i => i.url)).toHaveLength(0);
+  await undoChange(Number(receipt.actions[0].itemId), "Jarrod");
+});
+
 it("persists private numbered choices and resolves short conversational replies with one Undo", async () => {
   const { send, model } = await setup();
   for (const [request, indices] of [
