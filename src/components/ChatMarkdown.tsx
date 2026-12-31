@@ -11,7 +11,7 @@ export type MarkdownBlock =
   | { type: "heading"; level: 1 | 2 | 3; text: string }
   | { type: "paragraph"; lines: string[] }
   | { type: "ul"; items: string[] }
-  | { type: "ol"; items: string[] }
+  | { type: "ol"; start: number; items: string[] }
   | { type: "blockquote"; lines: string[] };
 
 export function safeHttpUrl(raw: string): string | null {
@@ -149,7 +149,7 @@ export function parseInlineTokens(input: string): InlineToken[] {
 
 const HEADING_RE = /^(#{1,3})\s+(.+?)\s*$/;
 const UL_RE = /^[-*•]\s+(.+)$/;
-const OL_RE = /^\d+\.\s+(.+)$/;
+const OL_RE = /^(\d{1,9})\.\s+(.+)$/;
 const QUOTE_RE = /^>\s?(.*)$/;
 
 export function parseMarkdownBlocks(text: string): MarkdownBlock[] {
@@ -185,15 +185,16 @@ export function parseMarkdownBlocks(text: string): MarkdownBlock[] {
       continue;
     }
 
-    if (OL_RE.test(line)) {
+    const ordered = OL_RE.exec(line);
+    if (ordered) {
       const items: string[] = [];
       while (i < lines.length) {
         const m = OL_RE.exec(lines[i]!);
         if (!m) break;
-        items.push(m[1]!);
+        items.push(m[2]!);
         i += 1;
       }
-      blocks.push({ type: "ol", items });
+      blocks.push({ type: "ol", start: Number(ordered[1]), items });
       continue;
     }
 
@@ -322,7 +323,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, preview = false }
             );
           case "ol":
             return (
-              <ol key={key} className="list-decimal space-y-1 pl-5">
+              <ol key={key} start={block.start} className="list-decimal space-y-1 pl-5">
                 {block.items.map((item, i) => (
                   <li key={`${key}-i${i}`}>
                     {renderInline(parseInlineTokens(item), `${key}-i${i}`, preview)}
