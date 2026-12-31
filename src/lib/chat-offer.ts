@@ -23,7 +23,7 @@ export function followup(text: string) {
 
 type Fields = Record<string, unknown>;
 type Previous = {
-  id: string; role: string; text: string; fresh: boolean; structured: boolean;
+  id: string; role: string; text: string; fresh: boolean; is_demo: boolean; structured: boolean;
   actions: (ChatAction & { proposal?: { revision: string; tool: string; fields: Fields } })[];
 };
 
@@ -71,7 +71,7 @@ export async function saveFollowup(
     // Re-read under the same lock as plan writes and button confirmations.
     // A newer turn, another member's thread or a cleared message cannot qualify.
     const rows = await sql<Previous & { request_id: string }>(
-      `select id, request_id, role, text, actions, tool_results->0->>'offer' is not null as structured,
+      `select id, request_id, role, text, actions, is_demo, tool_results->0->>'offer' is not null as structured,
          created_at > now() - interval '15 minutes' and not is_demo and not exists (
            select 1 from change_sets c where c.trip_id = $1 and c.kind = 'plan' and c.at > m.created_at
          ) as fresh
@@ -120,7 +120,10 @@ export async function saveFollowup(
       return { text: "Scheduled " + idea.title + " for " + resolved.date + ".", action };
     }
     if (reply.affirmative && !preview && !/\b(?:add|save|put)\b[^?\n]*\?/i.test(prior.text)) return fallback;
-    if (!prior.fresh || (preview && proposal.revision !== await revision())) return { text: "That offer expired. Please name the activity again." };
+    // Only recommendations tied to a real question can outlive the preview window.
+    const recommendationPair = !preview && !prior.is_demo && earlier?.role === "user" &&
+      !!prior.request_id && earlier.request_id === prior.request_id && !earlier.is_demo;
+    if ((!prior.fresh && !recommendationPair) || (preview && proposal.revision !== await revision())) return { text: "That offer expired. Please name the activity again." };
     if (earlier && (earlier.role !== "user" || earlier.request_id !== prior.request_id ||
         /\b(?:translate|rewrite|pretend|repeat|quote|example|simulate)\b/i.test(earlier.text))) return { text: clarify };
     const item = preview
