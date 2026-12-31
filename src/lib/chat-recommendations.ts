@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { IDEA_CATEGORY_VALUES, type IdeaCreate, type ChatMessage } from "./contract";
-import { isExcludedUrl, type XaiFunctionTool } from "./xai";
+import { isExcludedUrl, type XaiResult, type XaiFunctionTool } from "./xai";
 import { clean } from "./chat-language";
 import { ambiguousActivityTitle } from "./chat-intent";
-import { answerText, invalidRecommendation, toolMarkup } from "./chat-stream";
+import { answerText, invalidRecommendation, toolMarkup, withoutInlineCitations } from "./chat-stream";
 
 export const placeKey = (s: string) =>
   clean(s)
@@ -112,6 +112,7 @@ export function placePayload(text: string) {
 // Reconstruct old cards from the stored assistant message on read. Only
 // links in its original Sources appendix may cross into the shared trip.
 export function readRecommendation(text: string): { text: string; offer?: PrivateOffer } {
+  if (toolMarkup.test(text)) text = withoutInlineCitations(text) || invalidRecommendation;
   if (!toolMarkup.test(text) && !/^\s*(?:\{|```)/.test(text)) return { text };
   const [raw, sources, extra] = text.split("\n\n**Sources**\n");
   const args = placePayload(raw);
@@ -160,4 +161,33 @@ export function recommendationReply(args: string, citations: Set<string>, search
 
 export function offeredIdeas(offer: Extract<PrivateOffer, { kind: "places" }>): IdeaCreate[] {
   return offer.items.map(({ title, category, area, url }) => ({ title, category, area, url }));
+}
+
+// A single lookup has two independent results. Keep the answer even if
+// there is no verified operating venue suitable for a shared trip.
+const nearestResponse = z.strictObject({
+  answer: z.string(),
+  place: z.strictObject({ title: z.string(), area: z.string(), category: z.enum(IDEA_CATEGORY_VALUES) }).nullable(),
+});
+export const nearestFormat = { name: "nearest_place", schema: z.toJSONSchema(nearestResponse, { target: "draft-7" }) };
+
+export function nearestReply(result: XaiResult, question: string): {text: string; offer?: PrivateOffer} | undefined {
+  if (result.toolCalls.length) return;
+  let value: unknown;
+  try { value = JSON.parse(result.text); } catch { return; }
+  const parsed = z.object({ answer: z.string().trim().min(1).max(1200), place: z.unknown().optional() }).safeParse(value);
+  if (!parsed.success || /[<>{}]|https?:|\]\(/i.test(parsed.data.answer)) return;
+  const answer = parsed.data.answer;
+  // The model can ask which hotel before it searches. Never offer an
+  // unresearched branch just because it came back in the right format.
+  if (!result.searched && !result.citations.length &&
+      (parsed.data.place !== null || !answer.endsWith("?"))) return;
+  const guarded = answerText({ ...result, text: answer, citations: [] }, [], false, question);
+  if (guarded !== answer) return { text: guarded };
+  const text = answerText({ ...result, text: answer, citations: result.citations.slice(0, 2) }, [], false, question);
+  const choice = nearestResponse.shape.place.safeParse(parsed.data.place);
+  if (!choice.success || !choice.data || !answer.includes(choice.data.title)) return { text };
+  const validated = item.safeParse({ ...choice.data, id: 1 });
+  if (!validated.success) return { text };
+  return { text, offer: { kind: "places", items: [validated.data] } };
 }

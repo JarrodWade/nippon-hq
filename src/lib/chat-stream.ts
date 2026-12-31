@@ -57,6 +57,14 @@ export function directAnswer(text: string) {
   return /^(?:(?:please|can you|could you)\s+)?(?:translate\b|how (?:do (?:i|you)|would (?:i|you)|can i|to) say\b|what does .+ mean\b|explain\b|tell me (?:about|a joke)\b|rewrite\b|rephrase\b|write (?:a|an)\b|teach me\b|what (?:is|are) (?:a |an |the meaning of |the difference between )|why (?:is|are|do)\b|日本語で|英語で)/i.test(value);
 }
 
+// Provider citation markers can sit inside good prose. Remove only complete
+// citation markers; other tool markup still cannot enter a chat bubble.
+export function withoutInlineCitations(text: string) {
+  return text.replace(/<grok\s+type=["'](?:render_inline_citation|citation)["'][^<>]*\/\s*>/gi, "")
+    .replace(/<grok:render\s+[^<>]*\btype=["']render_inline_citation["'][^<>]*>[^<>]*<\/grok:render>/gi, "")
+    .trim();
+}
+
 export const toolMarkup = /<\/?grok\b/i;
 export const invalidRecommendation = "I couldn’t read that recommendation list. Nothing was added. Please try again.";
 const sensitive = /vpt_|\bxai-|\bsk-(?:proj-)?[a-z0-9]|\bBearer\s|\b(?:api[_ -]?key|password|access[_-]?token|secret)\s*[:=]|<\/?(?:think|reasoning)>|encrypted_content/i;
