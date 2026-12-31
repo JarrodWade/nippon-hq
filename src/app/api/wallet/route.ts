@@ -1,4 +1,5 @@
 import { del, get, put } from "@vercel/blob";
+import sharp from "sharp";
 import { z } from "zod";
 import { sha256 } from "@/lib/auth";
 import { sql } from "@/lib/db";
@@ -17,7 +18,7 @@ const details = z.strictObject({
 const key = z.strictObject({ id: z.uuid(), revision: z.uuid() });
 const columns = 'id, shop, purchased::text, currency, amount, tax_free as "taxFree", photos, revision';
 const owned = "user_id=$1 and trip_id=$2";
-const path = (id: string, photo: number) => "wallet/" + id + "/" + photo;
+const path = (id: string, photo: number | "preview") => "wallet/" + id + "/" + photo;
 const missing = () => error("Receipt unavailable. Refresh the wallet.", 404);
 const unavailable = () => error("Private photo storage is unavailable. Try again.", 503);
 
@@ -39,7 +40,7 @@ async function clean(scope: string[], ids: string[]) {
   );
   if (!rows.length) return true;
   try {
-    await del(rows.flatMap(r => Array.from({ length: r.photos }, (_, i) => path(r.id, i))));
+    await del(rows.flatMap(r => [path(r.id, "preview"), ...Array.from({ length: r.photos }, (_, i) => path(r.id, i))]));
     await sql("delete from purchase_receipts where " + owned + " and not ready and id=any($3::uuid[])", [...scope, ids]);
     return true;
   } catch {
@@ -53,12 +54,13 @@ export function GET(request: Request) {
     if (query.has("id")) {
       const id = query.get("id");
       const index = query.get("photo");
-      if (!z.uuid().safeParse(id).success || !index || !/^[0-3]$/.test(index)) return missing();
+      if (!z.uuid().safeParse(id).success || !index || !/^(?:[0-3]|preview)$/.test(index)) return missing();
+      const photo = index === "preview" ? index : Number(index);
       const [record] = await sql("select id from purchase_receipts where " + owned +
-        " and ready and id=$3 and photos>$4", [...scope, id, Number(index)]);
+        " and ready and id=$3 and photos>$4", [...scope, id, photo === "preview" ? 0 : photo]);
       if (!record) return missing();
       try {
-        const file = await get(path(String(record.id), Number(index)), { access: "private", useCache: false });
+        const file = await get(path(String(record.id), photo), { access: "private", useCache: false });
         if (file?.statusCode !== 200) return unavailable();
         return new Response(file.stream, { headers: {
           "content-type": file.blob.contentType,
@@ -111,6 +113,14 @@ export function POST(request: Request) {
       await clean(scope, [id]);
       return unavailable();
     }
+    // The top of a receipt usually identifies the shop. A failed thumbnail
+    // should never prevent access to the original photos.
+    try {
+      const preview = await sharp(images[0].bytes, { limitInputPixels: 25_000_000 })
+        .rotate().resize(144, 168, { position: "top" }).flatten({ background: "white" })
+        .jpeg({ quality: 80 }).toBuffer();
+      await put(path(id, "preview"), preview, { access: "private", contentType: "image/jpeg", addRandomSuffix: false });
+    } catch { /* The list falls back to a receipt icon. */ }
     const [saved] = await sql<Purchase>("update purchase_receipts set ready=true where " + owned +
       " and id=$3 returning " + columns, [...scope, id]);
     return json(saved, 201);

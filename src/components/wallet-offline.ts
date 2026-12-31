@@ -19,8 +19,8 @@ async function prepareReader() {
 
 export function walletClient(user: string, trip: string, name: string) {
   const headers = { "x-nippon-trip": trip, "x-wallet-owner": user };
-  const photo = async (id: string, index: number) => {
-    const res = await apiResponse("/api/wallet?id=" + encodeURIComponent(id) + "&photo=" + index, { headers, cache: "no-store" });
+  const photo = async (id: string, index: number | "preview", signal?: AbortSignal) => {
+    const res = await apiResponse("/api/wallet?id=" + encodeURIComponent(id) + "&photo=" + index, { headers, cache: "no-store", signal });
     return res.blob();
   };
   const list = () => apiJson<Wallet>("/api/wallet", { headers, cache: "no-store" });

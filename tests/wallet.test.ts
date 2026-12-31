@@ -39,10 +39,15 @@ it("keeps photos, amounts and edits private even from the trip owner", async () 
   const photo = "?id=" + row.id + "&photo=0";
   const key = { id: row.id, revision: row.revision };
   expect(row).toMatchObject({ ...info, photos: 2 });
-  expect(put).toHaveBeenCalledTimes(2);
+  const preview = "?id=" + row.id + "&photo=preview";
+  expect(put).toHaveBeenCalledTimes(3);
+  expect(put).toHaveBeenCalledWith("wallet/" + row.id + "/preview", expect.any(Buffer),
+    expect.objectContaining({ access: "private", contentType: "image/jpeg" }));
   expect(put).toHaveBeenCalledWith("wallet/" + row.id + "/0", expect.anything(), expect.objectContaining({ access: "private" }));
   expect(await (await GET(req("GET", other))).json()).toMatchObject({ receipts: [] });
   expect((await GET(req("GET", other, undefined, photo))).status).toBe(404);
+  expect((await GET(req("GET", other, undefined, preview))).status).toBe(404);
+  expect((await GET(req("GET", mine, undefined, preview + "1"))).status).toBe(404);
   expect((await PATCH(req("PATCH", other, { ...info, ...key }))).status).toBe(404);
   expect((await DELETE(req("DELETE", other, [key]))).status).toBe(404);
   expect(del).not.toHaveBeenCalled();
@@ -58,6 +63,13 @@ it("keeps photos, amounts and edits private even from the trip owner", async () 
   expect(Buffer.from(await result.arrayBuffer())).toEqual(png);
   expect(result.headers.get("cache-control")).toBe("private, no-store");
   expect(get).toHaveBeenCalledWith("wallet/" + row.id + "/0", { access: "private", useCache: false });
+  const jpeg = vi.mocked(put).mock.calls[2][1] as Buffer;
+  expect(jpeg.subarray(0, 3).toString("hex")).toBe("ffd8ff");
+  vi.mocked(get).mockResolvedValueOnce({ statusCode: 200, stream: new Blob([new Uint8Array(jpeg)]).stream(), blob: { contentType: "image/jpeg" } } as Awaited<ReturnType<typeof get>>);
+  const thumb = await GET(req("GET", mine, undefined, preview));
+  expect(Buffer.from(await thumb.arrayBuffer())).toEqual(jpeg);
+  expect(thumb.headers.get("cache-control")).toBe("private, no-store");
+  expect(get).toHaveBeenCalledWith("wallet/" + row.id + "/preview", { access: "private", useCache: false });
   const list = await (await GET(req("GET"))).json();
   expect(list.receipts).toEqual([row]);
   const updated = await (await PATCH(req("PATCH", mine, { ...key, ...info, amount: null }))).json();
@@ -71,7 +83,9 @@ it("keeps photos, amounts and edits private even from the trip owner", async () 
     { id: row.id, revision: updated.revision }, { id: second.id, revision: second.revision },
   ]));
   expect(await removed.json()).toEqual({ removed: 2, pending: false });
-  expect(del).toHaveBeenCalledWith(expect.arrayContaining(["wallet/" + row.id + "/1", "wallet/" + second.id + "/0"]));
+  expect(del).toHaveBeenCalledWith(expect.arrayContaining(["wallet/" + row.id + "/1", "wallet/" + second.id + "/0",
+    "wallet/" + row.id + "/preview", "wallet/" + second.id + "/preview"]));
+  expect((await GET(req("GET", mine, undefined, preview))).status).toBe(404);
   expect((await GET(req("GET", mine, undefined, photo))).status).toBe(404);
 });
 
@@ -93,6 +107,15 @@ it("rejects malformed uploads before storage and cleans up partial saves", async
   await sql("update purchase_receipts set created_at=now()-interval '2 hours'");
   expect((await (await GET(req("GET"))).json()).receipts).toEqual([]);
   expect(await sql("select id from purchase_receipts")).toEqual([]);
+});
+
+it("keeps the originals when only preview storage fails", async () => {
+  vi.mocked(put).mockResolvedValueOnce({} as Awaited<ReturnType<typeof put>>)
+    .mockResolvedValueOnce({} as Awaited<ReturnType<typeof put>>).mockRejectedValueOnce(Error("preview failed"));
+  const row = await save();
+  expect(row.photos).toBe(2);
+  expect((await GET(req("GET", mine, undefined, "?id=" + row.id + "&photo=preview"))).status).toBe(503);
+  expect((await (await GET(req("GET"))).json()).receipts).toContainEqual(row);
 });
 
 it("counts each purchase once, separates currencies and marks missing amounts", () => {

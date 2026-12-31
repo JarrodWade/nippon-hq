@@ -13,9 +13,9 @@ import { PlusIcon, ReceiptIcon } from "./TripIcons";
 import { useTrip } from "./TripProvider";
 import { apiJson } from "./api";
 import { walletPhotoFile } from "./photo";
+import { ReceiptThumbnail, WalletGallery } from "./WalletGallery";
 import { walletClient } from "./wallet-offline";
 
-type Client = ReturnType<typeof walletClient>;
 const label = (r: Purchase) => r.shop || "Receipt";
 const message = (e: unknown) => e instanceof Error ? e.message : "Try again when connected.";
 const day = (date: string) => new Date(date + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -138,8 +138,8 @@ function Contents({ user, trip, name, currency }: { user: string; trip: string; 
           className="min-h-11 rounded-full px-4 text-sm font-semibold aria-pressed:bg-[var(--ink)] aria-pressed:text-[var(--surface)]"
           onClick={() => setTaxOnly(only)}>{only ? "Tax-free" : "All"}</button>)}
       </div>
-      <FormGroup>{shown.map(r => <button key={r.id} onClick={() => open({ view: r })} className="flex w-full items-center gap-3 px-3 py-4 text-left">
-        <ReceiptIcon className="size-5 shrink-0 text-[var(--tokyo)]" />
+      <FormGroup>{shown.map(r => <button key={r.id} onClick={() => open({ view: r })} className="flex w-full items-center gap-3 px-3 py-3 text-left">
+        <ReceiptThumbnail client={client} id={r.id} />
         <span className="min-w-0 flex-1"><span className="block truncate font-bold">{label(r)}</span>
           <span className="block text-xs text-[var(--ink-muted)]">{day(r.purchased)} · {r.photos} photo{r.photos === 1 ? "" : "s"}{r.taxFree && " · Tax-free"}</span>
         </span>
@@ -151,53 +151,15 @@ function Contents({ user, trip, name, currency }: { user: string; trip: string; 
         <button disabled={saving || syncing} onClick={() => remove(rows)} className="min-h-11 text-[var(--danger)]">Delete all my receipts for this trip</button>
       </details>}
     </>}
-    {mode && <ModalSheet open title={mode === "add" ? "New receipt" : "edit" in mode ? "Edit receipt" : label(mode.view)}
-      dismissible={!saving} onClose={() => open()} focusPanel>
-      {mode !== "add" && "view" in mode ? <>
-        <div className="flex items-center justify-between gap-2 text-sm"><span>{mode.view.purchased}{mode.view.amount !== null && " · " + price(mode.view.amount, mode.view.currency)}</span>
-          <button className="journey-action" disabled={syncing} onClick={() => open({ edit: mode.view })}>Edit receipt</button>
-        </div>
-        <Gallery client={client} receipt={mode.view} />
-      </> : <Editor currency={currency} receipt={mode === "add" ? undefined : mode.edit} saving={saving}
-        first={rows.length === 0 && personal} change={change} remove={remove} />}
-      {alert}
-    </ModalSheet>}
-  </>;
-}
-
-function Gallery({ client, receipt }: { client: Client; receipt: Purchase }) {
-  const [index, setIndex] = useState(0);
-  const [url, setUrl] = useState("");
-  const [zoom, setZoom] = useState(false);
-  const start = useRef<number | null>(null);
-  useEffect(() => {
-    let active = true;
-    let current = "";
-    setZoom(false);
-    setUrl("");
-    client.photo(receipt.id, index).then(photo => {
-      if (active) { current = URL.createObjectURL(photo); setUrl(current); }
-    }).catch(() => { if (active) setUrl("failed"); });
-    return () => { active = false; if (current) URL.revokeObjectURL(current); };
-  }, [client, receipt.id, index]);
-  return <>
-    {receipt.photos > 1 && <div className="flex items-center justify-between text-sm">
-      <button className="journey-action disabled:opacity-40" disabled={!index} onClick={() => setIndex(index - 1)}>Previous</button>
-      {index + 1} / {receipt.photos}
-      <button className="journey-action disabled:opacity-40" disabled={index === receipt.photos - 1} onClick={() => setIndex(index + 1)}>Next</button>
-    </div>}
-    {!url ? "Loading photo…" : url === "failed" ? "Couldn’t open this photo. Reopen when connected." :
-      <div className="max-h-[65dvh] overflow-auto rounded-xl"
-        onTouchStart={e => { start.current = e.touches.length === 1 ? e.touches[0].clientX : null; }}
-        onTouchEnd={e => {
-          if (zoom || start.current === null) return;
-          const dx = e.changedTouches[0].clientX - start.current;
-          if (Math.abs(dx) > 65) setIndex(Math.min(receipt.photos - 1, Math.max(0, index - Math.sign(dx))));
-        }}>
-        <button aria-label={zoom ? "Zoom out" : "Zoom in"} className={zoom ? "block w-[220%]" : "block w-full"} onClick={() => setZoom(!zoom)}>
-          <img className="w-full" alt={label(receipt) + " photo " + (index + 1)} src={url} />
-        </button>
-      </div>}
+    {mode && mode !== "add" && "view" in mode ?
+      <WalletGallery client={client} rows={shown} initial={mode.view} syncing={syncing}
+        onClose={() => open()} onEdit={receipt => open({ edit: receipt })} /> :
+      mode && <ModalSheet open title={mode === "add" ? "New receipt" : "Edit receipt"}
+        dismissible={!saving} onClose={() => open()} focusPanel>
+        <Editor currency={currency} receipt={mode === "add" ? undefined : mode.edit} saving={saving}
+          first={rows.length === 0 && personal} change={change} remove={remove} />
+        {alert}
+      </ModalSheet>}
   </>;
 }
 
