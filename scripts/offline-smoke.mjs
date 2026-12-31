@@ -144,10 +144,10 @@ try {
     const theme = async () => assert.equal(await p.locator("html").getAttribute("data-theme"), protectedMode ? "light" : "dark");
     await prepare(protectedMode);
     await theme();
-    assert.deepEqual(await p.evaluate(async () => (await caches.keys()).sort()), ["nhq-reader-19", "other-app"]);
+    assert.deepEqual(await p.evaluate(async () => (await caches.keys()).sort()), ["nhq-reader-20", "other-app"]);
     assert.deepEqual(
       await p.evaluate(async () =>
-        (await (await caches.open("nhq-reader-19")).keys()).map((r) => new URL(r.url).pathname).sort(),
+        (await (await caches.open("nhq-reader-20")).keys()).map((r) => new URL(r.url).pathname).sort(),
       ),
       ["/field-guide.html", "/field-guide.js", "/guide-reader.js", "/offline.html", "/reader-theme.js", "/reader.js", "/vault.js"],
     );
@@ -183,6 +183,18 @@ try {
     await p.locator("summary").click();
     await seen("Search for their display name");
     assert.equal(await p.locator("main a:visible").count(), 0);
+    for (const [term, instruction] of [
+      ["ticket screenshot", "Add as ticket"],
+      ["share a ticket", "Share with"],
+      ["private receipts", "Open receipts"],
+      ["ignore", "Save ignored choices"],
+      ["near me", "Update location"],
+    ]) {
+      await search.fill(term);
+      await p.locator("summary").first().click();
+      await seen(instruction);
+      assert.equal(await p.locator("main a:visible").count(), 0);
+    }
     await search.fill("nonsense");
     await seen("No results");
     await search.fill("");
