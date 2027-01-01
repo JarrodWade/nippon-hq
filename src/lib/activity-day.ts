@@ -5,12 +5,16 @@ type Hotel = Extract<JourneyItem, { kind: "hotel" }>;
 
 // Journey has already mapped each booking to local calendar dates. A single
 // stay may occur more than once on a day (morning, check-in and night).
-export function activityDayContext(day: JourneyDay, cities: City[]) {
+export function dayHotels(day: JourneyDay) {
   const stays = new Map<string, Hotel>();
   for (const item of day.items) {
     if (item.kind === "hotel") stays.set(item.stay.id, item);
   }
-  const events = [...stays.values()].flatMap(({ stay, city }) => {
+  return [...stays.values()];
+}
+
+export function activityDayContext(day: JourneyDay, cities: City[]) {
+  const events = dayHotels(day).flatMap(({ stay, city }) => {
     const { checkIn, checkOut } = stay;
     if (checkIn && checkOut && checkOut < checkIn) return [];
     const leaving = checkOut === day.date;

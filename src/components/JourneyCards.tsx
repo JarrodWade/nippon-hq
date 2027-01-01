@@ -10,9 +10,10 @@ import { overnightArriveDate, trainDurationMinutes } from "@/lib/train-display";
 import { formatDurationMinutes } from "@/lib/duration";
 import { connection, flexible, knownEndpoint, movableRows, type Booking, type JourneyDay, type JourneyItem } from "@/lib/journey";
 import { ticketDocuments, myAssignments } from "@/lib/journey-reservations";
+import { cityDay, cityCaption } from "@/lib/journey-city-line";
 import { tonightAt } from "@/lib/journey-today";
 import { activityMapLink, directions, googleMapsLocation, ideaLocation, placeQuery, travelRoute } from "@/lib/journey-places";
-import { formatDateWithWeekday, categoryLabel } from "./city-theme";
+import { formatDateWithWeekday, categoryLabel, getCityTheme } from "./city-theme";
 import { jumpTo } from "./DateStrip";
 import { beginJourneyDrag } from "./journey-drag";
 import { DayCheck } from "./JourneyCheck";
@@ -242,6 +243,10 @@ export function DaySection({ day, number, actions, add, nextMorning, jump, weath
   }, [jump, collapsed, dayId]);
   const rows = movableRows(day);
   const summary = daySummary(day, rows);
+  const stop = cityDay(day);
+  const caption = cityCaption(stop);
+  const city = stop.night || stop.from;
+  const accent = city ? getCityTheme(city).cssVar : "var(--tokyo)";
   const order = JSON.stringify(rows.map(row => [row.key, flexible(row)]));
   const before = useRef<{ tops: Map<HTMLElement, number>; focus: HTMLButtonElement | null } | null>(null);
   const animations = useRef<Animation[]>([]);
@@ -290,10 +295,14 @@ export function DaySection({ day, number, actions, add, nextMorning, jump, weath
     <section id={dayId} tabIndex={-1} data-trip-day={day.date} className="pt-2">
       <div className="mb-2 flex items-center gap-2">
         <button className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 text-left" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
-          <DayStationBadge dayNumber={number} cityCode="DAY" colorVar="var(--tokyo)" size={36} />
+          <DayStationBadge dayNumber={number} cityCode="DAY" colorVar={accent} size={36} />
           <span className="min-w-0">
             <span className="sr-only">Day {number}, </span>
             <span className={weather ? "block text-sm font-extrabold tracking-tight min-[375px]:text-base sm:text-lg" : "block text-lg font-extrabold tracking-tight"}>{formatDateWithWeekday(day.date)}</span>
+            {caption && <span className="block break-words text-xs font-semibold"
+              style={{ color: city ? "color-mix(in srgb, " + accent + " 55%, var(--ink))" : "var(--ink-secondary)" }}>
+              {caption}
+            </span>}
             {summary && <span className="line-clamp-2 text-xs text-[var(--ink-secondary)]">{summary}</span>}
           </span>
           <span aria-hidden className="text-xs text-[var(--ink-muted)]">{collapsed ? "▸" : "▾"}</span>
