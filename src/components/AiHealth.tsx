@@ -14,7 +14,7 @@ const names = {
   document: "Documents",
 };
 
-function duration(ms: number | null) {
+export function duration(ms: number | null) {
   return ms == null ? "—" : ms < 1000 ? ms + " ms" : (ms / 1000).toFixed(1) + " s";
 }
 

@@ -8,6 +8,7 @@
     "start": "next start --port 3000",
     "typecheck": "tsc --noEmit",
     "test": "env -u DATABASE_URL vitest run",
+    "test:quality": "npm test -- tests/quality-regressions",
     "lint": "next lint",
     "build:check": "next build && node scripts/verify-function-traces.mjs",
     "friends:setup": "node scripts/friends-setup.ts",

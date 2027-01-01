@@ -8,6 +8,10 @@ Use Node 26 and the checked-in npm lockfile. Run `npm ci`, then `npm run dev`. W
 
 Run `npm run typecheck`, `npm test`, and `npm run build:check` before merging. Tests use synthetic identities and in-memory PGlite. The build check compiles the app without running the migration script.
 
+## AI quality
+
+See [activity, consent, daily scoring and the weekly report](docs/quality.md) and [offline regression checks](docs/quality-regressions.md).
+
 ## Configuration
 
 Set these values in the relevant Vercel environment. Use separate test accounts for development and previews.

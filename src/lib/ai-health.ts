@@ -40,6 +40,8 @@ const schema = z.object({
 });
 
 type Scope = {
+  userId: string;
+  pilot: boolean;
   traceId: string;
   key: Buffer;
   pending: AiEvent[];
@@ -55,13 +57,15 @@ export function isAiPilot(session: Session): boolean {
 }
 
 export function isAiPilotActive() {
-  return !!scope.getStore();
+  return !!scope.getStore()?.pilot;
 }
 
 export function withAiPilot<T>(session: Session, run: () => T): T {
-  if (!isAiPilot(session)) return scope.run(undefined, run);
+  if (!session.member || !session.tokenHash) return scope.run(undefined, run);
   return scope.run(
     {
+      userId: session.member.id,
+      pilot: isAiPilot(session),
       traceId: randomUUID(),
       key: createHmac("sha256", session.tokenHash).update("nippon/ai-health/v1").digest(),
       pending: [],
@@ -80,6 +84,18 @@ async function drain(ctx: Scope): Promise<void> {
   if (!batch.length) return;
   try {
     await outsideTransaction(async () => {
+      if (!ctx.pilot) {
+        // Separate from the private pilot. No operation/trace IDs, text, or
+        // per-turn evidence from other travelers in the owner review packet.
+        const rows = batch.map(e => ({
+          feature: e.feature, kind: e.kind, status: e.status, model: e.model,
+          latencyMs: e.latencyMs, inputTokens: e.inputTokens, outputTokens: e.outputTokens,
+          cachedTokens: e.cachedTokens, retry: e.evidence.retried === true,
+        }));
+        await sql(`insert into quality_metrics(user_id,metric)
+          select $1,value from jsonb_array_elements($2::jsonb)`, [ctx.userId, JSON.stringify(rows)]);
+        return;
+      }
       await sql(
         `with expired as (
           delete from ai_health_events where recorded_at < now() - interval '14 days'
@@ -173,7 +189,7 @@ export function recordAiOutcome(
   evidence: AiEvidence,
   operationId?: string,
 ) {
-  if (!isAiPilotActive()) return;
+  if (!scope.getStore()) return;
   append({ kind: "outcome", feature, status, evidence }, operationId);
 }
 
@@ -193,7 +209,7 @@ export function recordAiCall(
   searches?: number,
   evidence: AiEvidence = {},
 ) {
-  if (!feature || !isAiPilotActive()) return;
+  if (!feature || !scope.getStore()) return;
   const u = object(usage);
   append({
     kind: "call",

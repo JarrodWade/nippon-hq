@@ -18,6 +18,23 @@ export class ChatTiming {
   private readonly pilot = isAiPilotActive();
   private readonly evidence: AiEvidence = {};
   private status: AiStatus = "ok";
+  private plan?: { plannedDays: number; scheduledItems: number; stays: number };
+
+  planCounts(plannedDays: number, scheduledItems: number, stays: number) {
+    this.plan = { plannedDays, scheduledItems, stays };
+  }
+
+  excludeFromReview() {
+    this.plan = undefined;
+  }
+
+  reviewContext() {
+    if (!this.plan) return;
+    return { ...this.plan, duplicate: !!this.selectionCounts?.existing, hasSources: this.evidence.hasSources === true,
+      toolErrors: this.errors, clarification: this.evidence.clarification === true,
+      saved: this.selectionCounts?.saved ?? 0 };
+  }
+
   private tools = 0;
   private errors = 0;
   private emitted = false;
@@ -36,7 +53,6 @@ export class ChatTiming {
   }
 
   check(evidence: AiEvidence, status?: AiStatus) {
-    if (!this.pilot) return;
     Object.assign(this.evidence, evidence);
     if (status) this.status = status;
   }
@@ -78,7 +94,7 @@ export class ChatTiming {
         committed, ...(this.selectionOutcome && { selection: this.selectionOutcome }), calls: this.calls, ms: this.durations, totalMs: elapsedMs,
       });
     }
-    if (!this.pilot || reply?.isDemo || reply?.actions.some(action => action.kind === "field-guide")) return;
+    if (reply?.isDemo || reply?.actions.some(action => action.kind === "field-guide")) return;
 
     // A write's receipt commits independently before the final assistant message.
     const hasReceipt = reply?.actions.some(a => a.kind === "undo-change") ?? false;

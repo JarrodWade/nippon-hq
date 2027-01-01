@@ -161,7 +161,7 @@ export function TripProvider({ children }: { children: ReactNode }) {
         // Force a periodic full read even when version hints agree.
         const since = !force && Date.now() - lastFull < 120_000 ? revision : "";
         const response = await apiJson<(Bootstrap & { revision?: string; expenses?: Expense[] | null }) | { unchanged: true }>(
-          "/api/bootstrap", { signal, headers: { "x-nippon-trip": tripId, "x-nippon-sync": since || "full" } },
+          "/api/bootstrap", { signal, headers: { "x-nippon-trip": tripId, "x-nippon-sync": since || "full", ...(!lastFull && { "x-nippon-initial": "1" }) } },
         );
         if (version < refreshFloor.current) return;
         refreshFloor.current = version;

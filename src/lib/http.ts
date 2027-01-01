@@ -1,3 +1,4 @@
+import { noteActivity } from "./quality-activity";
 import { withAiPilot, flushAiEvents } from "./ai-health";
 import { NextResponse } from "next/server";
 import type { ZodError } from "zod";
@@ -39,7 +40,9 @@ export async function withSession(
     const session = await requireSession(request);
     return await withAiPilot(session, async () => {
       try {
-        return await handler(session);
+        const response = await handler(session);
+        if (session.member && response.ok) await noteActivity(session.member.id, request);
+        return response;
       } finally {
         if (process.env.VITEST === "true") await flushAiEvents();
       }
