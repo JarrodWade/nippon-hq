@@ -953,7 +953,10 @@ export async function assistantTurn(input: {
   }
 
   let snapshot: ReturnType<typeof tripBrief> | undefined;
-  const schedule = () => snapshot ??= tripBrief(listCities());
+  const schedule = () => snapshot ??= tripBrief(listCities()).then(plan => {
+    timing.planCounts(plan.days.length, plan.ideas.filter(i => i.scheduledDate || i.day).length, plan.stays.length);
+    return plan;
+  });
   const dates = chatDates;
   timing.check({ hasImage: !!input.imageId });
   if (!input.imageId) {
@@ -1232,7 +1235,10 @@ export async function assistantTurn(input: {
       const previews: Proposal[] = [];
       for (const call of result.toolCalls) {
         const toolStart = performance.now();
-        if (call.name === "read_documents") readDocs = true;
+        if (call.name === "read_documents") {
+          readDocs = true;
+          timing.excludeFromReview();
+        }
         let parsed: unknown = {};
         try {
           parsed = JSON.parse(call.arguments || "{}");

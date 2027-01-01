@@ -1,3 +1,4 @@
+import { queueReview } from "./quality-queue";
 import { assistantTurn } from "./assistant";
 import { compactPrivateChat } from "./chat-memory";
 import type { LiveChat } from "./chat-stream";
@@ -49,5 +50,11 @@ export async function finishAssistantReply(input: AssistantTurnInput, timing: Ch
     settled();
     timing.report(committed, input.requestId, reply);
   }
-  if (committed && !guide) await compactPrivateChat(input.sessionHash);
+  if (committed && !guide) {
+    const context = timing.reviewContext();
+    if (context && !input.imageId && !input.here && !reply?.isDemo && !reply?.expenseId) {
+      await queueReview(currentUser().id, currentTripId(), input.requestId, context);
+    }
+    await compactPrivateChat(input.sessionHash);
+  }
 }

@@ -1,18 +1,20 @@
-# Private AI Health review
+# Private AI Health drill-down
+
+For the scheduled Monday brief and daily batch, see [AI quality](quality.md). This page covers the separate manual pilot review.
 
 Use only after the pilot is deployed and the owner authorizes a private Codex review. No new paid model calls or backend writes. The reviewer is the scheduled Codex run itself. Keep results in the owner's private automation inbox. Never publish a report, open a ticket, modify the app or send external messages.
 
 ## Activation and scope
 
-A future deployment must apply migration 045 to the app database. The runtime role needs to read, insert and purge rows and use the identity sequence. Existing Clerk verification, ready profile binding and the server allowlist must still identify the established Jarrod account. There is no separate pilot switch or new provider key. Recording starts after deployment for that account alone. Reports have no historical backfill. Missing storage drops observations without delaying or failing the action. The dashboard requires a live connection.
+The pilot requires migration 045. The runtime role needs to read, insert and purge rows and use the identity sequence. Existing Clerk verification, ready profile binding and the server allowlist must still identify the established Jarrod account. There is no separate pilot switch or new provider key. Recording starts after deployment for that account alone. Reports have no historical backfill. Missing storage drops observations without delaying or failing the action. The dashboard requires a live connection.
 
 Calls cover Chat, selection, memory, places, expense drafts, direct imports and document extraction. One request can also produce multiple app outcomes or none at all. Some outcomes, including retries, confirmations and exact local saves, need no new model call. A provider call is a Responses attempt, excluding ancillary file transfers. Model labels refer to the requested model. Token totals require reported input and output usage. Search results and token counts do not establish a dollar cost.
 
 Observations are best effort and capped at 128 per request. On insert the app prunes expired rows and trims older records around 10,000 rows, before adding the next batch. Dashboard and packet reads always exclude observations 14 days old or older. Local browser User Timing entries `chat.firstContent` and `chat.finalReply` measure an opportunity to render visible Chat content on an eligible stream. They are never uploaded. Server measurements cannot establish what reached a device after a disconnect.
 
-The deployment does not install an automation. For an authorized private scheduled run, give Codex the instructions and rubric in this file, an already signed-in owner browser and expiring private memory. A daily run is a reasonable starting point for the small pilot. An unavailable browser or memory means the run must abstain. No dashboard writeback is expected.
+For this separate drill-down, use an already signed-in owner browser and expiring private memory. Abstain if either is unavailable. No dashboard writeback is expected.
 
-## Scheduler instructions
+## Manual review instructions
 
 1. Use the owner's already signed-in browser on the trusted device. Open a fresh tab directly at https://nipponhq.app/api/ai-health?review=1&page=0 and read only the rendered JSON. The same entry point is under Profile → Your Grok usage → AI Health · Private pilot → Open latest review packet. Prefer direct navigation to avoid unrelated profile data. No shell command, exported cookies, auth tokens, database, dashboard admin access or screenshots are needed. If browser access is unavailable, the session is locked, a redirect occurs, access is denied or the response isn't a version 1 packet, stop and report that private review was unavailable. Never automate sign-in or change accounts.
 2. Use private automation memory only for an expiring list of reviewed case aliases. Remove expired entries at the start of every run. Skip seen item IDs and items with ttlHours below 1. For unseen items follow only the numeric nextPage on the same origin and path, up to three pages and 12 new cases total per run. Process newest first. Close review tabs. Never save the packet. After successful review remember only each item ID and expiry (run start plus ttlHours). If there is no persistent private memory, skip scheduled review to avoid repeating results. Report sampling limits, including capped, omitted, omittedChains or a reached page budget. An empty sample is not a clean bill of health.

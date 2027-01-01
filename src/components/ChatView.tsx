@@ -341,7 +341,7 @@ function ChatThread({
     const deadline = setTimeout(() => controller.abort(), 20_000);
     try {
       const after = incremental && lastIdRef.current ? `?after=${encodeURIComponent(lastIdRef.current)}` : "";
-      const res = await apiJson<ChatApiResult>(`/api/messages${after}`, { signal: controller.signal });
+      const res = await apiJson<ChatApiResult>(`/api/messages${after}`, { signal: controller.signal, headers: incremental ? { "x-nippon-poll": "1" } : {} });
       if (sequence !== generation.current) return;
       applyMessages(res.messages, incremental && !res.reset, res.pending, res.progress, pollStartedAt);
       if (typeof res.hasArchive === "boolean") setHasArchive(res.hasArchive);

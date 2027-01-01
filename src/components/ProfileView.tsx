@@ -1,6 +1,7 @@
 "use client";
 
 import { AiHealth } from "./AiHealth";
+import { QualitySettings } from "./QualitySettings";
 import { ProfileFriends } from "./Friends";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -539,6 +540,13 @@ export function ProfileView() {
               </p>
               {pilot && <AiHealth key={profileId} />}
             </div>
+          </section>
+        )}
+
+        {profileId && (
+          <section aria-label="AI & privacy" className="mb-6">
+            <SectionHeading icon={<SakuraIcon className="h-3.5 w-3.5" />}>AI &amp; privacy</SectionHeading>
+            <QualitySettings key={profileId} owner={pilot} />
           </section>
         )}
 
