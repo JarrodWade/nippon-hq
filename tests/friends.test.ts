@@ -321,3 +321,27 @@ it("introduces only the configured pair once at signup, without sharing any trip
     expect(await sql("select 1 from friendships where $1 in (first_user,second_user)",[id])).toEqual([]);
   }
 });
+
+it("links pending guests to the same host independently in either signup order and skips ambiguous guests", async () => {
+  const host = await user("Connector");
+  const guests = ["First", "Second", "Conflict"].map(name => ({
+    name, sub: "user_test_" + name, email: name.toLowerCase() + "@example.test",
+  }));
+  const pairs = guests.map(g => ({
+    guestId: "m-guest-" + g.name.toLowerCase(), guestEmail: g.email,
+    friendId: host.id, friendEmail: "connector@example.test", friendSub: "user_test_Connector",
+  }));
+  vi.stubEnv("ALLOWED_EMAILS", JSON.stringify({
+    ...parseProfileEmails(process.env.ALLOWED_EMAILS),
+    ...Object.fromEntries(pairs.map(p => [p.guestId, p.guestEmail])),
+  }));
+  vi.stubEnv("SIGNUP_FRIEND", JSON.stringify([...pairs, { ...pairs[2], friendSub: "user_test_Other" }]));
+  for (const i of [1, 0, 2]) {
+    const guest = guests[i];
+    const profile = await createProfileForSub(guest);
+    const visitor = { ...profile, cookie: "nhq_test_sub=" + guest.sub + "; nhq_test_email=" + guest.email };
+    expect((await list(visitor)).friends.map((f: { name: string }) => f.name)).toEqual(i === 2 ? [] : [host.name]);
+    expect(await sql("select 1 from trip_members where user_id=$1", [profile.id])).toEqual([]);
+  }
+  expect((await list(host)).friends.map((f: { name: string }) => f.name).sort()).toEqual(["First", "Second"]);
+});

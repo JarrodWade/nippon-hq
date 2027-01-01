@@ -147,10 +147,14 @@ async function linkSignupFriend(q: Query, guestId: string, email: string) {
   if (!raw) return;
   let config: unknown;
   try { config = JSON.parse(raw); } catch { return; }
-  const pair = signupFriend.safeParse(config);
-  if (!pair.success || pair.data.guestId !== guestId ||
-      normalizeAllowlistEmail(pair.data.guestEmail) !== normalizeAllowlistEmail(email)) return;
-  const { friendId, friendEmail, friendSub } = pair.data;
+  // Accept the original single pair as well as a list of pending introductions.
+  // Never choose between conflicting assignments for the same guest.
+  const pairs = z.array(signupFriend).safeParse(Array.isArray(config) ? config : [config]);
+  if (!pairs.success) return;
+  const matches = pairs.data.filter(pair => pair.guestId === guestId);
+  if (matches.length !== 1 ||
+      normalizeAllowlistEmail(matches[0].guestEmail) !== normalizeAllowlistEmail(email)) return;
+  const { friendId, friendEmail, friendSub } = matches[0];
   if (friendId === guestId || profileIdForAllowlistedEmail(friendEmail) !== friendId) return;
   await q(`insert into friendships (id, first_user, second_user)
     select $1, least($2::text, id), greatest($2::text, id) from users
