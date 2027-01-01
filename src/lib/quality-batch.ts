@@ -1,5 +1,5 @@
 import { sql, transaction } from "./db";
-import { judgeConfigured, judgeTurn, type JudgeTurn } from "./quality-judge";
+import { JudgeAccessError, judgeConfigured, judgeTurn, type JudgeTurn } from "./quality-judge";
 import { profileIdForAllowlistedEmail } from "./allowlist";
 
 const batchSize = 8;
@@ -100,13 +100,17 @@ async function loadTurn(id: string): Promise<JudgeTurn | null> {
   };
 }
 
-export async function runQualityBatch(probe = false) {
-  // A probe cannot process the live queue, consume the daily slot or affect metrics.
-  if (probe) {
-    const lock = await sql(
-      "insert into quality_runs(probe) values(true) on conflict do nothing returning day::text",
-    );
-    if (!lock.length) return { alreadyRan: true };
+type Health = "ready" | "access" | "unavailable";
+
+export async function gatewayHealth() {
+  const [last] = await sql<{ gateway_status: Health }>(
+    "select gateway_status from quality_runs where gateway_status is not null order by finished_at desc limit 1",
+  );
+  return last?.gateway_status;
+}
+
+async function checkGateway(): Promise<Health> {
+  try {
     const sample = await judgeTurn({
       request: "Can you suggest a relaxing walk?",
       reply: "Take the riverside path for an easy walk. Allow about half an hour.",
@@ -123,11 +127,49 @@ export async function runQualityBatch(probe = false) {
         stays: 1,
       },
     });
-    if (sample?.score == null) throw new Error("Quality probe failed");
-    return { verified: true };
+    return sample?.score == null ? "unavailable" : "ready";
+  } catch (error) {
+    return error instanceof JudgeAccessError ? "access" : "unavailable";
+  }
+}
+
+async function finish(day: string, probe: boolean, health?: Health) {
+  await sql("update quality_runs set finished_at=now(),gateway_status=$3 where day=$1 and probe=$2", [
+    day,
+    probe,
+    health ?? null,
+  ]);
+}
+
+export async function runQualityBatch(probe = false) {
+  // A manual probe has a single extra attempt for rechecking after a fix.
+  if (probe) {
+    const [lock] = await sql<{ day: string }>(`insert into quality_runs(probe) values(true)
+       on conflict (day,probe) do update set attempts=quality_runs.attempts+1,
+       started_at=now(),finished_at=null,gateway_status=null
+       where quality_runs.gateway_status in ('access','unavailable') and quality_runs.attempts < 2
+       returning day::text`);
+    if (!lock) return { alreadyRan: true };
+    const health = await checkGateway();
+    await finish(lock.day, true, health);
+    return health === "ready" ? { verified: true } : { verified: false, failed: 1, health };
   }
   const batch = await reserveBatch();
   if (!batch) return { alreadyRan: true };
+  const defer = async (health: Health) => {
+    await sql(
+      "update quality_reviews set status='pending' where message_id=any($1::text[]) and status='running'",
+      [batch.rows.map((row) => row.message_id)],
+    );
+    await finish(batch.day, false, health);
+    return { failed: 1, health };
+  };
+  // Do not try a real conversation until a fictional turn has worked.
+  let health: Health | undefined;
+  if (batch.rows.length && (await gatewayHealth()) !== "ready") {
+    health = await checkGateway();
+    if (health !== "ready") return defer(health);
+  }
   let scored = 0,
     skipped = 0,
     failed = 0;
@@ -142,7 +184,8 @@ export async function runQualityBatch(probe = false) {
       );
       if (result && saved.length) scored++;
       else skipped++;
-    } catch {
+    } catch (error) {
+      if (error instanceof JudgeAccessError) return defer("access");
       failed++;
       await sql(
         "update quality_reviews set status='failed',reviewed_at=now() where message_id=$1 and status='running'",
@@ -150,6 +193,6 @@ export async function runQualityBatch(probe = false) {
       );
     }
   }
-  await sql("update quality_runs set finished_at=now() where day=$1", [batch.day]);
+  await finish(batch.day, false, scored ? "ready" : failed ? "unavailable" : health);
   return { configured: judgeConfigured(), scored, skipped, failed };
 }

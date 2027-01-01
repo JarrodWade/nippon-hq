@@ -29,6 +29,7 @@ export type QualityReport = {
   }>;
   judge: {
     enabled: boolean;
+    health?: "ready" | "access" | "unavailable";
     model: string;
     pending: number;
     failed: number;
