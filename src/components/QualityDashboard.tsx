@@ -86,7 +86,7 @@ const dimensions: [keyof QualityScores, string][] = [
 function JudgeReport({ judge, judged }: { judge: QualityReport["judge"]; judged: number }) {
   return (
     <details className={divider}>
-      <summary className={summary}>AI judge · {judge.enabled ? "Enabled" : "Off"}</summary>
+      <summary className={summary}>AI judge · {!judge.enabled ? "Off" : judge.health === "ready" ? "Ready" : judge.health ? "Paused" : "Unverified"}</summary>
       <p>{judge.model} · {judge.lastRun ? <>Last run {timestamp(judge.lastRun)}</> : "No runs recorded"}</p>
       <p>{judged} reviewed · {judge.pending} pending · {judge.failed} failed · {judge.skipped} skipped</p>
       {judged > 0 && (

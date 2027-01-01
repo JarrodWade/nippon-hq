@@ -1,3 +1,4 @@
+import { gatewayHealth } from "./quality-batch";
 import type { Session } from "./auth";
 import { sql } from "./db";
 import { readAiEvents } from "./ai-health";
@@ -63,7 +64,7 @@ function signalsFor(e: AiEvent): string[] {
 export async function qualityReport(session: Session): Promise<QualityReport> {
   // readAiEvents verifies the owner before any cross-member queries.
   const owner = await readAiEvents(session);
-  const [users, visits, calls, rows, reviews, [latest]] = await Promise.all([
+  const [users, visits, calls, rows, reviews, [latest], health] = await Promise.all([
     sql<{ id: string; name: string }>(
       "select id,name from users where profile_ready_at is not null order by name",
     ),
@@ -79,6 +80,7 @@ export async function qualityReport(session: Session): Promise<QualityReport> {
       "select status,coalesce(reviewed_at,queued_at) as at,result from quality_reviews where queued_at>=now()-interval '14 days'",
     ),
     sql<{ at: Date | null }>("select max(finished_at) as at from quality_runs where not probe"),
+    gatewayHealth(),
   ]);
   const observed = [
     ...owner.map((event) => ({ user_id: "m-jarrod", at: new Date(event.at), event })),
@@ -183,6 +185,14 @@ export async function qualityReport(session: Session): Promise<QualityReport> {
   const count = (status: string) => samples.filter((s) => s.status === status).length;
   if (latest.at && now - latest.at.getTime() > 48 * 3600000)
     highlights.push("No completed judge batch in over 48 hours. Check the scheduler.");
+  if (health === "access")
+    highlights.push(
+      "Chat grading paused. Check Vercel AI Gateway access and billing. Eligible turns wait up to seven days.",
+    );
+  if (health === "unavailable")
+    highlights.push(
+      "Chat grading unavailable. The next batch will test the gateway with a fictional exchange before reviewing eligible chats.",
+    );
   if (count("failed")) highlights.push("Some judge runs failed. Check model access and availability.");
   if (!scores.length) highlights.push("No chat scores yet. Only eligible, opted-in text turns are sampled.");
   const dimensions: QualityScores = {
@@ -207,6 +217,7 @@ export async function qualityReport(session: Session): Promise<QualityReport> {
       ...scores.flatMap((s) => s.flags),
     ]),
     judge: {
+      health,
       enabled: judgeConfigured() && (process.env.CRON_SECRET?.trim().length ?? 0) >= 32,
       model: judgeModel,
       pending: count("pending") + count("running"),

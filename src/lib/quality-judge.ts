@@ -137,12 +137,16 @@ const completion = z.object({
   usage: z.object({ total_tokens: count.optional(), cost: usd }).optional(),
 });
 
+export class JudgeAccessError extends Error {
+  constructor() { super("Quality judge unavailable"); }
+}
+
 export async function judgeTurn(input: JudgeTurn): Promise<JudgeResult | null> {
   const payload = prepareJudgeTurn(input);
   if (!payload) return null;
   try {
     const token = await credential();
-    if (!token) throw new Error();
+    if (!token) throw new JudgeAccessError();
     const response = await fetch("https://ai-gateway.vercel.sh/v1/chat/completions", {
       method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(12_000),
       headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
@@ -152,6 +156,7 @@ export async function judgeTurn(input: JudgeTurn): Promise<JudgeResult | null> {
         messages: [{ role: "system", content: rubric }, { role: "user", content: JSON.stringify(payload) }],
       }),
     });
+    if ([401, 402, 403].includes(response.status)) throw new JudgeAccessError();
     if (!response.ok) throw new Error();
     const { choices, usage } = completion.parse(await response.json());
     const { content, provider_metadata } = choices[0].message;
@@ -161,7 +166,8 @@ export async function judgeTurn(input: JudgeTurn): Promise<JudgeResult | null> {
       scores, score: weightedScore(scores), flags: [...new Set(flags)],
       tokens: usage?.total_tokens ?? 0, costUsd: gateway?.gatewayCost ?? usage?.cost ?? gateway?.cost ?? null,
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof JudgeAccessError) throw error;
     // Neither transport errors nor model validation messages are safe to log.
     throw new Error("Quality judge unavailable");
   }

@@ -61,7 +61,7 @@ export function GET(request: Request) {
       ...r.highlights,
       j.model +
         " · " +
-        (j.enabled ? "configured" : "off") +
+        (j.enabled ? (j.health ?? "unverified") : "off") +
         " · last batch " +
         (j.lastRun ?? "none") +
         " · " +

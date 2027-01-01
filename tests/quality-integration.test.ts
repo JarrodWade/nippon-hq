@@ -23,6 +23,10 @@ const toggle = (cookie: string, body: unknown) =>
 const report = (cookie: string) => weekly(new Request(url + "/weekly", { headers: readHeaders(cookie) }));
 const batch = (value = secret) =>
   daily(new Request(url + "/daily", { headers: { authorization: "Bearer " + value } }));
+const ready = () =>
+  sql(
+    "insert into quality_runs(day,probe,finished_at,gateway_status) values (current_date-1,true,now(),'ready')",
+  );
 const queue = () => sql("select * from quality_reviews");
 const score = {
   scores: { intent: 90, accuracy: null, action: 60, clarity: 70, brevity: 80 },
@@ -65,16 +69,14 @@ beforeEach(async () => {
   vi.stubEnv("XAI_API_KEY", "fixture");
   vi.stubEnv("XAI_MODEL", "grok-4.7");
   vi.stubEnv("AI_GATEWAY_API_KEY", "test");
-  provider
-    .mockReset()
-    .mockImplementation(async (url: string) =>
-      url.startsWith("https://ai-gateway.")
-        ? grade()
-        : Response.json({
-            ...completed([messageOutput("A private-canary walk.")]),
-            usage: { input_tokens: 10, output_tokens: 5 },
-          }),
-    );
+  provider.mockReset().mockImplementation(async (url: string) =>
+    url.startsWith("https://ai-gateway.")
+      ? grade()
+      : Response.json({
+          ...completed([messageOutput("A private-canary walk.")]),
+          usage: { input_tokens: 10, output_tokens: 5 },
+        }),
+  );
   vi.stubGlobal("fetch", provider);
 });
 afterEach(() => {
@@ -103,6 +105,7 @@ it("keeps dashboard and weekly summaries owner-only, and consent self-only", asy
   expect((await read(owner)).consent).toBe(true);
 });
 it("records usage for both accounts, gates future turns and reports actual graded samples without text", async () => {
+  await ready();
   await ask(friend, "early-member");
   expect(await queue()).toHaveLength(0);
   expect((await toggle(friend, { consent: true })).status).toBe(200);
@@ -142,12 +145,14 @@ it("records usage for both accounts, gates future turns and reports actual grade
   expect(await queue()).toHaveLength(0);
 });
 it("limits an entire UTC day, skips sensitive and stale inputs, and cannot resurrect withdrawn data", async () => {
+  await ready();
   await ask(owner, "sensitive", "I have a passport question");
   await sql("update quality_reviews set queued_at=now()-interval '1 hour'");
   expect(await (await batch()).json()).toMatchObject({ skipped: 1, scored: 0 });
   expect(provider).toHaveBeenCalledTimes(1);
   await sql("delete from quality_runs");
   await clearPrivateChat();
+  await ready();
   await ask(owner, "revoke");
   await sql("update quality_reviews set queued_at=now()-interval '1 hour'");
   provider.mockImplementationOnce(async () => {
@@ -230,9 +235,41 @@ it("keeps a once-only synthetic probe separate from real reviews and daily clean
 });
 it("never forwards a previous answer from an unscreened request", async () => {
   provider.mockImplementationOnce(async () => Response.json(completed([messageOutput("ABCDEF")])));
+  await ready();
   await ask(owner, "private", "What is my booking reference?");
   await ask(owner, "next");
   await sql("update quality_reviews set queued_at=now()-interval '1 hour'");
   expect(await (await batch()).json()).toMatchObject({ skipped: 1, scored: 1 });
   expect(provider.mock.calls.at(-1)![1].body).not.toContain("ABCDEF");
+});
+
+it("pauses reviews on access errors and verifies recovery before sending any traveler text", async () => {
+  await ask(owner, "first");
+  await ask(owner, "second");
+  await sql("update quality_reviews set queued_at=now()-interval '1 hour'");
+  provider.mockResolvedValueOnce(new Response("sensitive internal error", { status: 403 }));
+  const result = await batch();
+  expect(result.status).toBe(502);
+  expect(await result.json()).toEqual({ failed: 1, health: "access" });
+  expect(provider.mock.calls.filter(([url]) => url.includes("ai-gateway"))).toHaveLength(1);
+  expect(provider.mock.calls.at(-1)![1].body).not.toContain("private-canary");
+  expect((await queue()).map((row) => row.status)).toEqual(["pending", "pending"]);
+  const status = (await read(owner)).report;
+  expect(status.judge.health).toBe("access");
+  expect(JSON.stringify(status)).not.toContain("sensitive internal error");
+  expect(await (await report(owner)).text()).toContain("Chat grading paused");
+  await sql("update quality_runs set day=day-1");
+  expect(await (await batch()).json()).toMatchObject({ scored: 2 });
+  expect(provider.mock.calls.at(-3)![1].body).not.toContain("private-canary");
+  expect((await read(owner)).report.judge.health).toBe("ready");
+});
+it("permits one manual recheck after a failed fictional test, without changing real data", async () => {
+  provider.mockResolvedValueOnce(new Response("invalid key", { status: 401 }));
+  const probe = () =>
+    daily(new Request(url + "/daily?probe=1", { headers: { authorization: "Bearer " + secret } }));
+  expect(await (await probe()).json()).toMatchObject({ verified: false, health: "access" });
+  expect(await (await probe()).json()).toEqual({ verified: true });
+  expect(await (await probe()).json()).toEqual({ alreadyRan: true });
+  expect(provider).toHaveBeenCalledTimes(2);
+  expect((await read(owner)).report.current.judged).toBe(0);
 });
