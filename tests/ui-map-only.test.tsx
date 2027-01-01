@@ -243,6 +243,11 @@ describe("Map-only UI, generic day-hop train icon, Shinkansen trains tab, and G 
     const shortcuts = html.match(/<nav aria-label="Bookings".*?<\/nav>/)?.[0];
     expect(shortcuts).toBeTruthy();
     expect(html).toContain(shortcuts + '<nav id="date-strip"');
+    const dates = html.match(/<nav id="date-strip".*?<\/nav>/)?.[0];
+    expect(dates).toContain("Jump to day 8, Thu, Feb 18, Tokyo → Sapporo");
+    expect(dates).toContain("Jump to day 5, Mon, Feb 15, Tokyo"); // Kyoto day trip
+    expect(dates?.match(/class="journey-interchange"/g)).toHaveLength(1);
+    expect(dates).not.toContain("Hotel Monterey Akasaka");
     for (const kind of ["flights", "trains", "stays"]) {
       expect(shortcuts).toContain(`href="/trips/trip-japan-feb/${kind}"`);
     }

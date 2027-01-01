@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { cityLine } from "@/lib/journey-city-line";
 import { activityDayContext } from "@/lib/activity-day";
 import { buildTurnTools, selectDocumentsForAssistant } from "@/lib/assistant";
 import { departurePreview } from "@/lib/chat-stream";
@@ -75,6 +76,7 @@ it("uses stable IDs across duplicate names, personal day lodging, transfers, wea
   expect(personal.days[0].items.map(i => i.label)).toEqual(["ANA 11", "Kyoto Inn", "Show", "Kyoto Inn"]);
   expect(personal.backlog.map(i => i.title)).toEqual(["Kissa", "Ramen"]);
   expect(activityDayContext(personal.days[0], cities).place).toBe("Kyoto");
+  expect(cityLine(personal.days).segments.map(segment => segment.city)).toEqual(["Kyoto"]);
   const day = shared.days.find(d => d.date === date)!;
   expect(weatherStops(day, cities, viewer).map(c => c.name)).toEqual(["Kyoto"]);
   expect(journeyChecks(shared.days, { ...viewer, cities, stays: plan.stays }).size).toBe(0);
